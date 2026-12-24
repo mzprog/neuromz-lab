@@ -26,6 +26,7 @@ static void show_status(const lab_status *s, void *user) {
     show_connection(app);
     lab_topbar_set_account(&app->topbar, app, s);
     lab_home_show(&app->home, s);
+    lab_projects_show(&app->projects, s);
     lab_settings_show(&app->settings, s);
     lab_password_show(&app->password, app, s);
 }
@@ -90,6 +91,7 @@ static void build(lab_app *app) {
     lab_sidemenu_build(&app->sidemenu, app, body, t);
     lab_pages_build(&app->pages, app, body, t);
     lab_home_build(&app->home, app, app->pages.pages[LAB_PAGE_HOME], t);
+    lab_projects_build(&app->projects, app, app->pages.pages[LAB_PAGE_PROJECTS], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_statusbar_build(&app->statusbar, root, t);
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
@@ -130,6 +132,7 @@ void lab_app_free(lab_app *app) {
     if (!app) return;
     lab_backend_stop(app->backend);
     lab_home_free(&app->home);
+    lab_projects_free(&app->projects);
     lab_settings_free(&app->settings);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
@@ -140,6 +143,11 @@ void lab_app_show(lab_app *app, lab_page page) {
     lab_pages_show(&app->pages, page);
     lab_sidemenu_select(&app->sidemenu, nodis_window_theme(app->win), page);
     follow_jobs(app);
+}
+
+void lab_app_open_project(lab_app *app, const char *name) {
+    lab_app_show(app, LAB_PAGE_PROJECTS);
+    lab_projects_open(&app->projects, name);
 }
 
 void lab_app_set_model(lab_app *app, const char *name) {

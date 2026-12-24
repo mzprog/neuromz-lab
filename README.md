@@ -3,8 +3,8 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home and Settings
-pages; each other page only shows its title.
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home,
+Projects and Settings pages; each other page only shows its title.
 
 ## The connection
 
@@ -63,10 +63,36 @@ device. The dialog closes when the project is in the list. The current project s
 `neuromz project create`. A server with `[auth] mode = both` lets a token of its tokens file create a project, but
 then does not show it to that login, neither here nor in `neuromz project list`: the dialog says so, and stays open.
 
+A click on a project opens it on the Projects page.
+
 Without a connection it shows why: the server cannot be reached, it refused the login, the saved password is wrong, or
 the settings have a problem. "Retry now" starts over, from the configuration file. When the profile may be what is
 wrong, "Open Settings" goes to it, and to the password or the line to correct. For a profile of this
 computer it shows only the devices. The server's port shows only in the form of the Settings page.
+
+## Projects
+
+The projects of `neuromz project list`, with what is stored in each, and the current one marked. Tab goes from one to
+the next, and Enter or Space opens it: `project show`, `models list`, `datasets list`, the newest ten of `jobs list` and
+`settings show`, all of that project. It is read when it is opened, and again with every check. Times are in UTC, as
+`neuromz` writes them.
+
+What `neuromz` changes about projects, the page changes with the same requests:
+
+| On the page | `neuromz` |
+|---|---|
+| "+ New project" | `project create NAME` |
+| "Use this project", "Use my default project" | `project use NAME`, `project use -` |
+| "Delete" | `project delete NAME`, with `--force` when something is in it |
+| "Give role", "Remove" | `grant USER ROLE`, `revoke USER` |
+
+"Delete" and "Remove" ask first. The question names the project, and says what is deleted with it; what was added since
+then, the server does not delete, and the page says so. The buttons are there whatever your role in the project is: the
+server decides, and the page shows its answer.
+
+The project in use is remembered in `client.state`, for `neuromz` too. Until Lab closes or changes the profile, it also
+comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is deleted, it stays the current one, as with
+`neuromz`, and the page says that it is not there. This computer has no projects: they are a server's.
 
 ## Build and run
 
@@ -90,7 +116,9 @@ They run the app without a display. The smoke test goes through the pages and th
 files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to the
 last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it again; they
 never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a small model
-trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection. The switch
+trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection. The projects
+tests do the same for the Projects page: they open, use, delete and share projects there, and compare the lists and
+`client.state` with those of `neuromz`; one goes through 80 projects with the keyboard. The switch
 tests go from one profile to another, between two servers and this computer, and to servers that are down or never
 answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
 and correct what keeps Lab from connecting. They count in the server's audit log how often a refused login is tried.
@@ -112,7 +140,9 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/topbar.c` | the name, the loaded model, the avatar and its menu |
 | `src/sidemenu.c` | the menu at the left |
 | `src/pages.c` | the pages of the main area |
-| `src/home.c`, `src/newproject.c` | the Home page; its "New project" dialog |
+| `src/home.c`, `src/newproject.c` | the Home page; the "New project" dialog |
+| `src/projects.c`, `src/project.c` | the Projects page; all about one project |
+| `src/projectlist.c`, `src/card.c` | what both pages have: the list of projects, and the cards |
 | `src/settings.c` | the Settings page |
 | `src/password.c` | the dialog that asks for a password |
 | `src/statusbar.c` | the connection, at the bottom |
@@ -124,6 +154,7 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/refusals.c` | the logins that a server refused, in memory |
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
+| `src/backend/projects.c` | the projects of a server, all about one, and the changes to them |
 | `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |

@@ -1,4 +1,4 @@
-/* server.c — a NeuroMZ server: the requests that Lab sends, and their answers into the status. */
+/* server.c — a NeuroMZ server: what Lab asks with each check, and the answers into the status. */
 #include "server.h"
 
 #include "backend.h"
@@ -6,8 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define MAX_PROJECTS 1000 /* the most that a server lists at once */
 
 void lab_server_init(lab_server *v, const lab_config *c) {
     memset(v, 0, sizeof *v);
@@ -56,6 +54,28 @@ int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {
     const char *s = nmzp_get_str(map, key);
     snprintf(out, n, "%s", s ? s : "");
+}
+
+long long lab_get_int(const nmzp_val *map, const char *key, long long none) {
+    long long i;
+    return nmzp_get_int(map, key, &i) ? i : none;
+}
+
+void lab_error_text(const nmzp_error *e, char *out, size_t n) {
+    char *at = out, *end;
+    snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
+    while ((at = strstr(at, " (")) != NULL && (end = strchr(at, ')')) != NULL) {
+        const char *section = strstr(at, "§"), *argument = strstr(at, "\":");
+        if ((section && section < end) || (argument && argument < end)) memmove(at, end + 1, strlen(end + 1) + 1);
+        else at = end;
+    }
+}
+
+int lab_no_memory(nmzp_error *e) {
+    memset(e, 0, sizeof *e);
+    e->code = -1;
+    snprintf(e->message, sizeof e->message, "out of memory");
+    return -1;
 }
 
 int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e) {
@@ -121,38 +141,6 @@ static int read_capabilities(lab_server *v, lab_status *s, nmzp_error *e) {
     return 0;
 }
 
-static int read_projects(lab_server *v, lab_status *s, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *items;
-    size_t i, n;
-    lab_project *p;
-    lab_request_begin(&r, "projects.list", "");
-    nmzp_mw_kint(&r.w, "limit", MAX_PROJECTS);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    items = nmzp_get(a, "items");
-    n = items ? items->n : 0;
-    p = calloc(n ? n : 1, sizeof *p);
-    for (i = 0; p && i < n; i++) {
-        lab_get_text(items->items[i], "name", p[i].name, sizeof p[i].name);
-        lab_get_text(items->items[i], "owner", p[i].owner, sizeof p[i].owner);
-        nmzp_get_bool(items->items[i], "default", &p[i].is_default);
-        p[i].usage = -1;
-        nmzp_get_int(items->items[i], "usage", &p[i].usage);
-    }
-    nmzp_val_free(a);
-    if (!p) {
-        memset(e, 0, sizeof *e);
-        e->code = -1;
-        snprintf(e->message, sizeof e->message, "out of memory");
-        return -1;
-    }
-    free(s->projects);
-    s->projects = p;
-    s->project_count = n;
-    return 0;
-}
-
 /* The user's own quota: the limits in force have only the project's. */
 static int read_quota(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_request r;
@@ -168,14 +156,7 @@ static int read_quota(lab_server *v, lab_status *s, nmzp_error *e) {
 
 int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e) {
     if (lab_server_hello(v, s, e) || read_quota(v, s, e) || read_capabilities(v, s, e) ||
-        read_projects(v, s, e))
+        lab_server_check_projects(v, s, e))
         return -1;
     return lab_server_check_jobs(v, s, e);
-}
-
-int lab_server_create_project(lab_server *v, const char *name, nmzp_error *e) {
-    lab_request r;
-    lab_request_begin(&r, "projects.create", "");
-    nmzp_mw_kstr(&r.w, "name", name);
-    return lab_request_send(v, &r, NULL, e);
 }

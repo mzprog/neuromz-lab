@@ -35,14 +35,13 @@ void lab_state_project(const char *conf, const char *profile, char *out, size_t 
     SDL_free(text);
 }
 
-/* The text without the lines of both profiles, and then the line of `now`. (A line that is left of an older profile
- * with that name is not about this one.) To free; NULL: no memory. */
-static char *moved(const char *path, const char *text, const char *was, const char *now) {
+/* The text without the lines of both profiles, and then the line of `now` with the project, if it is not "". (A line
+ * that is left of an older profile with that name is not about this one.) To free; NULL: no memory. */
+static char *changed(const char *path, const char *text, const char *was, const char *now, const char *project) {
     size_t room = strlen(text) + strlen(now) + PROJECT_SIZE + 8, used = 0;
-    char project[PROJECT_SIZE] = "", *out = SDL_malloc(room), *s;
+    char *out = SDL_malloc(room), *s;
     lab_conffile f;
     if (!out) return NULL;
-    find_project(path, text, was, project, sizeof project);
     lab_conf_begin(&f, path, text);
     while ((s = lab_conf_line(&f)) != NULL) {
         if (!lab_conf_split(&f, s) && (!strcmp(f.key, was) || !strcmp(f.key, now))) continue;
@@ -55,18 +54,38 @@ static char *moved(const char *path, const char *text, const char *was, const ch
     return out;
 }
 
-int lab_state_move(const char *conf, const char *was, const char *now, lab_message *m) {
-    char path[1100], *text, *after;
+/* The project of `was` (project NULL: the one that is remembered) is that of `now`. */
+static int change_file(const char *conf, const char *was, const char *now, const char *project, lab_message *m) {
+    char path[1100], found[PROJECT_SIZE] = "", *text, *after;
     int failed;
     path_of(conf, path, sizeof path);
-    if (!(text = SDL_LoadFile(path, NULL))) {
-        if (!SDL_GetPathInfo(path, NULL)) return 0; /* nothing is remembered */
+    text = SDL_LoadFile(path, NULL);
+    if (!text && SDL_GetPathInfo(path, NULL))
         return lab_fail(m, "client.state cannot be read"); /* (SDL's message has the path in it) */
-    }
-    if (!(after = moved(path, text, was, now))) SDL_SetError("out of memory");
-    failed = !after || (strcmp(after, text) && lab_platform_replace_file(path, after, 1));
+    if (!text && (!project || !*project)) return 0; /* nothing is remembered */
+    if (!project) find_project(path, text, was, found, sizeof found);
+    if (!(after = changed(path, text ? text : "", was, now, project ? project : found))) SDL_SetError("out of memory");
+    failed = !after || ((!text || strcmp(after, text)) && lab_platform_replace_file(path, after, 1));
     if (failed) lab_fail(m, "client.state cannot be written: %s", SDL_GetError());
     SDL_free(after);
     SDL_free(text);
     return failed ? -1 : 0;
+}
+
+/* One at a time: the thread of a connection remembers a project while the user saves a profile. */
+static int change(const char *conf, const char *was, const char *now, const char *project, lab_message *m) {
+    static SDL_SpinLock lock;
+    int failed;
+    SDL_LockSpinlock(&lock);
+    failed = change_file(conf, was, now, project, m);
+    SDL_UnlockSpinlock(&lock);
+    return failed;
+}
+
+int lab_state_move(const char *conf, const char *was, const char *now, lab_message *m) {
+    return change(conf, was, now, NULL, m);
+}
+
+int lab_state_remember(const char *conf, const char *profile, const char *project, lab_message *m) {
+    return change(conf, profile, profile, project, m);
 }

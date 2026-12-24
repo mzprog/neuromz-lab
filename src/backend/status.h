@@ -53,6 +53,54 @@ typedef struct lab_project {
     long long usage; /* bytes stored; -1 when unknown */
 } lab_project;
 
+typedef struct lab_member {
+    char user[65], role[16]; /* "reader", "trainer", "owner" */
+} lab_member;
+
+/* a model or a dataset of a project */
+typedef struct lab_stored {
+    char name[200], owner[65];
+    char kind[16];     /* where a model is kept: "server", "client"; the format of a dataset: "csv" */
+    char made_by[32];  /* the job that made a model's version; "": none did */
+    char path[256];    /* the file on the server that a dataset is, when it was not uploaded; "" */
+    long long size;    /* in bytes */
+    long long version; /* a model's; 0: a dataset */
+    long long changed; /* when a model was changed, or a dataset made: seconds since 1970, as the next */
+    long long expires; /* when it is deleted; 0: it stays */
+} lab_stored;
+
+/* a job of a project, whoever's it is */
+typedef struct lab_project_job {
+    char id[32], type[16], state[16], model[128], dataset[128];
+} lab_project_job;
+
+/* a setting in force in a project */
+typedef struct lab_setting {
+    char name[32];   /* "max_epochs", "model_retention", ... */
+    char value[64];  /* a number, or for a retention its rule */
+    char source[96]; /* what sets it: "system", "user:NAME" or "project:NAME" */
+} lab_setting;
+
+#define LAB_NEWEST_JOBS 10
+#define LAB_MAX_SETTINGS 16
+
+/* all that a server tells about one project */
+typedef struct lab_details {
+    char name[65];
+    char error[1200]; /* why the server does not show it, and then nothing else is known; "": it does */
+    char owner[65], role[32]; /* the role is the user's in it */
+    int is_default;           /* the user's default project */
+    long long created, usage; /* bytes stored; -1 when unknown */
+    lab_member *members;
+    lab_stored *models, *datasets;
+    size_t member_count, model_count, dataset_count;
+    lab_project_job jobs[LAB_NEWEST_JOBS]; /* the newest first */
+    size_t shown_jobs;
+    long long job_count, batch_count; /* all of them */
+    lab_setting settings[LAB_MAX_SETTINGS];
+    size_t setting_count;
+} lab_details;
+
 /* a job of the user's that runs: the figures that the neuromz program's `jobs wait` shows */
 typedef struct lab_job {
     char id[32], model[128];
@@ -98,6 +146,7 @@ typedef struct lab_status {
     size_t project_count;
     size_t running; /* how many jobs of the user's run in the project */
     lab_job job;    /* the first of them, if any */
+    lab_details *details; /* of the project that lab_backend_open_project named; NULL: none, or not known yet */
 } lab_status;
 
 #endif /* LAB_STATUS_H */

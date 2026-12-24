@@ -305,7 +305,7 @@ static void at_end(void) {
 
 /* ------------------------------------------------------- steps: a project */
 
-static lab_new_project *dialog(void) { return &app->home.dialog; }
+static lab_new_project *dialog(void) { return &app->new_project; }
 static int is_open(void) { return dialog()->dialog && nodis_node_rect(dialog()->create).w > 0; }
 static int is_closed(void) { return !dialog()->dialog; }
 static int can_create(void) { return !(nodis_node_state(dialog()->create) & NODIS_STATE_DISABLED); }

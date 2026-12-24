@@ -16,6 +16,8 @@
 /* as long as a name can be */
 #define LONG_NAME "a-profile-with-a-name-that-is-as-long-as-a-name-of-one-can-be-1"
 
+#define LONG_PROJECT "a-project-with-a-name-that-is-as-long-as-a-name-of-one-can-be-12"
+
 /* ----------------------------------------------------------------- checks */
 
 static int overlap(nodis_rect a, nodis_rect b) {
@@ -144,19 +146,69 @@ static void show_settings(void) {
     lab_app_show(app, LAB_PAGE_SETTINGS);
 }
 
+/* the Projects page with a name that is as long as can be: the list, all about the project, and the question */
+static int is_laid_out(const nodis_node *n) { return in_window(n) && nodis_node_rect(n).w > 0; }
+static void show_projects(void) {
+    lab_app_show(app, LAB_PAGE_PROJECTS);
+}
+static int is_project_list(void) { return is_laid_out(app->projects.panel) && is_least(); }
+static void open_long(void) {
+    check_inside(app->projects.page);
+    lab_app_open_project(app, LONG_PROJECT);
+}
+static int is_long_open(void) { return is_laid_out(app->projects.one.cards[LAB_PROJECT_ABOUT].panel); }
+static void use_long(void) {
+    check_inside(app->projects.page);
+    click(app->projects.one.use);
+}
+static int is_long_used(void) { return !strcmp(app->status->role_project, LONG_PROJECT) && !app->projects.one.waiting; }
+static void narrow_menu(void) {
+    check_inside(app->projects.page);
+    lab_sidemenu_collapse(&app->sidemenu, 1);
+}
+static int is_narrow(void) {
+    static int laid_out;
+    return laid_out++ > 2;
+}
+static void ask_to_delete(void) {
+    check_inside(app->projects.page);
+    click(app->projects.one.remove);
+}
+static nodis_node *question(void) {
+    nodis_node *n = nodis_window_focused(app->win);
+    while (n && nodis_node_parent(n)) n = nodis_node_parent(n);
+    return n;
+}
+static int is_question(void) {
+    static int laid_out;
+    return app->projects.one.agreed && laid_out++ > 2;
+}
+static void at_question(void) {
+    CHECK(strstr(texts(question()), "Delete the project " LONG_PROJECT "?") != NULL);
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(question()), 0));
+    check_inside(question());
+    press(SDLK_RETURN); /* (Cancel) */
+    lab_projects_close(&app->projects, "");
+}
+static int is_default_offered(void) { return is_laid_out(app->projects.use_default); }
+static void at_narrow_list(void) {
+    check_inside(app->projects.page);
+    close_window();
+}
+
 /* the dialogs and the menu fit too */
 static void open_dialog(void) {
     lab_focus(app->home.new_project); /* (it is lower than the window now) */
     press(SDLK_RETURN);
 }
-static int is_dialog(void) { return app->home.dialog.dialog && nodis_node_rect(app->home.dialog.dialog).w > 0; }
+static int is_dialog(void) { return app->new_project.dialog && nodis_node_rect(app->new_project.dialog).w > 0; }
 static void at_dialog(void) {
     nodis_rect root = nodis_node_rect(nodis_window_root(app->win));
-    CHECK(is_in(root, nodis_node_rect(app->home.dialog.dialog), 0));
-    check_inside(app->home.dialog.dialog);
+    CHECK(is_in(root, nodis_node_rect(app->new_project.dialog), 0));
+    check_inside(app->new_project.dialog);
     press(SDLK_ESCAPE);
 }
-static int is_dialog_gone(void) { return !app->home.dialog.dialog; }
+static int is_dialog_gone(void) { return !app->new_project.dialog; }
 static void open_list(void) {
     click(app->topbar.avatar);
     press(SDLK_DOWN);
@@ -196,6 +248,11 @@ static void with_long_name(void) {
     with_server();
     write_long(gpu.port, "");
 }
+static void with_long_project(void) {
+    const char *const project[] = {"name", LONG_PROJECT, "owner", "sam", NULL};
+    with_long_name();
+    as_admin(&gpu, "projects.create", project, NULL, 0);
+}
 static void with_wrong_token(void) {
     with_server();
     write_profile(gpu.port, "token = no");
@@ -219,6 +276,10 @@ static const scenario scenarios[] = {
     {"connected", with_long_name, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, look_at_all}, {all_seen, go_home}, {is_expanded, open_dialog},
       {is_dialog, at_dialog}, {is_dialog_gone, open_list}, {is_list, at_list}}},
+    {"projects", with_long_project, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, show_projects}, {is_project_list, open_long}, {is_long_open, use_long},
+      {is_long_used, narrow_menu}, {is_narrow, ask_to_delete}, {is_question, at_question},
+      {is_default_offered, at_narrow_list}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

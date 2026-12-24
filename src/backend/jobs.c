@@ -14,10 +14,7 @@ static double number_or(const nmzp_val *map, const char *key, double none) {
     return nmzp_get_num(map, key, &d) ? d : none;
 }
 
-static long long int_or_0(const nmzp_val *map, const char *key) {
-    long long i;
-    return nmzp_get_int(map, key, &i) ? i : 0;
-}
+static long long int_or_0(const nmzp_val *map, const char *key) { return lab_get_int(map, key, 0); }
 
 static int text_is(const nmzp_val *map, const char *key, const char *want) {
     const char *s = nmzp_get_str(map, key);

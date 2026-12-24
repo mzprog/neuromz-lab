@@ -68,14 +68,14 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/backend.c src/backend/conffile.c src/backend/config.c
                                src/backend/devices.c src/backend/jobs.c src/backend/name.c src/backend/platform.c
-                               src/backend/profile.c src/backend/refusals.c src/backend/server.c
-                               src/backend/state.c)
+                               src/backend/profile.c src/backend/projects.c src/backend/refusals.c
+                               src/backend/server.c src/backend/state.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
-add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/settings.c
-                           src/newproject.c src/password.c src/statusbar.c src/connection.c src/format.c
-                           src/assets.c src/ui.c)
+add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
+                           src/projectlist.c src/card.c src/settings.c src/newproject.c src/password.c
+                           src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -97,6 +97,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   config      the client configuration, read by Lab and by the neuromz program
 #   connect-*   the connection, to a neuromz-server that the test starts on a free port
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
+#   projects-*  the Projects page, and the same commands of the neuromz program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
 #   size-*      every page in the window's least size
@@ -127,19 +128,21 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
-foreach(t smoke_test config_test profile_test connect_test home_test switch_test settings_test size_test)
+foreach(t smoke_test config_test profile_test connect_test home_test projects_test switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test home_test switch_test size_test PROPERTIES
+set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test switch_test size_test
+                      PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
     add_dependencies(connect_test ${p}_program)
     add_dependencies(home_test ${p}_program)
+    add_dependencies(projects_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
   endif()
@@ -160,6 +163,11 @@ foreach(s figures project names hidden created lost back refused no-login locked
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
+foreach(s list keyboard details use delete delete-current members home local)
+  add_test(NAME projects-${s} COMMAND projects_test ${s} ${_server_program} ${_cli_program}
+                                      ${LAB_TEST_DIR}/projects-${s})
+  list(APPEND LAB_TESTS projects-${s})
+endforeach()
 foreach(s all click job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
   list(APPEND LAB_TESTS switch-${s})
@@ -171,7 +179,7 @@ foreach(s edit add password save cancel login discard delete missing wrong-passw
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
 endforeach()
-foreach(s connected connecting unreached refused wrong-password broken password local)
+foreach(s connected projects connecting unreached refused wrong-password broken password local)
   add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})
   list(APPEND LAB_TESTS size-${s})
 endforeach()

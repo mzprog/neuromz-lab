@@ -29,8 +29,8 @@ typedef struct lab_pages {
     nodis_node *new_model; /* the button on the Models page */
 } lab_pages;
 
-/* Build every page, with its title (home.c and settings.c fill theirs), and the area (in parent) that shows the
- * first. */
+/* Build every page, with its title (home.c, projects.c and settings.c fill theirs), and the area (in parent) that
+ * shows the first. */
 void lab_pages_build(lab_pages *p, struct lab_app *app, nodis_node *parent, const nodis_theme *t);
 /* Free the pages, those out of the tree too: before the window. */
 void lab_pages_free(lab_pages *p);

@@ -1,4 +1,4 @@
-/* format.h — figures as the neuromz program prints them (format.c). */
+/* format.h — figures as the neuromz program prints them, and settings in words (format.c). */
 #ifndef LAB_FORMAT_H
 #define LAB_FORMAT_H
 
@@ -8,5 +8,9 @@
 void lab_format_duration(double seconds, char *out, size_t n);
 /* "512 B", "1.5 KiB", "12.0 MiB", "1.25 GiB" */
 void lab_format_bytes(long long bytes, char *out, size_t n);
+/* "2026-12-25 10:21", in UTC; "-": 0 */
+void lab_format_time(long long seconds, char *out, size_t n);
+/* A setting's value ("200 MiB", "no limit", "after training"); returns what the setting is called. */
+const char *lab_format_setting(const char *name, const char *value, char *out, size_t n);
 
 #endif /* LAB_FORMAT_H */

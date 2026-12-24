@@ -50,7 +50,7 @@ void value_in(const nodis_node *n, const char *name, char *out, size_t size) {
     snprintf(out, size, "%.*s", at ? (int)strcspn(at, "|") : 0, at ? at : "");
 }
 
-const nodis_node *card(lab_card_id id) { return app->home.cards[id].body; }
+const nodis_node *card(lab_card_id id) { return app->home.cards[id].panel; }
 
 void check_connection(nodis_color color, const char *text) {
     CHECK(has_color(app->topbar.dot, color));

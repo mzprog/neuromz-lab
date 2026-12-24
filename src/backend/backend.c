@@ -16,6 +16,7 @@
 #include "platform.h"
 #include "refusals.h"
 #include "server.h"
+#include "state.h"
 
 #include <SDL3/SDL.h>
 
@@ -35,8 +36,19 @@ typedef enum wake {
     WAKE_RETRY, /* the same by the user, who wants a login tried that was refused */
     WAKE_LIST,  /* the profiles may be others now */
     WAKE_CHECK, /* it is time to check */
-    WAKE_JOBS   /* it is time to look at the jobs */
+    WAKE_JOBS,  /* it is time to look at the jobs */
+    WAKE_OPEN   /* a project is opened */
 } wake;
+
+/* something to change about a project, that the UI asked for, and how it ended */
+typedef struct pending {
+    struct pending *next;
+    lab_change change;
+    lab_done_fn fn; /* the UI's */
+    void *user;
+    int worked;
+    char error[1200]; /* why it did not */
+} pending;
 
 typedef struct session {
     lab_backend *backend; /* for deliver(): the thread does not look into it */
@@ -56,11 +68,18 @@ typedef struct session {
     int list;                /* to read again which profiles there are */
     char password[512];      /* what the user gave; "": nothing */
     int follow, look;        /* the jobs that run: look every job_ms, and now */
-    char *create;            /* the project to create */
-    int over, worked;        /* that, or the test, has ended, */
-    char outcome[1200];      /* and how: why it failed, or what the test found */
-    int created;             /* (the thread's own) that has ended, and the next status shown brings it */
+    char open[65];           /* the project to read all about; "": none */
+    int opened;              /* that one was not read yet */
+    pending *changes;        /* what is to change, in this order */
+    pending *made;           /* what has changed, not delivered yet: it came with `next` */
+    int over, works;         /* the test has ended, */
+    char outcome[1200];      /* and what it found */
     lab_status *next;        /* the newest status, not delivered yet */
+
+    /* the thread's own */
+    pending *finished;     /* what has changed: the next status shown brings it */
+    int used;              /* the user chose a project here: */
+    char project[65];      /* this one ("": their default one), whatever the configuration says */
 } session;
 
 /* a password that the user gave for a profile, for this run */
@@ -81,9 +100,8 @@ struct lab_backend {
     kept_password *passwords;
     lab_refusals *refusals;
     int follow;
+    char open[65];
     lab_status *shown; /* the last one delivered */
-    lab_done_fn create_fn;
-    void *create_user;
     lab_test_fn test_fn;
     void *test_user;
 };
@@ -96,6 +114,7 @@ static void status_free(lab_status *s) {
     if (!s) return;
     free(s->projects);
     free(s->profiles);
+    lab_details_free(s->details);
     free(s);
 }
 
@@ -111,7 +130,8 @@ static lab_status *status_copy(const lab_status *s) {
     if (!c) return NULL;
     c->projects = copy_of(s->projects, s->project_count * sizeof *s->projects);
     c->profiles = copy_of(s->profiles, s->profile_count * sizeof *s->profiles);
-    if (c->projects && c->profiles) return c;
+    c->details = s->details ? lab_details_copy(s->details) : NULL;
+    if (c->projects && c->profiles && (c->details || !s->details)) return c;
     status_free(c);
     return NULL;
 }
@@ -162,20 +182,31 @@ static void move_password(lab_backend *b, const lab_profile_values *was, const l
 
 /* ------------------------------------------------------------- to the UI */
 
+/* put it at the end of a list */
+static void append(pending **list, pending *x) {
+    while (*list) list = &(*list)->next;
+    x->next = NULL;
+    *list = x;
+}
+
+/* take the first out of a list; NULL: it is empty */
+static pending *take(pending **list) {
+    pending *x = *list;
+    if (x) *list = x->next;
+    return x;
+}
+
 /* on the window's loop */
 static void deliver(void *user) {
     lab_backend *b = user;
     session *n = b->now;
     lab_status *s;
-    char error[sizeof n->outcome];
-    int created, worked;
+    pending *made, *x;
     SDL_LockMutex(n->mutex);
     s = n->next;
     n->next = NULL;
-    created = n->over;
-    worked = n->worked;
-    n->over = 0;
-    memcpy(error, n->outcome, sizeof error);
+    made = n->made;
+    n->made = NULL;
     SDL_UnlockMutex(n->mutex);
     if (s && s->ask_password) forget_password(b, s->profile); /* the one that was refused */
     if (s) { /* (else an earlier call took it, or another session posted this one) */
@@ -183,18 +214,21 @@ static void deliver(void *user) {
         status_free(b->shown);
         b->shown = s;
     }
-    if (created) b->create_fn(worked ? NULL : error, b->create_user);
+    while ((x = take(&made)) != NULL) {
+        if (x->fn) x->fn(x->worked ? NULL : x->error, x->user);
+        free(x);
+    }
 }
 
 /* on the thread; once the session is stopped, the window is not touched */
 static void show(session *n, const lab_status *s) {
     lab_status *copy = status_copy(s);
+    pending *x;
     if (!copy) return; /* no memory: the next one, then */
     SDL_LockMutex(n->mutex);
     status_free(n->next);
     n->next = copy;
-    if (n->created) n->over = 1;
-    n->created = 0;
+    while ((x = take(&n->finished)) != NULL) append(&n->made, x);
     if (!n->stop) nodis_window_post(n->win, deliver, n->backend);
     SDL_UnlockMutex(n->mutex);
 }
@@ -212,7 +246,9 @@ static wake wait_for_anything(session *n, unsigned long long check, const lab_st
         until = n->follow && on_server && jobs < check ? jobs : check;
         if (n->stop) w = WAKE_STOP;
         else if (n->asked) w = n->asked;
+        else if (n->changes) w = WAKE_ASKED;
         else if (n->list) w = WAKE_LIST;
+        else if (n->opened && on_server) w = WAKE_OPEN;
         else if (now >= until) w = until == check ? WAKE_CHECK : WAKE_JOBS;
         else {
             SDL_WaitConditionTimeout(n->changed, n->mutex,
@@ -251,17 +287,6 @@ static void checked(lab_status *s) {
     s->retry_ms = 0;
 }
 
-/* What went wrong, in words: a server's message without the error's name, and without " (PROTOCOL §1)" or the like. */
-static void error_text(const nmzp_error *e, char *out, size_t n) {
-    char *at = out, *end;
-    snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
-    while ((at = strstr(at, " (")) != NULL && (end = strchr(at, ')')) != NULL) {
-        const char *section = strstr(at, "§");
-        if (section && section < end) memmove(at, end + 1, strlen(end + 1) + 1);
-        else at = end;
-    }
-}
-
 /* where the password of a login comes from */
 typedef enum password_source {
     PASSWORD_ELSEWHERE = 0, /* from where the profile says; or it is a login with a token */
@@ -280,7 +305,7 @@ static lab_failure kind_of(const lab_server *v, const nmzp_error *e, password_so
 static void failed(lab_status *s, lab_failure failure, const nmzp_error *e, unsigned long long retry_ms) {
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
-    error_text(e, s->error, sizeof s->error);
+    lab_error_text(e, s->error, sizeof s->error);
     s->retry_ms = retry_ms;
 }
 
@@ -297,61 +322,74 @@ static unsigned long long pause_after(const session *n, const nmzp_error *e) {
     return ms > locked ? ms : locked;
 }
 
-/* How what the UI waits for has ended; it is not told yet. */
-static void end_with(session *n, int worked, const char *outcome) {
+/* what the UI wants changed next; NULL: nothing */
+static pending *next_change(session *n) {
+    pending *x;
     SDL_LockMutex(n->mutex);
-    snprintf(n->outcome, sizeof n->outcome, "%s", outcome);
-    n->worked = worked;
+    x = take(&n->changes);
     SDL_UnlockMutex(n->mutex);
+    return x;
 }
 
-/* The creation of the project has ended: the next status shown brings it, never one from before. */
-static void end_create(session *n, int worked, const char *error) {
-    end_with(n, worked, error);
-    n->created = 1;
+/* The server has the project that is to be used: from now on it is, and that is remembered for the profile, as the
+ * neuromz program does it. (Here, and not in the window's loop: a busy disk may take seconds.) */
+static void use_project(session *n, const char *profile, pending *x) {
+    char path[1024], why[1000];
+    lab_message m = {why, sizeof why, NULL};
+    n->used = 1;
+    snprintf(n->project, sizeof n->project, "%s", x->change.name);
+    lab_config_path(path, sizeof path);
+    if (!lab_state_remember(path, profile[0] ? profile : "-", x->change.name, &m)) return;
+    x->worked = 0;
+    snprintf(x->error, sizeof x->error, "It is used until Lab closes, but not remembered: %s", why);
 }
 
-/* the project that the UI asked for; NULL: none (free it with SDL_free) */
-static char *project_to_create(session *n) {
-    char *name;
-    SDL_LockMutex(n->mutex);
-    name = n->create;
-    n->create = NULL;
-    SDL_UnlockMutex(n->mutex);
-    return name;
+/* Change it on the server (v is NULL without one). It is told with the next status shown, never one from before. */
+static void make_change(session *n, lab_server *v, const lab_status *s, pending *x, nmzp_error *e) {
+    x->worked = v && !lab_server_change(v, &x->change, e);
+    if (!v) snprintf(x->error, sizeof x->error, "there is no connection to a server");
+    else if (!x->worked) lab_error_text(e, x->error, sizeof x->error);
+    if (x->worked && x->change.kind == LAB_CHANGE_USE) use_project(n, s->profile, x);
+    append(&n->finished, x);
 }
 
-/* 0 = the server created it; 1 = it did not (*e: why), and that was the end. */
-static int create_project(session *n, lab_server *v, const char *name, nmzp_error *e) {
-    char error[sizeof n->outcome] = "there is no connection to a server";
-    if (v && !lab_server_create_project(v, name, e)) return 0;
-    if (v) error_text(e, error, sizeof error);
-    end_create(n, 0, error);
-    return 1;
-}
-
-/* It was created: that went well if it is in the status, which the UI shows next. A login may create a project without
- * being a member of it, so that its server does not list it. */
-static void look_for_project(session *n, const lab_status *s, const char *name) {
-    char error[sizeof n->outcome];
+/* A project was created: that went well if it is in the status, which the UI shows next. A login may create a project
+ * without being a member of it, so that its server does not list it. */
+static void look_for_project(pending *x, const lab_status *s) {
+    const char *name = x->change.name;
     size_t i;
     for (i = 0; i < s->project_count && strcmp(s->projects[i].name, name); i++) {
     }
     if (s->connection != LAB_CONNECTION_CONNECTED)
-        snprintf(error, sizeof error, "%s is created, but then the connection failed: %.900s", name, s->error);
+        snprintf(x->error, sizeof x->error, "%s is created, but then the connection failed: %.900s", name, s->error);
     else
-        snprintf(error, sizeof error, "%s is created, but the server does not show it to %s with this login. An admin "
-                                      "of the server can change that", name, s->user);
-    end_create(n, s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count, error);
+        snprintf(x->error, sizeof x->error, "%s is created, but the server does not show it to %s with this login. An "
+                                            "admin of the server can change that", name, s->user);
+    x->worked = s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count;
 }
 
-/* Check, look at the jobs, or for this computer read its devices. *e: how the request before it ended; when that was
- * with a refused login, it is not sent again. */
-static int look(const lab_config *c, lab_server *v, lab_status *s, wake why, nmzp_error *e) {
+/* Read all about the project that is open, if one is. */
+static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
+    char name[sizeof n->open];
+    lab_details *d = NULL;
+    SDL_LockMutex(n->mutex);
+    memcpy(name, n->open, sizeof name);
+    n->opened = 0;
+    SDL_UnlockMutex(n->mutex);
+    if (name[0] && lab_server_details(v, name, &d, e)) return -1;
+    lab_details_free(s->details);
+    s->details = d;
+    return 0;
+}
+
+/* Check, look at the jobs or at the open project, or for this computer read its devices. *e: how the request before it
+ * ended; when that was with a refused login, it is not sent again. */
+static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, wake why, nmzp_error *e) {
     if (e->code == NMZP_E_UNAUTHORIZED) return -1;
     memset(e, 0, sizeof *e);
     if (why == WAKE_JOBS) return lab_server_check_jobs(v, s, e);
-    if (!s->local) return lab_server_check(v, s, e);
+    if (why == WAKE_OPEN) return read_open(n, v, s, e);
+    if (!s->local) return lab_server_check(v, s, e) ? -1 : read_open(n, v, s, e);
     lab_devices_read(c, s);
     return 0;
 }
@@ -385,7 +423,7 @@ static int note_login(session *n, const lab_config *c, int failure, const nmzp_e
     if (!failure) lab_refusals_remove(n->refusals, c);
     if (!failure) return 0;
     if (e->code != NMZP_E_UNAUTHORIZED) return lab_refusals_find(n->refusals, c, &when, error, sizeof error);
-    error_text(e, error, sizeof error);
+    lab_error_text(e, error, sizeof error);
     lab_refusals_add(n->refusals, c, when, error);
     return 1;
 }
@@ -398,22 +436,22 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
     int failure, refused;
     int busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
     do {
-        char *name = project_to_create(n);
-        int created;
+        pending *x = next_change(n);
+        int is_check; /* of everything */
         memset(&e, 0, sizeof e);
-        created = name && !create_project(n, v, name, &e);
-        if (created) why = WAKE_ASKED; /* the projects are looked at, too */
-        failure = look(c, v, s, why, &e);
+        if (x) make_change(n, v, s, x, &e);
+        if (x) why = WAKE_ASKED; /* the projects are looked at, too */
+        is_check = why != WAKE_JOBS && why != WAKE_OPEN;
+        failure = look(n, c, v, s, why, &e);
         s->last_checked = lab_clock();
         refused = note_login(n, c, failure, &e, s->last_checked);
         pause = refused || (failure && is_about_login(v, &e)) ? 0 : pause_after(n, &e); /* (0: only when asked) */
         if (failure && source == PASSWORD_GIVEN && e.code == NMZP_E_UNAUTHORIZED) drop_password(n, s);
         if (failure) failed(s, kind_of(v, &e, source), &e, pause);
         else checked(s);
-        if (why != WAKE_JOBS || failure) check = pause ? lab_clock() + pause : NEVER;
-        busy = s->running || (busy && why == WAKE_JOBS);
-        if (created) look_for_project(n, s, name);
-        SDL_free(name);
+        if (is_check || failure) check = pause ? lab_clock() + pause : NEVER;
+        busy = s->running || (busy && !is_check);
+        if (x && x->worked && x->change.kind == LAB_CHANGE_CREATE) look_for_project(x, s);
         show(n, s);
         why = wait_until(n, check, s, busy);
     } while (why != WAKE_STOP &&
@@ -423,12 +461,11 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
 
 /* It cannot even try, or does not, for the status's reason since `when`: wait until it is asked to. */
 static wake run_nothing(session *n, lab_status *s, lab_failure failure, unsigned long long when) {
-    char *name = project_to_create(n);
+    pending *x = next_change(n);
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
     s->last_checked = when;
-    if (name) create_project(n, NULL, name, NULL);
-    SDL_free(name);
+    if (x) make_change(n, NULL, s, x, NULL);
     show(n, s);
     return wait_until(n, NEVER, s, 0);
 }
@@ -469,7 +506,7 @@ static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, cha
     memset(&e, 0, sizeof e);
     lab_server_init(v, c);
     failure = lab_server_hello(v, s, &e);
-    if (failure) error_text(&e, out, size);
+    if (failure) lab_error_text(&e, out, size);
     else snprintf(out, size, "It works: %s %s, as %s", s->server, s->version, s->user);
     lab_server_close(v);
     return !failure;
@@ -484,8 +521,9 @@ static void run_test(session *n) {
     int works = v && s && try_once(n, n->test, v, s, out, sizeof out);
     free(v);
     free(s);
-    end_with(n, works, out);
     SDL_LockMutex(n->mutex);
+    snprintf(n->outcome, sizeof n->outcome, "%s", out);
+    n->works = works;
     n->over = 1;
     if (!n->stop) nodis_window_post(n->win, deliver_test, n->backend);
     SDL_UnlockMutex(n->mutex);
@@ -509,6 +547,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     snprintf(s->profile, sizeof s->profile, "%s", c->profile);
     snprintf(s->error, sizeof s->error, "%s", fault.why);
     if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
+    if (n->used) snprintf(c->project, sizeof c->project, "%s", n->project);
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
@@ -518,9 +557,16 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     return run_profile(n, c, s, why);
 }
 
+static void free_all(pending *list) {
+    pending *x;
+    while ((x = take(&list)) != NULL) free(x);
+}
+
 static void destroy(session *n) {
     status_free(n->next);
-    SDL_free(n->create);
+    free_all(n->changes);
+    free_all(n->finished);
+    free_all(n->made);
     free(n->test);
     lab_refusals_free(n->refusals);
     SDL_DestroyCondition(n->changed);
@@ -572,6 +618,7 @@ static session *session_start(lab_backend *b, const char *profile, lab_config *t
     n->check_ms = b->check_ms;
     n->job_ms = b->job_ms;
     n->follow = b->follow;
+    snprintf(n->open, sizeof n->open, "%s", b->open);
     snprintf(n->profile, sizeof n->profile, "%s", profile);
     snprintf(n->password, sizeof n->password, "%s", password_for(b, profile));
     n->mutex = SDL_CreateMutex();
@@ -695,21 +742,52 @@ void lab_backend_follow_jobs(lab_backend *b, int on) {
     SDL_UnlockMutex(n->mutex);
 }
 
-void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user) {
+void lab_backend_open_project(lab_backend *b, const char *name) {
     session *n = b->now;
-    char *copy = SDL_strdup(name);
-    if (!copy) {
-        fn("out of memory", user);
-        return;
-    }
-    b->create_fn = fn;
-    b->create_user = user;
+    snprintf(b->open, sizeof b->open, "%s", name);
     SDL_LockMutex(n->mutex);
-    SDL_free(n->create);
-    n->create = copy;
-    if (!n->asked) n->asked = WAKE_ASKED;
+    memcpy(n->open, b->open, sizeof n->open);
+    n->opened = 1;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
+}
+
+/* (user, role: "" when the change has none) */
+static void change(lab_backend *b, lab_change_kind kind, const char *name, const char *user, const char *role,
+                   lab_done_fn fn, void *fn_user) {
+    session *n = b->now;
+    pending *x = calloc(1, sizeof *x);
+    if (!x) {
+        fn("out of memory", fn_user);
+        return;
+    }
+    x->change.kind = kind;
+    snprintf(x->change.name, sizeof x->change.name, "%s", name);
+    snprintf(x->change.user, sizeof x->change.user, "%s", user);
+    snprintf(x->change.role, sizeof x->change.role, "%s", role);
+    x->fn = fn;
+    x->user = fn_user;
+    SDL_LockMutex(n->mutex);
+    append(&n->changes, x);
+    SDL_SignalCondition(n->changed);
+    SDL_UnlockMutex(n->mutex);
+}
+
+void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user) {
+    change(b, LAB_CHANGE_CREATE, name, "", "", fn, user);
+}
+
+void lab_backend_use_project(lab_backend *b, const char *name, lab_done_fn fn, void *user) {
+    change(b, LAB_CHANGE_USE, name, "", "", fn, user);
+}
+
+void lab_backend_delete_project(lab_backend *b, const char *name, int with_all, lab_done_fn fn, void *user) {
+    change(b, with_all ? LAB_CHANGE_DELETE_ALL : LAB_CHANGE_DELETE, name, "", "", fn, user);
+}
+
+void lab_backend_set_member(lab_backend *b, const char *name, const char *member, const char *role, lab_done_fn fn,
+                            void *user) {
+    change(b, role[0] ? LAB_CHANGE_GRANT : LAB_CHANGE_REVOKE, name, member, role, fn, user);
 }
 
 /* the name of the profile in use; "" until it is known */
@@ -741,7 +819,7 @@ static void deliver_test(void *user) {
     if (!n) return; /* it was cancelled */
     SDL_LockMutex(n->mutex);
     over = n->over;
-    works = n->worked;
+    works = n->works;
     memcpy(text, n->outcome, sizeof text);
     SDL_UnlockMutex(n->mutex);
     if (!over) return; /* (an older one posted this) */

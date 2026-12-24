@@ -2,17 +2,12 @@
 #ifndef LAB_HOME_H
 #define LAB_HOME_H
 
-#include "backend/status.h"
-#include "newproject.h"
+#include "card.h"
+#include "projectlist.h"
 
 #include <nodis/nodis.h>
 
 struct lab_app;
-
-/* a panel with a title; what is under it is made anew from each status */
-typedef struct lab_card {
-    nodis_node *panel, *head, *body;
-} lab_card;
 
 typedef enum lab_card_id {
     LAB_CARD_SERVER = 0,
@@ -34,8 +29,8 @@ typedef struct lab_home {
     nodis_node *monitor;
     nodis_node *rows; /* with the cards, as many in one as fit */
     lab_card cards[LAB_CARD_COUNT];
+    lab_project_list projects; /* in their card, under the storage */
     nodis_node *new_project;
-    lab_new_project dialog;
 
     /* connecting, and not connected */
     nodis_node *connecting;    /* the lines in the middle */

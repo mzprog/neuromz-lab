@@ -4,7 +4,7 @@
  *   connecting      a bar that moves, and what is being done
  *   not connected   an alert box: why, when it is tried again, and what the user can do
  *
- * The views and the cards stay; the lines in them are made anew from each status. */
+ * The views and the cards stay; the lines in them are made anew from each status, but for the projects. */
 #include "home.h"
 
 #include "app.h"
@@ -15,23 +15,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#define CARD_MIN_WIDTH 320
 #define ALERT_WIDTH 640     /* at most; the page may have less */
 #define ALERT_MIN_WIDTH 400 /* its three buttons beside each other */
 #define MOVING_BAR_HEIGHT 3
 
 /* ----------------------------------------------------------- small parts */
-
-/* a name at the left, a value at the right */
-static void line(nodis_node *parent, const char *name, const char *value, const nodis_theme *t) {
-    nodis_node *n = lab_row(parent, "line");
-    lab_num(n, "gap", t->spacing[2]);
-    lab_str(n, "align", "start");
-    lab_color(lab_label(n, name), "color", t->text_muted);
-    n = lab_wrap(lab_label(n, value));
-    lab_num(n, "grow", 1);
-    lab_str(n, "text_align", "end");
-}
 
 static nodis_node *bar(nodis_node *parent, double value) {
     nodis_node *n = lab_node(parent, "progress");
@@ -39,40 +27,20 @@ static nodis_node *bar(nodis_node *parent, double value) {
     return n;
 }
 
-/* a word in a frame: "default", "current" */
-static void mark(nodis_node *parent, const char *text, const nodis_theme *t) {
-    nodis_node *n = lab_muted(parent, text, t);
-    lab_num(n, "padding_left", t->spacing[1]);
-    lab_num(n, "padding_right", t->spacing[1]);
-    lab_num(n, "radius", t->radius_small);
-    lab_color(n, "background", t->surface_alt);
-}
-
-static void build_card(lab_card *c, const char *title, const nodis_theme *t) {
-    lab_check(nodis_node_create(&c->panel, "panel"));
-    lab_num(c->panel, "gap", t->spacing[3]);
-    lab_num(c->panel, "grow", 1); /* in its row */
-    lab_num(c->panel, "min_width", CARD_MIN_WIDTH);
-    c->head = lab_row(c->panel, "head");
-    lab_heading(c->head, title, t->font_normal);
-    c->body = lab_node(c->panel, "body");
-    lab_num(c->body, "gap", t->spacing[2]);
-}
-
 /* ------------------------------------------------------------- the cards */
 
 static void fill_server(lab_home *h, nodis_node *body, const lab_status *s) {
     char up[48];
     lab_format_duration((double)s->uptime_s, up, sizeof up);
-    line(body, "Version", s->version, h->theme);
-    line(body, "Up for", up, h->theme);
-    line(body, "Address", s->host, h->theme);
+    lab_line(body, "Version", s->version, h->theme);
+    lab_line(body, "Up for", up, h->theme);
+    lab_line(body, "Address", s->host, h->theme);
 }
 
 static void fill_you(lab_home *h, nodis_node *body, const lab_status *s) {
-    line(body, "User", s->user, h->theme);
-    line(body, "Role", s->role[0] ? s->role : "none", h->theme);
-    line(body, "Signed in with", s->signed_in, h->theme);
+    lab_line(body, "User", s->user, h->theme);
+    lab_line(body, "Role", s->role[0] ? s->role : "none", h->theme);
+    lab_line(body, "Signed in with", s->signed_in, h->theme);
 }
 
 static long long limit_of(const lab_status *s, const char *name) {
@@ -91,7 +59,7 @@ static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
         char text[96];
         lab_num(top, "gap", t->spacing[2]);
         lab_label(top, strcmp(d->name, "cuda") ? "CPU" : "GPU");
-        if (!strcmp(d->name, s->default_device)) mark(top, "default", t);
+        if (!strcmp(d->name, s->default_device)) lab_mark(top, "default", t);
         lab_spacer(top);
         state = lab_label(top, d->ready ? "ready" : "not usable");
         lab_color(state, "color", d->ready ? t->success : t->text_muted);
@@ -104,23 +72,15 @@ static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
 }
 
 static void fill_limits(lab_home *h, nodis_node *body, const lab_status *s) {
-    static const struct {
-        const char *name, *label, *unit;
-    } known[] = {
-        {"quota_mb", "Project storage", " MiB"},
-        {"max_concurrent_jobs", "Jobs at the same time", ""},
-        {"max_queued_jobs", "Jobs waiting", ""},
-        {"max_epochs", "Epochs of a job", ""},
-        {"gpu_minutes_per_day", "GPU time a day", " min"},
-        {"max_keep_alive_minutes", "Model kept loaded", " min"},
-    };
+    static const char *const names[] = {"quota_mb",   "max_concurrent_jobs", "max_queued_jobs",
+                                        "max_epochs", "gpu_minutes_per_day", "max_keep_alive_minutes"};
     size_t i;
-    for (i = 0; i < sizeof known / sizeof known[0]; i++) {
-        long long value = limit_of(s, known[i].name);
-        char text[48];
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        long long value = limit_of(s, names[i]);
+        char number[32], text[80];
         if (!value) continue;
-        snprintf(text, sizeof text, "%lld%s", value, known[i].unit);
-        line(body, known[i].label, text, h->theme);
+        snprintf(number, sizeof number, "%lld", value);
+        lab_line(body, lab_format_setting(names[i], number, text, sizeof text), text, h->theme);
     }
     if (!s->limit_count) lab_muted(body, "No limits set for this user", h->theme);
 }
@@ -130,34 +90,14 @@ static void fill_storage(lab_home *h, nodis_node *body, const lab_status *s) {
     long long quota = s->quota_mb * 1048576;
     char text[48];
     lab_format_bytes(s->storage_used, text, sizeof text);
-    line(body, "Stored", text, h->theme);
+    lab_line(body, "Stored", text, h->theme);
     if (quota <= 0) {
         lab_muted(body, quota ? "The server does not say the quota" : "No quota set for this user", h->theme);
         return;
     }
     lab_format_bytes(quota, text, sizeof text);
-    line(body, "Quota", text, h->theme);
+    lab_line(body, "Quota", text, h->theme);
     bar(body, (double)s->storage_used / (double)quota);
-}
-
-static void fill_projects(lab_home *h, nodis_node *body, const lab_status *s) {
-    nodis_node *list;
-    size_t i;
-    fill_storage(h, body, s);
-    list = lab_node(body, "projects");
-    lab_num(list, "gap", h->theme->spacing[2]);
-    lab_num(list, "padding_top", h->theme->spacing[2] + LAB_LINE);
-    lab_border(list, "border_top", h->theme);
-    for (i = 0; i < s->project_count; i++) {
-        const lab_project *p = &s->projects[i];
-        nodis_node *n = lab_row(list, "line");
-        char size[48] = "";
-        lab_num(n, "gap", h->theme->spacing[2]);
-        lab_num(lab_wrap(lab_label(n, p->name)), "grow", 1);
-        if (!strcmp(p->name, s->role_project)) mark(n, "current", h->theme);
-        if (p->usage >= 0) lab_format_bytes(p->usage, size, sizeof size);
-        lab_muted(n, size, h->theme);
-    }
 }
 
 static const struct {
@@ -166,7 +106,7 @@ static const struct {
 } cards[LAB_CARD_COUNT] = {
     [LAB_CARD_SERVER] = {"Server", fill_server},       [LAB_CARD_YOU] = {"You", fill_you},
     [LAB_CARD_LIMITS] = {"Limits", fill_limits},       [LAB_CARD_DEVICES] = {"Devices", fill_devices},
-    [LAB_CARD_PROJECTS] = {"Projects", fill_projects},
+    [LAB_CARD_PROJECTS] = {"Projects", fill_storage},
 };
 
 /* ------------------------------------------------------- the running job */
@@ -242,12 +182,12 @@ static void on_refresh(nodis_event *ev, void *user) {
 static void on_new_project(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
-    lab_new_project_open(&app->home.dialog, app);
+    lab_new_project_open(&app->new_project, app);
 }
 
 static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     const nodis_theme *t = h->theme;
-    nodis_node *view = NULL, *names;
+    nodis_node *view = NULL, *names, *projects;
     int i;
     lab_check(nodis_node_create(&view, "scroll"));
     lab_num(view, "grow", 1);
@@ -266,17 +206,18 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     h->refresh = lab_quiet_button(h->header, "Refresh", t);
     lab_on_click(h->refresh, on_refresh, app);
 
-    build_card(&h->running, "Running now", t);
+    lab_card_build(&h->running, "Running now", t);
     lab_spacer(h->running.head);
     h->monitor = lab_quiet_button(h->running.head, "Open monitor", t);
     lab_enable(h->monitor, 0); /* (there is no monitor yet) */
 
-    h->rows = lab_node(h->content, "cards");
-    lab_str(h->rows, "direction", "row");
-    lab_check(nodis_node_set_bool(h->rows, "flex_wrap", 1));
-    lab_num(h->rows, "gap", t->spacing[4]);
-    for (i = 0; i < LAB_CARD_COUNT; i++) build_card(&h->cards[i], cards[i].title, t);
-    h->new_project = lab_quiet_button(h->cards[LAB_CARD_PROJECTS].panel, "+ New project", t);
+    h->rows = lab_cards(h->content, t);
+    for (i = 0; i < LAB_CARD_COUNT; i++) lab_card_build(&h->cards[i], cards[i].title, t);
+    projects = h->cards[LAB_CARD_PROJECTS].panel;
+    lab_project_list_build(&h->projects, app, projects);
+    lab_num(h->projects.box, "padding_top", t->spacing[2] + LAB_LINE);
+    lab_border(h->projects.box, "border_top", t);
+    h->new_project = lab_quiet_button(projects, "+ New project", t);
     lab_on_click(h->new_project, on_new_project, app);
     return view;
 }
@@ -317,6 +258,7 @@ static void show_connected(lab_home *h, const lab_status *s) {
         lab_clear(h->cards[i].body);
         cards[i].fill(h, h->cards[i].body, s);
     }
+    lab_project_list_show(&h->projects, s);
 }
 
 /* ------------------------------------------------------------ connecting */
