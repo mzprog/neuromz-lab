@@ -1,16 +1,24 @@
-/* sidemenu.c — the menu at the left. An entry is a button around a label: a button centres its own text, and these
- * start at the left (NODIS-NOTES.md). Collapsed, the label shows one character, centred, and the entry's name is
- * its tooltip. */
+/* sidemenu.c — the menu at the left: buttons with an icon and a name, that start at the left. The icons stay where
+ * they are when it collapses: they are in the middle of the strip that is left. */
 #include "sidemenu.h"
 
 #include "app.h"
 #include "ui.h"
 
-#include <stdio.h>
-
 #define WIDTH 200
 #define WIDTH_COLLAPSED 56
 #define ENTRY_HEIGHT 36
+#define ICON_SIZE 18
+
+static const char *const icons[LAB_PAGE_MENU_COUNT] = {
+    [LAB_PAGE_HOME] = "house",
+    [LAB_PAGE_PROJECTS] = "folder",
+    [LAB_PAGE_MODELS] = "box",
+    [LAB_PAGE_NEW_MODEL] = "square-plus",
+    [LAB_PAGE_TRAIN] = "play",
+    [LAB_PAGE_JOBS] = "list",
+    [LAB_PAGE_TRY] = "flask-conical",
+};
 
 static void on_page(nodis_event *ev, void *user) {
     lab_menu_entry *e = user;
@@ -19,45 +27,43 @@ static void on_page(nodis_event *ev, void *user) {
 }
 
 static void on_toggle(nodis_event *ev, void *user) {
-    lab_menu_entry *e = user;
+    lab_app *app = user;
     (void)ev;
-    lab_sidemenu_collapse(&e->app->sidemenu, !e->app->sidemenu.collapsed);
-    lab_app_fit(e->app);
+    lab_sidemenu_collapse(&app->sidemenu, !app->sidemenu.collapsed);
+    lab_app_fit(app);
 }
 
-static void build_entry(lab_menu_entry *e, nodis_node *parent, const nodis_theme *t, nodis_handler_fn fn) {
-    e->button = lab_node(parent, "button");
-    lab_num(e->button, "height", ENTRY_HEIGHT);
-    lab_num(e->button, "padding", 0);
-    lab_num(e->button, "padding_left", t->spacing[3]);
-    lab_num(e->button, "padding_right", t->spacing[3]);
-    lab_color(e->button, "background", t->surface);
-    lab_on_click(e->button, fn, e);
-    e->label = lab_label(e->button, e->text);
-    lab_num(e->label, "grow", 1); /* as high as the button: its text is centred in that */
+static nodis_node *build_button(nodis_node *parent, const nodis_theme *t) {
+    nodis_node *n = lab_node(parent, "button");
+    lab_num(n, "height", ENTRY_HEIGHT);
+    lab_num(n, "padding", 0);
+    lab_num(n, "padding_left", (WIDTH_COLLAPSED - ICON_SIZE) / 2.0 - t->spacing[2]);
+    lab_num(n, "icon_size", ICON_SIZE);
+    lab_str(n, "text_align", "start");
+    lab_str(n, "font_weight", "regular");
+    lab_color(n, "background", t->surface);
+    lab_color(n, "color", t->text);
+    return n;
 }
 
 void lab_sidemenu_build(lab_sidemenu *m, struct lab_app *app, nodis_node *parent, const nodis_theme *t) {
-    lab_menu_entry *e;
     int i;
     m->bar = lab_node(parent, "sidemenu");
     lab_num(m->bar, "padding", t->spacing[2]);
     lab_num(m->bar, "gap", t->spacing[1]);
     lab_color(m->bar, "background", t->surface);
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
-        e = &m->entries[i];
+        lab_menu_entry *e = &m->entries[i];
         e->app = app, e->page = (lab_page)i;
-        e->text = e->tooltip = lab_page_title(e->page);
-        snprintf(e->mark, sizeof e->mark, "%.1s", e->text); /* the first letter: buttons have no icons */
-        build_entry(e, m->bar, t, on_page);
+        e->button = build_button(m->bar, t);
+        lab_str(e->button, "icon", icons[i]);
+        lab_on_click(e->button, on_page, e);
     }
     lab_spacer(m->bar);
-    e = &m->entries[LAB_SIDEMENU_TOGGLE];
-    e->app = app;
-    e->text = "Collapse", e->tooltip = "Expand";
-    snprintf(e->mark, sizeof e->mark, "»");
-    build_entry(e, m->bar, t, on_toggle);
-    lab_color(e->label, "color", t->text_muted);
+    m->toggle = build_button(m->bar, t);
+    lab_num(m->toggle, "width", WIDTH_COLLAPSED - 2 * (double)t->spacing[2]);
+    lab_color(m->toggle, "color", t->text_muted);
+    lab_on_click(m->toggle, on_toggle, app);
     lab_sidemenu_collapse(m, 0);
 }
 
@@ -65,8 +71,7 @@ void lab_sidemenu_select(lab_sidemenu *m, const nodis_theme *t, lab_page page) {
     int i;
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
         const lab_menu_entry *e = &m->entries[i];
-        lab_color(e->button, "background", e->page == page ? t->accent : t->surface);
-        lab_color(e->label, "color", e->page == page ? t->accent_text : t->text);
+        lab_color(e->button, "background", e->page == page ? t->surface_alt : t->surface);
     }
 }
 
@@ -74,10 +79,11 @@ void lab_sidemenu_collapse(lab_sidemenu *m, int collapsed) {
     int i;
     m->collapsed = collapsed;
     lab_num(m->bar, "width", collapsed ? WIDTH_COLLAPSED : WIDTH);
-    for (i = 0; i < LAB_PAGE_MENU_COUNT + 1; i++) {
+    for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
         const lab_menu_entry *e = &m->entries[i];
-        lab_str(e->button, "align", collapsed ? "center" : "start");
-        lab_str(e->button, "tooltip", collapsed ? e->tooltip : "");
-        lab_str(e->label, "text", collapsed ? e->mark : e->text);
+        lab_str(e->button, "text", collapsed ? "" : lab_page_title(e->page));
+        lab_str(e->button, "tooltip", collapsed ? lab_page_title(e->page) : "");
     }
+    lab_str(m->toggle, "icon", collapsed ? "panel-left-open" : "panel-left-close");
+    lab_str(m->toggle, "tooltip", collapsed ? "Expand" : "Collapse");
 }

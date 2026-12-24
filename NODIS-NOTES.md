@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 8755b0b. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit f445322. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -14,8 +14,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** a button with an icon, alone or before its text.
 - **Actual:** a button draws only its "text".
 - **Steps:** create a "button"; no prop takes an icon.
-- **Blocking:** no. Lab shows each page's first letter, and its name as a tooltip (Train and Try are both "T").
-- **Fixed in Nodis:** 02a18a9, "icon" and "icon_size". Lab does not use it yet.
+- **Blocking:** no. Lab showed each page's first letter, and its name as a tooltip (Train and Try were both "T").
+- **Fixed in Nodis:** 02a18a9, "icon" and "icon_size". Lab uses them in the side menu.
 
 ## 2. A button's text is always centred
 
@@ -25,8 +25,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** a prop that aligns the text.
 - **Actual:** the text is centred; "align" is only for the children.
 - **Steps:** create a "button" with "text" "Home" and "width" 184.
-- **Blocking:** no. Lab puts a label in a button without a text.
-- **Fixed in Nodis:** ce50ce5, "text_align". Lab does not use it yet.
+- **Blocking:** no. Lab put a label in a button without a text.
+- **Fixed in Nodis:** ce50ce5, "text_align". Lab uses it in the side menu.
 
 ## 3. A button pressed on its child does not look pressed
 
@@ -49,7 +49,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** a menu shows only "menuitem", "separator" and "menu" children. A disabled item cannot be chosen, but
   is fainter than text_muted, hard to read for a name that matters.
 - **Steps:** a "menu" with a "label" and a "menuitem"; open it: the label is not there.
-- **Blocking:** no. Lab uses two disabled items.
+- **Blocking:** no. Lab used two disabled items.
 - **Fixed in Nodis:** bd0dc22, a "label" in a menu is a line to read. Lab uses labels.
 
 ## 5. A background shows through the edge of its own border
@@ -62,8 +62,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   background stays visible there. With the GPU and in software.
 - **Steps:** a node of 12 × 12, "radius" 6, "background" #22C55E, "border_width" 2, "border_color" #181B21, on
   #181B21; look at it enlarged.
-- **Blocking:** no. Lab draws a circle in a larger circle, without a border.
-- **Fixed in Nodis:** 8755b0b, a background ends under its border. Lab keeps its two circles for now.
+- **Blocking:** no. Lab drew a circle in a larger circle, without a border.
+- **Fixed in Nodis:** 8755b0b, a background ends under its border. Lab's dot is one node with a border.
 
 ## 6. Small circles are uneven in software
 
@@ -87,9 +87,9 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** it is when Nodis fetched SDL3, but an installed SDL3 is known in Nodis's folder only: "Target links to
   SDL3::SDL3 but the target was not found".
 - **Steps:** with SDL3 installed, add_subdirectory(nodis), then link SDL3::SDL3 to a target of the application.
-- **Blocking:** no. Lab calls find_package(SDL3) if the target is not there.
-- **Fixed in Nodis:** 413e70a, the targets are there for the application, with CMake 3.24. Lab keeps its find_package
-  for older ones.
+- **Blocking:** no. Lab called find_package(SDL3) if the target was not there.
+- **Fixed in Nodis:** 413e70a, the targets are there for the application, with CMake 3.24. Lab needs that version now,
+  and links SDL3::SDL3 directly.
 
 ## 8. An open tooltip keeps its old text
 
@@ -99,8 +99,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** the tooltip shows the new text.
 - **Actual:** it shows the text it had when it appeared, until the mouse leaves and comes back.
 - **Steps:** a node with "tooltip" "one"; rest the mouse on it; when the tooltip shows, set the prop to "two".
-- **Blocking:** no. Lab sets the text when the mouse enters the node, so it is right when the tooltip appears.
-- **Fixed in Nodis:** f9ab525, an open tooltip follows its text.
+- **Blocking:** no. Lab set the text when the mouse entered the node, so it was right when the tooltip appeared.
+- **Fixed in Nodis:** f9ab525, an open tooltip follows its text. Lab's counts the seconds while it shows.
 
 ## 9. A long tooltip is cut at the window's edge
 
@@ -110,8 +110,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** the text wraps at some width, at most the window's.
 - **Actual:** it is one line, and what does not fit in the window is not seen.
 - **Steps:** in a window 1280 wide, a node with a "tooltip" of 330 characters; rest the mouse on it.
-- **Blocking:** no, but the end of a long error cannot be read. The usual ones fit in Lab's first window size.
-- **Fixed in Nodis:** f9ab525, a long tooltip wraps.
+- **Blocking:** no, but the end of a long error could not be read. The usual ones fit in Lab's first window size.
+- **Fixed in Nodis:** f9ab525, a long tooltip wraps. Lab sets the whole error as the tooltip.
 
 ## 10. No timer
 
@@ -122,7 +122,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** only nodis_window_post, so waiting takes a thread of the application's.
 - **Steps:** look for one in nodis.h.
 - **Blocking:** no. The checks every 30 s have a thread anyway.
-- **Fixed in Nodis:** 8af549d, nodis_window_set_timer. Lab does not use it yet.
+- **Fixed in Nodis:** 8af549d, nodis_window_set_timer. Lab uses it for the seconds in the connection's tooltip.
 
 ## 11. A row does not wrap
 
@@ -132,7 +132,10 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** a prop that lets a row continue on a new line.
 - **Actual:** a row is one line: its children shrink or run out of it.
 - **Steps:** a "row" 700 wide with six children of "min_width" 320.
-- **Blocking:** no. Lab counts the columns that fit and puts the cards into columns itself.
+- **Blocking:** no. Lab counts how many cards fit next to each other and puts them into rows itself. In a row they
+  share the width and have the same height, but the cards in a row of two are wider than those in a row of three.
+- **Fixed in Nodis:** 895c925, "flex_wrap". Lab does not use it yet: it must know how many cards are in a row anyway,
+  to cut the texts in them (note 12).
 
 ## 12. A label does not wrap
 
@@ -143,8 +146,9 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** it is one line, cut where its parent ends. nodis.h has nothing that says how wide a text is drawn.
 - **Steps:** a "label" with 200 characters in a node 300 wide.
 - **Blocking:** no. Lab cuts the text after a number of characters, into a label for each line. It does not know the
-  width of a character, so the lines are shorter than they could be.
-- **Partly fixed in Nodis:** ce50ce5, a text that does not fit ends in "…". It still does not wrap.
+  width of a character, so the lines are shorter than they could be, and it cuts them again for each new width.
+- **Fixed in Nodis:** ce50ce5, a text that does not fit ends in "…"; f445322, "wrap", and nodis_window_measure_text for
+  the size of a text. Lab does not use them yet.
 
 ## 13. Nothing says that a node or the window has a new size
 
@@ -176,3 +180,13 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   highlighted with the item, and a click on it does nothing. At the right only a "shortcut" shows, which is for keys.
 - **Steps:** a "menu" with a "menuitem" and a "label" under it; open it and click the label.
 - **Blocking:** no. Lab uses a label under each item, with "current" in it, a tick and separators between the profiles.
+
+## 16. A border is on all four sides
+
+- **Kind:** missing feature
+- **Where:** drawing "border_width" and "border_color"
+- **Tried:** a line under the top bar, one at the right of the side menu, and one above the status bar.
+- **Expected:** a border on one side, as "padding_top" is a padding on one.
+- **Actual:** a border goes around the whole node.
+- **Steps:** look for a prop for one side in nodis.h.
+- **Blocking:** no. Lab puts a node 1 pixel wide or high, with a background, between the parts.

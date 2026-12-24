@@ -11,8 +11,8 @@
 
 #define BAR_HEIGHT 56
 #define AVATAR_SIZE 36
-#define DOT_SIZE 8
-#define DOT_RING 2 /* around the dot, in the bar's colour: it sets the dot off from the avatar */
+#define DOT_SIZE 12
+#define DOT_BORDER 2 /* in the bar's colour: it sets the dot off from the avatar */
 #define PILL_HEIGHT 28
 /* until a user, a host and a profile are known */
 #define NO_LETTER "?"
@@ -38,7 +38,6 @@ static void on_settings(nodis_event *ev, void *user) {
 }
 
 static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *t) {
-    nodis_node *ring;
     b->avatar = lab_node(b->bar, "button");
     lab_num(b->avatar, "width", AVATAR_SIZE);
     lab_num(b->avatar, "height", AVATAR_SIZE);
@@ -48,10 +47,9 @@ static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *
     lab_str(b->avatar, "align", "end"); /* the dot: at the right, and under a spacer at the bottom */
     lab_on_click(b->avatar, on_avatar, app);
     lab_spacer(b->avatar);
-    ring = lab_dot(b->avatar, DOT_SIZE + 2 * DOT_RING); /* (a border would let the dot shine through its edge) */
-    lab_num(ring, "padding", DOT_RING);
-    lab_color(ring, "background", t->surface);
-    b->dot = lab_dot(ring, DOT_SIZE);
+    b->dot = lab_dot(b->avatar, DOT_SIZE);
+    lab_num(b->dot, "border_width", DOT_BORDER);
+    lab_color(b->dot, "border_color", t->surface);
 }
 
 /* ------------------------------------------------------------- its menu */

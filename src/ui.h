@@ -5,6 +5,8 @@
 
 #include <nodis/nodis.h>
 
+#define LAB_LINE_WIDTH 1
+
 /* Keep s, with Nodis's message, if it is the first failure. */
 void lab_check(nodis_status s);
 /* the first failure (NODIS_OK: none) and its message ("") */
@@ -21,6 +23,9 @@ nodis_node *lab_label(nodis_node *parent, const char *text);
 nodis_node *lab_spacer(nodis_node *parent);
 /* a round dot, `size` logical pixels across */
 nodis_node *lab_dot(nodis_node *parent, double size);
+
+/* a line between two parts of a row ("width") or of a column ("height") */
+nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *t);
 
 /* a button that is not the main thing to do: the text on a quiet background */
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t);

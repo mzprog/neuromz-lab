@@ -6,10 +6,10 @@
 #   cmake --build build --target sanitize   ASan + UBSan build in build-san/, then its tests (GCC/Clang)
 #
 # Nodis comes from a local checkout, NODIS_LOCAL_PATH (default ../../nodis, relative to this folder); it is
-# built in this build tree and never changed. It finds SDL3 and SDL3_ttf, or fetches them. The same for the NeuroMZ
-# library and protocol: NMZ_LOCAL_PATH and NMZP_LOCAL_PATH (default ../neuromz, ../neuromz-protocol). NMZ_CUDA=ON
-# builds the library's CUDA module, for the GPU of this computer.
-cmake_minimum_required(VERSION 3.21)
+# built in this build tree and never changed. It finds SDL3, SDL3_ttf and SDL3_image, or fetches them. The same for the
+# NeuroMZ library and protocol: NMZ_LOCAL_PATH and NMZP_LOCAL_PATH (default ../neuromz, ../neuromz-protocol).
+# NMZ_CUDA=ON builds the library's CUDA module, for the GPU of this computer.
+cmake_minimum_required(VERSION 3.24)
 project(neuromz_lab VERSION 2.0.0 DESCRIPTION "Desktop program for the NeuroMZ library" LANGUAGES C)
 
 set(NODIS_LOCAL_PATH "../../nodis" CACHE PATH "The checkout of the Nodis library (branch main)")
@@ -62,10 +62,6 @@ endif()
 add_subdirectory("${_nodis}" _deps/nodis)
 add_subdirectory("${_neuromz}" _deps/neuromz)
 add_subdirectory("${_protocol}" _deps/neuromz-protocol)
-# an installed SDL3 that Nodis found is known in its folder only (a fetched one everywhere)
-if(NOT TARGET SDL3::SDL3)
-  find_package(SDL3 3.2 CONFIG REQUIRED)
-endif()
 
 # ----------------------------------------------------------------- the app
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
@@ -76,17 +72,19 @@ target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/newproject.c
-                           src/statusbar.c src/connection.c src/format.c src/fonts.c src/ui.c)
+                           src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
 set_target_properties(neuromz_lab PROPERTIES OUTPUT_NAME neuromz-lab)
 target_link_libraries(neuromz_lab PRIVATE lab_app lab_flags)
 set_target_properties(lab_backend lab_app neuromz_lab PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-# the fonts (and their licences) go next to the program, which reads them from there
+# the fonts and the icons (and their licences) go next to the program, which reads them from there
 add_custom_command(TARGET neuromz_lab POST_BUILD
                    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/fonts
-                           $<TARGET_FILE_DIR:neuromz_lab>/fonts)
+                           $<TARGET_FILE_DIR:neuromz_lab>/fonts
+                   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/icons
+                           $<TARGET_FILE_DIR:neuromz_lab>/icons)
 nodis_copy_runtime_dlls(neuromz_lab)
 
 # ------------------------------------------------------------------- tests
@@ -127,7 +125,7 @@ target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE
 foreach(t smoke_test config_test connect_test home_test switch_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
-  add_dependencies(${t} neuromz_lab) # the fonts it copies
+  add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test switch_test PROPERTIES

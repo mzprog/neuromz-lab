@@ -1,7 +1,7 @@
 /* app.c — the window, and what changes more than one part of it. */
 #include "app.h"
 
-#include "fonts.h"
+#include "assets.h"
 #include "ui.h"
 
 #include <SDL3/SDL.h>
@@ -29,11 +29,26 @@ static void show_status(const lab_status *s, void *user) {
     lab_home_show(&app->home, s);
 }
 
-/* the mouse comes to the connection, whose tooltip shows next: how long ago the check was, by now */
-static void on_hover_connection(nodis_event *ev, void *user) {
+/* While the mouse is on the connection its tooltip counts the seconds since the check: again when the next is over. */
+static void count_seconds(nodis_window *win, uint64_t id, void *user) {
+    lab_app *app = user;
+    unsigned long long since = app->status ? lab_clock() - app->status->last_checked : 0;
+    (void)id;
+    if (app->status) show_connection(app);
+    lab_check(nodis_window_set_timer(win, (uint32_t)(1000 - since % 1000), 0, count_seconds, app, &app->seconds));
+}
+
+static void on_enter_connection(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
-    if (app->status) show_connection(app);
+    count_seconds(app->win, 0, app);
+}
+
+static void on_leave_connection(nodis_event *ev, void *user) {
+    lab_app *app = user;
+    (void)ev;
+    lab_check(nodis_window_cancel_timer(app->win, app->seconds));
+    app->seconds = 0;
 }
 
 /* the jobs show on the Home page only */
@@ -63,7 +78,9 @@ static double display_scale(void) {
 void lab_app_fit(lab_app *app) {
     double menu = 0;
     nodis_node_get_number(app->sidemenu.bar, "width", &menu);
-    lab_home_set_width(&app->home, (double)nodis_node_rect(nodis_window_root(app->win)).w / display_scale() - menu);
+    lab_home_set_width(&app->home, (double)nodis_node_rect(nodis_window_root(app->win)).w / display_scale() - menu -
+                                       LAB_LINE_WIDTH);
+    if (app->status) lab_home_show(&app->home, app->status);
 }
 
 static void fit(void *user) { lab_app_fit(user); }
@@ -83,14 +100,19 @@ static void build(lab_app *app) {
     const nodis_theme *t = nodis_window_theme(app->win);
     nodis_node *root = nodis_window_root(app->win), *body;
     lab_topbar_build(&app->topbar, app, root, t);
+    lab_line(root, "height", t);
     body = lab_node(root, "body");
     lab_str(body, "direction", "row");
     lab_num(body, "grow", 1);
     lab_sidemenu_build(&app->sidemenu, app, body, t);
+    lab_line(body, "width", t);
     lab_pages_build(&app->pages, body, t);
     lab_home_build(&app->home, app, app->pages.pages[LAB_PAGE_HOME], t);
+    lab_line(root, "height", t);
     lab_statusbar_build(&app->statusbar, root, t);
-    lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_hover_connection,
+    lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
+                                     app));
+    lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_LEAVE, on_leave_connection,
                                      app));
     lab_app_show(app, LAB_PAGE_HOME);
     lab_app_fit(app);
@@ -106,7 +128,7 @@ nodis_status lab_app_create(lab_app **out) {
     lab_check(nodis_window_create(&app->win, LAB_NAME, WINDOW_WIDTH, WINDOW_HEIGHT));
     if (app->win) {
         lab_check(nodis_window_set_theme(app->win, &theme));
-        lab_check(lab_fonts_load(app->win));
+        lab_check(lab_assets_load(app->win));
         build(app);
     }
     if (lab_failed() != NODIS_OK) {

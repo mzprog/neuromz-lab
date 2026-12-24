@@ -80,7 +80,7 @@ static void note_job(void) {
     memset(&now, 0, sizeof now);
     value_in(body, "Loss", now.loss, sizeof now.loss);
     value_in(body, "Validation loss", now.val, sizeof now.val);
-    value_in(body, "Last stage's validation loss", val, sizeof val);
+    value_in(body, "Last val", val, sizeof val);
     value_in(body, "Stage left", left, sizeof left);
     value_in(body, "Plan left", plan, sizeof plan);
     if (val[0]) snprintf(last_val, sizeof last_val, "%s", val);
@@ -198,7 +198,7 @@ static void at_connected(void) {
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_CONNECTED]);
     CHECK(says(app->home.title, "text", "sam@" HOST) && says(app->home.title, "font_family", "mono"));
     CHECK(has(app->home.subtitle, "Profile gpu · neuromz-server ") && has(app->home.subtitle, " · up "));
-    CHECK(has(card(LAB_CARD_STORAGE), "|No quota set for this user"));
+    CHECK(has(card(LAB_CARD_PROJECTS), "|No quota set for this user"));
     check_server_cards();
     check_other_cards();
 }
@@ -211,11 +211,11 @@ static void set_quota(void) {
     as_admin(&gpu, "settings.set", project, "value", 200);
     click(app->home.refresh);
 }
-static int quota_shows(void) { return strstr(texts(card(LAB_CARD_STORAGE)), "|Quota|100.0 MiB") != NULL; }
+static int quota_shows(void) { return strstr(texts(card(LAB_CARD_PROJECTS)), "|Quota|100.0 MiB") != NULL; }
 static void at_quota(void) {
     check_server_cards();
     CHECK(has(card(LAB_CARD_LIMITS), "|Project storage|200 MiB"));
-    CHECK(!strstr(texts(card(LAB_CARD_STORAGE)), "No quota"));
+    CHECK(!strstr(texts(card(LAB_CARD_PROJECTS)), "No quota"));
     CHECK(strstr(cli("show", "storage", NULL, NULL), " of 100 MiB ("));
     start_plan();
 }
@@ -263,7 +263,7 @@ static void at_plan_ended(void) {
 }
 static void at_end(void) {
     char stored[48];
-    value_in(card(LAB_CARD_STORAGE), "Stored", stored, sizeof stored);
+    value_in(card(LAB_CARD_PROJECTS), "Stored", stored, sizeof stored);
     CHECK(strcmp(stored, "0 B") != 0);
     check_server_cards();
     check_other_cards();
@@ -365,7 +365,7 @@ static void at_connecting(void) {
     CHECK(nodis_node_first_child(app->home.page) == view);
     CHECK(has(view, "|Connecting to " HOST
                     "|Profile gpu · asking the server for its status, your projects and storage|Times out after 10 s"));
-    CHECK(moving.y == top.y + top.h && moving.h == 3 && moving.w == area.w);
+    CHECK(moving.y == top.y + top.h + 1 && moving.h == 3 && moving.w == area.w);
     CHECK(nodis_node_get_bool(nodis_node_first_child((nodis_node *)view), "indeterminate", &on) == NODIS_OK && on);
     CHECK(fabs((lines.y + lines.h / 2) - (area.y + area.h / 2)) < 4);
     CHECK(first.w > 0 && fabs((first.x + first.w / 2) - (area.x + area.w / 2)) < 2);
@@ -389,14 +389,19 @@ static void at_local(void) {
     close_window();
 }
 
-/* the cards lie in as many columns as fit, and none is outside the page */
+/* The cards lie in as many columns as fit, and none is outside the page. Those of a row fill it, and are alike in
+ * width and height. */
 static int columns(void) {
     nodis_rect area = nodis_node_rect(app->pages.area);
     int i, n = 0;
     float right = -1;
     for (i = 0; i < LAB_CARD_COUNT; i++) {
         nodis_rect c = nodis_node_rect(app->home.cards[i].panel);
+        nodis_rect row = nodis_node_rect(nodis_node_parent(app->home.cards[i].panel));
+        double beside = (double)nodis_node_child_count(nodis_node_parent(app->home.cards[i].panel));
         CHECK(c.x >= area.x && c.x + c.w <= area.x + area.w && c.w >= 320);
+        CHECK(row.w == area.w - 48 && c.y == row.y && c.h == row.h);
+        CHECK(fabs(c.w - (row.w - 16 * (beside - 1)) / beside) <= 1);
         if (c.x > right) right = c.x + c.w, n++;
     }
     return n;
@@ -405,15 +410,15 @@ static void at_wide(void) {
     CHECK(columns() == 3);
     resize_window(900, 700);
 }
-static int is_narrow(void) { return nodis_node_rect(app->pages.area).w == 700 && app->home.columns == 1; }
+static int is_narrow(void) { return nodis_node_rect(app->pages.area).w == 699 && app->home.columns == 1; }
 static void at_narrow(void) { resize_window(960, 700); }
-static int is_middle(void) { return nodis_node_rect(app->pages.area).w == 760; }
+static int is_middle(void) { return nodis_node_rect(app->pages.area).w == 759; }
 static void at_middle(void) {
     CHECK(columns() == 2);
-    click(app->sidemenu.entries[LAB_SIDEMENU_TOGGLE].button);
+    click(app->sidemenu.toggle);
     resize_window(1200, 700);
 }
-static int is_collapsed(void) { return nodis_node_rect(app->pages.area).w == 1144; }
+static int is_collapsed(void) { return nodis_node_rect(app->pages.area).w == 1143; }
 static void at_collapsed(void) {
     CHECK(columns() == 3);
     click_new();

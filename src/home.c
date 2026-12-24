@@ -1,6 +1,6 @@
 /* home.c — the Home page. It has a view for each state of the connection:
  *
- *   connected       a header; the job that runs, if any; the cards, in as many columns as fit
+ *   connected       a header; the job that runs, if any; the cards, in rows of as many as fit
  *   connecting      a bar that moves, and what is being done
  *   not connected   an alert box: why, when it is tried again, and what the user can do
  *
@@ -16,7 +16,7 @@
 #include <string.h>
 
 #define CARD_MIN_WIDTH 320
-#define CARD_COLUMNS 38 /* characters of a text in a card */
+#define CHARACTER_WIDTH 8 /* of a text in a card: a little more than most have */
 #define ALERT_WIDTH 640
 #define ALERT_COLUMNS 92
 #define MOVING_BAR_HEIGHT 3
@@ -65,6 +65,7 @@ static void mark(nodis_node *parent, const char *text, const nodis_theme *t) {
 static void build_card(lab_card *c, const char *title, const nodis_theme *t) {
     lab_check(nodis_node_create(&c->panel, "panel"));
     lab_num(c->panel, "gap", t->spacing[3]);
+    lab_num(c->panel, "grow", 1); /* in its row */
     c->head = lab_row(c->panel, "head");
     heading(c->head, title, t->font_normal);
     c->body = lab_node(c->panel, "body");
@@ -95,20 +96,6 @@ static long long limit_of(const lab_status *s, const char *name) {
     return 0;
 }
 
-static void fill_storage(lab_home *h, nodis_node *body, const lab_status *s) {
-    long long quota = s->quota_mb * 1048576;
-    char text[48];
-    lab_format_bytes(s->storage_used, text, sizeof text);
-    line(body, "Stored", text, h->theme);
-    if (quota <= 0) {
-        muted(body, quota ? "The server does not say the quota" : "No quota set for this user", h->theme);
-        return;
-    }
-    lab_format_bytes(quota, text, sizeof text);
-    line(body, "Quota", text, h->theme);
-    bar(body, (double)s->storage_used / (double)quota);
-}
-
 static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
     const nodis_theme *t = h->theme;
     size_t i;
@@ -122,7 +109,7 @@ static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
         lab_spacer(top);
         state = lab_label(top, d->ready ? "ready" : "not usable");
         lab_color(state, "color", d->ready ? t->success : t->text_muted);
-        lab_paragraph(device, d->ready ? d->description : d->reason, CARD_COLUMNS, t->text_muted);
+        lab_paragraph(device, d->ready ? d->description : d->reason, h->text_columns, t->text_muted);
         if (!d->ready || d->total_mb <= 0) continue;
         if (d->free_mb >= 0) snprintf(text, sizeof text, "%.0f MiB, %.0f MiB free", d->total_mb, d->free_mb);
         else snprintf(text, sizeof text, "%.0f MiB", d->total_mb);
@@ -152,8 +139,25 @@ static void fill_limits(lab_home *h, nodis_node *body, const lab_status *s) {
     if (!s->limit_count) muted(body, "No limits set for this user", h->theme);
 }
 
+/* what the user has stored, in all projects */
+static void fill_storage(lab_home *h, nodis_node *body, const lab_status *s) {
+    long long quota = s->quota_mb * 1048576;
+    char text[48];
+    lab_format_bytes(s->storage_used, text, sizeof text);
+    line(body, "Stored", text, h->theme);
+    if (quota <= 0) {
+        muted(body, quota ? "The server does not say the quota" : "No quota set for this user", h->theme);
+        return;
+    }
+    lab_format_bytes(quota, text, sizeof text);
+    line(body, "Quota", text, h->theme);
+    bar(body, (double)s->storage_used / (double)quota);
+}
+
 static void fill_projects(lab_home *h, nodis_node *body, const lab_status *s) {
     size_t i;
+    fill_storage(h, body, s);
+    lab_line(body, "height", h->theme);
     for (i = 0; i < s->project_count; i++) {
         const lab_project *p = &s->projects[i];
         nodis_node *n = lab_row(body, "line");
@@ -171,9 +175,9 @@ static const struct {
     const char *title;
     void (*fill)(lab_home *h, nodis_node *body, const lab_status *s);
 } cards[LAB_CARD_COUNT] = {
-    [LAB_CARD_SERVER] = {"Server", fill_server},    [LAB_CARD_YOU] = {"You", fill_you},
-    [LAB_CARD_STORAGE] = {"Storage", fill_storage}, [LAB_CARD_DEVICES] = {"Devices", fill_devices},
-    [LAB_CARD_LIMITS] = {"Limits", fill_limits},    [LAB_CARD_PROJECTS] = {"Projects", fill_projects},
+    [LAB_CARD_SERVER] = {"Server", fill_server},       [LAB_CARD_YOU] = {"You", fill_you},
+    [LAB_CARD_LIMITS] = {"Limits", fill_limits},       [LAB_CARD_DEVICES] = {"Devices", fill_devices},
+    [LAB_CARD_PROJECTS] = {"Projects", fill_projects},
 };
 
 /* ------------------------------------------------------- the running job */
@@ -228,7 +232,7 @@ static void fill_running(lab_home *h, const lab_status *s) {
     /* (as many digits as `jobs wait` prints) */
     number(n, "Loss", 5, j->loss, t);
     number(n, "Validation loss", 5, j->val, t);
-    number(n, "Last stage's validation loss", 6, j->last_val, t);
+    number(n, "Last val", 6, j->last_val, t);
     duration(n, j->stage ? "Stage left" : "Time left", j->left_s, t);
     duration(n, "Plan left", j->plan_left_s, t);
     if (s->running > 1) {
@@ -278,44 +282,41 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     h->monitor = lab_quiet_button(h->running.head, "Open monitor", t);
     lab_enable(h->monitor, 0); /* (there is no monitor yet) */
 
-    h->row = lab_node(h->content, "cards");
-    lab_str(h->row, "direction", "row");
-    lab_str(h->row, "align", "start");
-    lab_num(h->row, "gap", t->spacing[4]);
+    h->rows = lab_node(h->content, "cards");
+    lab_num(h->rows, "gap", t->spacing[4]);
     for (i = 0; i < LAB_CARD_COUNT; i++) build_card(&h->cards[i], cards[i].title, t);
     h->new_project = lab_quiet_button(h->cards[LAB_CARD_PROJECTS].panel, "+ New project", t);
     lab_on_click(h->new_project, on_new_project, app);
     return view;
 }
 
-/* The cards go from left to right, then on below: each to the next column, so they lie close whatever their height.
- * (Nodis has no row that wraps: NODIS-NOTES.md.) */
+/* The cards go in as few rows as their least width allows, about the same number in each. Those of a row share its
+ * width and the greatest height. (Not with "flex_wrap": texts are cut for the cards' width, NODIS-NOTES.md 11.) */
 static void arrange(lab_home *h, int all) {
     double gap = h->theme->spacing[4], room = h->width - 2 * (double)h->theme->spacing[5];
-    int columns = (int)((room + gap) / (CARD_MIN_WIDTH + gap)), i, k = 0;
-    nodis_node *column;
+    int columns = (int)((room + gap) / (CARD_MIN_WIDTH + gap)), beside;
     if (columns < 1) columns = 1;
-    if (columns > LAB_CARD_COUNT) columns = LAB_CARD_COUNT;
     if (columns != h->columns || all != h->all) {
+        int i, k, n, first = all ? 0 : LAB_CARD_DEVICES, end = all ? LAB_CARD_COUNT : first + 1;
+        int rows = (end - first + columns - 1) / columns;
         for (i = 0; i < LAB_CARD_COUNT; i++) lab_detach(h->cards[i].panel);
-        lab_clear(h->row);
-        for (i = 0; i < columns; i++) lab_num(lab_node(h->row, "column"), "gap", gap);
-        for (i = 0, column = NULL; i < LAB_CARD_COUNT; i++) {
-            if (!all && i != LAB_CARD_DEVICES) continue;
-            column = k++ % columns ? nodis_node_next_sibling(column) : nodis_node_first_child(h->row);
-            lab_attach(column, h->cards[i].panel);
+        lab_clear(h->rows);
+        for (i = first; i < end; i += n, rows--) {
+            nodis_node *row = lab_node(h->rows, "row");
+            lab_str(row, "direction", "row");
+            lab_num(row, "gap", gap);
+            n = (end - i + rows - 1) / rows;
+            for (k = i; k < i + n; k++) lab_attach(row, h->cards[k].panel);
         }
         h->columns = columns;
         h->all = all;
     }
-    for (column = nodis_node_first_child(h->row); column; column = nodis_node_next_sibling(column))
-        lab_num(column, "width", floor((room - gap * (columns - 1)) / columns));
+    beside = (int)nodis_node_child_count(nodis_node_parent(h->cards[LAB_CARD_DEVICES].panel));
+    h->text_columns = (int)(((room - gap * (beside - 1)) / beside - 2 * (double)h->theme->spacing[4]) /
+                            CHARACTER_WIDTH);
 }
 
-void lab_home_set_width(lab_home *h, double width) {
-    h->width = width;
-    arrange(h, h->all);
-}
+void lab_home_set_width(lab_home *h, double width) { h->width = width; }
 
 static void show_connected(lab_home *h, const lab_status *s) {
     char text[512], up[48];
@@ -336,15 +337,15 @@ static void show_connected(lab_home *h, const lab_status *s) {
     if (s->running) {
         fill_running(h, s);
         if (!nodis_node_parent(h->running.panel))
-            lab_check(nodis_node_insert_before(h->content, h->running.panel, h->row));
+            lab_check(nodis_node_insert_before(h->content, h->running.panel, h->rows));
     } else {
         lab_detach(h->running.panel);
     }
+    arrange(h, !s->local);
     for (i = 0; i < LAB_CARD_COUNT; i++) {
         lab_clear(h->cards[i].body);
         cards[i].fill(h, h->cards[i].body, s);
     }
-    arrange(h, !s->local);
 }
 
 /* ------------------------------------------------------------ connecting */

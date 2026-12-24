@@ -55,6 +55,13 @@ nodis_node *lab_dot(nodis_node *parent, double size) {
     return n;
 }
 
+nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *t) {
+    nodis_node *n = lab_node(parent, "line");
+    lab_num(n, across, LAB_LINE_WIDTH);
+    lab_color(n, "background", t->border);
+    return n;
+}
+
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t) {
     nodis_node *n = lab_node(parent, "button");
     lab_str(n, "text", text);

@@ -30,6 +30,7 @@ typedef struct lab_app {
     lab_statusbar statusbar;
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
+    uint64_t seconds;         /* the timer that counts in the connection's tooltip; 0: the mouse is not there */
 } lab_app;
 
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */

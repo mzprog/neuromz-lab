@@ -128,7 +128,7 @@ void check_server_cards(void) {
     CHECK(has(card(LAB_CARD_SERVER), want));
     value_in(card(LAB_CARD_YOU), "User", a, sizeof a);
     value_in(card(LAB_CARD_YOU), "Role", b, sizeof b);
-    value_in(card(LAB_CARD_STORAGE), "Stored", c, sizeof c);
+    value_in(card(LAB_CARD_PROJECTS), "Stored", c, sizeof c);
     snprintf(want, sizeof want, "You: %s, %s in project default, %s stored", a, b, c);
     CHECK(cli_says(want));
     for (i = 0; i < COUNT(limits); i++) {
