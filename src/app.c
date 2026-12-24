@@ -9,6 +9,32 @@
 #define WINDOW_WIDTH 1280
 #define WINDOW_HEIGHT 800
 
+/* ------------------------------------------------------- the connection */
+
+static void show_status(const lab_status *s, void *user) {
+    lab_app *app = user;
+    char text[320], tooltip[sizeof s->error];
+    app->status = s;
+    lab_connection_text(s, text, sizeof text);
+    lab_connection_tooltip(s, lab_clock(), tooltip, sizeof tooltip);
+    lab_app_set_connection(app, s->connection, text, tooltip);
+    lab_topbar_set_account(&app->topbar, s);
+}
+
+/* the mouse comes to the connection, whose tooltip shows next: how long ago the check was, by now */
+static void on_hover_connection(nodis_event *ev, void *user) {
+    lab_app *app = user;
+    (void)ev;
+    if (app->status) show_status(app->status, app);
+}
+
+nodis_status lab_app_connect(lab_app *app, int check_interval_ms) {
+    app->backend = lab_backend_start(app->win, check_interval_ms, show_status, app);
+    return app->backend ? NODIS_OK : NODIS_ERR_NOMEM;
+}
+
+/* ----------------------------------------------------------- the window */
+
 static void build(lab_app *app) {
     const nodis_theme *t = nodis_window_theme(app->win);
     nodis_node *root = nodis_window_root(app->win), *body;
@@ -19,6 +45,8 @@ static void build(lab_app *app) {
     lab_sidemenu_build(&app->sidemenu, app, body, t);
     lab_pages_build(&app->pages, body, t);
     lab_statusbar_build(&app->statusbar, root, t);
+    lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_hover_connection,
+                                     app));
     lab_app_show(app, LAB_PAGE_HOME);
     lab_app_set_connection(app, LAB_CONNECTION_NONE, "Not connected", "Never checked");
 }
@@ -49,6 +77,7 @@ nodis_status lab_app_run(lab_app *app) {
 
 void lab_app_free(lab_app *app) {
     if (!app) return;
+    lab_backend_stop(app->backend);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
     free(app);

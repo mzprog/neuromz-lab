@@ -4,89 +4,15 @@
  * The input is SDL events, through the app's own loop. Each step below runs on that loop once the input of the step
  * before it was handled and the window laid out and drawn. CTest gives SDL's dummy video driver: no display. */
 #include "app.h"
-
-#include <SDL3/SDL.h>
+#include "testing.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#define COUNT(a) (sizeof(a) / sizeof(a)[0])
-
 static lab_app *app;
 static const nodis_theme *theme;
-static int checks, failures;
-
-#define CHECK(cond) check_at((cond) != 0, #cond, __FILE__, __LINE__)
-static void check_at(int ok, const char *what, const char *file, int line) {
-    checks++;
-    if (ok) return;
-    fprintf(stderr, "%s:%d: FAIL: %s\n", file, line, what);
-    failures++;
-}
-
-/* ------------------------------------------------------------------ input */
-
-static SDL_WindowID window_id(void) {
-    SDL_Window **all = SDL_GetWindows(NULL);
-    SDL_WindowID id = all && all[0] ? SDL_GetWindowID(all[0]) : 0;
-    SDL_free(all);
-    return id;
-}
-
-/* (the dummy driver's display has the scale 1: a node's pixels are the mouse's) */
-static void mouse_to(const nodis_node *n) {
-    nodis_rect r = nodis_node_rect(n);
-    SDL_Event e;
-    SDL_zero(e);
-    e.type = SDL_EVENT_MOUSE_MOTION;
-    e.motion.windowID = window_id();
-    e.motion.x = r.x + r.w / 2, e.motion.y = r.y + r.h / 2;
-    CHECK(SDL_PushEvent(&e));
-}
-
-static void click(const nodis_node *n) {
-    nodis_rect r = nodis_node_rect(n);
-    SDL_Event e;
-    int down;
-    mouse_to(n);
-    for (down = 1; down >= 0; down--) {
-        SDL_zero(e);
-        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        e.button.windowID = window_id();
-        e.button.button = SDL_BUTTON_LEFT;
-        e.button.down = down != 0;
-        e.button.clicks = 1;
-        e.button.x = r.x + r.w / 2, e.button.y = r.y + r.h / 2;
-        CHECK(SDL_PushEvent(&e));
-    }
-}
-
-static void press(SDL_Keycode key) {
-    SDL_Event e;
-    int down;
-    for (down = 1; down >= 0; down--) {
-        SDL_zero(e);
-        e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-        e.key.windowID = window_id();
-        e.key.key = key;
-        e.key.down = down != 0;
-        CHECK(SDL_PushEvent(&e));
-    }
-}
 
 /* ----------------------------------------------------------------- checks */
-
-static int says(const nodis_node *n, const char *key, const char *want) {
-    const char *s = NULL;
-    if (nodis_node_get_string(n, key, &s) == NODIS_OK && strcmp(s, want) == 0) return 1;
-    fprintf(stderr, "  \"%s\" is \"%s\", expected \"%s\"\n", key, s ? s : "(not set)", want);
-    return 0;
-}
-
-static int has_color(const nodis_node *n, nodis_color want) {
-    nodis_color c = {0, 0, 0, 0};
-    return nodis_node_get_color(n, "background", &c) == NODIS_OK && memcmp(&c, &want, sizeof c) == 0;
-}
 
 static int is_open(const nodis_node *menu) { return (nodis_node_state(menu) & NODIS_STATE_OPEN) != 0; }
 
@@ -234,14 +160,6 @@ static void wait_for_tooltip(void) {
     SDL_Delay(600);
 }
 
-static void close_window(void) {
-    SDL_Event e;
-    SDL_zero(e);
-    e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    e.window.windowID = window_id();
-    CHECK(SDL_PushEvent(&e));
-}
-
 static void (*const steps[])(void) = {
     at_start, next_page, on_next_page, on_next_page, on_next_page, on_next_page, on_next_page, /* to the last page */
     at_expanded, at_collapsed, click_toggle, at_expanded_again,
@@ -273,6 +191,5 @@ int main(void) {
     CHECK(passes == PASSES); /* it ended by the last step, not before */
     lab_app_free(app);
     SDL_Quit();
-    printf("smoke: %d steps, %d checks, %d failed\n", (int)COUNT(steps), checks, failures);
-    return failures != 0;
+    return checks_done("smoke");
 }

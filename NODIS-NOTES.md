@@ -82,3 +82,33 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   SDL3::SDL3 but the target was not found".
 - **Steps:** with SDL3 installed, add_subdirectory(nodis), then link SDL3::SDL3 to a target of the application.
 - **Blocking:** no. Lab calls find_package(SDL3) if the target is not there.
+
+## 8. An open tooltip keeps its old text
+
+- **Kind:** missing feature
+- **Where:** the "tooltip" prop
+- **Tried:** the status bar's tooltip, "Checked 5 s ago", with the prop changed while the tooltip shows.
+- **Expected:** the tooltip shows the new text.
+- **Actual:** it shows the text it had when it appeared, until the mouse leaves and comes back.
+- **Steps:** a node with "tooltip" "one"; rest the mouse on it; when the tooltip shows, set the prop to "two".
+- **Blocking:** no. Lab sets the text when the mouse enters the node, so it is right when the tooltip appears.
+
+## 9. A long tooltip is cut at the window's edge
+
+- **Kind:** missing feature
+- **Where:** the "tooltip" prop
+- **Tried:** the reason why there is no connection, in the status bar's tooltip: some messages have 200 characters.
+- **Expected:** the text wraps at some width, at most the window's.
+- **Actual:** it is one line, and what does not fit in the window is not seen.
+- **Steps:** in a window 1280 wide, a node with a "tooltip" of 330 characters; rest the mouse on it.
+- **Blocking:** no, but the end of a long error cannot be read. The usual ones fit in Lab's first window size.
+
+## 10. No timer
+
+- **Kind:** missing feature
+- **Where:** the window's loop
+- **Tried:** something to do later or every second on the loop, such as a text that counts seconds.
+- **Expected:** a call like nodis_window_post that runs the callback after a delay.
+- **Actual:** only nodis_window_post, so waiting takes a thread of the application's.
+- **Steps:** look for one in nodis.h.
+- **Blocking:** no. The checks every 30 s have a thread anyway.

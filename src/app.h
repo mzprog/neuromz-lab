@@ -11,6 +11,7 @@
 #ifndef LAB_APP_H
 #define LAB_APP_H
 
+#include "backend/backend.h"
 #include "connection.h"
 #include "pages.h"
 #include "sidemenu.h"
@@ -25,10 +26,15 @@ typedef struct lab_app {
     lab_sidemenu sidemenu;
     lab_pages pages;
     lab_statusbar statusbar;
+    lab_backend *backend;     /* NULL before lab_app_connect */
+    const lab_status *status; /* the backend's last one; NULL: none yet */
 } lab_app;
 
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */
 nodis_status lab_app_create(lab_app **out);
+/* Connect to the default profile of the client configuration, and show how that goes, from the first moments of
+ * lab_app_run on. The connection is checked every check_interval_ms. */
+nodis_status lab_app_connect(lab_app *app, int check_interval_ms);
 /* Run the window until the user closes it. */
 nodis_status lab_app_run(lab_app *app);
 /* (NULL is allowed) */

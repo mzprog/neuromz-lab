@@ -4,6 +4,8 @@
 #include "app.h"
 #include "ui.h"
 
+#include <SDL3/SDL.h>
+
 #include <stdio.h>
 
 #define BAR_HEIGHT 56
@@ -11,6 +13,10 @@
 #define DOT_SIZE 8
 #define DOT_RING 2 /* around the dot, in the bar's colour: it sets the dot off from the avatar */
 #define PILL_HEIGHT 28
+/* until a user, a host and a profile are known */
+#define NO_LETTER "?"
+#define NO_ACCOUNT "Not connected"
+#define NO_PROFILE "No profile"
 
 /* ----------------------------------------------------------- the avatar */
 
@@ -34,7 +40,7 @@ static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *
     lab_num(b->avatar, "height", AVATAR_SIZE);
     lab_num(b->avatar, "radius", AVATAR_SIZE / 2.0);
     lab_num(b->avatar, "padding", 0);
-    lab_str(b->avatar, "text", "?");
+    lab_str(b->avatar, "text", NO_LETTER);
     lab_str(b->avatar, "align", "end"); /* the dot: at the right, and under a spacer at the bottom */
     lab_on_click(b->avatar, on_avatar, app);
     lab_spacer(b->avatar);
@@ -56,8 +62,8 @@ static nodis_node *line(nodis_node *menu, const char *text) {
 
 static void build_menu(lab_topbar *b, struct lab_app *app) {
     b->menu = lab_node(b->bar, "menu");
-    b->account = line(b->menu, "Not connected");
-    b->role = line(b->menu, "No profile");
+    b->account = line(b->menu, NO_ACCOUNT);
+    b->role = line(b->menu, NO_PROFILE);
     lab_node(b->menu, "separator");
     b->profiles = lab_node(b->menu, "menu");
     lab_str(b->profiles, "title", "Switch profile");
@@ -116,4 +122,29 @@ void lab_topbar_set_model(lab_topbar *b, const nodis_theme *t, const char *name)
 
 void lab_topbar_set_connection(lab_topbar *b, const nodis_theme *t, lab_connection c) {
     lab_color(b->dot, "background", lab_connection_color(t, c));
+}
+
+/* the first letter of a name, a capital; NO_LETTER for "" */
+static void first_letter(const char *name, char *out, size_t n) {
+    const char *end = name;
+    Uint32 c = SDL_StepUTF8(&end, NULL);
+    if (c) snprintf(out, n, "%.*s", (int)(end - name), name);
+    else snprintf(out, n, NO_LETTER);
+    out[0] = (char)SDL_toupper((unsigned char)out[0]);
+}
+
+/* "first<between>second", or the one there is, or `none` */
+static void join(char *out, size_t n, const char *first, const char *between, const char *second, const char *none) {
+    snprintf(out, n, "%s%s%s", first, first[0] && second[0] ? between : "", second);
+    if (!out[0]) snprintf(out, n, "%s", none);
+}
+
+void lab_topbar_set_account(lab_topbar *b, const lab_status *s) {
+    char text[512];
+    first_letter(s->user, text, sizeof text);
+    lab_str(b->avatar, "text", text);
+    join(text, sizeof text, s->host[0] ? s->user : "", "@", s->host, NO_ACCOUNT);
+    lab_str(b->account, "text", text);
+    join(text, sizeof text, s->role, " · ", s->profile, NO_PROFILE);
+    lab_str(b->role, "text", text);
 }

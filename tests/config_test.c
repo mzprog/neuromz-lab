@@ -1,0 +1,225 @@
+/* config_test.c — the reader of the client configuration, against sample files: what it reads from each, and that the
+ * neuromz program reads the same from it.
+ *
+ *   config_test NEUROMZ DIR     the program to compare with; a folder for the files
+ *
+ * The program tells what it read in the errors of a command for a server that is not there: every host here is this
+ * computer, on ports where nothing listens (or a name that never exists). */
+#include "backend/config.h"
+#include "testing.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const char *program;
+static char conf[1024], state[1024];
+
+/* a file, and what must be read from it */
+typedef struct sample {
+    const char *what, *text;
+    const char *error; /* after "PATH" (or whole): the file is broken */
+    lab_config want;   /* (port 0: the default one) */
+    const char *state, *project_variable; /* client.state and NEUROMZ_PROJECT, when they are there */
+} sample;
+
+#define LONG_40 "0123456789012345678901234567890123456789"
+
+static const sample samples[] = {
+    {.what = "a server by default, and this computer",
+     .text = "default = gpu\n\n[gpu]\nhost = 127.0.0.1\nport = 1\ntoken = nmz_sample\nsave = server\n\n"
+             "[local]\nmode = local\n",
+     .want = {.profile = "gpu", .host = "127.0.0.1", .port = 1, .token = "nmz_sample", .save = "server"}},
+    {.what = "this computer by default",
+     .text = "default = local\n[gpu]\nhost = 127.0.0.1\nport = 1\n[local]\nmode = local\n",
+     .want = {.profile = "local", .local = 1}},
+    {.what = "this computer by another name",
+     .text = "default = laptop\n[laptop]\nmode = local\n",
+     .want = {.profile = "laptop", .local = 1}},
+    {.what = "no default", .text = "[gpu]\nhost = 127.0.0.1:1\n", .want = {.profile = "local", .local = 1}},
+    {.what = "a default that is not there",
+     .text = "default = other\n[gpu]\nhost = 127.0.0.1:1\n",
+     .want = {.profile = "local", .local = 1}},
+    {.what = "an empty file", .text = "", .want = {.profile = "local", .local = 1}},
+    {.what = "no file", .text = NULL, .want = {.profile = "local", .local = 1}},
+    {.what = "comments, spaces, a byte order mark, CRLF; no newline at the end",
+     .text = "\xEF\xBB\xBF  default=gpu # the server\r\n; a comment\r\n# another\r\n\t[gpu]\r\n"
+             "  host\t=  127.0.0.1:2  \r\ntoken = a#b # c\r\nmode = remote",
+     .want = {.profile = "gpu", .host = "127.0.0.1", .port = 2, .token = "a#b"}},
+    {.what = "the default port",
+     .text = "default = far\n[far]\nhost = nowhere.invalid\n",
+     .want = {.profile = "far", .host = "nowhere.invalid"}},
+    {.what = "an IPv6 address",
+     .text = "default = six\n[six]\nhost = [::1]:1\n",
+     .want = {.profile = "six", .host = "::1", .port = 1}},
+    {.what = "a section in two parts, the later value wins",
+     .text = "default = b\ndefault = a\n[a]\nhost = 127.0.0.1:1\n[b]\nhost = 127.0.0.1:3\n[a]\nport = 2\n",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 2}},
+    {.what = "a host after mode = local",
+     .text = "default = a\n[a]\nmode = local\nhost = 127.0.0.1:1\n",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 1}},
+    {.what = "mode = local after a host",
+     .text = "default = a\n[a]\nhost = 127.0.0.1:1\nmode = local\n",
+     .want = {.profile = "a", .local = 1, .host = "127.0.0.1", .port = 1}},
+    {.what = "a user, a password from a command, a project",
+     .text = "default = a\n[a]\nhost = 127.0.0.1:1\nuser = sam\npassword_command = echo secret\n"
+             "project = music\nsave = client\n",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 1, .user = "sam", .password_command = "echo secret",
+              .project = "music", .save = "client"}},
+    {.what = "the preferences: a profile's win over those above, cuda_module is only above",
+     .text = "default = a\ncpu_kernels = fast\ngpu_driver = cudnn\ncudnn_path = /x\ncuda_module = /y\ncompress = no\n"
+             "compress_level = 3\nsomething = else\n[a]\nhost = 127.0.0.1:1\ncpu_kernels = reference\n"
+             "compress_level = 19\n",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 1, .cpu_kernels = "reference", .gpu_driver = "cudnn",
+              .cudnn_path = "/x", .cuda_module = "/y", .compress = "no", .compress_level = "19"}},
+    {.what = "a remembered project wins over the profile's",
+     .text = "default = a\n[a]\nhost = 127.0.0.1:1\nproject = music\n",
+     .state = "b = other\na = chess\n",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 1, .project = "chess"}},
+    {.what = "the variable's project wins over both",
+     .text = "default = a\n[a]\nhost = 127.0.0.1:1\nproject = music\n",
+     .state = "a = chess\n", .project_variable = "speech",
+     .want = {.profile = "a", .host = "127.0.0.1", .port = 1, .project = "speech"}},
+    {.what = "a mistake in a profile that is not used",
+     .text = "default = local\n[a]\nport = none\ncolour = red\n[local]\nmode = local\n",
+     .want = {.profile = "local", .local = 1}},
+
+    {.what = "no =", .text = "default = a\n[a]\nhost\n", .error = ":3: expected KEY = VALUE"},
+    {.what = "no = in a profile that is not used",
+     .text = "default = a\n[a]\nmode = local\n[b]\nhost\n", .error = ":5: expected KEY = VALUE"},
+    {.what = "no ]", .text = "default = a\n[a\nmode = local\n", .error = ":2: a bad [profile] line"},
+    {.what = "a long name", .text = "[" LONG_40 LONG_40 "]\n", .error = ":1: a bad [profile] line"},
+    {.what = "a mode", .text = "default = a\n[a]\nmode = far\n", .error = ":3: mode is local or remote"},
+    {.what = "a URL", .text = "default = a\n[a]\nhost = http://127.0.0.1\n",
+     .error = ":3: host is HOST or HOST:PORT, not a URL (the server does not speak HTTP)"},
+    {.what = "a port", .text = "default = a\n[a]\nhost = 127.0.0.1\nport = 70000\n", .error = ":4: port is 1..65535"},
+    {.what = "a user's name", .text = "default = a\n[a]\nuser = a b\n",
+     .error = ":3: user is a name (A-Z a-z 0-9 . _ -)"},
+    {.what = "a project's name", .text = "default = a\n[a]\nproject = a/b\n",
+     .error = ":3: project is a name (A-Z a-z 0-9 . _ -)"},
+    {.what = "a password", .text = "default = a\n[a]\npassword = x\n",
+     .error = ":3: a password is never kept in client.conf"},
+    {.what = "save", .text = "default = a\n[a]\nsave = here\n", .error = ":3: save is server or client"},
+    {.what = "an unknown key", .text = "default = a\n[a]\ncolour = red\n",
+     .error = ":3: unknown key 'colour' (mode, host, port, token, user, password_env, password_command, project, "
+              "save)"},
+    {.what = "cuda_module in a profile", .text = "default = a\n[a]\ncuda_module = /y\n",
+     .error = ":3: unknown key 'cuda_module' (mode, host, port, token, user, password_env, password_command, project, "
+              "save)"},
+    {.what = "no host", .text = "default = a\n[a]\ntoken = x\nmode = remote\n", .error = "the profile a has no host"},
+    {.what = "compress", .text = "compress = maybe\n", .error = "client.conf: compress is yes or no, not 'maybe'"},
+    {.what = "compress_level", .text = "compress_level = 20\n",
+     .error = "client.conf: compress_level is 1..19, not '20'"},
+    {.what = "the variable's project", .text = "", .project_variable = "a b",
+     .error = "the project 'a b' (NEUROMZ_PROJECT) is not a valid name"},
+};
+
+/* what the program says of the file, which begins like this when it read what c says */
+static void check_program(const lab_config *c, const char *error) {
+    const char *const args[] = {program, "--verbose", "show", "device", NULL};
+    char want[2048];
+    int code = 0;
+    char *said = run_program(args, NULL, &code);
+    if (error) {
+        snprintf(want, sizeof want, "error: %s", error);
+    } else if (c->local) {
+        snprintf(want, sizeof want, "Device: cpu, ready");
+    } else {
+        snprintf(want, sizeof want, "error: server %s:%d (profile %s)%s%s%s%s: cannot connect", c->host, c->port,
+                 c->profile, c->user[0] ? ", user " : "", c->user, c->project[0] ? ", project " : "", c->project);
+    }
+    CHECK(said && strstr(said, want));
+    if (said && !strstr(said, want)) fprintf(stderr, "  the program says: %s\n  expected: %s\n", said, want);
+    CHECK(code == (error ? 2 : c->local ? 0 : 1));
+    SDL_free(said);
+}
+
+static void check_sample(const sample *s) {
+    lab_config c;
+    char err[1200] = "", want[1200];
+    int broken;
+    SDL_RemovePath(conf);
+    SDL_RemovePath(state);
+    if (s->text) CHECK(write_private(conf, s->text) == 0);
+    if (s->state) CHECK(write_private(state, s->state) == 0);
+    set_variable("NEUROMZ_PROJECT", s->project_variable);
+    broken = lab_config_read(conf, &c, err, sizeof err);
+    CHECK((broken != 0) == (s->error != NULL));
+    if (s->error) {
+        snprintf(want, sizeof want, "%s%s", s->error[0] == ':' ? conf : "", s->error);
+        CHECK(same_text(err, want));
+    } else {
+        CHECK(same_text(err, ""));
+        CHECK(same_text(c.profile, s->want.profile));
+        CHECK(c.local == s->want.local);
+        CHECK(same_text(c.host, s->want.host));
+        CHECK(c.port == (s->want.port ? s->want.port : 6769));
+        CHECK(same_text(c.token, s->want.token));
+        CHECK(same_text(c.user, s->want.user));
+        CHECK(same_text(c.password_command, s->want.password_command));
+        CHECK(same_text(c.password_env, s->want.password_env));
+        CHECK(same_text(c.project, s->want.project));
+        CHECK(same_text(c.save, s->want.save));
+        CHECK(same_text(c.cpu_kernels, s->want.cpu_kernels));
+        CHECK(same_text(c.gpu_driver, s->want.gpu_driver));
+        CHECK(same_text(c.cudnn_path, s->want.cudnn_path));
+        CHECK(same_text(c.cuda_module, s->want.cuda_module));
+        CHECK(same_text(c.compress, s->want.compress));
+        CHECK(same_text(c.compress_level, s->want.compress_level));
+    }
+    check_program(&c, broken ? err : NULL);
+}
+
+/* NEUROMZ_CLIENT_CONFIG, else the system's place */
+static void check_path(void) {
+    char path[1024];
+    lab_config_path(path, sizeof path);
+    CHECK(same_text(path, conf));
+#if !defined(_WIN32)
+    set_variable("NEUROMZ_CLIENT_CONFIG", NULL);
+    set_variable("XDG_CONFIG_HOME", "/xdg");
+    lab_config_path(path, sizeof path);
+    CHECK(same_text(path, "/xdg/neuromz/client.conf"));
+    set_variable("XDG_CONFIG_HOME", NULL);
+    set_variable("HOME", "/home/sam");
+    lab_config_path(path, sizeof path);
+    CHECK(same_text(path, "/home/sam/.config/neuromz/client.conf"));
+#endif
+}
+
+static void check_password(void) {
+    lab_config c = {.user = "sam", .password_env = "LAB_TEST_PASSWORD"};
+    char password[64], err[1200];
+    set_variable("LAB_TEST_PASSWORD", "from the variable");
+    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == 0);
+    CHECK(same_text(password, "from the variable"));
+    set_variable("LAB_TEST_PASSWORD", NULL);
+    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == -1);
+    CHECK(strstr(err, "no password for sam") != NULL);
+    snprintf(c.password_command, sizeof c.password_command, "echo printed");
+    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == 0);
+    CHECK(same_text(password, "printed"));
+    snprintf(c.password_command, sizeof c.password_command, "exit 3");
+    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == -1);
+    CHECK(same_text(err, "password_command (exit 3) failed or printed nothing"));
+}
+
+int main(int argc, char **argv) {
+    size_t i;
+    if (argc != 3) {
+        fprintf(stderr, "usage: config_test NEUROMZ DIR\n");
+        return 2;
+    }
+    program = argv[1];
+    snprintf(conf, sizeof conf, "%s/client.conf", argv[2]);
+    snprintf(state, sizeof state, "%s/client.state", argv[2]);
+    CHECK(SDL_CreateDirectory(argv[2]));
+    set_variable("NEUROMZ_CLIENT_CONFIG", conf);
+    for (i = 0; i < COUNT(samples); i++) {
+        printf("%s\n", samples[i].what);
+        fflush(stdout);
+        check_sample(&samples[i]);
+    }
+    check_password();
+    check_path();
+    return checks_done("config");
+}

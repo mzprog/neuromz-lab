@@ -2,15 +2,21 @@
 #
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build                     build/neuromz-lab (build\Release\neuromz-lab.exe with MSVC)
-#   ctest --test-dir build                  the smoke test (no display needed)
+#   ctest --test-dir build                  the tests (no display needed)
 #   cmake --build build --target sanitize   ASan + UBSan build in build-san/, then its tests (GCC/Clang)
 #
 # Nodis comes from a local checkout, NODIS_LOCAL_PATH (default ../../nodis, relative to this folder); it is
-# built in this build tree and never changed. It finds SDL3 and SDL3_ttf, or fetches them.
+# built in this build tree and never changed. It finds SDL3 and SDL3_ttf, or fetches them. The same for the NeuroMZ
+# library and protocol: NMZ_LOCAL_PATH and NMZP_LOCAL_PATH (default ../neuromz, ../neuromz-protocol). NMZ_CUDA=ON
+# builds the library's CUDA module, for the GPU of this computer.
 cmake_minimum_required(VERSION 3.21)
 project(neuromz_lab VERSION 2.0.0 DESCRIPTION "Desktop program for the NeuroMZ library" LANGUAGES C)
 
 set(NODIS_LOCAL_PATH "../../nodis" CACHE PATH "The checkout of the Nodis library (branch main)")
+set(NMZ_LOCAL_PATH "../neuromz" CACHE PATH "The checkout of the NeuroMZ library")
+set(NMZP_LOCAL_PATH "../neuromz-protocol" CACHE PATH "The checkout of neuromz-protocol")
+option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it)" ON)
+option(NMZ_CUDA "Build the library's CUDA backend (the devices of this computer include its NVIDIA GPU)" OFF)
 option(LAB_WERROR "Treat compiler warnings in NeuroMZ Lab as errors" ON)
 option(LAB_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 
@@ -18,7 +24,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# flags for this project's code (and, with LAB_SANITIZE, Nodis's)
+# flags for this project's code (and, with LAB_SANITIZE, the libraries')
 add_library(lab_flags INTERFACE)
 if(MSVC)
   target_compile_options(lab_flags INTERFACE /W4 /wd4244 /wd4267 /wd4305 /utf-8 $<$<BOOL:${LAB_WERROR}>:/WX>)
@@ -32,32 +38,51 @@ if(LAB_SANITIZE)
     message(FATAL_ERROR "LAB_SANITIZE is for GCC/Clang")
   endif()
   set(LAB_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
-  add_compile_options(${LAB_SAN_FLAGS} -O1 -g) # Nodis too
+  # the libraries too; -g1: whole stacks with their lines (with -g, GCC takes minutes for one of the library's files)
+  add_compile_options(${LAB_SAN_FLAGS} -O1 -g1)
   add_link_options(${LAB_SAN_FLAGS})
 endif()
 
-# ------------------------------------------------------------------- Nodis
-get_filename_component(_nodis "${NODIS_LOCAL_PATH}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
-if(NOT EXISTS "${_nodis}/include/nodis/nodis.h")
-  message(FATAL_ERROR "NODIS_LOCAL_PATH=${NODIS_LOCAL_PATH}: no Nodis checkout there (include/nodis/nodis.h missing)")
+# --------------------------------------------------------------- libraries
+# the checkout that the cache variable `var` names (a header of it is `header`), its full path into `out`
+function(lab_checkout var name header out)
+  get_filename_component(_dir "${${var}}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
+  if(NOT EXISTS "${_dir}/${header}")
+    message(FATAL_ERROR "${var}=${${var}}: no checkout of ${name} there (${header} missing)")
+  endif()
+  message(STATUS "${name}: local checkout ${_dir}")
+  set(${out} "${_dir}" PARENT_SCOPE)
+endfunction()
+lab_checkout(NODIS_LOCAL_PATH "Nodis" include/nodis/nodis.h _nodis)
+lab_checkout(NMZ_LOCAL_PATH "NeuroMZ library" include/neuromz.h _neuromz)
+lab_checkout(NMZP_LOCAL_PATH "NeuroMZ protocol" include/nmzp.h _protocol)
+if(NMZ_CUDA)
+  enable_language(CUDA) # for the module, loaded at run time: the program links nothing of CUDA
 endif()
-message(STATUS "Nodis: local checkout ${_nodis}")
 add_subdirectory("${_nodis}" _deps/nodis)
+add_subdirectory("${_neuromz}" _deps/neuromz)
+add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # an installed SDL3 that Nodis found is known in its folder only (a fetched one everywhere)
 if(NOT TARGET SDL3::SDL3)
   find_package(SDL3 3.2 CONFIG REQUIRED)
 endif()
 
 # ----------------------------------------------------------------- the app
-# all of it but main(), for the program and its tests
+# all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
+# sees backend.h and status.h
+add_library(lab_backend STATIC src/backend/backend.c src/backend/config.c src/backend/devices.c src/backend/platform.c
+                               src/backend/server.c)
+target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
+target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/statusbar.c src/connection.c
                            src/fonts.c src/ui.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(lab_app PUBLIC nodis::nodis PRIVATE SDL3::SDL3 lab_flags)
+target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
 set_target_properties(neuromz_lab PROPERTIES OUTPUT_NAME neuromz-lab)
 target_link_libraries(neuromz_lab PRIVATE lab_app lab_flags)
-set_target_properties(lab_app neuromz_lab PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+set_target_properties(lab_backend lab_app neuromz_lab PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 # the fonts (and their licences) go next to the program, which reads them from there
 add_custom_command(TARGET neuromz_lab POST_BUILD
                    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/fonts
@@ -65,26 +90,77 @@ add_custom_command(TARGET neuromz_lab POST_BUILD
 nodis_copy_runtime_dlls(neuromz_lab)
 
 # ------------------------------------------------------------------- tests
-# The smoke test runs the app's window with SDL's dummy video driver and drives it with SDL events. SDL's software
-# renderer on a plain framebuffer: no GL is loaded.
+# The tests run the app's window with SDL's dummy video driver and drive it with SDL events. SDL's software renderer
+# on a plain framebuffer: no GL is loaded.
+#   smoke       the window and its layout
+#   config      the client configuration, read by Lab and by the neuromz program
+#   connect-*   the connection, to a neuromz-server that the test starts on a free port
+# The two programs are built here from their checkouts, unless LAB_CLI_PROGRAM and LAB_SERVER_PROGRAM name built ones.
 enable_testing()
-add_executable(smoke_test tests/smoke_test.c)
-set_target_properties(smoke_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_link_libraries(smoke_test PRIVATE lab_app SDL3::SDL3 lab_flags)
-add_dependencies(smoke_test neuromz_lab) # the fonts it copies
-nodis_copy_runtime_dlls(smoke_test)
+set(LAB_CLI_PROGRAM "" CACHE FILEPATH "A neuromz program for the tests (else built from ../neuromz-cli)")
+set(LAB_SERVER_PROGRAM "" CACHE FILEPATH "A neuromz-server program for the tests (else built from ../neuromz-server)")
+include(ExternalProject)
+# the program that the cache variable `var` names, or `program` built from the checkout ../`repo`; its path into `out`
+function(lab_test_program var repo program out)
+  if(${var})
+    set(${out} "${${var}}" PARENT_SCOPE)
+    return()
+  endif()
+  set(_dir "${CMAKE_BINARY_DIR}/_tools/${repo}")
+  ExternalProject_Add(${program}_program EXCLUDE_FROM_ALL ON
+      SOURCE_DIR "${PROJECT_SOURCE_DIR}/../${repo}" BINARY_DIR "${_dir}"
+      CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DNMZ_LOCAL_PATH=${_neuromz}
+                 -DNMZP_LOCAL_PATH=${_protocol} -DNMZS_BUILD_TESTS=OFF
+      BUILD_ALWAYS ON INSTALL_COMMAND "")
+  if(CMAKE_CONFIGURATION_TYPES) # (Visual Studio and Xcode: a folder for each configuration)
+    string(APPEND _dir "/$<CONFIG>")
+  endif()
+  set(${out} "${_dir}/${program}${CMAKE_EXECUTABLE_SUFFIX}" PARENT_SCOPE)
+endfunction()
+lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
+lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
+
+add_library(lab_testing STATIC tests/testing.c)
+target_link_libraries(lab_testing PUBLIC nodis::nodis SDL3::SDL3 PRIVATE lab_flags)
+foreach(t smoke_test config_test connect_test)
+  add_executable(${t} tests/${t}.c)
+  target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
+  add_dependencies(${t} neuromz_lab) # the fonts it copies
+  nodis_copy_runtime_dlls(${t})
+endforeach()
+set_target_properties(lab_testing smoke_test config_test connect_test PROPERTIES
+                      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+foreach(p neuromz neuromz-server)
+  if(TARGET ${p}_program)
+    add_dependencies(config_test ${p}_program)
+    add_dependencies(connect_test ${p}_program)
+  endif()
+endforeach()
+
+set(LAB_TEST_DIR "${CMAKE_BINARY_DIR}/test-files") # each test has a folder there, new for each run
+add_test(NAME clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${LAB_TEST_DIR})
+set_tests_properties(clean PROPERTIES FIXTURES_SETUP files)
 add_test(NAME smoke COMMAND smoke_test)
-set_tests_properties(smoke PROPERTIES TIMEOUT 60 ENVIRONMENT
+add_test(NAME config COMMAND config_test ${_cli_program} ${LAB_TEST_DIR}/config)
+set(LAB_TESTS smoke config)
+foreach(s server password refused silent close close-unanswered local broken)
+  add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
+  list(APPEND LAB_TESTS connect-${s})
+endforeach()
+set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")
 if(LAB_SANITIZE)
-  set_property(TEST smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
+  set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT
+               "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
 endif()
 
 # ------------------------------------------------- convenience targets
 if(NOT MSVC AND NOT LAB_SANITIZE)
   add_custom_target(sanitize
       COMMAND ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR} -B ${PROJECT_SOURCE_DIR}/build-san -DCMAKE_BUILD_TYPE=Debug
-              -DLAB_SANITIZE=ON -DNODIS_LOCAL_PATH=${_nodis} -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+              -DLAB_SANITIZE=ON -DNODIS_LOCAL_PATH=${_nodis} -DNMZ_LOCAL_PATH=${_neuromz} -DNMZP_LOCAL_PATH=${_protocol}
+              -DLAB_CLI_PROGRAM=${LAB_CLI_PROGRAM} -DLAB_SERVER_PROGRAM=${LAB_SERVER_PROGRAM}
+              -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
       COMMAND ${CMAKE_COMMAND} --build ${PROJECT_SOURCE_DIR}/build-san
       COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${PROJECT_SOURCE_DIR}/build-san --output-on-failure
       USES_TERMINAL

@@ -3,13 +3,29 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it is the window and its layout only: each page shows its
-title, and nothing connects to NeuroMZ yet.
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects and shows how that goes, in the status bar and
+on the avatar; each page only shows its title.
+
+## The connection
+
+Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
+with the same meaning and the same messages, and never writes it. It opens the default profile: a server, or this
+computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when
+it is lost. After a login that the server refused it waits 5 minutes, or as long as the server says, because a server
+locks out who fails too often.
+
+Lab cannot ask for a password: a profile with `user =` needs `password_command`, `password_env` or the variable
+`NEUROMZ_PASSWORD`.
 
 ## Build and run
 
-It needs CMake 3.21, a C11 compiler and a checkout of Nodis (branch `main`) at `../../nodis`, or anywhere with
-`-DNODIS_LOCAL_PATH=PATH`. Nodis finds SDL3 and SDL3_ttf, or fetches them.
+It needs CMake 3.21, a C11 compiler and these checkouts. Nodis finds SDL3 and SDL3_ttf, or fetches them.
+
+| Checkout | Where | Elsewhere with |
+|---|---|---|
+| Nodis, branch `main` | `../../nodis` | `-DNODIS_LOCAL_PATH=PATH` |
+| neuromz | `../neuromz` | `-DNMZ_LOCAL_PATH=PATH` |
+| neuromz-protocol | `../neuromz-protocol` | `-DNMZP_LOCAL_PATH=PATH` |
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -19,11 +35,13 @@ cmake --build build
 
 ## Tests
 
-The smoke test runs the app without a display: it goes through the pages, collapses and expands the menu, opens and
-closes the avatar's menu, and quits.
+They run the app without a display. The smoke test goes through the pages and the menus. The config test reads sample
+files, and checks that `neuromz` reads the same from them. The connect tests start a `neuromz-server` of their own on
+a free port, stop it and start it again; they never read your configuration. Both programs are built from
+`../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure -j4
 cmake --build build --target sanitize   # the same under AddressSanitizer and UBSan, in build-san/
 ```
 
@@ -37,10 +55,14 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/sidemenu.c` | the menu at the left |
 | `src/pages.c` | the pages of the main area |
 | `src/statusbar.c` | the connection, at the bottom |
-| `src/connection.c` | the states of the connection and their colours |
+| `src/connection.c` | the colour and the texts of each state of the connection |
 | `src/fonts.c`, `src/ui.c` | loading the fonts; helpers to build nodes |
+| `src/backend/backend.c` | what talks to NeuroMZ: the thread that connects and checks; the UI sees `backend.h` and `status.h` only |
+| `src/backend/config.c` | the client configuration |
+| `src/backend/server.c`, `src/backend/devices.c` | what a server says; the devices of this computer |
+| `src/backend/platform.c` | what differs between systems |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
-| `tests/smoke_test.c` | the smoke test |
+| `tests/smoke_test.c`, `tests/config_test.c`, `tests/connect_test.c` | the tests; `tests/testing.c` is what they share |
 | `NODIS-NOTES.md` | what Lab needs from Nodis |
 
 ## Licence

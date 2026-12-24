@@ -1,17 +1,16 @@
-/* connection.h — the state of the connection to a server, and its colour (connection.c). */
+/* connection.h — how the connection to the server shows: its colour and its texts (connection.c). */
 #ifndef LAB_CONNECTION_H
 #define LAB_CONNECTION_H
 
-#include <nodis/nodis.h>
+#include "backend/status.h"
 
-typedef enum lab_connection {
-    LAB_CONNECTION_NONE = 0,   /* not connected */
-    LAB_CONNECTION_CONNECTING, /* being made */
-    LAB_CONNECTION_CONNECTED,
-    LAB_CONNECTION_COUNT
-} lab_connection;
+#include <nodis/nodis.h>
 
 /* red, amber or green, from the theme */
 nodis_color lab_connection_color(const nodis_theme *t, lab_connection c);
+/* "Connected · host" */
+void lab_connection_text(const lab_status *s, char *out, size_t n);
+/* why there is no connection, or how long ago it was checked, at the time `now` (lab_clock's) */
+void lab_connection_tooltip(const lab_status *s, unsigned long long now, char *out, size_t n);
 
 #endif /* LAB_CONNECTION_H */
