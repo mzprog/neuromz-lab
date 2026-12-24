@@ -13,6 +13,7 @@
 
 #include "backend/backend.h"
 #include "connection.h"
+#include "home.h"
 #include "pages.h"
 #include "sidemenu.h"
 #include "statusbar.h"
@@ -25,6 +26,7 @@ typedef struct lab_app {
     lab_topbar topbar;
     lab_sidemenu sidemenu;
     lab_pages pages;
+    lab_home home;
     lab_statusbar statusbar;
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
@@ -33,13 +35,16 @@ typedef struct lab_app {
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */
 nodis_status lab_app_create(lab_app **out);
 /* Connect to the default profile of the client configuration, and show how that goes, from the first moments of
- * lab_app_run on. The connection is checked every check_interval_ms. */
-nodis_status lab_app_connect(lab_app *app, int check_interval_ms);
+ * lab_app_run on. The connection is checked every check_interval_ms; a job that runs is looked at every
+ * job_interval_ms while the Home page shows. */
+nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interval_ms);
 /* Run the window until the user closes it. */
 nodis_status lab_app_run(lab_app *app);
 /* (NULL is allowed) */
 void lab_app_free(lab_app *app);
 
+/* Lay out again what depends on the room there is: after the window or the side menu changed its size. */
+void lab_app_fit(lab_app *app);
 /* Go to a page. */
 void lab_app_show(lab_app *app, lab_page page);
 /* Show the name of the loaded model (NULL: none). */

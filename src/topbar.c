@@ -21,11 +21,14 @@
 /* ----------------------------------------------------------- the avatar */
 
 /* The menu opens where the bar ends, moved left by Nodis to stay in the window. */
-static void on_avatar(nodis_event *ev, void *user) {
-    lab_app *app = user;
+void lab_topbar_open_menu(lab_app *app) {
     nodis_rect a = nodis_node_rect(app->topbar.avatar), bar = nodis_node_rect(app->topbar.bar);
-    (void)ev;
     lab_check(nodis_window_open_menu(app->win, app->topbar.menu, a.x, bar.y + bar.h));
+}
+
+static void on_avatar(nodis_event *ev, void *user) {
+    (void)ev;
+    lab_topbar_open_menu(user);
 }
 
 static void on_settings(nodis_event *ev, void *user) {

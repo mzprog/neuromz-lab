@@ -70,13 +70,13 @@ endif()
 # ----------------------------------------------------------------- the app
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
-add_library(lab_backend STATIC src/backend/backend.c src/backend/config.c src/backend/devices.c src/backend/platform.c
-                               src/backend/server.c)
+add_library(lab_backend STATIC src/backend/backend.c src/backend/config.c src/backend/devices.c src/backend/jobs.c
+                               src/backend/platform.c src/backend/server.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
-add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/statusbar.c src/connection.c
-                           src/fonts.c src/ui.c)
+add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/newproject.c
+                           src/statusbar.c src/connection.c src/format.c src/fonts.c src/ui.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -95,6 +95,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   smoke       the window and its layout
 #   config      the client configuration, read by Lab and by the neuromz program
 #   connect-*   the connection, to a neuromz-server that the test starts on a free port
+#   home-*      the Home page: its figures against those of the neuromz program, and its states
 # The two programs are built here from their checkouts, unless LAB_CLI_PROGRAM and LAB_SERVER_PROGRAM name built ones.
 enable_testing()
 set(LAB_CLI_PROGRAM "" CACHE FILEPATH "A neuromz program for the tests (else built from ../neuromz-cli)")
@@ -120,20 +121,21 @@ endfunction()
 lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
 lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
 
-add_library(lab_testing STATIC tests/testing.c)
-target_link_libraries(lab_testing PUBLIC nodis::nodis SDL3::SDL3 PRIVATE lab_flags)
-foreach(t smoke_test config_test connect_test)
+add_library(lab_testing STATIC tests/testing.c tests/scenario.c)
+target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
+foreach(t smoke_test config_test connect_test home_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test PROPERTIES
+set_target_properties(lab_testing smoke_test config_test connect_test home_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
     add_dependencies(connect_test ${p}_program)
+    add_dependencies(home_test ${p}_program)
   endif()
 endforeach()
 
@@ -146,6 +148,10 @@ set(LAB_TESTS smoke config)
 foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
+endforeach()
+foreach(s figures project lost back refused connecting local broken)
+  add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
+  list(APPEND LAB_TESTS home-${s})
 endforeach()
 set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")

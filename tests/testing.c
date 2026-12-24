@@ -92,6 +92,17 @@ void press(SDL_Keycode key) {
     }
 }
 
+void type_text(const char *text) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.windowID = window_id();
+    e.text.text = text;
+    CHECK(SDL_PushEvent(&e));
+}
+
+void resize_window(int width, int height) { CHECK(SDL_SetWindowSize(SDL_GetWindowFromID(window_id()), width, height)); }
+
 void close_window(void) {
     SDL_Event e;
     SDL_zero(e);

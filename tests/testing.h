@@ -27,6 +27,9 @@ int same_text(const char *got, const char *want);
 void mouse_to(const nodis_node *n);
 void click(const nodis_node *n);
 void press(SDL_Keycode key);
+/* type a text (the string stays the caller's until the loop has read it) */
+void type_text(const char *text);
+void resize_window(int width, int height);
 void close_window(void);
 
 /* ---------------------------------------------------- files and programs */

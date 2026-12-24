@@ -26,7 +26,7 @@ typedef struct lab_pages {
     lab_page current;
 } lab_pages;
 
-/* Build every page, and the area (in parent) that shows the first. */
+/* Build every page, with its title only, and the area (in parent) that shows the first. */
 void lab_pages_build(lab_pages *p, nodis_node *parent, const nodis_theme *t);
 /* Free the pages, those out of the tree too: before the window. */
 void lab_pages_free(lab_pages *p);

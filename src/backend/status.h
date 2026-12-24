@@ -22,7 +22,7 @@ typedef struct lab_device {
     char compute_capability[8]; /* a GPU's, "7.5" */
 } lab_device;
 
-/* a limit in force for the user, by its setting's name: "quota_mb", "max_epochs", ... */
+/* a limit in force for the user in the project, by its setting's name: "quota_mb" (the project's), "max_epochs", ... */
 typedef struct lab_limit {
     char name[32];
     long long value;
@@ -34,6 +34,18 @@ typedef struct lab_project {
     long long usage; /* bytes stored; -1 when unknown */
 } lab_project;
 
+/* a job of the user's that runs: the figures that the neuromz program's `jobs wait` shows */
+typedef struct lab_job {
+    char id[32], model[128];
+    char phase[64];             /* what it is at: "training 45%", "saving", "rows 30/100 30%"; "" between two */
+    double done;                /* the part of it that is done, 0 to 1 */
+    long long epoch, epochs;    /* the epoch that runs, from 1; 0 for a job that does not train */
+    long long stage, stages;    /* its place in a plan, from 1; 0: it is in none */
+    double loss, val;           /* of its last epoch; NAN: not known */
+    double last_val;            /* the validation loss that the plan's stage before it ended with; NAN: not known */
+    double left_s, plan_left_s; /* the time left for it, and for its plan; -1: not known */
+} lab_job;
+
 #define LAB_MAX_DEVICES 4
 #define LAB_MAX_LIMITS 8
 
@@ -41,15 +53,19 @@ typedef struct lab_status {
     lab_connection connection;
     char error[1200];                /* why it is not connected ("": no failure) */
     unsigned long long last_checked; /* the last check that went well, in lab_clock's time; 0: none yet */
+    unsigned long long retry_ms;     /* not connected: how often it is tried again; 0: only when asked */
 
     char profile[64];
     char host[256]; /* "this computer" for a local profile; "" when the config could not be read */
+    int local;      /* the profile is this computer, not a server */
 
-    /* The rest is known from the first connection on, and stays when it is lost. */
+    /* The rest is known from the first connection on, new with each check, and stays when the connection is lost. */
     char user[65], role[32], role_project[65]; /* the role is the user's in that project; "" for a local profile */
+    char signed_in[32];                        /* how: "token", "password", "none" */
     char server[64], version[32];              /* the server's program */
     long long uptime_s;
     long long storage_used; /* bytes the user has stored there */
+    long long quota_mb;     /* the most, in MiB; 0: no quota; -1: not known (an older server) */
     lab_limit limits[LAB_MAX_LIMITS];
     size_t limit_count;
     lab_device devices[LAB_MAX_DEVICES];
@@ -57,6 +73,8 @@ typedef struct lab_status {
     char default_device[16];
     lab_project *projects; /* those the user can see */
     size_t project_count;
+    size_t running; /* how many jobs of the user's run in the project */
+    lab_job job;    /* the first of them, if any */
 } lab_status;
 
 #endif /* LAB_STATUS_H */

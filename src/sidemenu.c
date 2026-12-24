@@ -22,6 +22,7 @@ static void on_toggle(nodis_event *ev, void *user) {
     lab_menu_entry *e = user;
     (void)ev;
     lab_sidemenu_collapse(&e->app->sidemenu, !e->app->sidemenu.collapsed);
+    lab_app_fit(e->app);
 }
 
 static void build_entry(lab_menu_entry *e, nodis_node *parent, const nodis_theme *t, nodis_handler_fn fn) {

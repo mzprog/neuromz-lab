@@ -112,3 +112,44 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** only nodis_window_post, so waiting takes a thread of the application's.
 - **Steps:** look for one in nodis.h.
 - **Blocking:** no. The checks every 30 s have a thread anyway.
+
+## 11. A row does not wrap
+
+- **Kind:** missing feature
+- **Where:** the layout, "direction" "row"
+- **Tried:** the cards of the Home page: as many next to each other as fit, the others below.
+- **Expected:** a prop that lets a row continue on a new line.
+- **Actual:** a row is one line: its children shrink or run out of it.
+- **Steps:** a "row" 700 wide with six children of "min_width" 320.
+- **Blocking:** no. Lab counts the columns that fit and puts the cards into columns itself.
+
+## 12. A label does not wrap
+
+- **Kind:** missing feature
+- **Where:** the "label" widget
+- **Tried:** the reason why a server cannot be reached, or a GPU not used: often 100 to 300 characters.
+- **Expected:** a prop that wraps the text at the label's width.
+- **Actual:** it is one line, cut where its parent ends. nodis.h has nothing that says how wide a text is drawn.
+- **Steps:** a "label" with 200 characters in a node 300 wide.
+- **Blocking:** no. Lab cuts the text after a number of characters, into a label for each line. It does not know the
+  width of a character, so the lines are shorter than they could be.
+
+## 13. Nothing says that a node or the window has a new size
+
+- **Kind:** missing feature
+- **Where:** nodis.h, the events
+- **Tried:** another number of columns for the cards when the user resizes the window (note 11).
+- **Expected:** an event when the size of a node or of the window changes, with the size in the layout's units.
+- **Actual:** there is none. nodis_node_rect has the size after the layout only.
+- **Steps:** look for one among the NODIS_EVENT_ names.
+- **Blocking:** no. Lab watches SDL's event of the window, and posts a function that reads the size afterwards.
+
+## 14. A modal does not say that Escape closed it
+
+- **Kind:** missing feature
+- **Where:** a modal that the application opens
+- **Tried:** the "New project" dialog, with what the user typed and a request that may be on its way.
+- **Expected:** an event or a callback when it closes, and a way to refuse.
+- **Actual:** Escape closes it without a word to the application, which still believes that it is open.
+- **Steps:** open a modal of your own with an "input" in it; press Escape.
+- **Blocking:** no. Lab takes the key itself, with a handler on the node above the dialog.

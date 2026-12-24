@@ -1,4 +1,4 @@
-/* server.h — a NeuroMZ server, over the NeuroMZ protocol (server.c). */
+/* server.h — a NeuroMZ server, over the NeuroMZ protocol (server.c, and jobs.c for its jobs). */
 #ifndef LAB_SERVER_H
 #define LAB_SERVER_H
 
@@ -7,21 +7,39 @@
 
 #include <nmzp.h>
 
-#include <signal.h>
-
 typedef struct lab_server {
     nmzp_client client;
     char project[65]; /* the profile's ("": the user's default) */
-    int known;        /* the status has what this session's server says */
-    char session[32];
+    lab_job job;      /* the job that ran at the last look (id "": none) */
+    double stage_s;   /* its plan's stages before it: the time of those that succeeded, */
+    int stages_done;  /* and how many */
 } lab_server;
 
-/* Prepare the connection that the configuration describes; nothing is sent yet. *stop turning non-zero ends the
- * waits for the server. 0 = ok; -1 = err says why not (no password). */
-int lab_server_init(lab_server *v, const lab_config *c, const volatile sig_atomic_t *stop, char *err, size_t errn);
+/* Prepare the connection that the configuration describes; nothing is sent yet. 0 = ok; -1 = err says why
+ * not (no password). */
+int lab_server_init(lab_server *v, const lab_config *c, char *err, size_t errn);
 void lab_server_close(lab_server *v);
-/* Ask the server whether it is there, connecting if need be. After a new connection, ask it for everything that is
- * in the status. 0 = it answered; -1 = *e says why not. */
+
+/* These connect if need be. 0 = ok; -1 = *e says why not. */
+
+/* Ask the server for everything that is in the status. */
 int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e);
+/* Ask only for the user's jobs that run (the status has the user already). */
+int lab_server_check_jobs(lab_server *v, lab_status *s, nmzp_error *e);
+int lab_server_create_project(lab_server *v, const char *name, nmzp_error *e);
+
+/* ---- for the files that make requests */
+
+typedef struct lab_request {
+    nmzp_buf b;
+    nmzp_mw w; /* a map, for the arguments */
+} lab_request;
+
+/* Begin a request, with the project if it is not "". */
+void lab_request_begin(lab_request *r, const char *op, const char *project);
+/* Send it, and free it. 0 = *out is the answer, to free; -1 = *e says why there is none. */
+int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e);
+/* the string at key, or "" */
+void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n);
 
 #endif /* LAB_SERVER_H */

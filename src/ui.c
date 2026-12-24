@@ -1,6 +1,8 @@
 /* ui.c — helpers to build and change nodes. */
 #include "ui.h"
 
+#include <SDL3/SDL_stdinc.h>
+
 #include <stdio.h>
 
 static nodis_status failed = NODIS_OK;
@@ -51,6 +53,58 @@ nodis_node *lab_dot(nodis_node *parent, double size) {
     lab_num(n, "height", size);
     lab_num(n, "radius", size / 2);
     return n;
+}
+
+nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t) {
+    nodis_node *n = lab_node(parent, "button");
+    lab_str(n, "text", text);
+    lab_color(n, "background", t->surface_alt);
+    lab_color(n, "color", t->text);
+    return n;
+}
+
+/* the bytes of the first line of text */
+static size_t line_length(const char *text, int columns) {
+    const char *p = text, *space = NULL;
+    int k;
+    for (k = 0; *p && *p != '\n'; k++) {
+        if (*p == ' ') space = p;
+        if (k == columns) return (size_t)((space && space > text ? space : p) - text);
+        SDL_StepUTF8(&p, NULL);
+    }
+    return (size_t)(p - text);
+}
+
+void lab_paragraph(nodis_node *parent, const char *text, int columns, nodis_color color) {
+    char line[512];
+    while (*text) {
+        size_t n = line_length(text, columns);
+        nodis_node *label;
+        snprintf(line, sizeof line, "%.*s", (int)n, text);
+        label = lab_label(parent, line);
+        lab_color(label, "color", color);
+        text += n;
+        if (*text == ' ' || *text == '\n') text++;
+    }
+}
+
+void lab_clear(nodis_node *n) {
+    nodis_node *child;
+    while ((child = nodis_node_first_child(n)) != NULL) nodis_node_free(child);
+}
+
+void lab_detach(nodis_node *n) {
+    if (nodis_node_parent(n)) lab_check(nodis_node_detach(n));
+}
+
+void lab_attach(nodis_node *parent, nodis_node *n) {
+    lab_detach(n);
+    lab_check(nodis_node_append(parent, n));
+}
+
+void lab_enable(nodis_node *n, int enabled) {
+    if (enabled) lab_check(nodis_node_clear_state(n, NODIS_STATE_DISABLED));
+    else lab_check(nodis_node_set_state(n, NODIS_STATE_DISABLED));
 }
 
 void lab_num(nodis_node *n, const char *key, double value) { lab_check(nodis_node_set_number(n, key, value)); }

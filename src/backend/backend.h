@@ -9,17 +9,30 @@
 #include <nodis/nodis.h>
 
 #define LAB_CHECK_INTERVAL_MS 30000
+#define LAB_JOB_INTERVAL_MS 5000 /* between two looks at a job that runs, while they are followed */
+#define LAB_TIMEOUT_S 10         /* to connect, and for each answer */
 
 typedef struct lab_backend lab_backend;
 
 /* Gets each new status on the window's loop. *s is valid until the next call, or lab_backend_stop. */
 typedef void (*lab_status_fn)(const lab_status *s, void *user);
 
-/* Start: connect, then check every interval_ms. NULL when there is no memory or thread for it. */
-lab_backend *lab_backend_start(nodis_window *win, int interval_ms, lab_status_fn fn, void *user);
-/* Stop and free it, before its window is freed (NULL is allowed). It takes a moment at most: an attempt to connect
- * that cannot be stopped ends by itself, without the window. */
+/* Start: connect, then check every check_ms. NULL when there is no memory or thread for it. */
+lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_status_fn fn, void *user);
+/* Stop and free it, before its window is freed (NULL is allowed). It takes a moment at most: a request that
+ * waits for its answer ends by itself, without the window. */
 void lab_backend_stop(lab_backend *b);
+
+/* These return at once; what comes of them comes later, on the window's loop. */
+
+/* Check now. When it is not connected, start again from the configuration, which may have changed. */
+void lab_backend_refresh(lab_backend *b);
+/* Follow the user's jobs: look now, then every job_ms while one runs; or (0) only with each check, as at first. */
+void lab_backend_follow_jobs(lab_backend *b, int on);
+/* How it ended: error is NULL when it went well. */
+typedef void (*lab_done_fn)(const char *error, void *user);
+/* Create a project on the server, one at a time; a status with it comes before fn is called. */
+void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);
