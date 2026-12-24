@@ -4,8 +4,6 @@
 #include "assets.h"
 #include "ui.h"
 
-#include <SDL3/SDL.h>
-
 #include <stdlib.h>
 
 #define WINDOW_WIDTH 1280
@@ -27,6 +25,8 @@ static void show_status(const lab_status *s, void *user) {
     show_connection(app);
     lab_topbar_set_account(&app->topbar, app, s);
     lab_home_show(&app->home, s);
+    lab_settings_show(&app->settings, s);
+    lab_password_show(&app->password, app, s);
 }
 
 /* While the mouse is on the connection its tooltip counts the seconds since the check: again when the next is over. */
@@ -66,34 +66,6 @@ void lab_app_switch(lab_app *app, const char *profile) {
     lab_check(lab_backend_switch(app->backend, profile) ? NODIS_ERR_NOMEM : NODIS_OK);
 }
 
-/* ------------------------------------------------------ the window's size */
-
-static double display_scale(void) {
-    SDL_Window **all = SDL_GetWindows(NULL);
-    float scale = all && all[0] ? SDL_GetWindowDisplayScale(all[0]) : 0;
-    SDL_free(all);
-    return scale > 0 ? (double)scale : 1;
-}
-
-void lab_app_fit(lab_app *app) {
-    double menu = 0;
-    nodis_node_get_number(app->sidemenu.bar, "width", &menu);
-    lab_home_set_width(&app->home, (double)nodis_node_rect(nodis_window_root(app->win)).w / display_scale() - menu -
-                                       LAB_LINE_WIDTH);
-    if (app->status) lab_home_show(&app->home, app->status);
-}
-
-static void fit(void *user) { lab_app_fit(user); }
-
-/* Nodis has no event for it (NODIS-NOTES.md). The window itself takes the new size after this, before it calls fit. */
-static bool SDLCALL on_sdl_event(void *user, SDL_Event *ev) {
-    lab_app *app = user;
-    if (ev->type == SDL_EVENT_WINDOW_RESIZED || ev->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
-        ev->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED)
-        nodis_window_post(app->win, fit, app);
-    return true;
-}
-
 /* ----------------------------------------------------------- the window */
 
 static void build(lab_app *app) {
@@ -106,8 +78,9 @@ static void build(lab_app *app) {
     lab_num(body, "grow", 1);
     lab_sidemenu_build(&app->sidemenu, app, body, t);
     lab_line(body, "width", t);
-    lab_pages_build(&app->pages, body, t);
+    lab_pages_build(&app->pages, app, body, t);
     lab_home_build(&app->home, app, app->pages.pages[LAB_PAGE_HOME], t);
+    lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_line(root, "height", t);
     lab_statusbar_build(&app->statusbar, root, t);
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
@@ -115,8 +88,6 @@ static void build(lab_app *app) {
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_LEAVE, on_leave_connection,
                                      app));
     lab_app_show(app, LAB_PAGE_HOME);
-    lab_app_fit(app);
-    lab_check(SDL_AddEventWatch(on_sdl_event, app) ? NODIS_OK : NODIS_ERR_NOMEM);
     lab_app_set_connection(app, LAB_CONNECTION_NONE, "Not connected", "Never checked");
 }
 
@@ -146,9 +117,9 @@ nodis_status lab_app_run(lab_app *app) {
 
 void lab_app_free(lab_app *app) {
     if (!app) return;
-    SDL_RemoveEventWatch(on_sdl_event, app);
     lab_backend_stop(app->backend);
     lab_home_free(&app->home);
+    lab_settings_free(&app->settings);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
     free(app);

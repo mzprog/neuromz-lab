@@ -11,8 +11,6 @@
 const char *texts(const nodis_node *n);
 /* n shows this text, with others or not */
 int has(const nodis_node *n, const char *want);
-/* the same for a text that is cut into lines */
-int has_lines(const nodis_node *n, const char *want);
 int in_window(const nodis_node *n);
 /* the text that follows `name` in n ("" when there is none) */
 void value_in(const nodis_node *n, const char *name, char *out, size_t size);

@@ -3,23 +3,38 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home page; each other
-page only shows its title.
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home and Settings
+pages; each other page only shows its title.
 
 ## The connection
 
 Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
-with the same meaning and the same messages, and never writes it. It opens the default profile: a server, or this
-computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when
-it is lost. After a login that the server refused it waits 5 minutes, or as long as the server says, because a server
-locks out who fails too often.
+with the same meaning and the same messages, but for a saved password (below). It opens the default profile: a server,
+or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as
+often when it is lost. After a login that the server refused it waits 5 minutes, or as long as the server says,
+because a server locks out who fails too often.
 
 "Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
 profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
 Clicking the line under a profile's name does nothing, only the name chooses it.
 
-Lab cannot ask for a password: a profile with `user =` needs `password_command`, `password_env` or the variable
-`NEUROMZ_PASSWORD`.
+A profile with `user =` gets its password from its key `password`, or else as with `neuromz`: from `password_command`,
+`password_env` or the variable `NEUROMZ_PASSWORD`. When there is none, Lab asks for it, and asks again when the server
+refuses it. The password is kept until Lab closes. With "Save password" it goes into the file, as readable text, once
+the server has taken it. **`neuromz` refuses a profile that has the key `password`** ("a password is never kept in
+client.conf"); the file's other profiles still work with it.
+
+## Settings
+
+"Settings" in the avatar's menu lists the profiles, with a form for the one chosen: its name, this computer or a server,
+the host and the port, and the token, or the user and the password. "Test connection" tries what is in the form, without
+saving it. "Add profile", there or in the avatar's menu, begins a new one.
+
+"Save" reads the file again and changes in it only the values that were changed in the form. Comments, the order, all
+other keys and what others changed meanwhile stay, and so do the file's permissions. When the current profile was
+edited, Lab connects again. A value that the file cannot hold is refused: one with ` #` in it, or with a space at an
+end. A new name does not take along the project that `neuromz project use` remembers for the old one, in
+`client.state`.
 
 ## Home
 
@@ -29,7 +44,7 @@ creates one. While a job of the user runs in the current project, its progress i
 `neuromz jobs wait MODEL`, asked every 5 s. With several, it is the one that started first.
 
 Without a connection it shows why, and "Retry now" starts over, from the configuration file. For a profile of this
-computer it shows only the devices. The server's port is shown nowhere.
+computer it shows only the devices. The server's port shows only in the form of the Settings page.
 
 ## Build and run
 
@@ -50,12 +65,13 @@ cmake --build build
 ## Tests
 
 They run the app without a display. The smoke test goes through the pages and the menus. The config test reads sample
-files, and checks that `neuromz` reads the same from them. The connect tests start a `neuromz-server` of their own on
-a free port, stop it and start it again; they never read your configuration. The home tests compare the Home page with
-what `neuromz` says, also while a small model trains (this needs the program `script`, of util-linux). The switch tests go
-from one profile to another, between two servers and this computer, and to servers that are down or never answer. Both
-programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
-`-DLAB_SERVER_PROGRAM=FILE`.
+files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to
+the last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it
+again; they never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a
+small model trains (this needs the program `script`, of util-linux). The switch tests go from one profile to another,
+between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add and
+test profiles in the Settings page, and give passwords in the dialog. Both programs are built from `../neuromz-cli`
+and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -72,11 +88,14 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/sidemenu.c` | the menu at the left |
 | `src/pages.c` | the pages of the main area |
 | `src/home.c`, `src/newproject.c` | the Home page; its "New project" dialog |
+| `src/settings.c` | the Settings page |
+| `src/password.c` | the dialog that asks for a password |
 | `src/statusbar.c` | the connection, at the bottom |
 | `src/connection.c` | the colour and the texts of each state of the connection |
 | `src/assets.c`, `src/ui.c`, `src/format.c` | loading the fonts and icons; helpers to build nodes; times and sizes as text |
 | `src/backend/backend.c` | what talks to NeuroMZ: a thread for the profile in use, which connects and checks; the UI sees `backend.h` and `status.h` only |
-| `src/backend/config.c` | the client configuration |
+| `src/backend/config.c`, `src/backend/conffile.c` | the client configuration, and the format of its file |
+| `src/backend/profile.c` | changes a profile in that file |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |

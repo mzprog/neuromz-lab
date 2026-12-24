@@ -1,0 +1,331 @@
+/* settings.c — the Settings page: at the left the profiles, at the right a form in two columns for the one chosen. The
+ * form is filled when a profile is chosen or saved, never by a status: what the user types stays. */
+#include "settings.h"
+
+#include "app.h"
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define LIST_WIDTH 260
+#define FORM_MIN_WIDTH 420
+#define FIELD_MIN_WIDTH 180
+#define SHOW_WIDTH 80
+#define OUTCOME_HEIGHT 20 /* a line: the buttons under it stay where they are when it comes and goes */
+#define SERVER "remote" /* the modes, */
+#define LOCAL "local"
+#define WITH_TOKEN "token" /* and the logins, in their dropdowns */
+#define WITH_PASSWORD "password"
+
+static const char *text_of(const nodis_node *n, const char *key) {
+    const char *s = "";
+    nodis_node_get_string(n, key, &s);
+    return s;
+}
+
+static int is_server(const lab_settings *s) { return !strcmp(text_of(s->mode, "value"), SERVER); }
+static int with_password(const lab_settings *s) { return !strcmp(text_of(s->login, "value"), WITH_PASSWORD); }
+
+static void say(lab_settings *s, const char *text, nodis_color color) {
+    lab_str(s->outcome, "text", text);
+    lab_color(s->outcome, "color", color);
+}
+
+/* --------------------------------------------------- the form's values */
+
+/* n is in parent, after what is there, or nowhere. (What stays is not touched: it may have the focus.) */
+static void place(nodis_node *parent, nodis_node *n, int shown) {
+    if (!shown) lab_detach(n);
+    else if (!nodis_node_parent(n)) lab_attach(parent, n);
+}
+
+/* Show the fields that the mode and the login need. */
+static void arrange(lab_settings *s) {
+    int server = is_server(s);
+    place(s->fields, s->server, server);
+    place(s->fields, s->sign_in, server);
+    place(s->fields, s->account, server && with_password(s));
+    place(s->sign_in, s->token.field, !with_password(s));
+    place(s->sign_in, s->no_token, with_password(s));
+}
+
+static void hide(lab_secret *x, int hidden) {
+    lab_check(nodis_node_set_bool(x->input, "password", hidden));
+    lab_str(x->show, "text", hidden ? "Show" : "Hide");
+}
+
+/* 0 = ok; -1 = the text is too long, and that is said */
+static int take(lab_settings *s, const nodis_node *input, const char *what, char *out, size_t n) {
+    char text[80];
+    if (snprintf(out, n, "%s", text_of(input, "value")) < (int)n) return 0;
+    snprintf(text, sizeof text, "the %s is longer than %d characters", what, (int)n - 1);
+    say(s, text, nodis_window_theme(s->app->win)->danger);
+    return -1;
+}
+
+/* What the form says; the login that is not chosen is empty. 0 = ok; -1 = why not is said. */
+static int read_form(lab_settings *s, lab_profile_values *v) {
+    memset(v, 0, sizeof *v);
+    v->has_source = s->was.has_source;
+    v->local = !is_server(s);
+    if (take(s, s->name, "name", v->name, sizeof v->name) || take(s, s->host, "host", v->host, sizeof v->host) ||
+        take(s, s->port, "port", v->port, sizeof v->port))
+        return -1;
+    if (!with_password(s)) return take(s, s->token.input, "token", v->token, sizeof v->token);
+    if (take(s, s->user, "user", v->user, sizeof v->user)) return -1;
+    return take(s, s->password.input, "password", v->password, sizeof v->password);
+}
+
+static void fill(lab_settings *s, const lab_profile_values *v) {
+    lab_backend_cancel_test(s->app->backend);
+    lab_enable(s->test, 1);
+    lab_str(s->title, "text", v->name[0] ? v->name : "New profile");
+    lab_str(s->name, "value", v->name);
+    lab_str(s->mode, "value", v->local ? LOCAL : SERVER);
+    lab_str(s->host, "value", v->host);
+    lab_str(s->port, "value", v->port);
+    lab_str(s->login, "value", v->user[0] && !v->token[0] ? WITH_PASSWORD : WITH_TOKEN);
+    lab_str(s->user, "value", v->user);
+    hide(&s->token, 1);
+    hide(&s->password, 1);
+    lab_str(s->token.input, "value", v->token);
+    lab_str(s->password.input, "value", v->password);
+    lab_str(s->password.input, "placeholder", v->has_source ? "From where the profile says" : "Asked when connecting");
+    arrange(s);
+    say(s, "", nodis_window_theme(s->app->win)->text_muted);
+    s->was.has_source = v->has_source;
+    read_form(s, &s->was); /* (what the form cannot show is no change) */
+}
+
+/* Fill the form with a profile, as it is in the file now. */
+static void load(lab_settings *s, const char *name) {
+    lab_profile_values v;
+    char err[1200];
+    int failed = lab_profile_read(name, &v, err, sizeof err);
+    if (!*name) v.local = 0; /* (a new one is for a server) */
+    fill(s, &v);
+    if (failed) say(s, err, nodis_window_theme(s->app->win)->danger);
+    if (s->app->status) lab_settings_show(s, s->app->status);
+}
+
+/* -------------------------------------------------------- what is clicked */
+
+static void on_profile(nodis_event *ev, void *user) {
+    char name[64];
+    snprintf(name, sizeof name, "%s", text_of(nodis_node_first_child(ev->current), "text"));
+    load(user, name);
+}
+
+static void on_add(nodis_event *ev, void *user) {
+    (void)ev;
+    load(user, "");
+}
+
+/* what was found is about other values */
+static void on_change(nodis_event *ev, void *user) {
+    lab_settings *s = user;
+    (void)ev;
+    lab_backend_cancel_test(s->app->backend);
+    lab_enable(s->test, 1);
+    say(s, "", nodis_window_theme(s->app->win)->text_muted);
+    arrange(s);
+}
+
+static void on_show(nodis_event *ev, void *user) {
+    lab_secret *x = user;
+    int hidden = 0;
+    (void)ev;
+    nodis_node_get_bool(x->input, "password", &hidden);
+    hide(x, !hidden);
+}
+
+static void on_tested(int works, const char *text, void *user) {
+    lab_settings *s = user;
+    const nodis_theme *t = nodis_window_theme(s->app->win);
+    lab_enable(s->test, 1);
+    say(s, text, works ? t->success : t->danger);
+}
+
+static void on_test(nodis_event *ev, void *user) {
+    lab_settings *s = user;
+    lab_profile_values now;
+    (void)ev;
+    if (read_form(s, &now)) return;
+    say(s, "Connecting…", nodis_window_theme(s->app->win)->text_muted);
+    lab_enable(s->test, 0);
+    lab_backend_test_profile(s->app->backend, &s->was, &now, on_tested, s);
+}
+
+static void on_save(nodis_event *ev, void *user) {
+    lab_settings *s = user;
+    const nodis_theme *t = nodis_window_theme(s->app->win);
+    lab_profile_values now;
+    char err[1200];
+    (void)ev;
+    if (read_form(s, &now)) return;
+    if (lab_backend_save_profile(s->app->backend, &s->was, &now, err, sizeof err)) {
+        say(s, err, t->danger);
+        return;
+    }
+    load(s, now.name);
+    say(s, "Saved", t->success);
+}
+
+/* --------------------------------------------------------------- building */
+
+/* a small name over a control, in one of the two columns */
+static nodis_node *field(nodis_node *row, const char *name, const nodis_theme *t) {
+    nodis_node *n = lab_node(row, "field");
+    lab_num(n, "grow", 1);
+    lab_num(n, "min_width", FIELD_MIN_WIDTH);
+    lab_num(n, "gap", t->spacing[1]);
+    lab_muted(n, name, t);
+    return n;
+}
+
+/* a row of the form; the columns are as wide in each */
+static nodis_node *row(nodis_node *form, const nodis_theme *t) {
+    nodis_node *n = lab_node(form, "row");
+    lab_str(n, "direction", "row");
+    lab_num(n, "gap", t->spacing[4]);
+    return n;
+}
+
+static nodis_node *input(lab_settings *s, nodis_node *parent) {
+    nodis_node *n = lab_node(parent, "input");
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_change, s));
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_SUBMIT, on_save, s));
+    return n;
+}
+
+static void build_secret(lab_settings *s, lab_secret *x, nodis_node *parent, const char *name, const nodis_theme *t) {
+    nodis_node *n;
+    x->field = field(parent, name, t);
+    n = lab_row(x->field, "secret");
+    lab_num(n, "gap", t->spacing[1]);
+    x->input = input(s, n);
+    lab_num(x->input, "grow", 1);
+    x->show = lab_quiet_button(n, "Show", t);
+    lab_num(x->show, "width", SHOW_WIDTH);
+    lab_on_click(x->show, on_show, x);
+}
+
+/* a dropdown with two options */
+static nodis_node *choice(lab_settings *s, nodis_node *parent, const char *const values[2],
+                          const char *const texts[2]) {
+    nodis_node *n = lab_node(parent, "dropdown");
+    int i;
+    for (i = 0; i < 2; i++) {
+        nodis_node *option = lab_node(n, "option");
+        lab_str(option, "value", values[i]);
+        lab_str(option, "text", texts[i]);
+    }
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_change, s));
+    return n;
+}
+
+static void build_fields(lab_settings *s, nodis_node *form, const nodis_theme *t) {
+    static const char *const modes[] = {SERVER, LOCAL}, *const mode_texts[] = {"Server", "This computer"};
+    static const char *const logins[] = {WITH_TOKEN, WITH_PASSWORD},
+                             *const login_texts[] = {"Token", "User and password"};
+    nodis_node *first;
+    s->fields = lab_node(form, "fields");
+    lab_num(s->fields, "gap", t->spacing[3]);
+    first = row(s->fields, t);
+    s->name = input(s, field(first, "Name", t));
+    s->mode = choice(s, field(first, "Mode", t), modes, mode_texts);
+    s->server = row(s->fields, t);
+    s->host = input(s, field(s->server, "Host", t));
+    s->port = input(s, field(s->server, "Port", t));
+    s->sign_in = row(s->fields, t);
+    s->login = choice(s, field(s->sign_in, "Sign in with", t), logins, login_texts);
+    build_secret(s, &s->token, s->sign_in, "Token", t);
+    s->no_token = field(s->sign_in, "", t);
+    s->account = row(s->fields, t);
+    s->user = input(s, field(s->account, "User", t));
+    build_secret(s, &s->password, s->account, "Password", t);
+}
+
+void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
+    nodis_node *scroll = lab_node(page, "scroll"), *columns, *panel, *buttons;
+    s->app = app;
+    lab_num(scroll, "grow", 1);
+    lab_num(page, "padding_right", 0); /* the scrollbar is at the window's edge */
+    lab_num(page, "padding_bottom", 0);
+    columns = lab_node(scroll, "columns");
+    lab_num(columns, "padding_right", t->spacing[5]);
+    lab_num(columns, "padding_bottom", t->spacing[5]);
+    lab_str(columns, "direction", "row");
+    lab_str(columns, "align", "start");
+    lab_check(nodis_node_set_bool(columns, "flex_wrap", 1));
+    lab_num(columns, "gap", t->spacing[4]);
+
+    panel = lab_node(columns, "panel");
+    lab_num(panel, "width", LIST_WIDTH);
+    lab_num(panel, "gap", t->spacing[3]);
+    lab_heading(panel, "Profiles", t->font_normal);
+    s->list = lab_node(panel, "profiles");
+    lab_num(s->list, "gap", t->spacing[1]);
+    s->add = lab_quiet_button(panel, "Add profile", t);
+    lab_on_click(s->add, on_add, s);
+
+    panel = lab_node(columns, "panel");
+    lab_num(panel, "grow", 1);
+    lab_num(panel, "min_width", FORM_MIN_WIDTH);
+    lab_num(panel, "gap", t->spacing[4]);
+    s->title = lab_heading(panel, "", t->font_large);
+    build_fields(s, panel, t);
+    s->outcome = lab_paragraph(panel, "", t->text_muted);
+    lab_num(s->outcome, "min_height", OUTCOME_HEIGHT);
+    buttons = lab_row(panel, "buttons");
+    lab_num(buttons, "gap", t->spacing[2]);
+    s->test = lab_quiet_button(buttons, "Test connection", t);
+    lab_on_click(s->test, on_test, s);
+    lab_spacer(buttons);
+    s->save = lab_node(buttons, "button");
+    lab_str(s->save, "text", "Save");
+    lab_on_click(s->save, on_save, s);
+}
+
+void lab_settings_free(lab_settings *s) {
+    nodis_node_free(s->token.field);
+    nodis_node_free(s->no_token);
+    nodis_node_free(s->server);
+    nodis_node_free(s->sign_in);
+    nodis_node_free(s->account);
+}
+
+/* --------------------------------------------------------------- the page */
+
+void lab_settings_open(lab_settings *s) {
+    lab_profile_values now;
+    if (!text_of(s->mode, "value")[0] || (!read_form(s, &now) && !memcmp(&now, &s->was, sizeof now)))
+        load(s, s->app->status ? s->app->status->profile : "");
+}
+
+void lab_settings_add(lab_settings *s) { load(s, ""); }
+
+static void add_entry(lab_settings *s, const char *name, const char *where, int chosen) {
+    const nodis_theme *t = nodis_window_theme(s->app->win);
+    nodis_node *n = lab_node(s->list, "button");
+    lab_num(n, "padding", t->spacing[2]);
+    lab_num(n, "gap", t->spacing[0]);
+    lab_color(n, "background", chosen ? t->surface_alt : t->surface);
+    lab_color(lab_label(n, name), "color", t->text);
+    lab_muted(n, where, t);
+    if (*where) lab_on_click(n, on_profile, s);
+}
+
+void lab_settings_show(lab_settings *s, const lab_status *status) {
+    size_t i;
+    lab_clear(s->list);
+    for (i = 0; i < status->profile_count; i++) {
+        const lab_profile *p = &status->profiles[i];
+        char where[320];
+        snprintf(where, sizeof where, "%s%s", p->host[0] ? p->host : "server",
+                 strcmp(p->name, status->profile) ? "" : " · current");
+        add_entry(s, p->name, where, !strcmp(p->name, s->was.name));
+    }
+    if (!s->was.name[0]) add_entry(s, "New profile", "not saved yet", 1);
+}

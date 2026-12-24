@@ -1,0 +1,28 @@
+/* profile.h — a profile of the client configuration as the Settings page shows and changes it (profile.c). */
+#ifndef LAB_PROFILE_H
+#define LAB_PROFILE_H
+
+#include "config.h"
+
+/* what the user edits; the rest of the profile stays as it is in the file */
+typedef struct lab_profile_values {
+    char name[64]; /* "" before it is saved for the first time */
+    int local;     /* it is this computer, not a server */
+    char host[260], port[8]; /* an IPv6 address is in [ ]; the port "": the default one */
+    char token[512];         /* "": none, and so are these: */
+    char user[65], password[512];
+    int has_source; /* (to read) without a password here, the profile says where it comes from */
+} lab_profile_values;
+
+/* These work on the file that lab_config_path names. 0 = ok; -1 = err says why not. */
+
+/* Read a profile; one that is not there has the values of a new one. */
+int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t errn);
+/* Change in the file what differs between `was` (as lab_profile_read gave it; its name "" for a new profile) and `now`,
+ * and nothing else. The file is read again for it, so what others changed in it meanwhile stays. */
+int lab_profile_save(const lab_profile_values *was, const lab_profile_values *now, char *err, size_t errn);
+/* The configuration that `now` would be once it is saved; the file does not change. */
+int lab_profile_config(const lab_profile_values *was, const lab_profile_values *now, lab_config *c, char *err,
+                       size_t errn);
+
+#endif /* LAB_PROFILE_H */

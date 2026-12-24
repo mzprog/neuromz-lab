@@ -4,6 +4,7 @@
 #ifndef LAB_BACKEND_H
 #define LAB_BACKEND_H
 
+#include "profile.h"
 #include "status.h"
 
 #include <nodis/nodis.h>
@@ -33,10 +34,29 @@ int lab_backend_switch(lab_backend *b, const char *profile);
 void lab_backend_refresh(lab_backend *b);
 /* Follow the user's jobs: look now, then every job_ms while one runs; or (0) only with each check, as at first. */
 void lab_backend_follow_jobs(lab_backend *b, int on);
+/* Try again with this password, which a status asked for. It is kept for this run, unless the server refuses it. */
+void lab_backend_give_password(lab_backend *b, const char *password);
 /* How it ended: error is NULL when it went well. */
 typedef void (*lab_done_fn)(const char *error, void *user);
 /* Create a project on the server, one at a time; a status with it comes before fn is called. */
 void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user);
+
+/* Try what `now` would be once saved (lab_profile_save), and connect to its server, one at a time; fn gets how that
+ * went, in words: works is 0 when it did not. It has nothing to do with the profile in use. */
+typedef void (*lab_test_fn)(int works, const char *text, void *user);
+void lab_backend_test_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now,
+                              lab_test_fn fn, void *user);
+/* fn is not called any more (NULL is allowed). */
+void lab_backend_cancel_test(lab_backend *b);
+
+/* ---- These change the configuration, before they return. 0 = ok; -1 = err says why not. */
+
+/* lab_profile_save; a profile in use is connected to again, with its new values. A status with the profiles that there
+ * are now follows. */
+int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now, char *err,
+                             size_t errn);
+/* Save the password that was given for the profile in use. */
+int lab_backend_save_password(lab_backend *b, char *err, size_t errn);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);

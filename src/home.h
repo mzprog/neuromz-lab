@@ -32,13 +32,10 @@ typedef struct lab_home {
     nodis_node *content, *header, *title, *subtitle, *refresh;
     lab_card running; /* in the content only while a job runs */
     nodis_node *monitor;
-    nodis_node *rows; /* with the cards */
+    nodis_node *rows; /* with the cards, as many in one as fit */
     lab_card cards[LAB_CARD_COUNT];
     nodis_node *new_project;
     lab_new_project dialog;
-    double width;     /* the page's, in logical pixels */
-    int columns, all; /* how the cards lie now: how many fit in a row; all of them, or only the devices */
-    int text_columns; /* how many characters of a text fit in the card with the devices */
 
     /* connecting, and not connected */
     nodis_node *connecting;    /* the lines in the middle */
@@ -52,7 +49,5 @@ void lab_home_build(lab_home *h, struct lab_app *app, nodis_node *page, const no
 /* Free what is not in the tree now: before the window. */
 void lab_home_free(lab_home *h);
 void lab_home_show(lab_home *h, const lab_status *s);
-/* The page has this width now, in logical pixels: the next lab_home_show lays the cards out for it. */
-void lab_home_set_width(lab_home *h, double width);
 
 #endif /* LAB_HOME_H */

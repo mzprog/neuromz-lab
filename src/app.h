@@ -15,6 +15,8 @@
 #include "connection.h"
 #include "home.h"
 #include "pages.h"
+#include "password.h"
+#include "settings.h"
 #include "sidemenu.h"
 #include "statusbar.h"
 #include "topbar.h"
@@ -27,6 +29,8 @@ typedef struct lab_app {
     lab_sidemenu sidemenu;
     lab_pages pages;
     lab_home home;
+    lab_settings settings;
+    lab_password password;
     lab_statusbar statusbar;
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
@@ -46,8 +50,6 @@ nodis_status lab_app_run(lab_app *app);
 /* (NULL is allowed) */
 void lab_app_free(lab_app *app);
 
-/* Lay out again what depends on the room there is: after the window or the side menu changed its size. */
-void lab_app_fit(lab_app *app);
 /* Go to a page. */
 void lab_app_show(lab_app *app, lab_page page);
 /* Show the name of the loaded model (NULL: none). */

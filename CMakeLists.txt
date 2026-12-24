@@ -66,13 +66,15 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # ----------------------------------------------------------------- the app
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
-add_library(lab_backend STATIC src/backend/backend.c src/backend/config.c src/backend/devices.c src/backend/jobs.c
-                               src/backend/platform.c src/backend/server.c)
+add_library(lab_backend STATIC src/backend/backend.c src/backend/conffile.c src/backend/config.c
+                               src/backend/devices.c src/backend/jobs.c src/backend/platform.c src/backend/profile.c
+                               src/backend/server.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
-add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/newproject.c
-                           src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
+add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/settings.c
+                           src/newproject.c src/password.c src/statusbar.c src/connection.c src/format.c
+                           src/assets.c src/ui.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -95,6 +97,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   connect-*   the connection, to a neuromz-server that the test starts on a free port
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
+#   settings-*  the Settings page and the dialog that asks for a password
 # The two programs are built here from their checkouts, unless LAB_CLI_PROGRAM and LAB_SERVER_PROGRAM name built ones.
 enable_testing()
 set(LAB_CLI_PROGRAM "" CACHE FILEPATH "A neuromz program for the tests (else built from ../neuromz-cli)")
@@ -122,7 +125,7 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
-foreach(t smoke_test config_test connect_test home_test switch_test)
+foreach(t smoke_test config_test profile_test connect_test home_test switch_test settings_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
@@ -144,7 +147,8 @@ add_test(NAME clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${LAB_TEST_DIR})
 set_tests_properties(clean PROPERTIES FIXTURES_SETUP files)
 add_test(NAME smoke COMMAND smoke_test)
 add_test(NAME config COMMAND config_test ${_cli_program} ${LAB_TEST_DIR}/config)
-set(LAB_TESTS smoke config)
+add_test(NAME profile COMMAND profile_test ${_cli_program} ${LAB_TEST_DIR}/profile)
+set(LAB_TESTS smoke config profile)
 foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
@@ -157,8 +161,15 @@ foreach(s all job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
   list(APPEND LAB_TESTS switch-${s})
 endforeach()
+foreach(s edit add password save cancel login silent)
+  add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}
+                                      ${LAB_TEST_DIR}/settings-${s})
+  list(APPEND LAB_TESTS settings-${s})
+endforeach()
 set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")
+# (it compares what two programs saw of a job at the same moments: others beside it make them miss each other)
+set_tests_properties(home-figures PROPERTIES RUN_SERIAL ON)
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT
                "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")

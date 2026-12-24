@@ -1,5 +1,5 @@
 /* config_test.c — the reader of the client configuration, against sample files: what it reads from each, and that the
- * neuromz program reads the same from it.
+ * neuromz program reads the same from it, but for a password.
  *
  *   config_test NEUROMZ DIR     the program to compare with; a folder for the files
  *
@@ -108,8 +108,6 @@ static const sample samples[] = {
      .error = ":3: user is a name (A-Z a-z 0-9 . _ -)"},
     {.what = "a project's name", .text = "default = a\n[a]\nproject = a/b\n",
      .error = ":3: project is a name (A-Z a-z 0-9 . _ -)"},
-    {.what = "a password", .text = "default = a\n[a]\npassword = x\n",
-     .error = ":3: a password is never kept in client.conf"},
     {.what = "save", .text = "default = a\n[a]\nsave = here\n", .error = ":3: save is server or client"},
     {.what = "an unknown key", .text = "default = a\n[a]\ncolour = red\n",
      .error = ":3: unknown key 'colour' (mode, host, port, token, user, password_env, password_command, project, "
@@ -234,20 +232,35 @@ static void check_path(void) {
 #endif
 }
 
+/* Lab reads it; the program refuses a profile that has one, and only that. */
+static void check_saved_password(void) {
+    static const char text[] = "default = a\n[a]\nhost = 127.0.0.1:1\nuser = sam\npassword = a b;c # mine\n"
+                               "password_command = exit 3\n[b]\nhost = 127.0.0.1:1\n";
+    lab_config c;
+    char err[1200], want[1200];
+    set_variable("NEUROMZ_PROJECT", NULL);
+    CHECK(write_private(conf, text) == 0);
+    CHECK(lab_config_read(conf, "", &c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
+    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
+    snprintf(want, sizeof want, "%s:5: a password is never kept in client.conf", conf);
+    check_program(NULL, &c, want);
+    CHECK(lab_config_read(conf, "b", &c, err, sizeof err) == 0);
+    check_program("b", &c, NULL);
+}
+
 static void check_password(void) {
     lab_config c = {.user = "sam", .password_env = "LAB_TEST_PASSWORD"};
-    char password[64], err[1200];
+    char err[1200];
     set_variable("LAB_TEST_PASSWORD", "from the variable");
-    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == 0);
-    CHECK(same_text(password, "from the variable"));
+    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "from the variable"));
     set_variable("LAB_TEST_PASSWORD", NULL);
-    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == -1);
-    CHECK(strstr(err, "no password for sam") != NULL);
+    c.password[0] = '\0';
+    CHECK(lab_config_password(&c, err, sizeof err) == 1 && same_text(err, "no password for sam"));
     snprintf(c.password_command, sizeof c.password_command, "echo printed");
-    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == 0);
-    CHECK(same_text(password, "printed"));
+    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "printed"));
+    c.password[0] = '\0';
     snprintf(c.password_command, sizeof c.password_command, "exit 3");
-    CHECK(lab_config_password(&c, password, sizeof password, err, sizeof err) == -1);
+    CHECK(lab_config_password(&c, err, sizeof err) == -1);
     CHECK(same_text(err, "password_command (exit 3) failed or printed nothing"));
 }
 
@@ -273,6 +286,7 @@ int main(int argc, char **argv) {
         check_list(lists[i].text, lists[i].want);
     }
     check_password();
+    check_saved_password();
     check_path();
     return checks_done("config");
 }

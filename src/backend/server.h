@@ -15,13 +15,14 @@ typedef struct lab_server {
     int stages_done;  /* and how many */
 } lab_server;
 
-/* Prepare the connection that the configuration describes; nothing is sent yet. 0 = ok; -1 = err says why
- * not (no password). */
-int lab_server_init(lab_server *v, const lab_config *c, char *err, size_t errn);
+/* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. */
+void lab_server_init(lab_server *v, const lab_config *c);
 void lab_server_close(lab_server *v);
 
 /* These connect if need be. 0 = ok; -1 = *e says why not. */
 
+/* Ask the server only what it is and who the user is. */
+int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e);
 /* Ask the server for everything that is in the status. */
 int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e);
 /* Ask only for the user's jobs that run (the status has the user already). */

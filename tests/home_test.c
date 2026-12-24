@@ -275,7 +275,7 @@ static void at_end(void) {
 static lab_new_project *dialog(void) { return &app->home.dialog; }
 static int is_open(void) { return dialog()->dialog && nodis_node_rect(dialog()->create).w > 0; }
 static int is_closed(void) { return !dialog()->dialog; }
-static int is_refused(void) { return dialog()->dialog && nodis_node_first_child(dialog()->error) != NULL; }
+static int is_refused(void) { return dialog()->dialog && texts(dialog()->error)[0]; }
 
 static void click_new(void) { click(app->home.new_project); }
 static void escape(void) { press(SDLK_ESCAPE); }
@@ -389,29 +389,35 @@ static void at_local(void) {
     close_window();
 }
 
-/* The cards lie in as many columns as fit, and none is outside the page. Those of a row fill it, and are alike in
- * width and height. */
+/* The cards lie in lines, in their order: in each as many as fit, which fill it and are alike in width and height.
+ * Returns how many are in the first. */
 static int columns(void) {
     nodis_rect area = nodis_node_rect(app->pages.area);
-    int i, n = 0;
-    float right = -1;
-    for (i = 0; i < LAB_CARD_COUNT; i++) {
-        nodis_rect c = nodis_node_rect(app->home.cards[i].panel);
-        nodis_rect row = nodis_node_rect(nodis_node_parent(app->home.cards[i].panel));
-        double beside = (double)nodis_node_child_count(nodis_node_parent(app->home.cards[i].panel));
-        CHECK(c.x >= area.x && c.x + c.w <= area.x + area.w && c.w >= 320);
-        CHECK(row.w == area.w - 48 && c.y == row.y && c.h == row.h);
-        CHECK(fabs(c.w - (row.w - 16 * (beside - 1)) / beside) <= 1);
-        if (c.x > right) right = c.x + c.w, n++;
+    float left = area.x + 24, room = area.w - 48;
+    int i, n, first = 0;
+    for (i = 0; i < LAB_CARD_COUNT; i += n) {
+        nodis_rect a = nodis_node_rect(app->home.cards[i].panel), c = a;
+        float right = left;
+        for (n = 0; i + n < LAB_CARD_COUNT; n++, right = c.x + c.w + 16) {
+            c = nodis_node_rect(app->home.cards[i + n].panel);
+            if (c.y != a.y) break;
+            CHECK(c.w >= 320 && c.h == a.h && fabs(c.w - a.w) <= 1 && fabs(c.x - right) <= 1);
+        }
+        CHECK(fabs(right - 16 - (left + room)) <= 1);
+        CHECK(i + n == LAB_CARD_COUNT || (float)(n + 1) * 336 - 16 > room); /* the next one does not fit */
+        if (!i) first = n;
     }
-    return n;
+    return first;
 }
 static void at_wide(void) {
     CHECK(columns() == 3);
     resize_window(900, 700);
 }
-static int is_narrow(void) { return nodis_node_rect(app->pages.area).w == 699 && app->home.columns == 1; }
-static void at_narrow(void) { resize_window(960, 700); }
+static int is_narrow(void) { return nodis_node_rect(app->pages.area).w == 699; }
+static void at_narrow(void) {
+    CHECK(columns() == 1);
+    resize_window(960, 700);
+}
 static int is_middle(void) { return nodis_node_rect(app->pages.area).w == 759; }
 static void at_middle(void) {
     CHECK(columns() == 2);

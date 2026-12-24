@@ -1,6 +1,6 @@
 /* platform.c — what differs between systems, done as the neuromz program does it. */
 #if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 #include "platform.h"
 
@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#if !defined(_WIN32)
+#include <errno.h>
+#include <unistd.h>
+#endif
 
 /* a variable's value, or `otherwise` when it is not set or empty */
 static const char *env_or(const char *name, const char *otherwise) {
@@ -29,6 +33,10 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
     (void)path;
     *mode = 0;
     return 0;
+}
+
+int lab_platform_replace_file(const char *path, const char *text) {
+    return SDL_SaveFile(path, text, strlen(text)) ? 0 : -1;
 }
 
 static FILE *open_command(const char *command) {
@@ -61,6 +69,59 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
     if (stat(path, &st)) return 0;
     *mode = (unsigned)(st.st_mode & 0777);
     return (st.st_mode & 077) != 0;
+}
+
+static int write_all(int fd, const char *text) {
+    size_t left = strlen(text);
+    while (left) {
+        ssize_t n = write(fd, text, left);
+        if (n < 0 && errno != EINTR) return -1;
+        if (n > 0) text += n, left -= (size_t)n;
+    }
+    return fsync(fd);
+}
+
+/* the mode and the owner of the file that it will replace */
+static int look_as(int fd, const struct stat *st) {
+    struct stat own;
+    if (fstat(fd, &own)) return -1;
+    if ((own.st_uid != st->st_uid || own.st_gid != st->st_gid) && fchown(fd, st->st_uid, st->st_gid)) return -1;
+    return fchmod(fd, st->st_mode & 07777);
+}
+
+/* A new file beside it takes its place: nobody reads half of it, and it is not lost when the disk is full. */
+static int replace_file(const char *path, const char *text) {
+    size_t size = strlen(path) + 8;
+    char *beside = malloc(size);
+    struct stat st;
+    int fd, failed = 1, there = !stat(path, &st), error;
+    if (!beside) return -1;
+    snprintf(beside, size, "%s.XXXXXX", path);
+    fd = (there && access(path, W_OK)) ? -1 : mkstemp(beside); /* (it is the user's alone) */
+    if (fd >= 0) {
+        failed = (there && look_as(fd, &st)) || write_all(fd, text);
+        error = errno;
+        if (close(fd) && !failed) failed = 1, error = errno;
+        if (!failed && rename(beside, path)) failed = 1, error = errno;
+        if (failed) unlink(beside);
+        errno = error;
+    }
+    free(beside);
+    return failed ? -1 : 0;
+}
+
+int lab_platform_replace_file(const char *path, const char *text) {
+    char *file = realpath(path, NULL); /* what a link leads to; NULL: there is no file */
+    int failed;
+    if (!file && strrchr(path, '/')) {
+        char *folder = SDL_strndup(path, (size_t)(strrchr(path, '/') - path));
+        if (folder && *folder) SDL_CreateDirectory(folder);
+        SDL_free(folder);
+    }
+    failed = replace_file(file ? file : path, text);
+    if (failed) SDL_SetError("%s", strerror(errno));
+    free(file);
+    return failed;
 }
 
 static FILE *open_command(const char *command) { return popen(command, "r"); }

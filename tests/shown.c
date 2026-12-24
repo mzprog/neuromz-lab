@@ -33,23 +33,6 @@ int has(const nodis_node *n, const char *want) {
     return 0;
 }
 
-int has_lines(const nodis_node *n, const char *want) {
-    const char *p = want, *q;
-    char *at;
-    texts(n);
-    for (at = shown; *at; at++) {
-        for (p = want, q = at; *p && *q; p++) {
-            while (*q == '|' || *q == ' ') q++;
-            if (*p == ' ') continue;
-            if (*p != *q) break;
-            q++;
-        }
-        if (!*p) return 1;
-    }
-    fprintf(stderr, "  it shows \"%s\", expected \"%s\"\n", shown, want);
-    return 0;
-}
-
 int in_window(const nodis_node *n) {
     const nodis_node *root = nodis_window_root(app->win);
     while (n && n != root) n = nodis_node_parent((nodis_node *)n);
@@ -160,7 +143,7 @@ void check_devices(void) {
         snprintf(want, sizeof want, "|%s%s|%s|", label, is_default ? "|default" : "",
                  d->ready ? "ready" : "not usable");
         CHECK(has(card(LAB_CARD_DEVICES), want));
-        CHECK(has_lines(card(LAB_CARD_DEVICES), text));
+        CHECK(has(card(LAB_CARD_DEVICES), text));
         snprintf(want, sizeof want, "  %-6s %s%.*s", d->name, d->ready ? "ready: " : "not usable: ", length, text);
         CHECK(cli_says(want));
         if (is_default) {

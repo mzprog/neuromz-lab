@@ -12,19 +12,19 @@
 static lab_app *app;
 static const nodis_theme *theme;
 
-static const char *const names[] = {"Home", "Projects", "Models", "New model", "Train", "Jobs", "Try"};
-static const char *const icons[] = {"house", "folder", "box", "square-plus", "play", "list", "flask-conical"};
+static const char *const names[] = {"Home", "Projects", "Models", "Train", "Jobs", "Try"};
+static const char *const icons[] = {"house", "folder", "box", "play", "list", "flask-conical"};
 
 /* ----------------------------------------------------------------- checks */
 
 static int is_open(const nodis_node *menu) { return (nodis_node_state(menu) & NODIS_STATE_OPEN) != 0; }
 
-/* the page shows, alone, with its title, and its entry alone is highlighted (none for the Settings page) */
+/* the page shows, alone, with its title, and its entry alone is highlighted (none for a page not in the menu) */
 static void check_page(lab_page page) {
     nodis_node *shown = nodis_node_first_child(app->pages.area);
     int i;
     CHECK(shown == app->pages.pages[page] && nodis_node_child_count(app->pages.area) == 1);
-    CHECK(says(nodis_node_first_child(shown), "text", lab_page_title(page)));
+    CHECK(says(nodis_node_first_child(nodis_node_first_child(shown)), "text", lab_page_title(page)));
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++)
         CHECK(has_color(app->sidemenu.entries[i].button, i == (int)page ? theme->surface_alt : theme->surface));
 }
@@ -124,6 +124,16 @@ static void next_page(void) {
 }
 static void on_next_page(void) {
     check_page((lab_page)visited);
+    next_page();
+}
+
+/* the page that opens from another one */
+static void open_new_model(void) {
+    check_page(LAB_PAGE_MODELS);
+    click(app->pages.new_model);
+}
+static void at_new_model(void) {
+    check_page(LAB_PAGE_NEW_MODEL);
     next_page();
 }
 
@@ -277,7 +287,7 @@ static void at_left(void) {
 }
 
 static void (*const steps[])(void) = {
-    at_start, next_page, on_next_page, on_next_page, on_next_page, on_next_page, on_next_page, /* to the last page */
+    at_start, next_page, on_next_page, open_new_model, at_new_model, on_next_page, on_next_page, /* to the last page */
     at_expanded, at_collapsed, click_toggle, at_expanded_again,
     click_avatar, escape_menu, click_avatar, click_outside_menu, click_avatar, click_avatar_to_close,
     click_avatar, choose_settings, at_settings,
@@ -296,7 +306,9 @@ static void on_pass(void *user) {
 }
 
 int main(void) {
-    nodis_status s = lab_app_create(&app);
+    nodis_status s;
+    set_variable("NEUROMZ_CLIENT_CONFIG", "no-such-folder/client.conf");
+    s = lab_app_create(&app);
     if (s != NODIS_OK) {
         fprintf(stderr, "smoke: the app does not start: %s: %s\n", nodis_status_str(s), nodis_last_error());
         return 1;

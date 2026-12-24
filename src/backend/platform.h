@@ -12,6 +12,9 @@ void lab_platform_user(char *out, size_t n);
 /* 1 when others may read or write the file (*mode: its permission bits); always 0 on Windows, where the folder
  * decides */
 int lab_platform_open_to_others(const char *path, unsigned *mode);
+/* Give the file this text, whole or not at all; who may read it, its owner and a link to it stay as they are. A new
+ * file is the user's alone. 0 = ok; -1 = SDL_GetError says why not. */
+int lab_platform_replace_file(const char *path, const char *text);
 /* Run a command in the system's shell and take the first line it prints. 0 = it ended well. */
 int lab_platform_command_line(const char *command, char *out, size_t n);
 

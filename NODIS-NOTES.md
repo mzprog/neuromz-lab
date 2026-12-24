@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit f445322. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit 467bbdd. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -134,8 +134,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "row" 700 wide with six children of "min_width" 320.
 - **Blocking:** no. Lab counts how many cards fit next to each other and puts them into rows itself. In a row they
   share the width and have the same height, but the cards in a row of two are wider than those in a row of three.
-- **Fixed in Nodis:** 895c925, "flex_wrap". Lab does not use it yet: it must know how many cards are in a row anyway,
-  to cut the texts in them (note 12).
+- **Fixed in Nodis:** 895c925, "flex_wrap". Resolved: Lab uses it for the cards on Home and the panels of Settings, and
+  arranges nothing itself any more.
 
 ## 12. A label does not wrap
 
@@ -148,7 +148,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Blocking:** no. Lab cuts the text after a number of characters, into a label for each line. It does not know the
   width of a character, so the lines are shorter than they could be, and it cuts them again for each new width.
 - **Fixed in Nodis:** ce50ce5, a text that does not fit ends in "…"; f445322, "wrap", and nodis_window_measure_text for
-  the size of a text. Lab does not use them yet.
+  the size of a text. Resolved: Lab uses "wrap" for every long text, and cuts none any more.
 
 ## 13. Nothing says that a node or the window has a new size
 
@@ -158,7 +158,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** an event when the size of a node or of the window changes, with the size in the layout's units.
 - **Actual:** there is none. nodis_node_rect has the size after the layout only.
 - **Steps:** look for one among the NODIS_EVENT_ names.
-- **Blocking:** no. Lab watches SDL's event of the window, and posts a function that reads the size afterwards.
+- **Blocking:** no. Lab watched SDL's event of the window, and posted a function that read the size afterwards.
+- **Fixed in Nodis:** 04c0edf, NODIS_EVENT_TYPE_RESIZE. Lab does not need it any more, since the rows wrap (note 11).
 
 ## 14. A modal does not say that Escape closed it
 
@@ -168,7 +169,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Expected:** an event or a callback when it closes, and a way to refuse.
 - **Actual:** Escape closes it without a word to the application, which still believes that it is open.
 - **Steps:** open a modal of your own with an "input" in it; press Escape.
-- **Blocking:** no. Lab takes the key itself, with a handler on the node above the dialog.
+- **Blocking:** no. Lab took the key itself, with a handler on the node above the dialog.
+- **Fixed in Nodis:** 7d6ce3e, NODIS_EVENT_TYPE_CLOSE, also for a press beside the modal. Lab uses it in its dialogs.
 
 ## 15. A menu item has one line of text
 
@@ -180,6 +182,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   highlighted with the item, and a click on it does nothing. At the right only a "shortcut" shows, which is for keys.
 - **Steps:** a "menu" with a "menuitem" and a "label" under it; open it and click the label.
 - **Blocking:** no. Lab uses a label under each item, with "current" in it, a tick and separators between the profiles.
+- **Fixed in Nodis:** 467bbdd, a "menuitem" may have children. Lab does not use it yet.
 
 ## 16. A border is on all four sides
 
@@ -190,3 +193,14 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** a border goes around the whole node.
 - **Steps:** look for a prop for one side in nodis.h.
 - **Blocking:** no. Lab puts a node 1 pixel wide or high, with a background, between the parts.
+
+## 17. An application cannot give a node the focus
+
+- **Kind:** missing feature
+- **Where:** nodis.h, the focus
+- **Tried:** "Add profile": the caret should be in the field "Name" of the form that opens, so that the user can type.
+- **Expected:** a function that moves the focus to a node, as a click on it does.
+- **Actual:** only the user moves it, with the mouse or Tab. Opening a modal gives it to the first node in the modal,
+  but a page that shows gets none.
+- **Steps:** look for a function that sets the focus in nodis.h.
+- **Blocking:** no. The user clicks the field first.

@@ -5,8 +5,6 @@
 
 #include <nodis/nodis.h>
 
-#define LAB_LINE_WIDTH 1
-
 /* Keep s, with Nodis's message, if it is the first failure. */
 void lab_check(nodis_status s);
 /* the first failure (NODIS_OK: none) and its message ("") */
@@ -29,8 +27,15 @@ nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *
 
 /* a button that is not the main thing to do: the text on a quiet background */
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t);
-/* A text in small lines of at most `columns` characters, cut between words where it can be: labels do not wrap. */
-void lab_paragraph(nodis_node *parent, const char *text, int columns, nodis_color color);
+/* a small label to read; a title */
+nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t);
+nodis_node *lab_heading(nodis_node *parent, const char *text, double size);
+/* Let a label's text go on in new rows where its room ends; returns the label. */
+nodis_node *lab_wrap(nodis_node *label);
+/* a text that does so */
+nodis_node *lab_paragraph(nodis_node *parent, const char *text, nodis_color color);
+/* a panel with a title, to fill and to open as a modal */
+nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t);
 /* free what is in n */
 void lab_clear(nodis_node *n);
 /* Put n in parent as its last child, or take it out of where it is; it may be there already. */

@@ -9,19 +9,14 @@
 
 #define MAX_PROJECTS 1000 /* the most that a server lists at once */
 
-int lab_server_init(lab_server *v, const lab_config *c, char *err, size_t errn) {
+void lab_server_init(lab_server *v, const lab_config *c) {
     memset(v, 0, sizeof *v);
     nmzp_client_init(&v->client, c->host, c->port, c->token);
-    if (c->user[0]) {
-        char password[sizeof v->client.password];
-        if (lab_config_password(c, password, sizeof password, err, errn)) return -1;
-        nmzp_client_login(&v->client, c->user, password);
-    }
+    if (c->user[0]) nmzp_client_login(&v->client, c->user, c->password);
     snprintf(v->client.name, sizeof v->client.name, "neuromz-lab");
     snprintf(v->client.version, sizeof v->client.version, "%s", LAB_VERSION);
     v->client.timeout_ms = v->client.connect_timeout_ms = LAB_TIMEOUT_S * 1000;
     snprintf(v->project, sizeof v->project, "%s", c->project);
-    return 0;
 }
 
 void lab_server_close(lab_server *v) { nmzp_client_close(&v->client); }
@@ -36,7 +31,7 @@ void lab_request_begin(lab_request *r, const char *op, const char *project) {
     if (project[0]) nmzp_mw_kstr(&r->w, "project", project);
 }
 
-/* "host:6769 closed the connection" without the port, which Lab shows nowhere */
+/* "host:6769 closed the connection" without the port, which Lab shows only where the user sets it */
 static void hide_port(const nmzp_client *c, char *text) {
     char address[sizeof c->host + 16], *at;
     size_t n = (size_t)snprintf(address, sizeof address, "%s:%d", c->host, c->port), host = strlen(c->host);
@@ -57,7 +52,7 @@ void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {
     snprintf(out, n, "%s", s ? s : "");
 }
 
-static int read_info(lab_server *v, lab_status *s, nmzp_error *e) {
+int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
     const nmzp_val *user;
@@ -166,7 +161,9 @@ static int read_quota(lab_server *v, lab_status *s, nmzp_error *e) {
 }
 
 int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e) {
-    if (read_info(v, s, e) || read_quota(v, s, e) || read_capabilities(v, s, e) || read_projects(v, s, e)) return -1;
+    if (lab_server_hello(v, s, e) || read_quota(v, s, e) || read_capabilities(v, s, e) ||
+        read_projects(v, s, e))
+        return -1;
     return lab_server_check_jobs(v, s, e);
 }
 

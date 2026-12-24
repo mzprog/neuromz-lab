@@ -1,0 +1,287 @@
+/* profile.c — changes a profile in the client configuration. The file is the user's: only the values that changed are
+ * replaced, in their lines; comments, the order, other keys and the kind of line ending stay. After each value the text
+ * is read again as a profile is read, so what cannot be kept in the file is found before the file is written. */
+#include "profile.h"
+
+#include "platform.h"
+
+#include <nmzp.h>
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <string.h>
+
+/* the file's text, while it is changed */
+typedef struct edit {
+    const char *path;
+    char *text;
+    const char *eol;
+    lab_message *m;
+} edit;
+
+/* ----------------------------------------------------------- the text */
+
+/* Put `with` in the place of n bytes. */
+static int replace(edit *e, size_t at, size_t n, const char *with) {
+    size_t rest = strlen(e->text + at + n) + 1, length = strlen(with);
+    char *text = SDL_malloc(at + length + rest);
+    if (!text) return lab_fail(e->m, "out of memory");
+    memcpy(text, e->text, at);
+    memcpy(text + at, with, length);
+    memcpy(text + at + length, e->text + at + n, rest);
+    SDL_free(e->text);
+    e->text = text;
+    return 0;
+}
+
+/* Put a line after the one that ends before `at`; the text's last line may have no end. */
+static int insert_line(edit *e, size_t at, const char *line) {
+    char all[1200];
+    snprintf(all, sizeof all, "%s%s%s", at && e->text[at - 1] != '\n' ? e->eol : "", line, e->eol);
+    return replace(e, at, 0, all);
+}
+
+/* The next line that is a [profile]'s header (key NULL) or a key in its section. 1 = there is one; 0; -1. */
+static int find(lab_conffile *f, const char *profile, const char *key, lab_message *m) {
+    lab_conf_item item;
+    while ((item = lab_conf_next(f, m)) > 0) {
+        if (strcmp(f->section, profile)) continue;
+        if (key ? item == LAB_CONF_KEY && !strcmp(f->key, key) : item == LAB_CONF_SECTION) return 1;
+    }
+    return (int)item;
+}
+
+/* the same for the one after n others, from the text's beginning */
+static int find_after(const edit *e, lab_conffile *f, const char *profile, const char *key, size_t n) {
+    int found;
+    lab_conf_begin(f, e->path, e->text);
+    do found = find(f, profile, key, e->m);
+    while (found > 0 && n--);
+    return found;
+}
+
+/* Give the value to every line of the key, or take the lines out for "". */
+static int set_lines(edit *e, const char *profile, const char *key, const char *value) {
+    lab_conffile f;
+    size_t done = 0;
+    int found;
+    while ((found = find_after(e, &f, profile, key, done)) > 0) {
+        if (*value) done++;
+        if (*value ? replace(e, f.at + (size_t)(f.value - f.line), strlen(f.value), value)
+                   : replace(e, f.at, f.next - f.at, ""))
+            return -1;
+    }
+    return found;
+}
+
+/* a new line at the end of the profile's section */
+static int add_line(edit *e, const char *profile, const char *key, const char *value) {
+    lab_conffile f;
+    lab_conf_item item;
+    size_t at = 0;
+    char line[1100];
+    lab_conf_begin(&f, e->path, e->text);
+    while ((item = lab_conf_next(&f, e->m)) > 0)
+        if (!strcmp(f.section, profile)) at = f.next;
+    if (item) return -1;
+    snprintf(line, sizeof line, "%s = %s", key, value);
+    return insert_line(e, at, line);
+}
+
+/* ---------------------------------------------------------- the values */
+
+/* the text of a key's value */
+static void value_of(const lab_config *c, const char *key, char *out, size_t n) {
+    if (!strcmp(key, "host")) snprintf(out, n, strchr(c->host, ':') ? "[%s]" : "%s", c->host);
+    else if (!strcmp(key, "port")) snprintf(out, n, "%d", c->port);
+    else if (!strcmp(key, "mode")) snprintf(out, n, "%s", c->local ? "local" : "remote");
+    else if (!strcmp(key, "token")) snprintf(out, n, "%s", c->token);
+    else if (!strcmp(key, "user")) snprintf(out, n, "%s", c->user);
+    else snprintf(out, n, "%s", c->password);
+}
+
+/* 1 = the text says the same as `want` for this key */
+static int says(const edit *e, const lab_config *want, const char *key) {
+    lab_config is;
+    char a[520], b[520];
+    if (lab_config_read_loosely(e->path, e->text, want->profile, &is, e->m) < 0) return -1;
+    value_of(&is, key, a, sizeof a);
+    value_of(want, key, b, sizeof b);
+    return !strcmp(a, b);
+}
+
+/* Make the text say it: in the lines there are, or in a new one when there is none, or when a line after them has the
+ * last word (a host says the port and the mode too). */
+static int put(edit *e, const lab_config *want, const char *key) {
+    char value[520], host[300];
+    int so = says(e, want, key);
+    if (so) return so < 0 ? -1 : 0;
+    value_of(want, key, value, sizeof value);
+    value_of(want, "host", host, sizeof host);
+    if (!strcmp(key, "port") && set_lines(e, want->profile, "host", host)) return -1; /* (it may be HOST:PORT) */
+    if (set_lines(e, want->profile, key, value)) return -1;
+    so = says(e, want, key);
+    if (!so && *value) {
+        if (add_line(e, want->profile, key, value)) return -1;
+        so = says(e, want, key);
+    }
+    if (so) return so < 0 ? -1 : 0;
+    return lab_fail(e->m, "this %s cannot be kept in client.conf: a value there has no \" #\" in it, and no space at "
+                          "its ends", key);
+}
+
+static int has_control_character(const char *s) {
+    for (; *s; s++)
+        if ((unsigned char)*s < ' ') return 1;
+    return 0;
+}
+
+static void copy(char *out, size_t n, const char *was, const char *now) {
+    if (strcmp(was, now)) snprintf(out, n, "%s", now);
+}
+
+/* Take what changed from was to now into c, if it can be. */
+static int take_changes(lab_config *c, const lab_profile_values *was, const lab_profile_values *now, lab_message *m) {
+    if (has_control_character(now->host) || has_control_character(now->token) || has_control_character(now->password))
+        return lab_fail(m, "a value is one line of text");
+    if ((!now->name[0] || strcmp(was->name, now->name)) && !nmzp_name_valid(now->name))
+        return lab_fail(m, "the profile's name is a name (A-Z a-z 0-9 . _ -)");
+    if (strcmp(was->port, now->port)) {
+        size_t digits = strspn(now->port, "0123456789");
+        c->port = now->port[0] ? SDL_atoi(now->port) : NMZP_DEFAULT_PORT;
+        if (now->port[digits] || c->port < 1 || c->port > 65535) return lab_fail(m, "port is 1..65535");
+    }
+    c->local = was->local == now->local ? c->local : now->local;
+    if (strcmp(was->host, now->host)) {
+        char both[300];
+        int port;
+        snprintf(both, sizeof both, "%s:1", now->host); /* (the port has a field of its own) */
+        if (!now->host[0]) c->host[0] = '\0';
+        else if (nmzp_parse_hostport(both, c->host, sizeof c->host, &port))
+            return lab_fail(m, "host is a name or an address (an IPv6 one in [ ]), without a port, not a URL");
+    }
+    if (!c->local && !c->host[0]) return lab_fail(m, "the profile has no host");
+    copy(c->token, sizeof c->token, was->token, now->token);
+    copy(c->user, sizeof c->user, was->user, now->user);
+    copy(c->password, sizeof c->password, was->password, now->password);
+    if (c->user[0] && !nmzp_name_valid(c->user)) return lab_fail(m, "user is a name (A-Z a-z 0-9 . _ -)");
+    return 0;
+}
+
+/* -------------------------------------------------------- the profile */
+
+/* 1 = the text has a section of this name; 0; -1 */
+static int has_section(const edit *e, const char *profile) {
+    lab_conffile f;
+    return *profile ? find_after(e, &f, profile, NULL, 0) : 0;
+}
+
+/* another name for a section, in all its parts, and for the default profile if it is that */
+static int rename_section(edit *e, const char *was, const char *now) {
+    lab_conffile f;
+    size_t n;
+    int found;
+    for (n = 0; (found = find_after(e, &f, "", "default", n)) > 0; n++)
+        if (!strcmp(f.value, was) && replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
+    if (found) return -1;
+    while ((found = find_after(e, &f, was, NULL, 0)) > 0)
+        if (replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
+    return found;
+}
+
+/* (a section without a key is no profile: one for this computer says so) */
+static int add_section(edit *e, const char *profile, int local) {
+    char header[80];
+    if (e->text[0] && insert_line(e, strlen(e->text), "")) return -1;
+    snprintf(header, sizeof header, "[%s]", profile);
+    if (insert_line(e, strlen(e->text), header)) return -1;
+    return local ? add_line(e, profile, "mode", "local") : 0;
+}
+
+static int change(edit *e, const lab_profile_values *was, const lab_profile_values *now) {
+    static const char *const keys[] = {"host", "port", "mode", "token", "user", "password"}; /* (a new one's order) */
+    static const lab_profile_values nothing = {.local = 1};
+    lab_config want;
+    size_t i;
+    int there = has_section(e, was->name), taken = strcmp(was->name, now->name) ? has_section(e, now->name) : 0;
+    if (there < 0 || taken < 0) return -1;
+    if (taken) return lab_fail(e->m, "there is a profile %s already", now->name);
+    if (lab_config_read_loosely(e->path, e->text, there ? was->name : "", &want, e->m) < 0) return -1;
+    if (take_changes(&want, there ? was : &nothing, now, e->m)) return -1;
+    if (there ? strcmp(was->name, now->name) && rename_section(e, was->name, now->name)
+              : add_section(e, now->name, now->local))
+        return -1;
+    snprintf(want.profile, sizeof want.profile, "%s", now->name);
+    /* (a new host alone would say it too, and leave a line that says the contrary) */
+    if (was->local != now->local && set_lines(e, now->name, "mode", now->local ? "local" : "remote")) return -1;
+    for (i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if (put(e, &want, keys[i])) return -1;
+    return 0;
+}
+
+/* the file's text, to free; "" when there is no file; NULL: it cannot be read */
+static char *load(const char *path, lab_message *m) {
+    size_t n = 0;
+    char *text = SDL_LoadFile(path, &n);
+    if (text && strlen(text) == n) return text;
+    if (!text && !SDL_GetPathInfo(path, NULL)) return SDL_strdup("");
+    lab_fail(m, "%s cannot be read: %s", path, text ? "it is not a text" : SDL_GetError());
+    SDL_free(text);
+    return NULL;
+}
+
+/* the text of the file at path with the changes, to free; NULL: it cannot be */
+static char *changed(const char *path, const lab_profile_values *was, const lab_profile_values *now, lab_message *m) {
+    edit e = {path, load(path, m), "\n", m};
+    if (!e.text) return NULL;
+    if (strstr(e.text, "\r\n")) e.eol = "\r\n";
+    if (!change(&e, was, now)) return e.text;
+    SDL_free(e.text);
+    return NULL;
+}
+
+int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t errn) {
+    lab_message m = {err, errn};
+    char path[1024], *text;
+    lab_config c;
+    int found;
+    memset(v, 0, sizeof *v);
+    lab_config_path(path, sizeof path);
+    if (!(text = load(path, &m))) return -1;
+    found = lab_config_read_loosely(path, text, name, &c, &m);
+    SDL_free(text);
+    if (found < 0) return -1;
+    snprintf(v->name, sizeof v->name, "%s", name);
+    v->local = c.local;
+    value_of(&c, "host", v->host, sizeof v->host);
+    if (c.port) value_of(&c, "port", v->port, sizeof v->port);
+    snprintf(v->token, sizeof v->token, "%s", c.token);
+    snprintf(v->user, sizeof v->user, "%s", c.user);
+    snprintf(v->password, sizeof v->password, "%s", c.password);
+    v->has_source = c.password_command[0] || c.password_env[0];
+    return 0;
+}
+
+int lab_profile_save(const lab_profile_values *was, const lab_profile_values *now, char *err, size_t errn) {
+    lab_message m = {err, errn};
+    char path[1024], *text;
+    int failed;
+    lab_config_path(path, sizeof path);
+    if (!(text = changed(path, was, now, &m))) return -1;
+    failed = lab_platform_replace_file(path, text);
+    SDL_free(text);
+    return failed ? lab_fail(&m, "%s cannot be written: %s", path, SDL_GetError()) : 0;
+}
+
+int lab_profile_config(const lab_profile_values *was, const lab_profile_values *now, lab_config *c, char *err,
+                       size_t errn) {
+    lab_message m = {err, errn};
+    char path[1024], *text;
+    int failed;
+    lab_config_path(path, sizeof path);
+    if (!(text = changed(path, was, now, &m))) return -1;
+    failed = lab_config_read_text(path, text, now->name, c, err, errn);
+    SDL_free(text);
+    return failed;
+}

@@ -168,7 +168,7 @@ int connecting(void) { return is(LAB_CONNECTION_CONNECTING); }
 int connected(void) { return is(LAB_CONNECTION_CONNECTED); }
 int not_connected(void) { return is(LAB_CONNECTION_NONE); }
 
-static const step the_end, *next;
+static const step *next;
 static Uint64 last_pass, longest_pass;
 static int steps_done;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
@@ -184,11 +184,12 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
-/* the number of a server's port is in a text of n or of what is in it */
+/* the number of a server's port is in a text of n or of what is in it, but for the field where the user sets it */
 static int shows_port(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
     size_t i;
     nodis_node *k;
+    if (n == app->settings.port) return 0;
     for (i = 0; i < COUNT(keys); i++) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
@@ -219,9 +220,8 @@ static void on_pass(void *user) {
             step_since = SDL_GetTicks();
         } else if (now - step_since > STEP_WAIT_MS) {
             CHECK(!"the next step comes in time");
-            fprintf(stderr, "  %d steps were done\n", steps_done);
-            next = &the_end;
             close_window();
+            return;
         }
     }
     SDL_Delay(5);
@@ -240,6 +240,7 @@ static void run(const scenario *s) {
     CHECK(lab_app_connect(app, s->check_ms, s->job_ms) == NODIS_OK);
     CHECK(lab_app_run(app) == NODIS_OK);
     CHECK(!next->until); /* it ended by the last step */
+    if (next->until) fprintf(stderr, "  %d steps were done\n", steps_done);
     closing = SDL_GetTicks();
     lab_app_free(app);
     closing = SDL_GetTicks() - closing;
@@ -261,6 +262,7 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
     CHECK(SDL_CreateDirectory(dir));
     set_variable("NEUROMZ_CLIENT_CONFIG", conf);
     set_variable("NEUROMZ_PROJECT", NULL);
+    set_variable("NEUROMZ_PASSWORD", NULL);
     for (i = 0; i < n && strcmp(all[i].name, argv[1]); i++) {
     }
     CHECK(i < n);

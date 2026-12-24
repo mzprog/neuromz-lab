@@ -117,7 +117,6 @@ static void check_menu(void) {
         if (item) item = nodis_node_next_sibling(item); /* (after the separator) */
     }
     CHECK(!item);
-    CHECK(nodis_node_state(app->topbar.add_profile) & NODIS_STATE_DISABLED);
 }
 
 /* choose it as the user does: the avatar, then with the keys "Switch profile" and the item */

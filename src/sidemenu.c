@@ -14,7 +14,6 @@ static const char *const icons[LAB_PAGE_MENU_COUNT] = {
     [LAB_PAGE_HOME] = "house",
     [LAB_PAGE_PROJECTS] = "folder",
     [LAB_PAGE_MODELS] = "box",
-    [LAB_PAGE_NEW_MODEL] = "square-plus",
     [LAB_PAGE_TRAIN] = "play",
     [LAB_PAGE_JOBS] = "list",
     [LAB_PAGE_TRY] = "flask-conical",
@@ -30,7 +29,6 @@ static void on_toggle(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
     lab_sidemenu_collapse(&app->sidemenu, !app->sidemenu.collapsed);
-    lab_app_fit(app);
 }
 
 static nodis_node *build_button(nodis_node *parent, const nodis_theme *t) {

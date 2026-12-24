@@ -1,7 +1,8 @@
-/* config.h — the client configuration, read as the neuromz program reads it (config.c). Lab never writes it. */
+/* config.h — the client configuration, read as the neuromz program reads it (config.c). profile.c changes it. */
 #ifndef LAB_CONFIG_H
 #define LAB_CONFIG_H
 
+#include "conffile.h"
 #include "status.h"
 
 #include <stddef.h>
@@ -13,7 +14,8 @@ typedef struct lab_config {
     char host[256];
     int port;
     char token[512];                               /* a login with a token, or: */
-    char user[65];                                 /* ... with this user's password, which comes from: */
+    char user[65];                                 /* ... with this user's password: */
+    char password[512];                            /* kept in the file (only Lab reads that), or: */
     char password_command[512], password_env[64];  /* what a command prints, or a variable */
     char project[65];                              /* the project to work in ("": the user's default) */
     char save[8];                                  /* "server", "client" or "" */
@@ -28,10 +30,17 @@ void lab_config_path(char *out, size_t n);
  * there. 0 = read (no file: this computer); -1 = it is not there, or broken: err says why as the program does
  * ("PATH:LINE: what is wrong"). */
 int lab_config_read(const char *path, const char *profile, lab_config *c, char *err, size_t errn);
+/* the same from the text of the file at path; NULL: there is no file */
+int lab_config_read_text(const char *path, const char *text, const char *profile, lab_config *c, char *err,
+                         size_t errn);
 /* The profiles in the file at path, in its order, into *out (to free); returns how many. When the file has no default
  * profile, "local" is the last of them: it is the one in use then. 0 when the file is broken. */
 size_t lab_config_profiles(const char *path, lab_profile **out);
-/* The password of c's user. 0 = got it; -1 = err says why not. */
-int lab_config_password(const lab_config *c, char *out, size_t n, char *err, size_t errn);
+/* Read a profile from the text of the file at path, as far as it goes: a key with a mistake is as one that is not
+ * there (such a port is 0). Returns how many keys it has, or -1 when the file is not well-formed. */
+int lab_config_read_loosely(const char *path, const char *text, const char *profile, lab_config *c, lab_message *m);
+/* Get the password of c's user into c->password, from where the profile says. 0 = it is there; 1 = there is none:
+ * somebody must be asked; -1 = its command failed. err says why. */
+int lab_config_password(lab_config *c, char *err, size_t errn);
 
 #endif /* LAB_CONFIG_H */

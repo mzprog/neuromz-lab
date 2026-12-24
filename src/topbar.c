@@ -33,8 +33,17 @@ static void on_avatar(nodis_event *ev, void *user) {
 }
 
 static void on_settings(nodis_event *ev, void *user) {
+    lab_app *app = user;
     (void)ev;
-    lab_app_show(user, LAB_PAGE_SETTINGS);
+    lab_settings_open(&app->settings);
+    lab_app_show(app, LAB_PAGE_SETTINGS);
+}
+
+static void on_add_profile(nodis_event *ev, void *user) {
+    lab_app *app = user;
+    (void)ev;
+    lab_settings_add(&app->settings);
+    lab_app_show(app, LAB_PAGE_SETTINGS);
 }
 
 static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *t) {
@@ -60,14 +69,6 @@ static void on_profile(nodis_event *ev, void *user) {
     lab_app_switch(user, name);
 }
 
-/* a small line to read */
-static nodis_node *muted(nodis_node *menu, const char *text, const nodis_theme *t) {
-    nodis_node *n = lab_label(menu, text);
-    lab_num(n, "font_size", t->font_small);
-    lab_color(n, "color", t->text_muted);
-    return n;
-}
-
 /* an item for each profile, and under it where it is */
 static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *s) {
     const nodis_theme *t = nodis_window_theme(app->win);
@@ -85,7 +86,7 @@ static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *
         lab_on_click(n, on_profile, app);
         snprintf(text, sizeof text, "%s%s%s%s", p->host, p->host[0] && !p->local ? " · " : "",
                  p->local ? "" : "server", current ? " · current" : "");
-        muted(b->profiles, text, t);
+        lab_muted(b->profiles, text, t);
     }
 }
 
@@ -93,14 +94,14 @@ static void build_menu(lab_topbar *b, struct lab_app *app, const nodis_theme *t)
     b->menu = lab_node(b->bar, "menu");
     b->account = lab_label(b->menu, NO_ACCOUNT);
     lab_str(b->account, "font_weight", "semibold");
-    b->role = muted(b->menu, NO_PROFILE, t);
+    b->role = lab_muted(b->menu, NO_PROFILE, t);
     lab_node(b->menu, "separator");
     b->profiles = lab_node(b->menu, "menu");
     lab_str(b->profiles, "title", "Switch profile");
     lab_node(b->menu, "separator");
     b->add_profile = lab_node(b->menu, "menuitem");
     lab_str(b->add_profile, "text", "Add profile…");
-    lab_enable(b->add_profile, 0); /* (it cannot yet) */
+    lab_on_click(b->add_profile, on_add_profile, app);
     b->settings = lab_node(b->menu, "menuitem");
     lab_str(b->settings, "text", "Settings");
     lab_on_click(b->settings, on_settings, app);

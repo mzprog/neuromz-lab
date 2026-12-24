@@ -1,9 +1,9 @@
 /* ui.c — helpers to build and change nodes. */
 #include "ui.h"
 
-#include <SDL3/SDL_stdinc.h>
-
 #include <stdio.h>
+
+#define LINE_WIDTH 1
 
 static nodis_status failed = NODIS_OK;
 static char message[256];
@@ -57,7 +57,7 @@ nodis_node *lab_dot(nodis_node *parent, double size) {
 
 nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *t) {
     nodis_node *n = lab_node(parent, "line");
-    lab_num(n, across, LAB_LINE_WIDTH);
+    lab_num(n, across, LINE_WIDTH);
     lab_color(n, "background", t->border);
     return n;
 }
@@ -70,29 +70,39 @@ nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_t
     return n;
 }
 
-/* the bytes of the first line of text */
-static size_t line_length(const char *text, int columns) {
-    const char *p = text, *space = NULL;
-    int k;
-    for (k = 0; *p && *p != '\n'; k++) {
-        if (*p == ' ') space = p;
-        if (k == columns) return (size_t)((space && space > text ? space : p) - text);
-        SDL_StepUTF8(&p, NULL);
-    }
-    return (size_t)(p - text);
+nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t) {
+    nodis_node *n = lab_label(parent, text);
+    lab_num(n, "font_size", t->font_small);
+    lab_color(n, "color", t->text_muted);
+    return n;
 }
 
-void lab_paragraph(nodis_node *parent, const char *text, int columns, nodis_color color) {
-    char line[512];
-    while (*text) {
-        size_t n = line_length(text, columns);
-        nodis_node *label;
-        snprintf(line, sizeof line, "%.*s", (int)n, text);
-        label = lab_label(parent, line);
-        lab_color(label, "color", color);
-        text += n;
-        if (*text == ' ' || *text == '\n') text++;
-    }
+nodis_node *lab_heading(nodis_node *parent, const char *text, double size) {
+    nodis_node *n = lab_label(parent, text);
+    lab_num(n, "font_size", size);
+    lab_str(n, "font_weight", "semibold");
+    return n;
+}
+
+nodis_node *lab_wrap(nodis_node *label) {
+    lab_check(nodis_node_set_bool(label, "wrap", 1));
+    return label;
+}
+
+nodis_node *lab_paragraph(nodis_node *parent, const char *text, nodis_color color) {
+    nodis_node *n = lab_wrap(lab_label(parent, text));
+    lab_color(n, "color", color);
+    return n;
+}
+
+nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t) {
+    nodis_node *n = NULL;
+    lab_check(nodis_node_create(&n, "panel"));
+    lab_num(n, "width", width);
+    lab_num(n, "gap", t->spacing[3]);
+    lab_num(n, "shadow", 3);
+    lab_heading(n, title, t->font_large);
+    return n;
 }
 
 void lab_clear(nodis_node *n) {

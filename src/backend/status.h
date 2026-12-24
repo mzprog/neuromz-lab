@@ -62,6 +62,7 @@ typedef struct lab_status {
     char error[1200];                /* why it is not connected ("": no failure) */
     unsigned long long last_checked; /* the last check that went well, in lab_clock's time; 0: none yet */
     unsigned long long retry_ms;     /* not connected: how often it is tried again; 0: only when asked */
+    int ask_password;                /* the user must give the password now: there is none, or it was refused */
 
     lab_profile *profiles; /* all of them, in the file's order; none when the file could not be read */
     size_t profile_count;

@@ -1,0 +1,41 @@
+/* settings.h — the Settings page: the profiles of the client configuration, and a form for one of them (settings.c). */
+#ifndef LAB_SETTINGS_H
+#define LAB_SETTINGS_H
+
+#include "backend/profile.h"
+
+#include <nodis/nodis.h>
+
+struct lab_app;
+
+/* a text that is hidden behind dots until its button is clicked */
+typedef struct lab_secret {
+    nodis_node *field, *input, *show;
+} lab_secret;
+
+typedef struct lab_settings {
+    struct lab_app *app;
+    nodis_node *list, *add; /* a button for each profile; the one that begins a new one */
+    nodis_node *title;      /* the form: */
+    nodis_node *fields, *name, *mode;
+    nodis_node *server, *host, *port;     /* a row; only for a server, as those after it */
+    nodis_node *sign_in, *login;          /* a row, with the token in it for that login, */
+    nodis_node *no_token;                 /* or nothing */
+    nodis_node *account, *user;           /* a row, for a login with a password */
+    lab_secret token, password;
+    nodis_node *outcome, *test, *save;
+    lab_profile_values was; /* the form as it was filled; its name "": a new profile */
+} lab_settings;
+
+/* Build it in its page, under the title. */
+void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, const nodis_theme *t);
+/* Free what is not in the tree now: before the window. */
+void lab_settings_free(lab_settings *s);
+/* The page is about to show: the form gets the profile in use, unless something in it is not saved. */
+void lab_settings_open(lab_settings *s);
+/* Begin a new profile. */
+void lab_settings_add(lab_settings *s);
+/* Show which profiles there are; the form stays as it is. */
+void lab_settings_show(lab_settings *s, const lab_status *status);
+
+#endif /* LAB_SETTINGS_H */
