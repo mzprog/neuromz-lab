@@ -6,9 +6,17 @@
 #include <stddef.h>
 
 /* where a function writes what went wrong */
+/* What is wrong with the file, for a user who never saw it: no path, no line numbers, none of the program's words. */
+typedef struct lab_fault {
+    int line;        /* the line to correct, from 1; 0: it is not about a line */
+    char text[1024]; /* that line */
+    char why[200];   /* "": nothing is wrong */
+} lab_fault;
+
 typedef struct lab_message {
-    char *text;
+    char *text; /* as the neuromz program says it */
     size_t size;
+    lab_fault *fault; /* NULL: not wanted */
 } lab_message;
 
 /* a file being read, line by line; a line longer than the buffer comes in pieces, as with fgets */
@@ -32,6 +40,10 @@ typedef enum lab_conf_item {
 int lab_fail(lab_message *m, const char *fmt, ...);
 /* the same after "PATH:LINE: " */
 int lab_fail_at(lab_message *m, const lab_conffile *f, const char *what);
+/* Say in m's fault why, and which line it is (f: the one read last; NULL: none), and return -1. */
+int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...);
+/* how long the line read last is in the text, without its end */
+size_t lab_conf_length(const lab_conffile *f);
 
 /* Begin to read this text of the file at path; both are used until the end. */
 void lab_conf_begin(lab_conffile *f, const char *path, const char *text);

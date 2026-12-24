@@ -18,6 +18,24 @@ int lab_fail_at(lab_message *m, const lab_conffile *f, const char *what) {
     return lab_fail(m, "%s:%d: %s", f->path, f->number, what);
 }
 
+size_t lab_conf_length(const lab_conffile *f) {
+    size_t n = f->next - f->at;
+    while (n && strchr("\r\n", f->text[f->at + n - 1])) n--;
+    return n;
+}
+
+int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...) {
+    lab_fault *fault = m->fault;
+    va_list ap;
+    if (!fault) return -1;
+    fault->line = f ? f->number : 0;
+    snprintf(fault->text, sizeof fault->text, "%.*s", f ? (int)lab_conf_length(f) : 0, f ? f->text + f->at : "");
+    va_start(ap, fmt);
+    vsnprintf(fault->why, sizeof fault->why, fmt, ap);
+    va_end(ap);
+    return -1;
+}
+
 static char *trim(char *s) {
     char *end;
     while (*s == ' ' || *s == '\t') s++;
@@ -65,6 +83,7 @@ lab_conf_item lab_conf_next(lab_conffile *f, lab_message *m) {
             char *close = strchr(s, ']');
             if (!close || (size_t)(close - s - 1) >= sizeof f->section) {
                 lab_fail_at(m, f, "a bad [profile] line");
+                lab_blame(m, f, "A line in client.conf does not name a profile as it should: [name]");
                 return LAB_CONF_BROKEN;
             }
             *close = '\0';
@@ -74,6 +93,7 @@ lab_conf_item lab_conf_next(lab_conffile *f, lab_message *m) {
         }
         if (lab_conf_split(f, s)) {
             lab_fail_at(m, f, "expected KEY = VALUE");
+            lab_blame(m, f, "A line in client.conf is not of the form: name = value");
             return LAB_CONF_BROKEN;
         }
         if ((comment = strstr(f->value, " #")) != NULL) {

@@ -422,7 +422,7 @@ static void lose(void) {
 static void at_lost(void) {
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
     CHECK(has(app->home.problem, "|Can't reach " HOST "|") && app->status->error[0]);
-    CHECK(has(app->home.again, "|Trying again every 10 min"));
+    CHECK(has(app->home.again, "|Trying again every 10 min") && !in_window(app->home.correct));
     click(app->home.switch_profile);
 }
 static void at_menu(void) {
@@ -458,11 +458,36 @@ static void at_gone_by_itself(void) {
     start_server(&gpu);
 }
 
+/* the server answered: it was reached */
 static void at_refused(void) {
-    CHECK(has(app->home.problem, "|the token is not valid"));
+    CHECK(has(app->home.problem, "|" HOST " refused the login|the token is not valid") && in_window(app->home.correct));
+    CHECK(!strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Can't reach"));
     CHECK(has(app->home.again, "|Trying again every 5 min"));
     write_profile(gpu.port, "token = " TOKEN); /* the user corrects the file */
     click(app->home.retry);
+}
+
+/* the server wants a login, and the profile has none */
+static void at_no_login(void) {
+    CHECK(has(app->home.problem, "|Can't sign in to " HOST "|" HOST " needs a token or a user"));
+    CHECK(in_window(app->home.correct));
+    close_window();
+}
+
+/* too many wrong logins: the server refuses them all for a while, and Lab waits as long as it says */
+static int tries;
+static int is_locked(void) {
+    if (not_connected() && strstr(app->status->error, "too many")) return 1;
+    if (not_connected() && tries < 30) {
+        tries++;
+        lab_backend_refresh(app->backend);
+    }
+    return 0;
+}
+static void at_locked(void) {
+    CHECK(app->status->failure == LAB_FAILURE_REFUSED && app->status->retry_ms > LAB_CHECK_INTERVAL_MS);
+    CHECK(has(app->home.problem, "|" HOST " refused the login|too many"));
+    close_window();
 }
 
 static void at_connecting(void) {
@@ -482,7 +507,8 @@ static void at_connecting(void) {
     close_window();
 }
 static void at_broken(void) {
-    CHECK(has(app->home.problem, "|Can't read the client configuration|"));
+    CHECK(has(app->home.problem, "|Your settings have a problem|A line in client.conf is not of the form"));
+    CHECK(in_window(app->home.correct));
     CHECK(!strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Trying again"));
     with_local();
     click(app->home.retry);
@@ -546,6 +572,10 @@ static void with_wrong_token(void) {
     with_server();
     write_profile(gpu.port, "token = not-the-token");
 }
+static void without_login(void) {
+    with_server();
+    write_profile(gpu.port, "");
+}
 static void with_broken(void) { CHECK(write_private(conf, "default = gpu\nhost\n") == 0); }
 static void nothing(void) {}
 
@@ -568,6 +598,8 @@ static const scenario scenarios[] = {
     {"back", with_server, SOON_MS, SOON_MS,
      {{connected, note_uptime}, {uptime_goes_on, stop_gpu}, {gone, at_gone_by_itself}, {connected, at_back}}},
     {"refused", with_wrong_token, LAB_CHECK_INTERVAL_MS, LONG_MS, {{not_connected, at_refused}, {connected, at_back}}},
+    {"no-login", without_login, LONG_MS, LONG_MS, {{not_connected, at_no_login}}},
+    {"locked", with_wrong_token, LAB_CHECK_INTERVAL_MS, LONG_MS, {{is_locked, at_locked}}},
     {"connecting", with_silence, LONG_MS, LONG_MS, {{connecting, at_connecting}}},
     {"local", with_local, LONG_MS, LONG_MS, {{connected, at_local}}},
     {"broken", with_broken, LONG_MS, LONG_MS, {{not_connected, at_broken}, {connected, at_local}}},

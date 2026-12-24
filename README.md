@@ -9,15 +9,15 @@ pages; each other page only shows its title.
 ## The connection
 
 Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
-with the same meaning and the same messages, but for a saved password (below). What a server answers shows in its
-words, without the error's name (`invalid_name`) and without references to the protocol. Lab opens the default
-profile: a server, or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and
-tries again as often when it is lost. After a login that the server refused it waits 5 minutes, or as long as the
-server says, because a server locks out who fails too often.
+with the same meaning, but for a saved password (below). What is wrong with the file it says in plain words, without the
+path and the number of the line that `neuromz` gives. What a server answers shows in its words, without the error's name
+(`invalid_name`) and without references to the protocol. Lab opens the default profile: a server, or this computer
+(`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when it is lost.
+After a login that the server refused it waits 5 minutes, or as long as the server says, because a server locks out who
+fails too often. The status bar's tooltip says how long ago it was checked, and under that what went wrong.
 
 "Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
 profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
-Clicking the line under a profile's name does nothing, only the name chooses it.
 
 A profile with `user =` gets its password from its key `password`, or else as with `neuromz`: from `password_command`,
 `password_env` or the variable `NEUROMZ_PASSWORD`. When there is none, Lab asks for it, and asks again when the server
@@ -39,10 +39,14 @@ edited, Lab connects again. A value that the file cannot hold is refused: one wi
 end. Another name goes also into `default =`, and into `client.state`, where `neuromz project use` remembers a project
 for the profile.
 
+When a line of the file has a mistake that keeps the chosen profile from being used, that line shows in place of the
+form. It is hidden, since it may have a token in it. "Save" puts the corrected line in its place, if nothing is wrong
+with it any more; "Take it out" removes it. Then the next such line shows, or the form.
+
 "Delete" asks, then takes the profile out of both files, and `default =` too if it names that profile. Comments above a
 profile stay. The profile `local` cannot be deleted: `neuromz` always has it. After that, Lab does what `neuromz` does
 without the profile. When it was the default one, that is this computer. When it was the current one, but only chosen in
-"Switch profile", as with `--profile NAME`, there is `no [NAME]` in the file, and Lab says so until another is chosen.
+"Switch profile", as with `--profile NAME`, there is no such profile, and Lab says so until another is chosen.
 
 ## Home
 
@@ -57,7 +61,9 @@ device. The dialog closes when the project is in the list. The current project s
 `neuromz project create`. A server with `[auth] mode = both` lets a token of its tokens file create a project, but
 then does not show it to that login, neither here nor in `neuromz project list`: the dialog says so, and stays open.
 
-Without a connection it shows why, and "Retry now" starts over, from the configuration file. For a profile of this
+Without a connection it shows why: the server cannot be reached, it refused the login, the saved password is wrong, or
+the settings have a problem. "Retry now" starts over, from the configuration file. When the profile may be what is
+wrong, "Open Settings" goes to it, and to the password or the line to correct. For a profile of this
 computer it shows only the devices. The server's port shows only in the form of the Settings page.
 
 ## Build and run
@@ -79,14 +85,15 @@ cmake --build build
 ## Tests
 
 They run the app without a display. The smoke test goes through the pages and the menus. The config test reads sample
-files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to
-the last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it
-again; they never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a
-small model trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection.
-The switch tests go from one profile to another, between two servers and this computer, and to servers that are down
-or never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in
-the dialog. Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
-`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to the
+last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it again; they
+never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a small model
+trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection. The switch
+tests go from one profile to another, between two servers and this computer, and to servers that are down or never
+answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
+and correct what keeps Lab from connecting. The size tests look at every page in the window's least size, which Lab
+works out from its own parts (`lab_app_min_size`). Both programs are built from `../neuromz-cli` and
+`../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4

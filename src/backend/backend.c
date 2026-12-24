@@ -260,9 +260,26 @@ static void error_text(const nmzp_error *e, char *out, size_t n) {
     }
 }
 
-static void failed(lab_status *s, const nmzp_error *e, unsigned long long retry_ms) {
+/* where the password of a login comes from */
+typedef enum password_source {
+    PASSWORD_ELSEWHERE = 0, /* from where the profile says; or it is a login with a token */
+    PASSWORD_GIVEN,         /* the user gave it for this run */
+    PASSWORD_SAVED          /* the profile has it */
+} password_source;
+
+static lab_failure kind_of(const lab_server *v, const nmzp_error *e, password_source source) {
+    if (e->code == NMZP_E_UNAUTHORIZED)
+        return source == PASSWORD_SAVED ? LAB_FAILURE_SAVED_PASSWORD : LAB_FAILURE_REFUSED;
+    if (e->code == NMZP_E_TOO_MANY_FAILURES) return LAB_FAILURE_REFUSED;
+    if (e->code > 0) return LAB_FAILURE_ERROR;
+    return v->answered ? LAB_FAILURE_NO_LOGIN : LAB_FAILURE_UNREACHED;
+}
+
+static void failed(lab_status *s, lab_failure failure, const nmzp_error *e, unsigned long long retry_ms) {
     s->connection = LAB_CONNECTION_NONE;
+    s->failure = failure;
     error_text(e, s->error, sizeof s->error);
+    s->last_checked = lab_clock();
     s->retry_ms = retry_ms;
 }
 
@@ -330,17 +347,19 @@ static int look(const lab_config *c, lab_server *v, lab_status *s, wake why, nmz
     return 0;
 }
 
-/* Get the password of c's user: from where the profile says, or else (*given) what the user gave. As
- * lab_config_password. */
-static int find_password(session *n, lab_config *c, int *given, char *err, size_t errn) {
-    int missing = c->user[0] ? lab_config_password(c, err, errn) : 0;
-    *given = 0;
+/* Get the password of c's user: from where the profile says, or else what the user gave. As lab_config_password. */
+static int find_password(session *n, lab_config *c, password_source *source, char *err, size_t errn) {
+    int missing;
+    /* (with a token, that is the login: the client library takes it first) */
+    *source = c->user[0] && c->password[0] && !c->token[0] ? PASSWORD_SAVED : PASSWORD_ELSEWHERE;
+    missing = c->user[0] ? lab_config_password(c, err, errn) : 0;
     if (missing <= 0) return missing;
     SDL_LockMutex(n->mutex);
     memcpy(c->password, n->password, sizeof c->password);
     SDL_UnlockMutex(n->mutex);
-    *given = c->password[0] != '\0';
-    return !*given;
+    if (!c->password[0]) return 1;
+    *source = PASSWORD_GIVEN;
+    return 0;
 }
 
 /* The server refused what the user gave: it is not tried again. */
@@ -351,9 +370,8 @@ static void drop_password(session *n, lab_status *s) {
     s->ask_password = 1;
 }
 
-/* Check again and again, until it stops, or is asked while there is no connection. given: with a password that the
- * user gave. */
-static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_status *s, int given) {
+/* Check again and again, until it stops, or is asked while there is no connection. */
+static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_status *s, password_source source) {
     unsigned long long check = 0, pause;
     wake why = WAKE_CHECK;
     nmzp_error e;
@@ -365,8 +383,8 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
         memset(&e, 0, sizeof e);
         failure = look(c, v, s, why, &e);
         pause = pause_after(n, &e);
-        if (failure && given && e.code == NMZP_E_UNAUTHORIZED) drop_password(n, s);
-        if (failure) failed(s, &e, s->ask_password ? 0 : pause);
+        if (failure && source == PASSWORD_GIVEN && e.code == NMZP_E_UNAUTHORIZED) drop_password(n, s);
+        if (failure) failed(s, kind_of(v, &e, source), &e, s->ask_password ? 0 : pause);
         else checked(s);
         if (why != WAKE_JOBS || failure) check = s->ask_password ? NEVER : lab_clock() + pause;
         busy = s->running || (busy && why == WAKE_JOBS);
@@ -379,9 +397,11 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
 }
 
 /* It cannot even try, for the status's reason: wait until it is asked to. */
-static wake run_nothing(session *n, lab_status *s) {
+static wake run_nothing(session *n, lab_status *s, lab_failure failure) {
     char *name = project_to_create(n);
     s->connection = LAB_CONNECTION_NONE;
+    s->failure = failure;
+    s->last_checked = lab_clock();
     if (name) create_project(n, NULL, name);
     SDL_free(name);
     show(n, s);
@@ -391,18 +411,19 @@ static wake run_nothing(session *n, lab_status *s) {
 static wake run_profile(session *n, lab_config *c, lab_status *s) {
     lab_server *v;
     wake why;
-    int missing, given;
-    if (c->local) return run_checks(n, c, NULL, s, 0);
-    missing = find_password(n, c, &given, s->error, sizeof s->error);
+    password_source source;
+    int missing;
+    if (c->local) return run_checks(n, c, NULL, s, PASSWORD_ELSEWHERE);
+    missing = find_password(n, c, &source, s->error, sizeof s->error);
     s->ask_password = missing > 0;
-    if (missing) return run_nothing(n, s);
+    if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN);
     v = malloc(sizeof *v);
     if (!v) {
         snprintf(s->error, sizeof s->error, "out of memory");
-        return run_nothing(n, s);
+        return run_nothing(n, s, LAB_FAILURE_UNREACHED);
     }
     lab_server_init(v, c);
-    why = run_checks(n, c, v, s, given);
+    why = run_checks(n, c, v, s, source);
     lab_server_close(v);
     free(v);
     return why;
@@ -411,12 +432,13 @@ static wake run_profile(session *n, lab_config *c, lab_status *s) {
 /* on the thread of a test: how it ends, in words; 1 = it works */
 static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, char *out, size_t size) {
     nmzp_error e;
-    int given, failure;
+    password_source source;
+    int failure;
     if (c->local) {
         snprintf(out, size, "This computer: there is no server to connect to");
         return 1;
     }
-    if (find_password(n, c, &given, out, size)) return 0;
+    if (find_password(n, c, &source, out, size)) return 0;
     memset(&e, 0, sizeof e);
     lab_server_init(v, c);
     failure = lab_server_hello(v, s, &e);
@@ -444,7 +466,9 @@ static void run_test(session *n) {
 
 /* from the configuration on */
 static wake run(session *n, lab_config *c, lab_status *s) {
-    char path[1024];
+    char path[1024], ignored[64];
+    lab_fault fault = {0};
+    lab_message m = {ignored, sizeof ignored, &fault};
     unsigned mode;
     int broken;
     lab_config_path(path, sizeof path);
@@ -454,9 +478,10 @@ static wake run(session *n, lab_config *c, lab_status *s) {
                 "tokens or passwords: chmod 600 %s\n",
                 path, mode, path);
     list_profiles(s);
-    broken = lab_config_read(path, n->profile, c, s->error, sizeof s->error);
+    broken = lab_config_read(path, n->profile, c, &m);
     snprintf(s->profile, sizeof s->profile, "%s", c->profile);
-    if (broken) return run_nothing(n, s);
+    snprintf(s->error, sizeof s->error, "%s", fault.why);
+    if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS);
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
@@ -479,8 +504,11 @@ static void run_to_the_end(session *n) {
     lab_config *c = malloc(sizeof *c);
     lab_status *s;
     wake why = WAKE_ASKED;
+    unsigned long long last_checked = 0; /* (the profile stays the same) */
     while (c && why != WAKE_STOP && (s = calloc(1, sizeof *s)) != NULL) {
+        s->last_checked = last_checked;
         why = run(n, c, s);
+        last_checked = s->last_checked;
         status_free(s);
     }
     free(c);
@@ -658,6 +686,8 @@ static const char *in_use(const lab_backend *b) {
     return b->shown ? b->shown->profile : "";
 }
 
+static int is_in_use(const lab_backend *b, const char *profile) { return *profile && !strcmp(profile, in_use(b)); }
+
 void lab_backend_give_password(lab_backend *b, const char *password) {
     session *n = b->now;
     keep_password(b, in_use(b), password);
@@ -706,11 +736,11 @@ void lab_backend_cancel_test(lab_backend *b) {
     if (b) leave(b, &b->test);
 }
 
-/* The profile `was` is another one now: when it is in use, `next` is used from now on. Else only the list changes. */
-static int after_change(lab_backend *b, const char *was, const char *next, char *err, size_t errn) {
+/* The file has changed: what is in use is read again as the profile `next`, or else (NULL) only the list changes. */
+static int after_change(lab_backend *b, const char *next, char *err, size_t errn) {
     session *n = b->now;
-    lab_message m = {err, errn};
-    if (*was && !strcmp(was, in_use(b)))
+    lab_message m = {err, errn, NULL};
+    if (next)
         return lab_backend_switch(b, next) ? lab_fail(&m, "client.conf is changed, but there is no memory to connect")
                                            : 0;
     SDL_LockMutex(n->mutex);
@@ -724,7 +754,7 @@ int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, cons
                              size_t errn) {
     if (lab_profile_save(was, now, err, errn)) return -1;
     move_password(b, was, now);
-    return after_change(b, was->name, now->name, err, errn);
+    return after_change(b, is_in_use(b, was->name) ? now->name : NULL, err, errn);
 }
 
 int lab_backend_delete_profile(lab_backend *b, const char *name, char *err, size_t errn) {
@@ -732,7 +762,14 @@ int lab_backend_delete_profile(lab_backend *b, const char *name, char *err, size
     lab_config_default(first, sizeof first);
     if (lab_profile_delete(name, err, errn)) return -1;
     forget_password(b, name);
-    return after_change(b, name, strcmp(name, first) ? name : "", err, errn);
+    return after_change(b, !is_in_use(b, name) ? NULL : strcmp(name, first) ? name : "", err, errn);
+}
+
+int lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fault *fault, const char *line, char *err,
+                                size_t errn) {
+    int stuck = b->shown && b->shown->connection == LAB_CONNECTION_NONE && b->shown->failure == LAB_FAILURE_SETTINGS;
+    if (lab_profile_correct(name, fault, line, err, errn)) return -1;
+    return after_change(b, stuck || is_in_use(b, name) ? b->now->profile : NULL, err, errn);
 }
 
 int lab_backend_save_password(lab_backend *b, char *err, size_t errn) {

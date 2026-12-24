@@ -99,7 +99,7 @@ static int here_not_connected(void) { return here() && not_connected(); }
 static void check_menu(void) {
     const lab_status *s = app->status;
     const look *now = look_of(s->profile);
-    nodis_node *item = nodis_node_first_child(app->topbar.profiles), *line;
+    nodis_node *item = nodis_node_first_child(app->topbar.profiles);
     size_t i;
     check_account(now->letter, now->account, now->role);
     CHECK(s->profile_count >= 3);
@@ -108,13 +108,10 @@ static void check_menu(void) {
         int is_current = l == now, checked = 0;
         char want[100];
         CHECK(l == &looks[i]); /* (they are in this order too) */
-        CHECK(item && says(item, "text", l->profile));
         CHECK(nodis_node_get_bool(item, "checked", &checked) == NODIS_OK && checked == is_current);
-        line = nodis_node_next_sibling(item);
-        snprintf(want, sizeof want, "%s%s", l->where, is_current ? " · current" : "");
-        CHECK(line && says(line, "text", want));
-        item = nodis_node_next_sibling(line);
-        if (item) item = nodis_node_next_sibling(item); /* (after the separator) */
+        snprintf(want, sizeof want, "|%s|%s%s", l->profile, l->where, is_current ? " · current" : "");
+        CHECK(item && same_text(texts(item), want));
+        item = nodis_node_next_sibling(item);
     }
     CHECK(!item);
 }
@@ -132,6 +129,19 @@ static void choose(const char *profile) {
     chosen = profile;
     has_come = 0;
 }
+
+/* the same with the mouse, at a point of its item: the menu opens first, then the list */
+static nodis_node *item_of(const char *profile) {
+    nodis_node *n = nodis_node_first_child(app->topbar.profiles);
+    while (n && !says(nodis_node_first_child(n), "text", profile)) n = nodis_node_next_sibling(n);
+    return n;
+}
+static void open_list(void) {
+    click(app->topbar.avatar);
+    press(SDLK_DOWN);
+    press(SDLK_RIGHT);
+}
+static int is_list_open(void) { return nodis_node_rect(nodis_node_first_child(app->topbar.profiles)).w > 0; }
 
 /* ------------------------------------------------------- the same as the CLI */
 
@@ -170,6 +180,37 @@ static void at_stop(void) {
 }
 
 static void go_studio(void) { choose("studio"); }
+
+/* the line under the name chooses it, as the name does */
+static void click_line(void) {
+    nodis_node *item = item_of("studio");
+    CHECK(item && nodis_node_child_count(item) == 2);
+    chosen = "studio";
+    has_come = 0;
+    click(nodis_node_next_sibling(nodis_node_first_child(item)));
+}
+static void back_to_list(void) {
+    check_as_cli();
+    open_list();
+}
+static void click_name(void) {
+    chosen = "gpu";
+    has_come = 0;
+    click(nodis_node_first_child(item_of("gpu")));
+}
+/* and so does the end of the row, beside both */
+static void click_beside(void) {
+    nodis_node *line = nodis_node_next_sibling(nodis_node_first_child(item_of("laptop")));
+    nodis_rect item = nodis_node_rect(nodis_node_parent(line)), r = nodis_node_rect(line);
+    CHECK(item.h > 2 * r.h && r.y > nodis_node_rect(nodis_node_first_child(item_of("laptop"))).y);
+    chosen = "laptop";
+    has_come = 0;
+    click(nodis_node_parent(line));
+}
+static void at_clicked(void) {
+    check_as_cli();
+    close_window();
+}
 
 /* a job that takes longer than the test, unless it is stopped */
 static void start_job(void) {
@@ -255,12 +296,20 @@ static void at_hurried(void) {
     close_window();
 }
 
+/* the time of the last check, and this under it */
+static int has_tooltip(const char *error) {
+    const char *text = "", *under;
+    nodis_node_get_string(app->statusbar.connection, "tooltip", &text);
+    under = strchr(text, '\n');
+    return !strncmp(text, "Checked ", 8) && under && same_text(under + 1, error);
+}
+
 static void at_down(void) {
     check_connection(theme->danger, "Not connected · localhost");
     check_account("?", "localhost", "studio");
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
     CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(app->status->error, "cannot connect"));
-    CHECK(says(app->statusbar.connection, "tooltip", app->status->error));
+    CHECK(has_tooltip(app->status->error));
 }
 static void back_from_down(void) {
     at_down();
@@ -283,7 +332,8 @@ static void at_up(void) {
 static void at_mistake(void) {
     check_connection(theme->danger, "Not connected");
     check_account("?", "Not connected", "odd");
-    CHECK(has(app->home.problem, "|Can't read the client configuration|") && strstr(app->status->error, "unknown key"));
+    CHECK(has(app->home.problem, "|Your settings have a problem|The profile odd has a line for a setting"));
+    CHECK(has_tooltip(app->status->error));
     CHECK(app->status->profile_count == 4);
     choose("laptop");
 }
@@ -330,6 +380,9 @@ static const scenario scenarios[] = {
     {"all", with_both, LONG_MS, LONG_MS,
      {{here_as_cli, at_stop}, {here_as_cli, at_stop}, {here_as_cli, at_stop}, {here_as_cli, at_stop},
       {here_as_cli, at_stop}, {here_as_cli, at_stop}, {here_as_cli, at_stop}}},
+    {"click", with_both, LONG_MS, LONG_MS,
+     {{here_as_cli, open_list}, {is_list_open, click_line}, {here_as_cli, back_to_list}, {is_list_open, click_name},
+      {here_as_cli, back_to_list}, {is_list_open, click_beside}, {here_as_cli, at_clicked}}},
     {"job", with_job, LONG_MS, JOB_MS,
      {{job_shows, leave_job}, {here_connected, away_from_job}, {job_shows, back_at_job}}},
     {"silent", with_silent_first, LONG_MS, LONG_MS,

@@ -61,11 +61,11 @@ int lab_state_move(const char *conf, const char *was, const char *now, lab_messa
     path_of(conf, path, sizeof path);
     if (!(text = SDL_LoadFile(path, NULL))) {
         if (!SDL_GetPathInfo(path, NULL)) return 0; /* nothing is remembered */
-        return lab_fail(m, "%s cannot be read: %s", path, SDL_GetError());
+        return lab_fail(m, "client.state cannot be read"); /* (SDL's message has the path in it) */
     }
     if (!(after = moved(path, text, was, now))) SDL_SetError("out of memory");
     failed = !after || (strcmp(after, text) && lab_platform_replace_file(path, after, 1));
-    if (failed) lab_fail(m, "%s cannot be written: %s", path, SDL_GetError());
+    if (failed) lab_fail(m, "client.state cannot be written: %s", SDL_GetError());
     SDL_free(after);
     SDL_free(text);
     return failed ? -1 : 0;

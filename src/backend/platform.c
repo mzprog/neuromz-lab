@@ -36,7 +36,9 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
 }
 
 int lab_platform_replace_file(const char *path, const char *text, int is_private) {
-    return SDL_SaveFile(path, text, strlen(text)) ? 0 : -1;
+    if (SDL_SaveFile(path, text, strlen(text))) return 0;
+    SDL_SetError("the system does not let it be changed"); /* (SDL's message has the path in it) */
+    return -1;
 }
 
 static FILE *open_command(const char *command) {

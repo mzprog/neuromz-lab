@@ -98,6 +98,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
+#   size-*      every page in the window's least size
 # The two programs are built here from their checkouts, unless LAB_CLI_PROGRAM and LAB_SERVER_PROGRAM name built ones.
 enable_testing()
 set(LAB_CLI_PROGRAM "" CACHE FILEPATH "A neuromz program for the tests (else built from ../neuromz-cli)")
@@ -125,13 +126,13 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
-foreach(t smoke_test config_test profile_test connect_test home_test switch_test settings_test)
+foreach(t smoke_test config_test profile_test connect_test home_test switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test home_test switch_test PROPERTIES
+set_target_properties(lab_testing smoke_test config_test connect_test home_test switch_test size_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -139,6 +140,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(connect_test ${p}_program)
     add_dependencies(home_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
+    add_dependencies(size_test ${p}_program)
   endif()
 endforeach()
 
@@ -153,18 +155,22 @@ foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
 endforeach()
-foreach(s figures project names hidden created lost back refused connecting local broken)
+foreach(s figures project names hidden created lost back refused no-login locked connecting local broken)
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
-foreach(s all job silent quick down mistake)
+foreach(s all click job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
   list(APPEND LAB_TESTS switch-${s})
 endforeach()
-foreach(s edit add password save cancel login discard delete missing silent)
+foreach(s edit add password save cancel login discard delete missing wrong-password wrong-ask broken no-host silent)
   add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
+endforeach()
+foreach(s connected connecting unreached refused wrong-password broken password local)
+  add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})
+  list(APPEND LAB_TESTS size-${s})
 endforeach()
 set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")

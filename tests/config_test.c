@@ -145,23 +145,39 @@ static void check_program(const char *profile, const lab_config *c, const char *
     SDL_free(said);
 }
 
+/* the same in words: nothing of the file's path, nor of the program's words; and the line, if it is about one */
+static void check_words(const lab_fault *fault, const sample *s) {
+    const char *line = s->text;
+    int i;
+    CHECK(fault->why[0] && !strstr(fault->why, conf));
+    CHECK(!strstr(fault->why, "KEY") && !strstr(fault->why, "client.conf:"));
+    CHECK(s->error[0] != ':' || fault->line == atoi(s->error + 1));
+    if (!fault->line) return;
+    for (i = 1; i < fault->line; i++) line = strchr(line, '\n') + 1;
+    CHECK(fault->text[0] && !strncmp(line, fault->text, strlen(fault->text)));
+    CHECK(strchr("\r\n", line[strlen(fault->text)]) != NULL);
+}
+
 static void check_sample(const sample *s) {
     lab_config c;
+    lab_fault fault = {0};
     char err[1200] = "", want[2400];
+    lab_message m = {err, sizeof err, &fault};
     int broken;
     SDL_RemovePath(conf);
     SDL_RemovePath(state);
     if (s->text) CHECK(write_private(conf, s->text) == 0);
     if (s->state) CHECK(write_private(state, s->state) == 0);
     set_variable("NEUROMZ_PROJECT", s->project_variable);
-    broken = lab_config_read(conf, s->profile ? s->profile : "", &c, err, sizeof err);
+    broken = lab_config_read(conf, s->profile ? s->profile : "", &c, &m);
     CHECK((broken != 0) == (s->error != NULL));
     if (s->error) {
         snprintf(want, sizeof want, "%s%s%s", s->error[0] == ':' ? conf : "", s->error,
                  s->error[strlen(s->error) - 1] == ' ' ? conf : "");
         CHECK(same_text(err, want));
+        check_words(&fault, s);
     } else {
-        CHECK(same_text(err, ""));
+        CHECK(same_text(err, "") && !fault.why[0]);
         CHECK(same_text(c.profile, s->want.profile));
         CHECK(c.local == s->want.local);
         CHECK(same_text(c.host, s->want.host));
@@ -239,13 +255,14 @@ static void check_saved_password(void) {
                                "password_command = exit 3\n[b]\nhost = 127.0.0.1:1\n";
     lab_config c;
     char err[1200], want[1200];
+    lab_message m = {err, sizeof err, NULL};
     set_variable("NEUROMZ_PROJECT", NULL);
     CHECK(write_private(conf, text) == 0);
-    CHECK(lab_config_read(conf, "", &c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
+    CHECK(lab_config_read(conf, "", &c, &m) == 0 && same_text(c.password, "a b;c"));
     CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
     snprintf(want, sizeof want, "%s:5: a password is never kept in client.conf", conf);
     check_program(NULL, &c, want);
-    CHECK(lab_config_read(conf, "b", &c, err, sizeof err) == 0);
+    CHECK(lab_config_read(conf, "b", &c, &m) == 0);
     check_program("b", &c, NULL);
 }
 

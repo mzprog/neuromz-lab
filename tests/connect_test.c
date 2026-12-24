@@ -14,11 +14,22 @@
 
 /* ----------------------------------------------------------------- checks */
 
-/* there is an error with this in it, and the tooltip shows it */
+/* how many seconds ago the tooltip says that it was checked (-1: it does not), and what is under that */
+static int checked_ago(const char **under) {
+    const char *text = "";
+    int seconds = -1, end = 0;
+    nodis_node_get_string(app->statusbar.connection, "tooltip", &text);
+    if (sscanf(text, "Checked %d s ago%n", &seconds, &end) != 1 || !end) return -1;
+    *under = text + end;
+    return seconds;
+}
+
+/* there is an error with this in it, and the tooltip shows it under the time of the check */
 static void check_error(const char *text) {
+    const char *under = "";
+    CHECK(checked_ago(&under) >= 0 && under[0] == '\n' && same_text(under + 1, app->status->error));
     CHECK(app->status->error[0] && strstr(app->status->error, text) != NULL);
     if (!strstr(app->status->error, text)) fprintf(stderr, "  the error is \"%s\"\n", app->status->error);
-    CHECK(says(app->statusbar.connection, "tooltip", app->status->error));
 }
 
 static void check_cpu(void) {
@@ -100,7 +111,8 @@ static int tooltip_is_fresh(void) {
     return (nodis_node_state(app->statusbar.connection) & NODIS_STATE_HOVER) != 0;
 }
 static void lose_server(void) {
-    CHECK(says(app->statusbar.connection, "tooltip", "Checked 0 s ago"));
+    const char *under = "";
+    CHECK(checked_ago(&under) == 0 && !under[0]);
     stop_server(&gpu);
 }
 static void at_lost(void) {
@@ -109,10 +121,12 @@ static void at_lost(void) {
     check_account("S", "sam@" HOST, "trainer · gpu"); /* (who it was) */
     check_error(app->status->error); /* the server's goodbye, or that there is none */
 }
+/* the mouse is over it still: the seconds go on, and it is checked again meanwhile */
 static int gone(void) { return not_connected() && strstr(app->status->error, "cannot connect") != NULL; }
 static void at_gone(void) {
     check_connection(theme->danger, "Not connected · " HOST);
     check_error("cannot connect to " HOST);
+    CHECK(app->status->failure == LAB_FAILURE_UNREACHED);
     start_server(&gpu);
 }
 static void at_back(void) {
@@ -132,11 +146,26 @@ static void at_refused(void) {
     check_connection(theme->danger, "Not connected · " HOST);
     check_account("?", HOST, "gpu");
     check_error("the token is not valid");
+    CHECK(app->status->failure == LAB_FAILURE_REFUSED);
     refusal = app->status;
+    mouse_to(app->statusbar.connection);
     look_again_in(4 * INTERVAL_MS);
 }
 static void at_refused_still(void) {
+    const char *under = "";
     CHECK(app->status == refusal); /* it was not tried again so soon */
+    CHECK(checked_ago(&under) >= 1 && strstr(under, "the token is not valid")); /* it counts, with the error under it */
+    lab_backend_refresh(app->backend); /* now it is */
+}
+/* the time of the check before stays until the new one has ended */
+static int is_new_refusal(void) {
+    const char *under;
+    CHECK(checked_ago(&under) >= 0);
+    return not_connected() && app->status != refusal;
+}
+static void at_refused_again(void) {
+    check_error("the token is not valid");
+    CHECK(app->status->last_checked > step_since - SDL_GetTicks() + lab_clock());
     close_window();
 }
 
@@ -152,6 +181,7 @@ static void at_timeout(void) {
     CHECK(SDL_GetTicks() - noted < TIMEOUT_MS + MAX_PASS_MS);
     check_connection(theme->danger, "Not connected · " HOST);
     check_error("sent no greeting within 10 s");
+    CHECK(app->status->failure == LAB_FAILURE_UNREACHED);
     close_window();
 }
 
@@ -164,11 +194,10 @@ static void at_local(void) {
 }
 
 static void at_broken(void) {
-    char want[1200];
-    snprintf(want, sizeof want, "%s:2: expected KEY = VALUE", conf);
     check_connection(theme->danger, "Not connected");
     check_account("?", "Not connected", "gpu"); /* (the name was read before the mistake) */
-    CHECK(says(app->statusbar.connection, "tooltip", want));
+    check_error("A line in client.conf is not of the form: name = value");
+    CHECK(app->status->failure == LAB_FAILURE_SETTINGS);
     close_window();
 }
 
@@ -203,7 +232,8 @@ static const scenario scenarios[] = {
       {gone, at_gone}, {connected, at_back}}},
     {"password", with_password, INTERVAL_MS, INTERVAL_MS, {{connected, at_password}}},
     {"refused", with_wrong_token, INTERVAL_MS, INTERVAL_MS,
-     {{not_connected, at_refused}, {note_reached, at_refused_still}}},
+     {{not_connected, at_refused}, {note_reached, at_refused_still},
+      {is_new_refusal, at_refused_again}}},
     {"silent", with_silence, INTERVAL_MS, INTERVAL_MS,
      {{connecting, at_silent}, {at_jobs, on_jobs}, {not_connected, at_timeout}}},
     {"close", with_silence, INTERVAL_MS, INTERVAL_MS, {{connecting, close_window}}},
@@ -212,12 +242,19 @@ static const scenario scenarios[] = {
     {"broken", with_broken, INTERVAL_MS, INTERVAL_MS, {{not_connected, at_broken}}},
 };
 
-/* how long ago the check was, in whole seconds */
+/* how long ago the check was, in whole seconds, and the error under it */
 static void check_tooltip(void) {
-    const lab_status s = {.connection = LAB_CONNECTION_CONNECTED, .last_checked = 1000};
+    lab_status s = {.connection = LAB_CONNECTION_CONNECTED, .last_checked = 1000};
     char text[64];
     lab_connection_tooltip(&s, 13900, text, sizeof text);
     CHECK(same_text(text, "Checked 12 s ago"));
+    s.connection = LAB_CONNECTION_NONE;
+    snprintf(s.error, sizeof s.error, "it is off");
+    lab_connection_tooltip(&s, 13900, text, sizeof text);
+    CHECK(same_text(text, "Checked 12 s ago\nit is off"));
+    s.error[0] = '\0', s.last_checked = 0;
+    lab_connection_tooltip(&s, 13900, text, sizeof text);
+    CHECK(same_text(text, "Never checked"));
 }
 
 int main(int argc, char **argv) {

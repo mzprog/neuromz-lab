@@ -279,11 +279,11 @@ static int change(edit *e, const lab_profile_values *was, const lab_profile_valu
 
 /* the file's text, to free; "" when there is no file; NULL: it cannot be read */
 static char *load(const char *path, lab_message *m) {
-    size_t n = 0;
+    size_t n = 0; /* (SDL's messages have the path in them) */
     char *text = SDL_LoadFile(path, &n);
     if (text && strlen(text) == n) return text;
     if (!text && !SDL_GetPathInfo(path, NULL)) return SDL_strdup("");
-    lab_fail(m, "%s cannot be read: %s", path, text ? "it is not a text" : SDL_GetError());
+    lab_fail(m, "client.conf cannot be read%s", text ? ": it is not a text" : "");
     SDL_free(text);
     return NULL;
 }
@@ -322,7 +322,7 @@ static int keep(const char *path, char *text, const char *was, const char *now, 
     char *before = text ? load(path, m) : NULL;
     int failed = !before;
     if (before && lab_platform_replace_file(path, text, 0))
-        failed = lab_fail(m, "%s cannot be written: %s", path, SDL_GetError());
+        failed = lab_fail(m, "client.conf cannot be written: %s", SDL_GetError());
     if (!failed && *was && strcmp(was, now) && lab_state_move(path, was, now, m)) {
         failed = 1;
         lab_platform_replace_file(path, before, 0);
@@ -332,8 +332,65 @@ static int keep(const char *path, char *text, const char *was, const char *now, 
     return failed ? -1 : 0;
 }
 
+/* What failed is said in words, if it is a fault of the file. Returns failed. */
+static int in_words(int failed, const lab_message *m) {
+    if (failed && m->fault->why[0]) snprintf(m->text, m->size, "%s", m->fault->why);
+    return failed;
+}
+
+int lab_profile_fault(const char *name, lab_fault *fault) {
+    char path[1024], ignored[64], *text;
+    lab_message m = {ignored, sizeof ignored, fault};
+    lab_config c;
+    int failed;
+    memset(fault, 0, sizeof *fault);
+    lab_config_path(path, sizeof path);
+    text = SDL_LoadFile(path, NULL);
+    if (*name) failed = lab_config_read_text(path, text, name, &c, &m);
+    else failed = lab_config_read_loosely(path, text ? text : "", name, &c, &m) < 0;
+    SDL_free(text);
+    return failed != 0;
+}
+
+/* the text of the file at path with another line in the place of the faulty one, to free; NULL: it cannot be */
+static char *corrected(const char *path, const char *name, const lab_fault *fault, const char *line, lab_message *m) {
+    char *text = load(path, m), ignored[64];
+    lab_fault now = {0};
+    lab_message then = {ignored, sizeof ignored, &now};
+    lab_config c;
+    lab_conffile f;
+    edit e;
+    size_t n;
+    if (!text) return NULL;
+    e = begin(path, text, m);
+    lab_conf_begin(&f, path, e.text);
+    while (f.number < fault->line && lab_conf_line(&f)) {
+    }
+    n = lab_conf_length(&f);
+    if (f.number != fault->line || strlen(fault->text) != n || strncmp(e.text + f.at, fault->text, n)) {
+        lab_fail(m, "client.conf has changed meanwhile: open this profile again");
+    } else if (has_control_character(line)) {
+        lab_fail(m, "a value is one line of text");
+    } else if (!*line && fault->text[strspn(fault->text, " \t")] == '[') {
+        lab_fail(m, "This line begins a profile: without it, what is under it would go to the profile above");
+    } else if (!replace(&e, f.at, *line ? n : f.next - f.at, line)) {
+        if (!*line || !lab_config_read_text(path, e.text, name, &c, &then) || now.line != fault->line) return e.text;
+        lab_fail(m, "%s", now.why); /* (it is still the one) */
+    }
+    SDL_free(e.text);
+    return NULL;
+}
+
+int lab_profile_correct(const char *name, const lab_fault *fault, const char *line, char *err, size_t errn) {
+    lab_message m = {err, errn, NULL};
+    char path[1024];
+    lab_config_path(path, sizeof path);
+    return keep(path, corrected(path, name, fault, line, &m), "", "", &m);
+}
+
 int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t errn) {
-    lab_message m = {err, errn};
+    lab_fault fault = {0};
+    lab_message m = {err, errn, &fault};
     char path[1024], *text;
     lab_config c;
     int found;
@@ -342,7 +399,7 @@ int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t 
     if (!(text = load(path, &m))) return -1;
     found = lab_config_read_loosely(path, text, name, &c, &m);
     SDL_free(text);
-    if (found < 0) return -1;
+    if (in_words(found < 0, &m)) return -1;
     snprintf(v->name, sizeof v->name, "%s", name);
     v->local = c.local;
     value_of(&c, "host", v->host, sizeof v->host);
@@ -355,28 +412,31 @@ int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t 
 }
 
 int lab_profile_save(const lab_profile_values *was, const lab_profile_values *now, char *err, size_t errn) {
-    lab_message m = {err, errn};
+    lab_fault fault = {0};
+    lab_message m = {err, errn, &fault};
     char path[1024];
     lab_config_path(path, sizeof path);
-    return keep(path, changed(path, was, now, &m), was->name, now->name, &m);
+    return in_words(keep(path, changed(path, was, now, &m), was->name, now->name, &m), &m);
 }
 
 int lab_profile_delete(const char *name, char *err, size_t errn) {
-    lab_message m = {err, errn};
+    lab_fault fault = {0};
+    lab_message m = {err, errn, &fault};
     char path[1024];
     if (!strcmp(name, LAB_LOCAL_PROFILE)) return lab_fail(&m, "the profile %s is always there", name);
     lab_config_path(path, sizeof path);
-    return keep(path, without(path, name, &m), name, "", &m);
+    return in_words(keep(path, without(path, name, &m), name, "", &m), &m);
 }
 
 int lab_profile_config(const lab_profile_values *was, const lab_profile_values *now, lab_config *c, char *err,
                        size_t errn) {
-    lab_message m = {err, errn};
+    lab_fault fault = {0};
+    lab_message m = {err, errn, &fault};
     char path[1024], *text;
     int failed;
     lab_config_path(path, sizeof path);
-    if (!(text = changed(path, was, now, &m))) return -1;
-    failed = lab_config_read_text(path, text, now->name, c, err, errn);
+    text = changed(path, was, now, &m);
+    failed = !text || lab_config_read_text(path, text, now->name, c, &m);
     SDL_free(text);
-    return failed;
+    return in_words(failed ? -1 : 0, &m);
 }

@@ -21,8 +21,20 @@ void lab_connection_text(const lab_status *s, char *out, size_t n) {
     snprintf(out, n, "%s%s%s", words[s->connection], s->host[0] ? " · " : "", s->host);
 }
 
+void lab_connection_problem(const lab_status *s, char *out, size_t n) {
+    static const char *const words[LAB_FAILURE_COUNT] = {
+        [LAB_FAILURE_UNREACHED] = "Can't reach %s",
+        [LAB_FAILURE_ERROR] = "%s is not available",
+        [LAB_FAILURE_NO_LOGIN] = "Can't sign in to %s",
+        [LAB_FAILURE_REFUSED] = "%s refused the login",
+        [LAB_FAILURE_SAVED_PASSWORD] = "The saved password is wrong",
+        [LAB_FAILURE_SETTINGS] = "Your settings have a problem",
+    };
+    snprintf(out, n, words[s->failure], s->host);
+}
+
 void lab_connection_tooltip(const lab_status *s, unsigned long long now, char *out, size_t n) {
-    if (s->error[0]) snprintf(out, n, "%s", s->error);
-    else if (s->last_checked) snprintf(out, n, "Checked %llu s ago", (now - s->last_checked) / 1000);
-    else snprintf(out, n, "Never checked");
+    int used = s->last_checked ? snprintf(out, n, "Checked %llu s ago", (now - s->last_checked) / 1000)
+                               : snprintf(out, n, "Never checked");
+    if (s->error[0]) snprintf(out + used, n - (size_t)used, "\n%s", s->error);
 }

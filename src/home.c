@@ -16,7 +16,7 @@
 #include <string.h>
 
 #define CARD_MIN_WIDTH 320
-#define ALERT_WIDTH 640
+#define ALERT_WIDTH 640 /* nothing in the page needs more, whatever it says */
 #define MOVING_BAR_HEIGHT 3
 
 /* ----------------------------------------------------------- small parts */
@@ -321,16 +321,19 @@ static void show_connected(lab_home *h, const lab_status *s) {
 /* ------------------------------------------------------------ connecting */
 
 static nodis_node *build_connecting(lab_home *h) {
-    nodis_node *view = NULL, *moving;
+    nodis_node *view = NULL, *moving, *middle;
     lab_check(nodis_node_create(&view, "connecting"));
     lab_num(view, "grow", 1);
     moving = lab_node(view, "progress");
     lab_num(moving, "height", MOVING_BAR_HEIGHT);
     lab_check(nodis_node_set_bool(moving, "indeterminate", 1));
     lab_spacer(view);
-    h->connecting = lab_node(view, "lines");
+    middle = lab_row(view, "middle");
+    lab_spacer(middle);
+    h->connecting = lab_node(middle, "lines");
+    lab_num(h->connecting, "width", ALERT_WIDTH);
     lab_num(h->connecting, "gap", h->theme->spacing[2]);
-    lab_str(h->connecting, "align", "center");
+    lab_spacer(middle);
     lab_spacer(view);
     return view;
 }
@@ -338,13 +341,16 @@ static nodis_node *build_connecting(lab_home *h) {
 static void show_connecting(lab_home *h, const lab_status *s) {
     const nodis_theme *t = h->theme;
     char text[400];
+    nodis_node *n;
     lab_clear(h->connecting);
     snprintf(text, sizeof text, "Connecting to %s", s->host);
-    lab_heading(h->connecting, text, t->font_title);
+    lab_wrap(lab_heading(h->connecting, text, t->font_title));
     snprintf(text, sizeof text, "Profile %s · asking the server for its status, your projects and storage", s->profile);
-    lab_color(lab_label(h->connecting, text), "color", t->text_muted);
+    lab_paragraph(h->connecting, text, t->text_muted);
     snprintf(text, sizeof text, "Times out after %d s", LAB_TIMEOUT_S);
     lab_muted(h->connecting, text, t);
+    for (n = nodis_node_first_child(h->connecting); n; n = nodis_node_next_sibling(n))
+        lab_str(n, "text_align", "center");
 }
 
 /* --------------------------------------------------------- not connected */
@@ -354,10 +360,20 @@ static void on_switch_profile(nodis_event *ev, void *user) {
     lab_topbar_open_menu(user);
 }
 
+static void on_correct(nodis_event *ev, void *user) {
+    lab_app *app = user;
+    (void)ev;
+    lab_app_show(app, LAB_PAGE_SETTINGS);
+    lab_settings_correct(&app->settings, app->status);
+}
+
+/* what is wrong may be in the profile */
+static int is_in_settings(lab_failure f) { return f != LAB_FAILURE_UNREACHED && f != LAB_FAILURE_ERROR; }
+
 static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     const nodis_theme *t = h->theme;
-    nodis_node *view = NULL, *middle, *alert, *buttons;
-    lab_check(nodis_node_create(&view, "not-connected"));
+    nodis_node *view = NULL, *middle, *alert;
+    lab_check(nodis_node_create(&view, "scroll")); /* (an error may be long, and the window low) */
     lab_num(view, "grow", 1);
     lab_num(view, "padding", t->spacing[5]);
     lab_str(view, "align", "center");
@@ -369,32 +385,40 @@ static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     lab_color(alert, "border_color", t->danger);
     h->problem = lab_node(alert, "problem");
     lab_num(h->problem, "gap", t->spacing[1]);
-    buttons = lab_row(middle, "buttons");
-    lab_num(buttons, "gap", t->spacing[2]);
-    h->again = lab_label(buttons, "");
+    h->buttons = lab_row(middle, "buttons");
+    lab_num(h->buttons, "gap", t->spacing[2]);
+    h->again = lab_label(h->buttons, "");
     lab_color(h->again, "color", t->text_muted);
-    lab_spacer(buttons);
-    h->switch_profile = lab_quiet_button(buttons, "Switch profile", t);
+    lab_spacer(h->buttons);
+    h->switch_profile = lab_quiet_button(h->buttons, "Switch profile", t);
     lab_on_click(h->switch_profile, on_switch_profile, app);
-    h->retry = lab_node(buttons, "button");
-    lab_str(h->retry, "text", "Retry now");
+    h->retry = lab_quiet_button(h->buttons, "Retry now", t);
     lab_on_click(h->retry, on_refresh, app);
+    lab_check(nodis_node_create(&h->correct, "button"));
+    lab_str(h->correct, "text", "Open Settings");
+    lab_on_click(h->correct, on_correct, app);
     lab_spacer(view);
     return view;
 }
 
 static void show_not_connected(lab_home *h, const lab_status *s) {
     unsigned long long seconds = (s->retry_ms + 999) / 1000;
+    const nodis_theme *t = h->theme;
+    int in_settings = is_in_settings(s->failure);
     char text[400];
     lab_clear(h->problem);
-    if (s->host[0]) snprintf(text, sizeof text, "Can't reach %s", s->host);
-    else snprintf(text, sizeof text, "Can't read the client configuration");
+    lab_connection_problem(s, text, sizeof text);
     lab_wrap(lab_heading(h->problem, text, h->theme->font_large));
     lab_paragraph(h->problem, s->error, h->theme->text);
     if (!seconds) text[0] = '\0'; /* only when asked */
     else if (seconds < 120) snprintf(text, sizeof text, "Trying again every %llu s", seconds);
     else snprintf(text, sizeof text, "Trying again every %llu min", (seconds + 59) / 60);
     lab_str(h->again, "text", text);
+    /* the main thing to do is one of the two */
+    lab_color(h->retry, "background", in_settings ? t->surface_alt : t->accent);
+    lab_color(h->retry, "color", in_settings ? t->text : t->accent_text);
+    if (!in_settings) lab_detach(h->correct);
+    else if (!nodis_node_parent(h->correct)) lab_attach(h->buttons, h->correct);
 }
 
 /* -------------------------------------------------------------- the page */
@@ -407,10 +431,13 @@ void lab_home_build(lab_home *h, struct lab_app *app, nodis_node *page, const no
     h->views[LAB_CONNECTION_CONNECTED] = build_connected(h, app);
 }
 
+double lab_home_min_width(const nodis_theme *t) { return ALERT_WIDTH + 2 * (double)t->spacing[5]; }
+
 void lab_home_free(lab_home *h) {
     int i;
     nodis_node_free(h->running.panel);
     nodis_node_free(h->refresh);
+    nodis_node_free(h->correct);
     for (i = 0; i < LAB_CARD_COUNT; i++) nodis_node_free(h->cards[i].panel);
     for (i = 0; i < LAB_CONNECTION_COUNT; i++) nodis_node_free(h->views[i]);
 }

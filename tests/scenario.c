@@ -216,8 +216,9 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
-/* the number of a server's port is in a text of n or of what is in it, but for the fields where the user sets it */
-static int shows_port(const nodis_node *n) {
+/* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or
+ * the path of the client configuration, or what only its reader calls things. */
+static int shows_internals(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
     size_t i;
     nodis_node *k;
@@ -225,13 +226,14 @@ static int shows_port(const nodis_node *n) {
     for (i = 0; i < COUNT(keys); i++) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
-        if (has_number(text, gpu.port) || has_number(text, studio.port) || has_number(text, silent_port)) {
-            fprintf(stderr, "  the port shows: \"%s\"\n", text);
+        if (has_number(text, gpu.port) || has_number(text, studio.port) || has_number(text, silent_port) ||
+            strstr(text, dir) || strstr(text, "client.conf:") || strstr(text, "KEY")) {
+            fprintf(stderr, "  this shows: \"%s\"\n", text);
             return 1;
         }
     }
     for (k = nodis_node_first_child((nodis_node *)n); k; k = nodis_node_next_sibling(k))
-        if (shows_port(k)) return 1;
+        if (shows_internals(k)) return 1;
     return 0;
 }
 
@@ -239,7 +241,7 @@ static void on_pass(void *user) {
     Uint64 now = SDL_GetTicks();
     (void)user;
     if (now - last_pass > longest_pass) longest_pass = now - last_pass;
-    CHECK(!shows_port(nodis_window_root(app->win)));
+    CHECK(!shows_internals(nodis_window_root(app->win)));
     if (next->until) {
         int so = next->until();
         if (so && !was_so) {

@@ -34,6 +34,12 @@ typedef struct removal {
     int was_default; /* without --profile the program uses this computer then */
 } removal;
 
+/* a faulty line that is corrected, or ("") taken out */
+typedef struct correction {
+    const char *what, *text, *profile, *why, *line, *want;
+    const char *error; /* it is refused with this, and the file stays */
+} correction;
+
 #define NOT_KEPT "cannot be kept in client.conf"
 
 static const sample samples[] = {
@@ -136,7 +142,7 @@ static const sample samples[] = {
     {.what = "two lines", .text = "[a]\nhost = h\n", .profile = "a", .token = "x\nhost = evil",
      .error = "one line of text"},
     {.what = "a file that is broken", .text = "[a]\nhost = h\nnonsense\n", .profile = "", .name = "b",
-     .error = ":3: expected KEY = VALUE"},
+     .error = "not of the form: name = value"},
 };
 
 static const removal removals[] = {
@@ -157,7 +163,7 @@ static const removal removals[] = {
     {.what = "delete: local", .text = "[a]\nhost = h\n[local]\nmode = local\n", .profile = "local",
      .error = "local is always there", .state = "local = x\n", .want_state = "local = x\n"},
     {.what = "delete: from a file that is broken", .text = "[a]\nhost = h\nnonsense\n", .profile = "a",
-     .error = ":3: expected KEY = VALUE", .state = "a = x\n", .want_state = "a = x\n"},
+     .error = "not of the form: name = value", .state = "a = x\n", .want_state = "a = x\n"},
 };
 
 static void edit(char *out, size_t n, const char *text) {
@@ -252,8 +258,10 @@ static void check_missing(const char *profile) {
     const char *const args[] = {program, "show", "device", *profile ? "--profile" : NULL, profile, NULL};
     char err[1200] = "", want[1400];
     lab_config c;
-    int code = 0, failed = lab_config_read(conf, profile, &c, err, sizeof err);
+    int code = 0, failed;
+    lab_message m = {err, sizeof err, NULL};
     char *said = run_program(args, NULL, &code);
+    failed = lab_config_read(conf, profile, &c, &m);
     if (*profile) {
         snprintf(want, sizeof want, "error: --profile %s: %s\n", profile, err);
         CHECK(failed && code == 2 && said && same_text(said, want));
@@ -275,6 +283,58 @@ static void check_removal(const removal *r) {
     if (refused) return;
     check_missing(r->profile);
     if (r->was_default) check_missing("");
+}
+
+static const correction corrections[] = {
+    {"a line without a =", "default = a\n[a]\nhost = h\ntoken secret\n# end\n", "a", "not of the form: name = value",
+     "token = secret", "default = a\n[a]\nhost = h\ntoken = secret\n# end\n", NULL},
+    {"the same, for a new profile, with CRLF and no newline at the end", "[a]\r\nhost", "", "name = value", "host = h",
+     "[a]\r\nhost = h", NULL},
+    {"it is still wrong", "[a]\nhost = h\nport = none\n", "a", "The port of the profile a is not a number from 1 to",
+     "port = 70000", NULL, "The port of the profile a is not a number"},
+    {"it is wrong in another way", "[a]\nhost = h\nport = none\n", "a", "The port of", "port 7", NULL, "name = value"},
+    {"two lines", "[a]\nhost = h\nport = none\n", "a", "The port of", "port = 1\ntoken = x", NULL, "one line"},
+    {"there is another mistake after it", "[a]\nport = none\nsave = here\n", "a", "The port of", "port = 1",
+     "[a]\nport = 1\nsave = here\n", NULL},
+    {"a setting that is not there, taken out", "[a]\nhost = h\ncolour = red\nport = 1\n", "a",
+     "The profile a has a line for a setting that does not exist", "", "[a]\nhost = h\nport = 1\n", NULL},
+    {"a name without its ]", "[b]\nhost = h\n[a\ntoken = x\n", "", "[name]", "[a]", "[b]\nhost = h\n[a]\ntoken = x\n",
+     NULL},
+    {"the same, taken out", "[b]\nhost = h\n  [a\ntoken = x\n", "", "[name]", "", NULL, "the profile above"},
+    {"a setting above the profiles", "compress = maybe\n[a]\nhost = h\n", "a", "The setting compress in client.conf is",
+     "compress = no", "compress = no\n[a]\nhost = h\n", NULL},
+    {"the last one of two counts", "cpu_kernels = fast\n[a]\nhost = h\ncpu_kernels = x\n", "a",
+     "The setting cpu_kernels", "", "cpu_kernels = fast\n[a]\nhost = h\n", NULL},
+};
+
+static void check_correction(const correction *r) {
+    char err[1200] = "";
+    lab_fault fault;
+    int refused;
+    write_files(r->text, NULL);
+    CHECK(lab_profile_fault(r->profile, &fault) && fault.line && strstr(fault.why, r->why));
+    if (!strstr(fault.why, r->why)) fprintf(stderr, "  it says: %s\n", fault.why);
+    refused = lab_profile_correct(r->profile, &fault, r->line, err, sizeof err) != 0;
+    CHECK(refused == (r->error != NULL) && strstr(err, r->error ? r->error : ""));
+    if (refused != (r->error != NULL)) fprintf(stderr, "  the error is \"%s\"\n", err);
+    check_file(r->error ? r->text : r->want);
+}
+
+/* what is wrong, but not in a line; and nothing wrong */
+static void check_faults(void) {
+    char err[1200] = "";
+    lab_fault fault;
+    write_files("[a]\nmode = remote\ntoken = x\n[b]\nhost = h\n[c]\nport = none\n", NULL);
+    CHECK(lab_profile_fault("a", &fault) && !fault.line && same_text(fault.why, "The profile a has no host"));
+    CHECK(lab_profile_fault("d", &fault) && !fault.line && same_text(fault.why, "There is no profile d"));
+    CHECK(!lab_profile_fault("b", &fault) && !fault.why[0]);
+    CHECK(!lab_profile_fault("", &fault) && !fault.why[0]); /* (c can be read) */
+    CHECK(lab_profile_fault("c", &fault) && fault.line == 7);
+    CHECK(write_private(conf, "# new\n[c]\nport = none\n") == 0); /* the line is elsewhere now */
+    CHECK(lab_profile_correct("c", &fault, "port = 1", err, sizeof err) == -1 && strstr(err, "has changed meanwhile"));
+    check_file("# new\n[c]\nport = none\n");
+    write_files(NULL, NULL);
+    CHECK(!lab_profile_fault("", &fault));
 }
 
 /* The file is another one by the time it is saved: what others did stays, in the profile too. */
@@ -382,6 +442,12 @@ int main(int argc, char **argv) {
         fflush(stdout);
         check_removal(&removals[i]);
     }
+    for (i = 0; i < COUNT(corrections); i++) {
+        printf("%s\n", corrections[i].what);
+        fflush(stdout);
+        check_correction(&corrections[i]);
+    }
+    check_faults();
     write_files(NULL, NULL);
     check_meanwhile();
 #if !defined(_WIN32)

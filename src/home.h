@@ -41,11 +41,14 @@ typedef struct lab_home {
     nodis_node *connecting;    /* the lines in the middle */
     nodis_node *problem;       /* the lines of the alert box */
     nodis_node *again;         /* when it is tried again */
-    nodis_node *retry, *switch_profile;
+    nodis_node *buttons, *switch_profile, *retry;
+    nodis_node *correct; /* opens the profile in Settings: among the buttons only when that may help */
 } lab_home;
 
 /* Build it in its page, which shows what it had until the first status. */
 void lab_home_build(lab_home *h, struct lab_app *app, nodis_node *page, const nodis_theme *t);
+/* the least width in which everything in the page shows */
+double lab_home_min_width(const nodis_theme *t);
 /* Free what is not in the tree now: before the window. */
 void lab_home_free(lab_home *h);
 void lab_home_show(lab_home *h, const lab_status *s);

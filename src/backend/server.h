@@ -10,6 +10,7 @@
 typedef struct lab_server {
     nmzp_client client;
     char project[65]; /* the profile's ("": the user's default) */
+    int answered;     /* the last request that failed: the server was there, and said no or was refused itself */
     lab_job job;      /* the job that ran at the last look (id "": none) */
     double stage_s;   /* its plan's stages before it: the time of those that succeeded, */
     int stages_done;  /* and how many */

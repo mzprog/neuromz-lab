@@ -14,7 +14,15 @@ typedef struct lab_profile_values {
     int has_source; /* (to read) without a password here, the profile says where it comes from */
 } lab_profile_values;
 
-/* These work on the file that lab_config_path names. 0 = ok; -1 = err says why not. */
+/* What keeps this profile from being used, if anything: 1 = something is wrong, and *fault says it; 0 = nothing. Name
+ * "" (a new profile): only what keeps the whole file from being read. */
+int lab_profile_fault(const char *name, lab_fault *fault);
+
+/* These work on the file that lab_config_path names. 0 = ok; -1 = err says why not, in words. */
+
+/* Put another line in the place of the faulty one that lab_profile_fault gave for the profile, or ("") take it out.
+ * One with a mistake is refused. */
+int lab_profile_correct(const char *name, const lab_fault *fault, const char *line, char *err, size_t errn);
 
 /* Read a profile; one that is not there has the values of a new one. */
 int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t errn);

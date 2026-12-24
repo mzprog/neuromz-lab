@@ -16,7 +16,9 @@ typedef struct lab_secret {
 typedef struct lab_settings {
     struct lab_app *app;
     nodis_node *list, *add; /* a button for each profile; the one that begins a new one */
-    nodis_node *title;      /* the form: */
+    nodis_node *columns;    /* the profiles, and beside them the form, or the faulty line */
+    nodis_node *form;
+    nodis_node *title;
     nodis_node *fields, *name, *mode;
     nodis_node *server, *host, *port;     /* a row; only for a server, as those after it */
     nodis_node *sign_in, *login;          /* a row, with the token in it for that login, */
@@ -24,6 +26,10 @@ typedef struct lab_settings {
     nodis_node *account, *user;           /* a row, for a login with a password */
     lab_secret token, password;
     nodis_node *outcome, *test, *remove, *save;
+    nodis_node *repair;     /* in the place of the form, when a line of the file must be corrected first: */
+    nodis_node *line_title, *why, *line_outcome, *take_out, *save_line;
+    lab_secret line;        /* (it may have a token in it) */
+    lab_fault fault;        /* the line; its number is 0 when the form shows */
     lab_profile_values was; /* the form as it was filled; its name "": a new profile */
     int was_with_password;  /* the login that was chosen then */
     char wanted[64];        /* the profile to show next, if the user agrees; "": a new one */
@@ -36,6 +42,10 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
 void lab_settings_free(lab_settings *s);
 /* The page is about to show: the form gets the profile in use, unless something in it is not saved. */
 void lab_settings_open(lab_settings *s);
+/* The page shows, for what is wrong in the profile in use: go to it, and to what is to correct, if that is known. */
+void lab_settings_correct(lab_settings *s, const lab_status *status);
+/* the least width in which everything in the page shows */
+double lab_settings_min_width(const nodis_theme *t);
 /* Begin a new profile; what is not saved in the form is asked about first. */
 void lab_settings_add(lab_settings *s);
 /* Show which profiles there are; the form stays as it is. */

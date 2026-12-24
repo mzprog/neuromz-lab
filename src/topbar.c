@@ -65,11 +65,11 @@ static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *
 
 static void on_profile(nodis_event *ev, void *user) {
     const char *name = "";
-    nodis_node_get_string(ev->current, "text", &name);
+    nodis_node_get_string(nodis_node_first_child(ev->current), "text", &name);
     lab_app_switch(user, name);
 }
 
-/* an item for each profile, and under it where it is */
+/* an item for each profile: its name, and under it where it is */
 static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *s) {
     const nodis_theme *t = nodis_window_theme(app->win);
     size_t i;
@@ -79,14 +79,14 @@ static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *
         nodis_node *n;
         int current = !strcmp(p->name, s->profile);
         char text[320];
-        if (i) lab_node(b->profiles, "separator");
         n = lab_node(b->profiles, "menuitem");
-        lab_str(n, "text", p->name);
+        lab_num(n, "gap", t->spacing[0]);
+        lab_label(n, p->name);
         lab_check(nodis_node_set_bool(n, "checked", current));
         lab_on_click(n, on_profile, app);
         snprintf(text, sizeof text, "%s%s%s%s", p->host, p->host[0] && !p->local ? " · " : "",
                  p->local ? "" : "server", current ? " · current" : "");
-        lab_muted(b->profiles, text, t);
+        lab_muted(n, text, t);
     }
 }
 
@@ -109,10 +109,12 @@ static void build_menu(lab_topbar *b, struct lab_app *app, const nodis_theme *t)
 
 /* -------------------------------------------------------------- the bar */
 
+double lab_topbar_height(void) { return BAR_HEIGHT + LAB_LINE; }
+
 void lab_topbar_build(lab_topbar *b, struct lab_app *app, nodis_node *parent, const nodis_theme *t) {
     nodis_node *name;
     b->bar = lab_row(parent, "topbar");
-    lab_num(b->bar, "height", BAR_HEIGHT + LAB_LINE);
+    lab_num(b->bar, "height", lab_topbar_height());
     lab_num(b->bar, "padding_bottom", LAB_LINE);
     lab_border(b->bar, "border_bottom", t);
     lab_num(b->bar, "padding_left", t->spacing[4]);

@@ -19,6 +19,13 @@ static const char *const icons[LAB_PAGE_MENU_COUNT] = {
     [LAB_PAGE_RUN] = "zap",
 };
 
+double lab_sidemenu_width(int collapsed) { return (collapsed ? WIDTH_COLLAPSED : WIDTH) + LAB_LINE; }
+
+double lab_sidemenu_min_height(const nodis_theme *t) {
+    int buttons = LAB_PAGE_MENU_COUNT + 1; /* (and the spacer, with a gap at both sides) */
+    return buttons * (double)ENTRY_HEIGHT + buttons * (double)t->spacing[1] + 2 * (double)t->spacing[2];
+}
+
 static void on_page(nodis_event *ev, void *user) {
     lab_menu_entry *e = user;
     (void)ev;
@@ -78,7 +85,7 @@ void lab_sidemenu_select(lab_sidemenu *m, const nodis_theme *t, lab_page page) {
 void lab_sidemenu_collapse(lab_sidemenu *m, int collapsed) {
     int i;
     m->collapsed = collapsed;
-    lab_num(m->bar, "width", (collapsed ? WIDTH_COLLAPSED : WIDTH) + LAB_LINE);
+    lab_num(m->bar, "width", lab_sidemenu_width(collapsed));
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
         const lab_menu_entry *e = &m->entries[i];
         lab_str(e->button, "text", collapsed ? "" : lab_page_title(e->page));

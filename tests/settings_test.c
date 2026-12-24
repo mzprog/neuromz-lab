@@ -487,17 +487,128 @@ static void at_studio_project(void) {
     open_settings();
 }
 /* one that was chosen by its name: the program says that it is not there */
-static int is_missing(void) { return not_connected() && strstr(app->status->error, "no [studio] in "); }
+static int is_missing(void) { return not_connected() && strstr(app->status->error, "There is no profile studio"); }
 static void at_missing(void) {
     const char *const args[] = {cli_program, "show", "device", "--profile", "studio", NULL};
-    char want[2048];
     int code = 0;
     char *said = run_program(args, NULL, &code);
-    snprintf(want, sizeof want, "error: --profile studio: %s\n", app->status->error);
-    CHECK(code == 2 && said && same_text(said, want));
+    CHECK(code == 2 && said && strstr(said, "error: --profile studio: no [studio] in "));
     SDL_free(said);
     CHECK(!strcmp(form()->was.name, "gpu") && !has(form()->list, "current") && file_has("default = gpu"));
     lab_app_switch(app, "gpu");
+}
+
+/* -------------------------------------- steps: from Home, to correct what is wrong */
+
+static nodis_node *correct(void) { return app->home.correct; }
+static int is_wrong_now(void) { return not_connected() && in_window(correct()); }
+
+static void with_wrong_password(void) {
+    with_server();
+    write_profile(gpu.port, "user = boss\npassword = old-one");
+}
+static void at_wrong_password(void) {
+    keep_file();
+    CHECK(has(app->home.problem, "|The saved password is wrong|the user name or the password is not valid"));
+    CHECK(app->status->retry_ms > 0 && is_closed()); /* it is tried again, and not asked for */
+    click(correct());
+}
+static int is_in_password(void) { return is_open() && has_focus(form()->password.input); }
+static void correct_password(void) {
+    CHECK(!strcmp(form()->was.name, "gpu") && says(form()->password.input, "value", "old-one"));
+    CHECK(is_secret(&form()->password));
+    retype(form()->password.input, PASSWORD);
+    press(SDLK_RETURN);
+}
+static void at_corrected_password(void) {
+    CHECK(file_has("user = boss\npassword = " PASSWORD "\n") && shows_outcome("Saved"));
+    close_window();
+}
+/* the user has begun with something else: it is asked about first */
+static void choose_local(void) { choose("local"); }
+static void change_name(void) { retype(form()->name, "here"); }
+static int is_here(void) {
+    const char *name = "";
+    nodis_node_get_string(form()->name, "value", &name);
+    return !strcmp(name, "here");
+}
+static void leave_changed(void) { lab_app_show(app, LAB_PAGE_HOME); }
+static int is_home(void) { return app->pages.current == LAB_PAGE_HOME && is_wrong_now(); }
+static void click_correct(void) { click(correct()); }
+
+/* two profiles with a mistake each; that of the one in use keeps the whole file from being read */
+#define BROKEN "token " TOKEN
+static void with_broken(void) {
+    char text[1024];
+    with_server();
+    snprintf(text, sizeof text,
+             "# mine\ndefault = gpu\n[gpu]\nhost = " HOST "\nport = %d\n" BROKEN "\n[other]\nhost = far.example\n"
+             "colour = red\nport = none\n", gpu.port);
+    CHECK(write_private(conf, text) == 0);
+}
+static int shows_line(const char *want) {
+    const char *line = "";
+    nodis_node_get_string(form()->line.input, "value", &line);
+    return in_window(form()->repair) && !strcmp(line, want);
+}
+static void at_broken(void) {
+    keep_file();
+    CHECK(has(app->home.problem, "|Your settings have a problem|A line in client.conf is not of the form"));
+    click(correct());
+}
+static int is_in_line(void) { return is_open() && has_focus(form()->line.input); }
+static void at_line(void) {
+    CHECK(shows_line(BROKEN) && !in_window(form()->form) && is_secret(&form()->line));
+    CHECK(has(form()->repair, "|A line in client.conf is not of the form: name = value|"));
+    CHECK(!has(form()->list, "New profile"));
+    retype(form()->line.input, "token: " TOKEN);
+    press(SDLK_RETURN);
+}
+static int is_still_wrong(void) { return has(form()->line_outcome, "is not of the form"); }
+static void at_still_wrong(void) {
+    CHECK(file_is_as_before() && shows_line("token: " TOKEN) && not_connected());
+    retype(form()->line.input, "token = " TOKEN);
+    click(form()->save_line);
+}
+static void at_repaired(void) {
+    CHECK(file_has("\n[gpu]\nhost = " HOST "\nport = "));
+    CHECK(file_has("\ntoken = " TOKEN "\n[other]\nhost = far.example\n"));
+    CHECK(in_window(form()->form) && !in_window(form()->repair) && !strcmp(form()->was.name, "gpu"));
+    CHECK(shows_outcome("Saved") && says(form()->token.input, "value", TOKEN));
+    choose("other");
+}
+static int is_colour(void) { return shows_line("colour = red"); }
+static const lab_status *before; /* the status that has the change makes the list anew */
+static void at_colour(void) {
+    before = app->status;
+    CHECK(has(form()->repair, "|other|The profile other has a line for a setting that does not exist|"));
+    click(form()->take_out);
+}
+static int is_port(void) { return shows_line("port = none") && app->status != before; }
+static void at_port(void) {
+    CHECK(connected() && file_has("\n[other]\nhost = far.example\nport = none\n")); /* it goes on meanwhile */
+    retype(form()->line.input, "port = 7");
+    choose("gpu");
+}
+static void at_other_line(void) {
+    CHECK(shows_line("port = 7") && !strcmp(form()->was.name, "other"));
+    click(form()->save_line);
+}
+static int is_other(void) { return in_window(form()->form) && !strcmp(form()->was.name, "other"); }
+static void at_other(void) {
+    CHECK(says(form()->port, "value", "7") && shows_outcome("Saved"));
+    close_window();
+}
+
+/* a profile without a host: it is the form that has it */
+static void without_host(void) { CHECK(write_private(conf, "default = gpu\n[gpu]\nmode = remote\ntoken = x\n") == 0); }
+static void at_no_host(void) {
+    CHECK(has(app->home.problem, "|Your settings have a problem|The profile gpu has no host"));
+    click(correct());
+}
+static void at_form_without_host(void) {
+    CHECK(in_window(form()->form) && says(form()->host, "value", "") && shows_outcome("The profile gpu has no host"));
+    close_window();
 }
 
 /* -------------------------------------------------------------- scenarios */
@@ -546,6 +657,16 @@ static const scenario scenarios[] = {
     {"missing", with_projects, LONG_MS, LONG_MS,
      {{connected, use_studio}, {is_studio, at_studio_project}, {is_open, click_delete}, {asks, agree},
       {is_missing, at_missing}, {connected, close_window}}},
+    {"wrong-password", with_wrong_password, LAB_CHECK_INTERVAL_MS, LONG_MS,
+     {{is_wrong_now, at_wrong_password}, {is_in_password, correct_password}, {is_boss, at_corrected_password}}},
+    {"wrong-ask", with_wrong_password, LONG_MS, LONG_MS,
+     {{is_wrong_now, open_settings}, {is_open, choose_local}, {is_local, change_name}, {is_here, leave_changed},
+      {is_home, click_correct}, {asks, agree}, {is_gpu, close_window}}},
+    {"broken", with_broken, LONG_MS, LONG_MS,
+     {{is_wrong_now, at_broken}, {is_in_line, at_line}, {is_still_wrong, at_still_wrong}, {connected, at_repaired},
+      {is_colour, at_colour}, {is_port, at_port}, {asks, escape}, {is_kept, at_other_line}, {is_other, at_other}}},
+    {"no-host", without_host, LONG_MS, LONG_MS,
+     {{is_wrong_now, at_no_host}, {is_open, at_form_without_host}}},
     {"silent", with_silence, LONG_MS, LONG_MS,
      {{connecting, open_settings}, {is_open, test_silent}, {is_testing, change_while_testing},
       {is_cancelled, test_and_close}, {is_testing, close_window}}},

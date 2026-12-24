@@ -17,6 +17,7 @@ typedef struct lab_topbar {
 } lab_topbar;
 
 void lab_topbar_build(lab_topbar *b, struct lab_app *app, nodis_node *parent, const nodis_theme *t);
+double lab_topbar_height(void);
 /* Open the avatar's menu. */
 void lab_topbar_open_menu(struct lab_app *app);
 /* Show the name of the loaded model; NULL: none is loaded, and nothing shows. */

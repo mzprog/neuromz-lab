@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit f286009. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit c2691c3. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -182,7 +182,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   highlighted with the item, and a click on it does nothing. At the right only a "shortcut" shows, which is for keys.
 - **Steps:** a "menu" with a "menuitem" and a "label" under it; open it and click the label.
 - **Blocking:** no. Lab uses a label under each item, with "current" in it, a tick and separators between the profiles.
-- **Fixed in Nodis:** 467bbdd, a "menuitem" may have children. Lab does not use it yet.
+- **Fixed in Nodis:** 467bbdd, a "menuitem" may have children, and is one item with them. Lab uses it in "Switch
+  profile": the name and the line under it.
 
 ## 16. A border is on all four sides
 
@@ -232,3 +233,16 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   it: what is between them, and has nothing to focus, never shows.
 - **Steps:** a "scroll" with a button, 80 labels and a button; press Tab, Page Down and Tab.
 - **Blocking:** no. The mouse's wheel and the scrollbar work, and `neuromz project list` says the same.
+- **Fixed in Nodis:** c2691c3, a scroll takes these keys, and Space. Lab has nothing to do for it.
+
+## 20. A window has no least size
+
+- **Kind:** missing feature
+- **Where:** `nodis_window_desc` and the window's functions
+- **Tried:** a window that the user cannot make so small that a page is cut.
+- **Expected:** a least width and height in logical pixels, as those the window is created with, kept when the
+  window goes to a display with another scale.
+- **Actual:** there is none, and the window goes down to a pixel.
+- **Steps:** open a window and drag its corner to the opposite one.
+- **Blocking:** no. Lab finds the window with `SDL_GetWindows`, as in note 7, turns the size into SDL's units with the
+  display's scale, and calls `SDL_SetWindowMinimumSize`, again after each new size of the root.

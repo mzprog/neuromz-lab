@@ -29,14 +29,13 @@ typedef struct lab_config {
 /* where it is: NEUROMZ_CLIENT_CONFIG, or the system's place for it */
 void lab_config_path(char *out, size_t n);
 /* Read a profile from the file at path, as the program's --profile NAME ("": the default one). "local" is always
- * there. 0 = read (no file: this computer); -1 = it is not there, or broken: err says why as the program does
- * ("PATH:LINE: what is wrong"). */
-int lab_config_read(const char *path, const char *profile, lab_config *c, char *err, size_t errn);
+ * there. 0 = read (no file: this computer); -1 = it is not there, or broken: m says why as the program does
+ * ("PATH:LINE: what is wrong"), and its fault in words. */
+int lab_config_read(const char *path, const char *profile, lab_config *c, lab_message *m);
 /* the name of the profile that is read for "" */
 void lab_config_default(char *out, size_t n);
 /* lab_config_read from the text of the file at path; NULL: there is no file */
-int lab_config_read_text(const char *path, const char *text, const char *profile, lab_config *c, char *err,
-                         size_t errn);
+int lab_config_read_text(const char *path, const char *text, const char *profile, lab_config *c, lab_message *m);
 /* The profiles in the file at path, in its order, into *out (to free); returns how many. When the file has no default
  * profile, "local" is the last of them: it is the one in use then. 0 when the file is broken. */
 size_t lab_config_profiles(const char *path, lab_profile **out);

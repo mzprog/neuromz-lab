@@ -10,7 +10,9 @@
 nodis_color lab_connection_color(const nodis_theme *t, lab_connection c);
 /* "Connected · host" */
 void lab_connection_text(const lab_status *s, char *out, size_t n);
-/* why there is no connection, or how long ago it was checked, at the time `now` (lab_clock's) */
+/* why it is not connected, as a title over the status's error */
+void lab_connection_problem(const lab_status *s, char *out, size_t n);
+/* how long ago it was checked, at the time `now` (lab_clock's), and under it the error, if there is one */
 void lab_connection_tooltip(const lab_status *s, unsigned long long now, char *out, size_t n);
 
 #endif /* LAB_CONNECTION_H */

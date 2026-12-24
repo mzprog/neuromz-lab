@@ -20,6 +20,9 @@ typedef struct lab_sidemenu {
 } lab_sidemenu;
 
 void lab_sidemenu_build(lab_sidemenu *m, struct lab_app *app, nodis_node *parent, const nodis_theme *t);
+double lab_sidemenu_width(int collapsed);
+/* the least height in which all its buttons show */
+double lab_sidemenu_min_height(const nodis_theme *t);
 /* Highlight the entry of this page, and no other (none for a page that is not in the menu). */
 void lab_sidemenu_select(lab_sidemenu *m, const nodis_theme *t, lab_page page);
 /* A narrow strip with the icons, the names as their tooltips (1), or the whole menu (0). */

@@ -59,6 +59,9 @@ int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, cons
 /* lab_profile_delete. When it was in use, what follows is what the neuromz program does without it: when it was the
  * default one, this computer; else it was chosen by its name, and there is no profile of this name. */
 int lab_backend_delete_profile(lab_backend *b, const char *name, char *err, size_t errn);
+/* lab_profile_correct. When the profile in use could not be used, or is this one, it is connected to again. */
+int lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fault *fault, const char *line, char *err,
+                                size_t errn);
 /* Save the password that was given for the profile in use. */
 int lab_backend_save_password(lab_backend *b, char *err, size_t errn);
 

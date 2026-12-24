@@ -1,5 +1,6 @@
 /* settings.c — the Settings page: at the left the profiles, at the right a form in two columns for the one chosen. The
- * form is filled when a profile is chosen or saved, never by a status: what the user types stays. */
+ * form is filled when a profile is chosen or saved, never by a status: what the user types stays. When a line of the
+ * file keeps the profile from being used, that line shows in place of the form, to be corrected or taken out. */
 #include "settings.h"
 
 #include "app.h"
@@ -28,8 +29,9 @@ static int is_server(const lab_settings *s) { return !strcmp(text_of(s->mode, "v
 static int with_password(const lab_settings *s) { return !strcmp(text_of(s->login, "value"), WITH_PASSWORD); }
 
 static void say(lab_settings *s, const char *text, nodis_color color) {
-    lab_str(s->outcome, "text", text);
-    lab_color(s->outcome, "color", color);
+    nodis_node *n = s->fault.line ? s->line_outcome : s->outcome;
+    lab_str(n, "text", text);
+    lab_color(n, "color", color);
 }
 
 /* --------------------------------------------------- the form's values */
@@ -103,18 +105,39 @@ static void fill(lab_settings *s, const lab_profile_values *v) {
 /* something in the form is not saved */
 static int is_changed(lab_settings *s) {
     lab_profile_values now;
+    if (s->fault.line) return strcmp(text_of(s->line.input, "value"), s->fault.text) != 0;
     if (!text_of(s->mode, "value")[0]) return 0; /* it was never filled */
     return read_form(s, &now) || memcmp(&now, &s->was, sizeof now) || with_password(s) != s->was_with_password;
 }
 
-/* Fill the form with a profile, as it is in the file now. */
+/* Show the faulty line of a profile ("": of the file) in place of the form. */
+static void show_line(lab_settings *s, const char *name) {
+    lab_backend_cancel_test(s->app->backend);
+    memset(&s->was, 0, sizeof s->was);
+    snprintf(s->was.name, sizeof s->was.name, "%s", name);
+    lab_str(s->line_title, "text", *name ? name : "Your settings");
+    lab_str(s->why, "text", s->fault.why);
+    hide(&s->line, 1);
+    lab_str(s->line.input, "value", s->fault.text);
+    say(s, "", nodis_window_theme(s->app->win)->text_muted);
+}
+
+/* Show a profile, as it is in the file now. */
 static void load(lab_settings *s, const char *name) {
     lab_profile_values v;
-    char err[1200];
-    int failed = lab_profile_read(name, &v, err, sizeof err);
-    if (!*name) v.local = 0; /* (a new one is for a server) */
-    fill(s, &v);
-    if (failed) say(s, err, nodis_window_theme(s->app->win)->danger);
+    char err[1200] = "";
+    int wrong = lab_profile_fault(name, &s->fault), failed = 0;
+    place(s->columns, s->form, !s->fault.line);
+    place(s->columns, s->repair, s->fault.line);
+    if (s->fault.line) {
+        show_line(s, name);
+    } else {
+        failed = lab_profile_read(name, &v, err, sizeof err);
+        if (!*name) v.local = 0; /* (a new one is for a server) */
+        fill(s, &v);
+    }
+    if (failed || (wrong && !s->fault.line))
+        say(s, failed ? err : s->fault.why, nodis_window_theme(s->app->win)->danger);
     if (s->app->status) lab_settings_show(s, s->app->status);
 }
 
@@ -228,6 +251,32 @@ static void on_save(nodis_event *ev, void *user) {
     say(s, "Saved", t->success);
 }
 
+/* Put a text in the place of the faulty line, or take it out (""), and go on with what is there then. */
+static void correct_line(lab_settings *s, const char *line) {
+    const nodis_theme *t = nodis_window_theme(s->app->win);
+    char name[64], err[1200];
+    if (lab_backend_correct_profile(s->app->backend, s->was.name, &s->fault, line, err, sizeof err)) {
+        say(s, err, t->danger);
+        return;
+    }
+    snprintf(name, sizeof name, "%s", s->was.name);
+    if (!*name) lab_config_default(name, sizeof name); /* (it was the whole file that could not be read) */
+    load(s, name);
+    if (!s->fault.why[0]) say(s, "Saved", t->success);
+}
+
+static void on_save_line(nodis_event *ev, void *user) {
+    lab_settings *s = user;
+    char line[sizeof s->fault.text];
+    (void)ev;
+    if (!take(s, s->line.input, "line", line, sizeof line)) correct_line(s, line);
+}
+
+static void on_take_out(nodis_event *ev, void *user) {
+    (void)ev;
+    correct_line(user, "");
+}
+
 /* --------------------------------------------------------------- building */
 
 /* a small name over a control, in one of the two columns */
@@ -248,19 +297,20 @@ static nodis_node *row(nodis_node *form, const nodis_theme *t) {
     return n;
 }
 
-static nodis_node *input(lab_settings *s, nodis_node *parent) {
+static nodis_node *input(lab_settings *s, nodis_node *parent, nodis_handler_fn on_enter) {
     nodis_node *n = lab_node(parent, "input");
     lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_change, s));
-    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_SUBMIT, on_save, s));
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_SUBMIT, on_enter, s));
     return n;
 }
 
-static void build_secret(lab_settings *s, lab_secret *x, nodis_node *parent, const char *name, const nodis_theme *t) {
+static void build_secret(lab_settings *s, lab_secret *x, nodis_node *parent, const char *name,
+                         nodis_handler_fn on_enter, const nodis_theme *t) {
     nodis_node *n;
     x->field = field(parent, name, t);
     n = lab_row(x->field, "secret");
     lab_num(n, "gap", t->spacing[1]);
-    x->input = input(s, n);
+    x->input = input(s, n, on_enter);
     lab_num(x->input, "grow", 1);
     x->show = lab_quiet_button(n, "Show", t);
     lab_num(x->show, "width", SHOW_WIDTH);
@@ -289,27 +339,85 @@ static void build_fields(lab_settings *s, nodis_node *form, const nodis_theme *t
     s->fields = lab_node(form, "fields");
     lab_num(s->fields, "gap", t->spacing[3]);
     first = row(s->fields, t);
-    s->name = input(s, field(first, "Name", t));
+    s->name = input(s, field(first, "Name", t), on_save);
     s->mode = choice(s, field(first, "Mode", t), modes, mode_texts);
     s->server = row(s->fields, t);
-    s->host = input(s, field(s->server, "Host", t));
-    s->port = input(s, field(s->server, "Port", t));
+    s->host = input(s, field(s->server, "Host", t), on_save);
+    s->port = input(s, field(s->server, "Port", t), on_save);
     s->sign_in = row(s->fields, t);
     s->login = choice(s, field(s->sign_in, "Sign in with", t), logins, login_texts);
-    build_secret(s, &s->token, s->sign_in, "Token", t);
+    build_secret(s, &s->token, s->sign_in, "Token", on_save, t);
     s->no_token = field(s->sign_in, "", t);
     s->account = row(s->fields, t);
-    s->user = input(s, field(s->account, "User", t));
-    build_secret(s, &s->password, s->account, "Password", t);
+    s->user = input(s, field(s->account, "User", t), on_save);
+    build_secret(s, &s->password, s->account, "Password", on_save, t);
 }
 
+/* a panel beside the profiles, not in the tree yet */
+static nodis_node *build_panel(nodis_node **title, const nodis_theme *t) {
+    nodis_node *n = NULL;
+    lab_check(nodis_node_create(&n, "panel"));
+    lab_num(n, "grow", 1);
+    lab_num(n, "min_width", FORM_MIN_WIDTH);
+    lab_num(n, "gap", t->spacing[4]);
+    *title = lab_wrap(lab_heading(n, "", t->font_large));
+    return n;
+}
+
+static nodis_node *build_outcome(nodis_node *panel, const nodis_theme *t) {
+    nodis_node *n = lab_paragraph(panel, "", t->text_muted);
+    lab_num(n, "min_height", OUTCOME_HEIGHT);
+    return n;
+}
+
+static nodis_node *red_button(nodis_node *parent, const char *text, const nodis_theme *t) {
+    nodis_node *n = lab_quiet_button(parent, text, t);
+    lab_color(n, "color", t->danger);
+    return n;
+}
+
+static void build_form(lab_settings *s, const nodis_theme *t) {
+    nodis_node *buttons;
+    s->form = build_panel(&s->title, t);
+    build_fields(s, s->form, t);
+    s->outcome = build_outcome(s->form, t);
+    buttons = lab_row(s->form, "buttons");
+    lab_num(buttons, "gap", t->spacing[2]);
+    s->test = lab_quiet_button(buttons, "Test connection", t);
+    lab_on_click(s->test, on_test, s);
+    lab_spacer(buttons);
+    s->remove = red_button(buttons, "Delete", t);
+    lab_on_click(s->remove, on_delete, s);
+    s->save = lab_node(buttons, "button");
+    lab_str(s->save, "text", "Save");
+    lab_on_click(s->save, on_save, s);
+}
+
+static void build_repair(lab_settings *s, const nodis_theme *t) {
+    nodis_node *buttons;
+    s->repair = build_panel(&s->line_title, t);
+    s->why = lab_paragraph(s->repair, "", t->text);
+    build_secret(s, &s->line, s->repair, "The line, to correct or to take out", on_save_line, t);
+    s->line_outcome = build_outcome(s->repair, t);
+    buttons = lab_row(s->repair, "buttons");
+    lab_num(buttons, "gap", t->spacing[2]);
+    lab_spacer(buttons);
+    s->take_out = red_button(buttons, "Take it out", t);
+    lab_on_click(s->take_out, on_take_out, s);
+    s->save_line = lab_node(buttons, "button");
+    lab_str(s->save_line, "text", "Save");
+    lab_on_click(s->save_line, on_save_line, s);
+}
+
+double lab_settings_min_width(const nodis_theme *t) { return FORM_MIN_WIDTH + 2 * (double)t->spacing[5]; }
+
 void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
-    nodis_node *scroll = lab_node(page, "scroll"), *columns, *panel, *buttons;
+    nodis_node *scroll = lab_node(page, "scroll"), *columns, *panel;
     s->app = app;
     lab_num(scroll, "grow", 1);
     lab_num(page, "padding_right", 0); /* the scrollbar is at the window's edge */
     lab_num(page, "padding_bottom", 0);
-    columns = lab_node(scroll, "columns");
+    s->columns = columns = lab_node(scroll, "columns");
     lab_num(columns, "padding_right", t->spacing[5]);
     lab_num(columns, "padding_bottom", t->spacing[5]);
     lab_str(columns, "direction", "row");
@@ -326,25 +434,9 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
     s->add = lab_quiet_button(panel, "Add profile", t);
     lab_on_click(s->add, on_add, s);
 
-    panel = lab_node(columns, "panel");
-    lab_num(panel, "grow", 1);
-    lab_num(panel, "min_width", FORM_MIN_WIDTH);
-    lab_num(panel, "gap", t->spacing[4]);
-    s->title = lab_heading(panel, "", t->font_large);
-    build_fields(s, panel, t);
-    s->outcome = lab_paragraph(panel, "", t->text_muted);
-    lab_num(s->outcome, "min_height", OUTCOME_HEIGHT);
-    buttons = lab_row(panel, "buttons");
-    lab_num(buttons, "gap", t->spacing[2]);
-    s->test = lab_quiet_button(buttons, "Test connection", t);
-    lab_on_click(s->test, on_test, s);
-    lab_spacer(buttons);
-    s->remove = lab_quiet_button(buttons, "Delete", t);
-    lab_color(s->remove, "color", t->danger);
-    lab_on_click(s->remove, on_delete, s);
-    s->save = lab_node(buttons, "button");
-    lab_str(s->save, "text", "Save");
-    lab_on_click(s->save, on_save, s);
+    build_form(s, t);
+    build_repair(s, t);
+    lab_attach(columns, s->form);
 }
 
 void lab_settings_free(lab_settings *s) {
@@ -353,12 +445,34 @@ void lab_settings_free(lab_settings *s) {
     nodis_node_free(s->server);
     nodis_node_free(s->sign_in);
     nodis_node_free(s->account);
+    nodis_node_free(s->form);
+    nodis_node_free(s->repair);
 }
 
 /* --------------------------------------------------------------- the page */
 
 void lab_settings_open(lab_settings *s) {
     if (!is_changed(s)) load(s, s->app->status ? s->app->status->profile : "");
+}
+
+/* the profile in use, or the default one when it is not in the file */
+static void profile_to_correct(const lab_status *status, char *out, size_t n) {
+    size_t i;
+    snprintf(out, n, "%s", status->profile);
+    for (i = 0; i < status->profile_count && strcmp(status->profiles[i].name, out); i++) {
+    }
+    if (status->profile_count && i == status->profile_count) lab_config_default(out, n);
+}
+
+void lab_settings_correct(lab_settings *s, const lab_status *status) {
+    lab_fault fault;
+    char name[64];
+    profile_to_correct(status, name, sizeof name);
+    /* what the user types in its form already may be the correction */
+    if (!is_changed(s) || strcmp(s->was.name, name) || lab_profile_fault(name, &fault)) go_to(s, name);
+    if (s->agreed) return; /* (asked about other changes first) */
+    if (s->fault.line) lab_focus(s->line.input);
+    else if (status->failure == LAB_FAILURE_SAVED_PASSWORD && with_password(s)) lab_focus(s->password.input);
 }
 
 void lab_settings_add(lab_settings *s) { go_to(s, ""); }
@@ -369,8 +483,8 @@ static void add_entry(lab_settings *s, const char *name, const char *where, int 
     lab_num(n, "padding", t->spacing[2]);
     lab_num(n, "gap", t->spacing[0]);
     lab_color(n, "background", chosen ? t->surface_alt : t->surface);
-    lab_color(lab_label(n, name), "color", t->text);
-    lab_muted(n, where, t);
+    lab_paragraph(n, name, t->text);
+    lab_wrap(lab_muted(n, where, t));
     if (*where) lab_on_click(n, on_profile, s);
 }
 
@@ -384,5 +498,5 @@ void lab_settings_show(lab_settings *s, const lab_status *status) {
                  strcmp(p->name, status->profile) ? "" : " · current");
         add_entry(s, p->name, where, !strcmp(p->name, s->was.name));
     }
-    if (!s->was.name[0]) add_entry(s, "New profile", "not saved yet", 1);
+    if (!s->was.name[0] && !s->fault.line) add_entry(s, "New profile", "not saved yet", 1);
 }

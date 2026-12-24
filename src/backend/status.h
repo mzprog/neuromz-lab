@@ -12,6 +12,17 @@ typedef enum lab_connection {
     LAB_CONNECTION_COUNT
 } lab_connection;
 
+/* why it is not connected */
+typedef enum lab_failure {
+    LAB_FAILURE_UNREACHED = 0,  /* no server was reached */
+    LAB_FAILURE_ERROR,          /* the server answered with an error that is not about the login */
+    LAB_FAILURE_NO_LOGIN,       /* there is no password, or the server and the profile want different logins */
+    LAB_FAILURE_REFUSED,        /* the server refused the login */
+    LAB_FAILURE_SAVED_PASSWORD, /* the same, with the password that is saved in the profile */
+    LAB_FAILURE_SETTINGS,       /* the client configuration has a problem, or no such profile */
+    LAB_FAILURE_COUNT
+} lab_failure;
+
 #define LAB_THIS_COMPUTER "this computer" /* the host of a local profile */
 
 /* a profile of the client configuration */
@@ -59,8 +70,9 @@ typedef struct lab_job {
 
 typedef struct lab_status {
     lab_connection connection;
-    char error[1200];                /* why it is not connected ("": no failure) */
-    unsigned long long last_checked; /* the last check that went well, in lab_clock's time; 0: none yet */
+    lab_failure failure;             /* why it is not connected, when it is not */
+    char error[1200];                /* the same in words ("": no failure) */
+    unsigned long long last_checked; /* the end of the last check, however it went, in lab_clock's time; 0: none yet */
     unsigned long long retry_ms;     /* not connected: how often it is tried again; 0: only when asked */
     int ask_password;                /* the user must give the password now: there is none, or it was refused */
 
