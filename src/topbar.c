@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <stdio.h>
+#include <string.h>
 
 #define BAR_HEIGHT 56
 #define AVATAR_SIZE 36
@@ -55,23 +56,53 @@ static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *
 
 /* ------------------------------------------------------------- its menu */
 
-/* an item that does nothing (yet): a line to read, muted */
-static nodis_node *line(nodis_node *menu, const char *text) {
-    nodis_node *n = lab_node(menu, "menuitem");
-    lab_str(n, "text", text);
-    lab_check(nodis_node_set_state(n, NODIS_STATE_DISABLED));
+static void on_profile(nodis_event *ev, void *user) {
+    const char *name = "";
+    nodis_node_get_string(ev->current, "text", &name);
+    lab_app_switch(user, name);
+}
+
+/* a small line to read */
+static nodis_node *muted(nodis_node *menu, const char *text, const nodis_theme *t) {
+    nodis_node *n = lab_label(menu, text);
+    lab_num(n, "font_size", t->font_small);
+    lab_color(n, "color", t->text_muted);
     return n;
 }
 
-static void build_menu(lab_topbar *b, struct lab_app *app) {
+/* an item for each profile, and under it where it is */
+static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *s) {
+    const nodis_theme *t = nodis_window_theme(app->win);
+    size_t i;
+    lab_clear(b->profiles);
+    for (i = 0; i < s->profile_count; i++) {
+        const lab_profile *p = &s->profiles[i];
+        nodis_node *n;
+        int current = !strcmp(p->name, s->profile);
+        char text[320];
+        if (i) lab_node(b->profiles, "separator");
+        n = lab_node(b->profiles, "menuitem");
+        lab_str(n, "text", p->name);
+        lab_check(nodis_node_set_bool(n, "checked", current));
+        lab_on_click(n, on_profile, app);
+        snprintf(text, sizeof text, "%s%s%s%s", p->host, p->host[0] && !p->local ? " · " : "",
+                 p->local ? "" : "server", current ? " · current" : "");
+        muted(b->profiles, text, t);
+    }
+}
+
+static void build_menu(lab_topbar *b, struct lab_app *app, const nodis_theme *t) {
     b->menu = lab_node(b->bar, "menu");
-    b->account = line(b->menu, NO_ACCOUNT);
-    b->role = line(b->menu, NO_PROFILE);
+    b->account = lab_label(b->menu, NO_ACCOUNT);
+    lab_str(b->account, "font_weight", "semibold");
+    b->role = muted(b->menu, NO_PROFILE, t);
     lab_node(b->menu, "separator");
     b->profiles = lab_node(b->menu, "menu");
     lab_str(b->profiles, "title", "Switch profile");
     lab_node(b->menu, "separator");
-    b->add_profile = line(b->menu, "Add profile…");
+    b->add_profile = lab_node(b->menu, "menuitem");
+    lab_str(b->add_profile, "text", "Add profile…");
+    lab_enable(b->add_profile, 0); /* (it cannot yet) */
     b->settings = lab_node(b->menu, "menuitem");
     lab_str(b->settings, "text", "Settings");
     lab_on_click(b->settings, on_settings, app);
@@ -93,7 +124,7 @@ void lab_topbar_build(lab_topbar *b, struct lab_app *app, nodis_node *parent, co
     lab_spacer(b->bar);
     b->model = NULL;
     build_avatar(b, app, t);
-    build_menu(b, app);
+    build_menu(b, app, t);
 }
 
 /* the pill, before the avatar */
@@ -142,12 +173,13 @@ static void join(char *out, size_t n, const char *first, const char *between, co
     if (!out[0]) snprintf(out, n, "%s", none);
 }
 
-void lab_topbar_set_account(lab_topbar *b, const lab_status *s) {
+void lab_topbar_set_account(lab_topbar *b, struct lab_app *app, const lab_status *s) {
     char text[512];
     first_letter(s->user, text, sizeof text);
     lab_str(b->avatar, "text", text);
-    join(text, sizeof text, s->host[0] ? s->user : "", "@", s->host, NO_ACCOUNT);
+    join(text, sizeof text, s->host[0] && !s->local ? s->user : "", "@", s->host, NO_ACCOUNT);
     lab_str(b->account, "text", text);
-    join(text, sizeof text, s->role, " · ", s->profile, NO_PROFILE);
+    join(text, sizeof text, s->local ? "local" : s->role, " · ", s->profile, NO_PROFILE);
     lab_str(b->role, "text", text);
+    fill_profiles(b, app, s);
 }

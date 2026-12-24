@@ -5,9 +5,10 @@
 #include "config.h"
 #include "status.h"
 
-/* Give the library the configuration's preferences, before anything else uses it. */
-void lab_devices_setup(const lab_config *c);
-/* The CPU and the GPU, ready or not, and the one the library takes by default. */
-void lab_devices_read(lab_status *s);
+/* Once or more, before a thread calls lab_devices_read. 0 = ok; -1 = no memory. */
+int lab_devices_init(void);
+/* The CPU and the GPU, ready or not, and the one the library takes by default, with the configuration's preferences.
+ * Several threads may call it. */
+void lab_devices_read(const lab_config *c, lab_status *s);
 
 #endif /* LAB_DEVICES_H */

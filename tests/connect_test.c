@@ -2,7 +2,7 @@
  * a free port of this computer, or without one.
  *
  *   connect_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
-#include "scenario.h"
+#include "shown.h"
 
 #include <nmzp.h>
 
@@ -13,18 +13,6 @@
 #define TIMEOUT_MS (LAB_TIMEOUT_S * 1000)
 
 /* ----------------------------------------------------------------- checks */
-
-static void check_connection(nodis_color color, const char *text) {
-    CHECK(has_color(app->topbar.dot, color));
-    CHECK(has_color(app->statusbar.dot, color));
-    CHECK(says(app->statusbar.text, "text", text));
-}
-
-static void check_account(const char *letter, const char *account, const char *role) {
-    CHECK(says(app->topbar.avatar, "text", letter));
-    CHECK(says(app->topbar.account, "text", account));
-    CHECK(says(app->topbar.role, "text", role));
-}
 
 /* there is an error with this in it, and the tooltip shows it */
 static void check_error(const char *text) {
@@ -113,7 +101,7 @@ static int tooltip_is_fresh(void) {
 }
 static void lose_server(void) {
     CHECK(says(app->statusbar.connection, "tooltip", "Checked 0 s ago"));
-    stop_server();
+    stop_server(&gpu);
 }
 static void at_lost(void) {
     CHECK(SDL_GetTicks() - step_since < TIMEOUT_MS);
@@ -125,7 +113,7 @@ static int gone(void) { return not_connected() && strstr(app->status->error, "ca
 static void at_gone(void) {
     check_connection(theme->danger, "Not connected · " HOST);
     check_error("cannot connect to " HOST);
-    start_server();
+    start_server(&gpu);
 }
 static void at_back(void) {
     check_server();
@@ -168,11 +156,8 @@ static void at_timeout(void) {
 }
 
 static void at_local(void) {
-    const char *user = SDL_getenv("USER");
-    char account[256];
-    snprintf(account, sizeof account, "%s@this computer", user);
     check_connection(theme->success, "Connected · this computer");
-    check_account("S", account, "local");
+    check_account("S", "this computer", "local · local");
     check_cpu();
     CHECK(app->status->project_count == 0);
     close_window();
@@ -182,7 +167,7 @@ static void at_broken(void) {
     char want[1200];
     snprintf(want, sizeof want, "%s:2: expected KEY = VALUE", conf);
     check_connection(theme->danger, "Not connected");
-    check_account("?", "Not connected", "No profile");
+    check_account("?", "Not connected", "gpu"); /* (the name was read before the mistake) */
     CHECK(says(app->statusbar.connection, "tooltip", want));
     close_window();
 }
@@ -195,19 +180,20 @@ static int caller_count;
 static void listen_full(void) {
     char err[200];
     nmzp_socket s;
-    listen_silently();
-    while (caller_count < (int)COUNT(callers) && (s = nmzp_connect(HOST, port, 200, err, sizeof err)) != NMZP_NO_SOCKET)
+    with_silence();
+    while (caller_count < (int)COUNT(callers) &&
+           (s = nmzp_connect(HOST, silent_port, 200, err, sizeof err)) != NMZP_NO_SOCKET)
         callers[caller_count++] = s;
     CHECK(caller_count < (int)COUNT(callers));
 }
 
 static void with_password(void) {
     with_server();
-    write_profile("user = boss\npassword_command = echo " PASSWORD);
+    write_profile(gpu.port, "user = boss\npassword_command = echo " PASSWORD);
 }
 static void with_wrong_token(void) {
     with_server();
-    write_profile("token = not-the-token");
+    write_profile(gpu.port, "token = not-the-token");
 }
 static void with_broken(void) { CHECK(write_private(conf, "default = gpu\nhost\n") == 0); }
 
@@ -218,9 +204,9 @@ static const scenario scenarios[] = {
     {"password", with_password, INTERVAL_MS, INTERVAL_MS, {{connected, at_password}}},
     {"refused", with_wrong_token, INTERVAL_MS, INTERVAL_MS,
      {{not_connected, at_refused}, {note_reached, at_refused_still}}},
-    {"silent", listen_silently, INTERVAL_MS, INTERVAL_MS,
+    {"silent", with_silence, INTERVAL_MS, INTERVAL_MS,
      {{connecting, at_silent}, {at_jobs, on_jobs}, {not_connected, at_timeout}}},
-    {"close", listen_silently, INTERVAL_MS, INTERVAL_MS, {{connecting, close_window}}},
+    {"close", with_silence, INTERVAL_MS, INTERVAL_MS, {{connecting, close_window}}},
     {"close-unanswered", listen_full, INTERVAL_MS, INTERVAL_MS, {{connecting, close_window}}},
     {"local", with_local, INTERVAL_MS, INTERVAL_MS, {{connected, at_local}}},
     {"broken", with_broken, INTERVAL_MS, INTERVAL_MS, {{not_connected, at_broken}}},

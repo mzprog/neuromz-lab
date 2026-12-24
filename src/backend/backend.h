@@ -1,6 +1,6 @@
 /* backend.h — the side of the app that talks to NeuroMZ (backend.c). It reads the client configuration, connects to
- * the default profile's server (or uses this computer) on a thread of its own, and checks the connection. The UI
- * knows only what is here and in status.h. */
+ * a profile's server (or uses this computer) on a thread of its own, and checks the connection. The UI knows only what
+ * is here and in status.h. */
 #ifndef LAB_BACKEND_H
 #define LAB_BACKEND_H
 
@@ -17,7 +17,7 @@ typedef struct lab_backend lab_backend;
 /* Gets each new status on the window's loop. *s is valid until the next call, or lab_backend_stop. */
 typedef void (*lab_status_fn)(const lab_status *s, void *user);
 
-/* Start: connect, then check every check_ms. NULL when there is no memory or thread for it. */
+/* Start: connect to the default profile, then check every check_ms. NULL when there is no memory or thread for it. */
 lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_status_fn fn, void *user);
 /* Stop and free it, before its window is freed (NULL is allowed). It takes a moment at most: a request that
  * waits for its answer ends by itself, without the window. */
@@ -25,6 +25,10 @@ void lab_backend_stop(lab_backend *b);
 
 /* These return at once; what comes of them comes later, on the window's loop. */
 
+/* Leave the profile in use, whatever it is doing, and connect to this one as lab_backend_start does. No status of the
+ * old one comes any more, nor the end of a project's creation. The configuration does not change. 0 = ok; -1 = no
+ * memory or thread for it: the old one stays. */
+int lab_backend_switch(lab_backend *b, const char *profile);
 /* Check now. When it is not connected, start again from the configuration, which may have changed. */
 void lab_backend_refresh(lab_backend *b);
 /* Follow the user's jobs: look now, then every job_ms while one runs; or (0) only with each check, as at first. */

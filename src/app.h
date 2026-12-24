@@ -38,6 +38,8 @@ nodis_status lab_app_create(lab_app **out);
  * lab_app_run on. The connection is checked every check_interval_ms; a job that runs is looked at every
  * job_interval_ms while the Home page shows. */
 nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interval_ms);
+/* Use another profile, for as long as the program runs, from the menu of the avatar: no dialog is open then. */
+void lab_app_switch(lab_app *app, const char *profile);
 /* Run the window until the user closes it. */
 nodis_status lab_app_run(lab_app *app);
 /* (NULL is allowed) */

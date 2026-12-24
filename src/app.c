@@ -25,7 +25,7 @@ static void show_status(const lab_status *s, void *user) {
     lab_app *app = user;
     app->status = s;
     show_connection(app);
-    lab_topbar_set_account(&app->topbar, s);
+    lab_topbar_set_account(&app->topbar, app, s);
     lab_home_show(&app->home, s);
 }
 
@@ -45,6 +45,10 @@ nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interv
     app->backend = lab_backend_start(app->win, check_interval_ms, job_interval_ms, show_status, app);
     follow_jobs(app);
     return app->backend ? NODIS_OK : NODIS_ERR_NOMEM;
+}
+
+void lab_app_switch(lab_app *app, const char *profile) {
+    lab_check(lab_backend_switch(app->backend, profile) ? NODIS_ERR_NOMEM : NODIS_OK);
 }
 
 /* ------------------------------------------------------ the window's size */

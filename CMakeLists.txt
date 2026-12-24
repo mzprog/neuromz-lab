@@ -96,6 +96,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   config      the client configuration, read by Lab and by the neuromz program
 #   connect-*   the connection, to a neuromz-server that the test starts on a free port
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
+#   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 # The two programs are built here from their checkouts, unless LAB_CLI_PROGRAM and LAB_SERVER_PROGRAM name built ones.
 enable_testing()
 set(LAB_CLI_PROGRAM "" CACHE FILEPATH "A neuromz program for the tests (else built from ../neuromz-cli)")
@@ -121,21 +122,22 @@ endfunction()
 lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
 lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
 
-add_library(lab_testing STATIC tests/testing.c tests/scenario.c)
+add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
-foreach(t smoke_test config_test connect_test home_test)
+foreach(t smoke_test config_test connect_test home_test switch_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test home_test PROPERTIES
+set_target_properties(lab_testing smoke_test config_test connect_test home_test switch_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
     add_dependencies(connect_test ${p}_program)
     add_dependencies(home_test ${p}_program)
+    add_dependencies(switch_test ${p}_program)
   endif()
 endforeach()
 
@@ -153,7 +155,11 @@ foreach(s figures project lost back refused connecting local broken)
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
-set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 120 FIXTURES_REQUIRED files ENVIRONMENT
+foreach(s all job silent quick down mistake)
+  add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
+  list(APPEND LAB_TESTS switch-${s})
+endforeach()
+set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT

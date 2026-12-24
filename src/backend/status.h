@@ -1,5 +1,5 @@
-/* status.h — what the backend knows and gives to the UI: the profile in use, its server (or this computer), the
- * connection to it, and what is there. */
+/* status.h — what the backend knows and gives to the UI: the profiles there are, the one in use, its server (or this
+ * computer), the connection to it, and what is there. */
 #ifndef LAB_STATUS_H
 #define LAB_STATUS_H
 
@@ -11,6 +11,14 @@ typedef enum lab_connection {
     LAB_CONNECTION_CONNECTED,
     LAB_CONNECTION_COUNT
 } lab_connection;
+
+#define LAB_THIS_COMPUTER "this computer" /* the host of a local profile */
+
+/* a profile of the client configuration */
+typedef struct lab_profile {
+    char name[64], host[256]; /* the host is "" when the profile has a mistake */
+    int local;                /* it is this computer, not a server */
+} lab_profile;
 
 /* where models compute: a CPU or a GPU */
 typedef struct lab_device {
@@ -55,9 +63,11 @@ typedef struct lab_status {
     unsigned long long last_checked; /* the last check that went well, in lab_clock's time; 0: none yet */
     unsigned long long retry_ms;     /* not connected: how often it is tried again; 0: only when asked */
 
-    char profile[64];
-    char host[256]; /* "this computer" for a local profile; "" when the config could not be read */
-    int local;      /* the profile is this computer, not a server */
+    lab_profile *profiles; /* all of them, in the file's order; none when the file could not be read */
+    size_t profile_count;
+    char profile[64]; /* the one in use */
+    char host[256];   /* LAB_THIS_COMPUTER for a local profile; "" when the config could not be read */
+    int local;        /* the profile is this computer, not a server */
 
     /* The rest is known from the first connection on, new with each check, and stays when the connection is lost. */
     char user[65], role[32], role_project[65]; /* the role is the user's in that project; "" for a local profile */

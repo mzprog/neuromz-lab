@@ -11,7 +11,7 @@ typedef struct lab_topbar {
     nodis_node *model;          /* the pill with the loaded model; NULL when there is none */
     nodis_node *avatar, *dot;   /* the button with the user's letter, and the connection's dot on it */
     nodis_node *menu;           /* the avatar's menu: */
-    nodis_node *account, *role; /* user@host; the role and the profile */
+    nodis_node *account, *role; /* lines to read: user@host; the role and the profile */
     nodis_node *profiles;       /* a submenu: the profiles to switch to */
     nodis_node *add_profile, *settings;
 } lab_topbar;
@@ -22,7 +22,7 @@ void lab_topbar_open_menu(struct lab_app *app);
 /* Show the name of the loaded model; NULL: none is loaded, and nothing shows. */
 void lab_topbar_set_model(lab_topbar *b, const nodis_theme *t, const char *name);
 void lab_topbar_set_connection(lab_topbar *b, const nodis_theme *t, lab_connection c);
-/* Show who the user is and where: the letter on the avatar, and the first lines of its menu. */
-void lab_topbar_set_account(lab_topbar *b, const lab_status *s);
+/* Show who the user is and where: the letter on the avatar, and the first lines of its menu; and the profiles. */
+void lab_topbar_set_account(lab_topbar *b, struct lab_app *app, const lab_status *s);
 
 #endif /* LAB_TOPBAR_H */

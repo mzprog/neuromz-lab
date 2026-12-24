@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit e5aa441.
+Seen with Nodis 0.1.0, commit 8755b0b. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -15,6 +15,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** a button draws only its "text".
 - **Steps:** create a "button"; no prop takes an icon.
 - **Blocking:** no. Lab shows each page's first letter, and its name as a tooltip (Train and Try are both "T").
+- **Fixed in Nodis:** 02a18a9, "icon" and "icon_size". Lab does not use it yet.
 
 ## 2. A button's text is always centred
 
@@ -25,6 +26,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** the text is centred; "align" is only for the children.
 - **Steps:** create a "button" with "text" "Home" and "width" 184.
 - **Blocking:** no. Lab puts a label in a button without a text.
+- **Fixed in Nodis:** ce50ce5, "text_align". Lab does not use it yet.
 
 ## 3. A button pressed on its child does not look pressed
 
@@ -36,6 +38,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   its hover look. The click does reach it.
 - **Steps:** a "button" with a "label" child that has "grow" 1; press on the label and hold.
 - **Blocking:** no, and no workaround: the look is only a little less lively.
+- **Fixed in Nodis:** 5067aed, the ancestors are pressed too.
 
 ## 4. A menu has no lines that are only to read
 
@@ -47,6 +50,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   is fainter than text_muted, hard to read for a name that matters.
 - **Steps:** a "menu" with a "label" and a "menuitem"; open it: the label is not there.
 - **Blocking:** no. Lab uses two disabled items.
+- **Fixed in Nodis:** bd0dc22, a "label" in a menu is a line to read. Lab uses labels.
 
 ## 5. A background shows through the edge of its own border
 
@@ -59,6 +63,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a node of 12 × 12, "radius" 6, "background" #22C55E, "border_width" 2, "border_color" #181B21, on
   #181B21; look at it enlarged.
 - **Blocking:** no. Lab draws a circle in a larger circle, without a border.
+- **Fixed in Nodis:** 8755b0b, a background ends under its border. Lab keeps its two circles for now.
 
 ## 6. Small circles are uneven in software
 
@@ -70,6 +75,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   DESIGN.md gives for thin steep lines: that renderer moves every point to a whole pixel.
 - **Steps:** a node of 8 × 8 with "radius" 4 and a "background"; run with SDL_RENDER_DRIVER=software.
 - **Blocking:** no, and no workaround: it matters only without a graphics driver.
+- **In Nodis:** postponed (DESIGN.md, 8755b0b).
 
 ## 7. An application that uses SDL too must find it again
 
@@ -82,6 +88,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   SDL3::SDL3 but the target was not found".
 - **Steps:** with SDL3 installed, add_subdirectory(nodis), then link SDL3::SDL3 to a target of the application.
 - **Blocking:** no. Lab calls find_package(SDL3) if the target is not there.
+- **Fixed in Nodis:** 413e70a, the targets are there for the application, with CMake 3.24. Lab keeps its find_package
+  for older ones.
 
 ## 8. An open tooltip keeps its old text
 
@@ -92,6 +100,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** it shows the text it had when it appeared, until the mouse leaves and comes back.
 - **Steps:** a node with "tooltip" "one"; rest the mouse on it; when the tooltip shows, set the prop to "two".
 - **Blocking:** no. Lab sets the text when the mouse enters the node, so it is right when the tooltip appears.
+- **Fixed in Nodis:** f9ab525, an open tooltip follows its text.
 
 ## 9. A long tooltip is cut at the window's edge
 
@@ -102,6 +111,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** it is one line, and what does not fit in the window is not seen.
 - **Steps:** in a window 1280 wide, a node with a "tooltip" of 330 characters; rest the mouse on it.
 - **Blocking:** no, but the end of a long error cannot be read. The usual ones fit in Lab's first window size.
+- **Fixed in Nodis:** f9ab525, a long tooltip wraps.
 
 ## 10. No timer
 
@@ -112,6 +122,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** only nodis_window_post, so waiting takes a thread of the application's.
 - **Steps:** look for one in nodis.h.
 - **Blocking:** no. The checks every 30 s have a thread anyway.
+- **Fixed in Nodis:** 8af549d, nodis_window_set_timer. Lab does not use it yet.
 
 ## 11. A row does not wrap
 
@@ -133,6 +144,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "label" with 200 characters in a node 300 wide.
 - **Blocking:** no. Lab cuts the text after a number of characters, into a label for each line. It does not know the
   width of a character, so the lines are shorter than they could be.
+- **Partly fixed in Nodis:** ce50ce5, a text that does not fit ends in "…". It still does not wrap.
 
 ## 13. Nothing says that a node or the window has a new size
 
@@ -153,3 +165,14 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** Escape closes it without a word to the application, which still believes that it is open.
 - **Steps:** open a modal of your own with an "input" in it; press Escape.
 - **Blocking:** no. Lab takes the key itself, with a handler on the node above the dialog.
+
+## 15. A menu item has one line of text
+
+- **Kind:** missing feature
+- **Where:** the "menuitem" in a "menu"
+- **Tried:** the list of profiles: the name, under it a small muted line with the host, and "current" at the right.
+- **Expected:** an item with a second line and a word at its right, highlighted and clicked as one.
+- **Actual:** an item has one line. A "label" after it shows the second line, but is a row of its own: it is not
+  highlighted with the item, and a click on it does nothing. At the right only a "shortcut" shows, which is for keys.
+- **Steps:** a "menu" with a "menuitem" and a "label" under it; open it and click the label.
+- **Blocking:** no. Lab uses a label under each item, with "current" in it, a tick and separators between the profiles.

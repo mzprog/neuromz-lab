@@ -14,6 +14,10 @@ computer (`mode = local`, or no default profile). It checks the connection every
 it is lost. After a login that the server refused it waits 5 minutes, or as long as the server says, because a server
 locks out who fails too often.
 
+"Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
+profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
+Clicking the line under a profile's name does nothing, only the name chooses it.
+
 Lab cannot ask for a password: a profile with `user =` needs `password_command`, `password_env` or the variable
 `NEUROMZ_PASSWORD`.
 
@@ -48,8 +52,9 @@ cmake --build build
 They run the app without a display. The smoke test goes through the pages and the menus. The config test reads sample
 files, and checks that `neuromz` reads the same from them. The connect tests start a `neuromz-server` of their own on
 a free port, stop it and start it again; they never read your configuration. The home tests compare the Home page with
-what `neuromz` says, also while a small model trains (this needs the program `script`, of util-linux). Both programs
-are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
+what `neuromz` says, also while a small model trains (this needs the program `script`, of util-linux). The switch tests go
+from one profile to another, between two servers and this computer, and to servers that are down or never answer. Both
+programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
 `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
@@ -70,13 +75,13 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/statusbar.c` | the connection, at the bottom |
 | `src/connection.c` | the colour and the texts of each state of the connection |
 | `src/fonts.c`, `src/ui.c`, `src/format.c` | loading the fonts; helpers to build nodes; times and sizes as text |
-| `src/backend/backend.c` | what talks to NeuroMZ: the thread that connects and checks; the UI sees `backend.h` and `status.h` only |
+| `src/backend/backend.c` | what talks to NeuroMZ: a thread for the profile in use, which connects and checks; the UI sees `backend.h` and `status.h` only |
 | `src/backend/config.c` | the client configuration |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
-| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with a server |
+| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares Home with `neuromz` |
 | `NODIS-NOTES.md` | what Lab needs from Nodis |
 
 ## Licence

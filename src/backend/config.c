@@ -161,26 +161,36 @@ static int set_key(lab_config *c, const lines *l, const char *key, const char *v
 
 /* --------------------------------------------------------------- the file */
 
+/* The next key of the file and its value, with the section it is in ("": above the profiles; at first it is "").
+ * 1 = there is one; 0 = the file has ended; -1 = it is not well-formed. */
+static int next_key(lines *l, char section[64], char **key, char **value, message *m) {
+    char *s, *comment;
+    while ((s = next_line(l)) != NULL) {
+        if (!*s || *s == '#' || *s == ';') continue;
+        if (*s == '[') {
+            char *close = strchr(s, ']');
+            if (!close || close - s - 1 >= 64) return fail_at(m, l, "a bad [profile] line");
+            *close = '\0';
+            snprintf(section, 64, "%s", s + 1);
+            continue;
+        }
+        if (split(s, key, value)) return fail_at(m, l, "expected KEY = VALUE");
+        if ((comment = strstr(*value, " #")) != NULL) {
+            *comment = '\0';
+            *value = trim(*value);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* Read the keys of the section `wanted` ("": those above the profiles, with the default profile's name into
  * c->profile). The whole file must be well-formed. Returns how many keys the section has, or -1. */
 static int read_section(lab_config *c, const char *path, const char *text, const char *wanted, message *m) {
     lines l = {.path = path, .next = text};
-    char section[64] = "", *s, *key, *value, *comment;
-    int found = 0;
-    while ((s = next_line(&l)) != NULL) {
-        if (!*s || *s == '#' || *s == ';') continue;
-        if (*s == '[') {
-            char *close = strchr(s, ']');
-            if (!close || (size_t)(close - s - 1) >= sizeof section) return fail_at(m, &l, "a bad [profile] line");
-            *close = '\0';
-            snprintf(section, sizeof section, "%s", s + 1);
-            continue;
-        }
-        if (split(s, &key, &value)) return fail_at(m, &l, "expected KEY = VALUE");
-        if ((comment = strstr(value, " #")) != NULL) {
-            *comment = '\0';
-            value = trim(value);
-        }
+    char section[64] = "", *key, *value;
+    int found = 0, more;
+    while ((more = next_key(&l, section, &key, &value, m)) > 0) {
         if (strcmp(section, wanted)) continue;
         found++;
         if (*wanted) {
@@ -191,17 +201,26 @@ static int read_section(lab_config *c, const char *path, const char *text, const
             set_text(c, key, value, 0); /* (any other key is not looked at) */
         }
     }
-    return found;
+    return more ? -1 : found;
 }
 
-static int read_text(lab_config *c, const char *path, const char *text, message *m) {
+/* what a profile is before its keys are read */
+static void clear(lab_config *c) {
+    memset(c, 0, sizeof *c);
+    c->local = 1;
+    c->port = NMZP_DEFAULT_PORT;
+}
+
+/* the profile `wanted`, or for "" the default one, into c; c->profile is "" when there is no such profile */
+static int read_text(lab_config *c, const char *path, const char *text, const char *wanted, message *m) {
+    char name[sizeof c->profile];
     int found = read_section(c, path, text, "", m);
+    if (*wanted) snprintf(c->profile, sizeof c->profile, "%s", wanted);
     if (found >= 0 && c->profile[0]) {
-        char wanted[sizeof c->profile];
-        memcpy(wanted, c->profile, sizeof wanted);
-        found = read_section(c, path, text, wanted, m);
+        memcpy(name, c->profile, sizeof name);
+        found = read_section(c, path, text, name, m);
     }
-    if (found == 0) c->profile[0] = '\0'; /* there is no such profile */
+    if (found == 0) c->profile[0] = '\0';
     return found < 0 ? -1 : 0;
 }
 
@@ -246,17 +265,20 @@ void lab_config_path(char *out, size_t n) {
     else lab_platform_config_path(out, n);
 }
 
-int lab_config_read(const char *path, lab_config *c, char *err, size_t errn) {
+int lab_config_read(const char *path, const char *profile, lab_config *c, char *err, size_t errn) {
     const char *project = SDL_getenv("NEUROMZ_PROJECT");
     char *text = SDL_LoadFile(path, NULL);
     message m = {err, errn};
-    int broken;
-    memset(c, 0, sizeof *c);
-    c->local = 1;
-    c->port = NMZP_DEFAULT_PORT;
-    broken = text && read_text(c, path, text, &m);
+    int broken, there = text != NULL;
+    clear(c);
+    broken = there && read_text(c, path, text, profile, &m);
     SDL_free(text);
     if (broken) return -1;
+    if (!c->profile[0] && *profile && strcmp(profile, LOCAL)) {
+        snprintf(c->profile, sizeof c->profile, "%s", profile);
+        if (!there) return fail(&m, "no client configuration at %s", path);
+        return fail(&m, "no [%s] in %s", profile, path);
+    }
     remembered_project(c, path);
     if (project && *project) snprintf(c->project, sizeof c->project, "%s", project);
     if (c->project[0] && !nmzp_name_valid(c->project))
@@ -264,6 +286,51 @@ int lab_config_read(const char *path, lab_config *c, char *err, size_t errn) {
     if (!c->local && !c->host[0]) return fail(&m, "the profile %s has no host", c->profile);
     if (!c->profile[0]) snprintf(c->profile, sizeof c->profile, LOCAL);
     return check_preferences(c, &m);
+}
+
+static int has_profile(const lab_profile *list, size_t n, const char *name) {
+    while (n--)
+        if (!strcmp(list[n].name, name)) return 1;
+    return 0;
+}
+
+/* add one to the list, with the host it has in the text; 0 = ok, -1 = no memory */
+static int add_profile(lab_profile **list, size_t *n, const char *name, const char *text) {
+    lab_profile *more = realloc(*list, (*n + 1) * sizeof *more), *p;
+    char ignored[64];
+    message m = {ignored, sizeof ignored};
+    lab_config c;
+    if (!more) return -1;
+    *list = more;
+    p = &more[(*n)++];
+    memset(p, 0, sizeof *p);
+    snprintf(p->name, sizeof p->name, "%s", name);
+    clear(&c);
+    if (read_section(&c, "", text, name, &m) < 0) return 0;
+    p->local = c.local;
+    snprintf(p->host, sizeof p->host, "%s", c.local ? LAB_THIS_COMPUTER : c.host);
+    return 0;
+}
+
+size_t lab_config_profiles(const char *path, lab_profile **out) {
+    char *text = SDL_LoadFile(path, NULL), section[64] = "", *key, *value, ignored[64];
+    message m = {ignored, sizeof ignored};
+    lines l = {.path = path, .next = text ? text : ""};
+    char first[64] = ""; /* the default one */
+    size_t n = 0;
+    int more;
+    *out = NULL;
+    while ((more = next_key(&l, section, &key, &value, &m)) > 0) {
+        if (!section[0] && !strcmp(key, "default")) snprintf(first, sizeof first, "%s", value);
+        if (section[0] && !has_profile(*out, n, section) && (more = add_profile(out, &n, section, text)) != 0) break;
+    }
+    if (!more && !has_profile(*out, n, first) && !has_profile(*out, n, LOCAL))
+        more = add_profile(out, &n, LOCAL, "");
+    SDL_free(text);
+    if (!more) return n;
+    free(*out);
+    *out = NULL;
+    return 0;
 }
 
 /* ----------------------------------------------------------- the password */

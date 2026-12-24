@@ -2,8 +2,8 @@
  * follows the connection. One scenario of those at the end, as connect_test.
  *
  *   home_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
-#include "format.h"
 #include "scenario.h"
+#include "shown.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -13,172 +13,6 @@
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define JOB_MS 100
 #define SOON_MS 300
-
-/* ------------------------------------------------------- what Home shows */
-
-/* the texts of n and of what is in it, each after a "|" */
-static void add_texts(const nodis_node *n, char *out, size_t size) {
-    const char *text;
-    nodis_node *k;
-    if (nodis_node_get_string(n, "text", &text) == NODIS_OK && text[0]) {
-        size_t used = strlen(out);
-        snprintf(out + used, size - used, "|%s", text);
-    }
-    for (k = nodis_node_first_child((nodis_node *)n); k; k = nodis_node_next_sibling(k)) add_texts(k, out, size);
-}
-
-static char shown[8192];
-static const char *texts(const nodis_node *n) {
-    shown[0] = '\0';
-    add_texts(n, shown, sizeof shown);
-    return shown;
-}
-
-/* n shows this text, with others or not */
-static int has(const nodis_node *n, const char *want) {
-    if (strstr(texts(n), want)) return 1;
-    fprintf(stderr, "  it shows \"%s\", expected \"%s\"\n", shown, want);
-    return 0;
-}
-
-/* the same for a text that is cut into lines */
-static int has_lines(const nodis_node *n, const char *want) {
-    const char *p = want, *q;
-    char *at;
-    texts(n);
-    for (at = shown; *at; at++) {
-        for (p = want, q = at; *p && *q; p++) {
-            while (*q == '|' || *q == ' ') q++;
-            if (*p == ' ') continue;
-            if (*p != *q) break;
-            q++;
-        }
-        if (!*p) return 1;
-    }
-    fprintf(stderr, "  it shows \"%s\", expected \"%s\"\n", shown, want);
-    return 0;
-}
-
-static int in_window(const nodis_node *n) {
-    const nodis_node *root = nodis_window_root(app->win);
-    while (n && n != root) n = nodis_node_parent((nodis_node *)n);
-    return n != NULL;
-}
-
-/* the text that follows `name` in n ("" when there is none) */
-static void value_in(const nodis_node *n, const char *name, char *out, size_t size) {
-    char want[96];
-    const char *at;
-    snprintf(want, sizeof want, "|%s|", name);
-    at = strstr(texts(n), want);
-    if (at) at += strlen(want);
-    snprintf(out, size, "%.*s", at ? (int)strcspn(at, "|") : 0, at ? at : "");
-}
-
-static const nodis_node *card(lab_card_id id) { return app->home.cards[id].body; }
-
-/* --------------------------------------------------- the neuromz program */
-
-static char *said; /* its last output */
-static const char *cli(const char *a, const char *b, const char *c, const char *d) {
-    const char *const args[] = {cli_program, a, b, c, d, NULL};
-    int code = -1;
-    SDL_free(said);
-    said = run_program(args, NULL, &code);
-    CHECK(code == 0);
-    return said ? said : "";
-}
-
-static int cli_says(const char *want) {
-    if (said && strstr(said, want)) return 1;
-    fprintf(stderr, "  the program says: %s\n  expected: %s\n", said ? said : "", want);
-    return 0;
-}
-
-/* -------------------------------------------------------- the same as it */
-
-/* `show server`: the version, the user, the role, the storage and the limits */
-static void check_server_cards(void) {
-    static const struct {
-        const char *label, *key;
-    } limits[] = {{"Project storage", "quota_mb"},   {"Jobs at the same time", "max_concurrent_jobs"},
-                  {"Jobs waiting", "max_queued_jobs"}, {"Epochs of a job", "max_epochs"},
-                  {"GPU time a day", "gpu_minutes_per_day"}, {"Model kept loaded", "max_keep_alive_minutes"}};
-    char a[128], b[128], c[128], want[600];
-    const char *at;
-    size_t i;
-    int count = 0, commas = 0;
-    cli("show", "server", NULL, NULL);
-    value_in(card(LAB_CARD_SERVER), "Version", a, sizeof a);
-    snprintf(want, sizeof want, "neuromz-server %s, up ", a);
-    CHECK(a[0] && cli_says(want));
-    CHECK(has(card(LAB_CARD_SERVER), "|Address|" HOST));
-    value_in(card(LAB_CARD_YOU), "User", a, sizeof a);
-    value_in(card(LAB_CARD_YOU), "Role", b, sizeof b);
-    value_in(card(LAB_CARD_STORAGE), "Stored", c, sizeof c);
-    snprintf(want, sizeof want, "You: %s, %s in project default, %s stored", a, b, c);
-    CHECK(cli_says(want));
-    for (i = 0; i < COUNT(limits); i++) {
-        value_in(card(LAB_CARD_LIMITS), limits[i].label, a, sizeof a);
-        snprintf(want, sizeof want, "%s %d", limits[i].key, atoi(a));
-        if (a[0]) CHECK(cli_says(want));
-        count += a[0] != '\0';
-    }
-    for (at = strstr(said, "Limits:"); at && *at && *at != '\n'; at++) commas += *at == ',';
-    CHECK(count == commas + 1); /* it lists no more than Home */
-    cli("show", "server", "--full", NULL);
-    CHECK(has(card(LAB_CARD_YOU), "|Signed in with|token") && cli_says("You: sam (hmac-sha256, token "));
-}
-
-/* `project list`, `show device`, and `jobs list` when none runs */
-static void check_other_cards(void) {
-    const lab_status *s = app->status;
-    char want[600], name[100], size[48];
-    size_t i;
-    cli("project", "list", NULL, NULL);
-    for (i = 0; i < s->project_count; i++) {
-        const lab_project *p = &s->projects[i];
-        value_in(card(LAB_CARD_PROJECTS), p->name, name, sizeof name);
-        CHECK((strcmp(name, "current") == 0) == p->is_default); /* (no other was chosen) */
-        lab_format_bytes(p->usage, size, sizeof size);
-        snprintf(want, sizeof want, "|%s%s|%s", p->name, p->is_default ? "|current" : "", size);
-        CHECK(has(card(LAB_CARD_PROJECTS), want));
-        snprintf(want, sizeof want, "%s%-20s owner %-14s %-10s", p->is_default ? "*" : " ", p->name, p->owner, size);
-        CHECK(cli_says(want));
-    }
-    cli("show", "device", "--full", NULL);
-    for (i = 0; i < s->device_count; i++) {
-        const lab_device *d = &s->devices[i];
-        const char *label = strcmp(d->name, "cuda") ? "CPU" : "GPU";
-        int is_default = !strcmp(d->name, s->default_device);
-        snprintf(want, sizeof want, "|%s%s|%s|", label, is_default ? "|default" : "",
-                 d->ready ? "ready" : "not usable");
-        CHECK(has(card(LAB_CARD_DEVICES), want));
-        CHECK(has_lines(card(LAB_CARD_DEVICES), d->ready ? d->description : d->reason));
-        snprintf(want, sizeof want, "  %-6s %s%s", d->name, d->ready ? "ready: " : "not usable: ",
-                 d->ready ? d->description : d->reason);
-        CHECK(cli_says(want));
-        if (is_default) {
-            snprintf(want, sizeof want, ": %s (the server's default", d->name);
-            CHECK(cli_says(want));
-        }
-        if (d->ready && d->total_mb > 0) {
-            snprintf(want, sizeof want, "|%.0f MiB", d->total_mb);
-            CHECK(has(card(LAB_CARD_DEVICES), want) && cli_says(want + 1));
-        }
-    }
-    cli("jobs", "list", "--state", "running");
-    CHECK(!in_window(app->home.running.panel) && cli_says("(0 with state running"));
-}
-
-/* the uptime goes on: it is the same as the program's within a moment */
-static int same_uptime(void) {
-    char up[64], want[80];
-    lab_backend_refresh(app->backend);
-    value_in(card(LAB_CARD_SERVER), "Up for", up, sizeof up);
-    snprintf(want, sizeof want, ", up %s\n", up);
-    return strstr(cli("show", "server", NULL, NULL), want) != NULL;
-}
 
 /* ------------------------------------------------------ the training job */
 
@@ -203,22 +37,11 @@ static double seconds_of(const char *text) {
     return sscanf(text, "%dm %ds", &m, &sec) == 2 ? m * 60 + sec : atof(text);
 }
 
-static void write_table(const char *name, int rows, int first) {
-    char path[1024], *text = SDL_malloc((size_t)rows * 12 + 16);
-    size_t n;
-    int i;
-    n = (size_t)sprintf(text, "a,b,y\n");
-    for (i = first; i < first + rows; i++)
-        n += (size_t)sprintf(text + n, "%d,%d,%d\n", i & 1, i >> 1 & 1, (i ^ i >> 1) & 1);
-    in_dir(path, sizeof path, name);
-    CHECK(write_private(path, text) == 0);
-    SDL_free(text);
-}
-
-/* A plan of three stages. Its mini-batches are few and long, so the states last. */
+/* A plan of three stages. Its mini-batches are few and long, so the states last: `jobs wait` draws one a second.
+ * (A server cuts a longer table into more stages.) */
 static void start_plan(void) {
     char a[1024], b[1024], c[1024], val[1024];
-    const char *const create[] = {cli_program, "new", "2", "768", "768", "1", "--seed", "1", "--name", "slow", NULL};
+    const char *const create[] = {cli_program, "new", "2", "1600", "1600", "1", "--seed", "1", "--name", "slow", NULL};
     const char *const train[] = {cli_program, "-m", "slow", "train", a, b, c, "--inputs", "0-1", "--targets", "2",
                                  "--epochs", "2", "--batch", "4000", "--lr", "0.001", "--target-loss", "0",
                                  "--val-file", val, "--device", "cpu", "--stages", "--detach", NULL};
@@ -233,9 +56,8 @@ static void start_plan(void) {
     in_dir(val, sizeof val, "val.csv");
     SDL_free(run_program(create, NULL, &code));
     CHECK(code == 0);
-    SDL_free(said);
-    said = run_program(train, NULL, &code);
-    CHECK(code == 0 && cli_says("3 stages"));
+    cli_run(train);
+    CHECK(cli_says("3 stages"));
 }
 
 /* `jobs wait` on a terminal of its own (it draws its line on one only), into a file */
@@ -385,8 +207,8 @@ static void set_quota(void) {
     const char *const user[] = {"user", "sam", "key", "quota_mb", NULL};
     const char *const project[] = {"project", "default", "key", "quota_mb", NULL};
     CHECK(strstr(cli("show", "storage", NULL, NULL), "(no quota: "));
-    as_admin("settings.set", user, "value", 100);
-    as_admin("settings.set", project, "value", 200);
+    as_admin(&gpu, "settings.set", user, "value", 100);
+    as_admin(&gpu, "settings.set", project, "value", 200);
     click(app->home.refresh);
 }
 static int quota_shows(void) { return strstr(texts(card(LAB_CARD_STORAGE)), "|Quota|100.0 MiB") != NULL; }
@@ -428,6 +250,8 @@ static int plan_ended(void) {
         note_job();
         return 0;
     }
+    if (not_connected()) lab_backend_refresh(app->backend); /* on a busy disk the server may not answer in time */
+    if (!connected()) return 0;
     return waiting && SDL_WaitProcess(waiting, false, NULL);
 }
 static void at_plan_ended(void) {
@@ -482,7 +306,7 @@ static void at_created(void) {
 static int is_menu_open(void) { return (nodis_node_state(app->topbar.menu) & NODIS_STATE_OPEN) != 0; }
 
 static void lose(void) {
-    stop_server();
+    stop_server(&gpu);
     click(app->home.refresh);
 }
 static void at_lost(void) {
@@ -500,7 +324,7 @@ static void at_gone(void) {
     char want[300];
     snprintf(want, sizeof want, "|%.60s", app->status->error);
     CHECK(has(app->home.problem, want));
-    start_server();
+    start_server(&gpu);
     click(app->home.retry);
 }
 static void at_back(void) {
@@ -518,15 +342,16 @@ static int uptime_goes_on(void) {
     value_in(card(LAB_CARD_SERVER), "Up for", up, sizeof up);
     return strcmp(up, first_up) != 0;
 }
+static void stop_gpu(void) { stop_server(&gpu); }
 static void at_gone_by_itself(void) {
     CHECK(has(app->home.again, "|Trying again every 1 s"));
-    start_server();
+    start_server(&gpu);
 }
 
 static void at_refused(void) {
     CHECK(has(app->home.problem, "|unauthorized: "));
     CHECK(has(app->home.again, "|Trying again every 5 min"));
-    write_profile("token = " TOKEN); /* the user corrects the file */
+    write_profile(gpu.port, "token = " TOKEN); /* the user corrects the file */
     click(app->home.retry);
 }
 
@@ -598,7 +423,7 @@ static void at_collapsed(void) {
 
 static void with_wrong_token(void) {
     with_server();
-    write_profile("token = not-the-token");
+    write_profile(gpu.port, "token = not-the-token");
 }
 static void with_broken(void) { CHECK(write_private(conf, "default = gpu\nhost\n") == 0); }
 static void nothing(void) {}
@@ -614,15 +439,15 @@ static const scenario scenarios[] = {
     {"lost", with_server, LONG_MS, LONG_MS,
      {{connected, lose}, {not_connected, at_lost}, {is_menu_open, at_menu}, {gone, at_gone}, {connected, at_back}}},
     {"back", with_server, SOON_MS, SOON_MS,
-     {{connected, note_uptime}, {uptime_goes_on, stop_server}, {gone, at_gone_by_itself}, {connected, at_back}}},
+     {{connected, note_uptime}, {uptime_goes_on, stop_gpu}, {gone, at_gone_by_itself}, {connected, at_back}}},
     {"refused", with_wrong_token, LAB_CHECK_INTERVAL_MS, LONG_MS, {{not_connected, at_refused}, {connected, at_back}}},
-    {"connecting", listen_silently, LONG_MS, LONG_MS, {{connecting, at_connecting}}},
+    {"connecting", with_silence, LONG_MS, LONG_MS, {{connecting, at_connecting}}},
     {"local", with_local, LONG_MS, LONG_MS, {{connected, at_local}}},
     {"broken", with_broken, LONG_MS, LONG_MS, {{not_connected, at_broken}, {connected, at_local}}},
 };
 
 int main(int argc, char **argv) {
     int code = run_scenario(argc, argv, scenarios, COUNT(scenarios));
-    SDL_free(said);
+    cli_free();
     return code;
 }

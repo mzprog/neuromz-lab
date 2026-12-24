@@ -9,6 +9,7 @@
 #include "testing.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *program;
@@ -17,7 +18,8 @@ static char conf[1024], state[1024];
 /* a file, and what must be read from it */
 typedef struct sample {
     const char *what, *text;
-    const char *error; /* after "PATH" (or whole): the file is broken */
+    const char *profile; /* the one asked for, --profile's; NULL: none, so the default one */
+    const char *error; /* after the path if it begins with ":", before it if it ends with " ", or whole */
     lab_config want;   /* (port 0: the default one) */
     const char *state, *project_variable; /* client.state and NEUROMZ_PROJECT, when they are there */
 } sample;
@@ -83,6 +85,16 @@ static const sample samples[] = {
      .text = "default = local\n[a]\nport = none\ncolour = red\n[local]\nmode = local\n",
      .want = {.profile = "local", .local = 1}},
 
+    {.what = "a profile by its name",
+     .text = "default = a\ncpu_kernels = fast\n[a]\nhost = 127.0.0.1:1\n[b]\nhost = 127.0.0.1:2\n"
+             "cpu_kernels = reference\n",
+     .profile = "b", .state = "a = chess\nb = music\n",
+     .want = {.profile = "b", .host = "127.0.0.1", .port = 2, .cpu_kernels = "reference", .project = "music"}},
+    {.what = "this computer, which no profile names", .text = "default = a\n[a]\nhost = 127.0.0.1:1\n",
+     .profile = "local", .want = {.profile = "local", .local = 1}},
+    {.what = "a profile that is not there", .text = "default = a\n[a]\nhost = 127.0.0.1:1\n[b]\n", .profile = "b",
+     .error = "no [b] in "},
+
     {.what = "no =", .text = "default = a\n[a]\nhost\n", .error = ":3: expected KEY = VALUE"},
     {.what = "no = in a profile that is not used",
      .text = "default = a\n[a]\nmode = local\n[b]\nhost\n", .error = ":5: expected KEY = VALUE"},
@@ -114,13 +126,14 @@ static const sample samples[] = {
 };
 
 /* what the program says of the file, which begins like this when it read what c says */
-static void check_program(const lab_config *c, const char *error) {
-    const char *const args[] = {program, "--verbose", "show", "device", NULL};
+static void check_program(const char *profile, const lab_config *c, const char *error) {
+    const char *const args[] = {program, "--verbose", "show", "device", profile ? "--profile" : NULL, profile, NULL};
     char want[2048];
     int code = 0;
     char *said = run_program(args, NULL, &code);
     if (error) {
-        snprintf(want, sizeof want, "error: %s", error);
+        CHECK(said && strncmp(said, "error: ", strlen("error: ")) == 0);
+        snprintf(want, sizeof want, "%s\n", error);
     } else if (c->local) {
         snprintf(want, sizeof want, "Device: cpu, ready");
     } else {
@@ -135,17 +148,18 @@ static void check_program(const lab_config *c, const char *error) {
 
 static void check_sample(const sample *s) {
     lab_config c;
-    char err[1200] = "", want[1200];
+    char err[1200] = "", want[2400];
     int broken;
     SDL_RemovePath(conf);
     SDL_RemovePath(state);
     if (s->text) CHECK(write_private(conf, s->text) == 0);
     if (s->state) CHECK(write_private(state, s->state) == 0);
     set_variable("NEUROMZ_PROJECT", s->project_variable);
-    broken = lab_config_read(conf, &c, err, sizeof err);
+    broken = lab_config_read(conf, s->profile ? s->profile : "", &c, err, sizeof err);
     CHECK((broken != 0) == (s->error != NULL));
     if (s->error) {
-        snprintf(want, sizeof want, "%s%s", s->error[0] == ':' ? conf : "", s->error);
+        snprintf(want, sizeof want, "%s%s%s", s->error[0] == ':' ? conf : "", s->error,
+                 s->error[strlen(s->error) - 1] == ' ' ? conf : "");
         CHECK(same_text(err, want));
     } else {
         CHECK(same_text(err, ""));
@@ -166,7 +180,41 @@ static void check_sample(const sample *s) {
         CHECK(same_text(c.compress, s->want.compress));
         CHECK(same_text(c.compress_level, s->want.compress_level));
     }
-    check_program(&c, broken ? err : NULL);
+    check_program(s->profile, &c, broken ? err : NULL);
+}
+
+/* the profiles in the file's order: "name host" (or "name local") for each, joined by ", " */
+static const struct {
+    const char *what, *text, *want;
+} lists[] = {
+    {"three", "default = c\n[c]\nhost = 127.0.0.1\nport = 7001\n[a]\nmode = local\n[b]\nhost = far.example:7002\n",
+     "c 127.0.0.1, a local, b far.example"},
+    {"a section in two parts, an empty one", "default = a\n[a]\nport = 1\n[none]\n[b]\nmode = local\n[a]\nhost = h\n",
+     "a h, b local"},
+    {"no default: this computer is in use", "[a]\nhost = h\n", "a h, local local"},
+    {"the same, and it is in the file", "[local]\nmode = local\n[a]\nhost = h\n", "local local, a h"},
+    {"a default that is not there", "default = z\n[a]\nhost = h\n", "a h, local local"},
+    {"a mistake in one", "default = a\n[a]\nhost = h\n[b]\nhost = h\ncolour = red\n[c]\nhost = i\n", "a h, b , c i"},
+    {"an empty file", "", "local local"},
+    {"no file", NULL, "local local"},
+    {"a file that is broken", "default = a\n[a]\nhost = h\n[b\n", ""},
+};
+
+static void check_list(const char *text, const char *want) {
+    lab_profile *all;
+    size_t n, i;
+    char got[512] = "";
+    SDL_RemovePath(conf);
+    if (text) CHECK(write_private(conf, text) == 0);
+    n = lab_config_profiles(conf, &all);
+    for (i = 0; i < n; i++) {
+        size_t used = strlen(got);
+        CHECK(!all[i].local || same_text(all[i].host, LAB_THIS_COMPUTER));
+        snprintf(got + used, sizeof got - used, "%s%s %s", i ? ", " : "", all[i].name,
+                 all[i].local ? "local" : all[i].host);
+    }
+    CHECK(same_text(got, want));
+    free(all);
 }
 
 /* NEUROMZ_CLIENT_CONFIG, else the system's place */
@@ -218,6 +266,11 @@ int main(int argc, char **argv) {
         printf("%s\n", samples[i].what);
         fflush(stdout);
         check_sample(&samples[i]);
+    }
+    for (i = 0; i < COUNT(lists); i++) {
+        printf("a list: %s\n", lists[i].what);
+        fflush(stdout);
+        check_list(lists[i].text, lists[i].want);
     }
     check_password();
     check_path();

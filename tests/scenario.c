@@ -1,4 +1,4 @@
-/* scenario.c — the app with a server: a neuromz-server of the test's own on a free port of this computer. */
+/* scenario.c — the app with servers: neuromz-servers of the test's own on free ports of this computer. */
 #include "scenario.h"
 
 #include <nmzp.h>
@@ -15,28 +15,37 @@ const char *cli_program;
 char conf[1024];
 static const char *server_program, *dir;
 
-/* ------------------------------------------------------------- the server */
+/* ------------------------------------------------------------ the servers */
 
-static SDL_Process *server;
-int port;
+test_server gpu = {"gpu", "sam", "train", TOKEN, "music", 77, 0, NULL};
+test_server studio = {"studio", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL};
+static test_server *const servers[] = {&gpu, &studio};
 
 void in_dir(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", dir, name); }
 
-/* its configuration, all in the test's folder; one user with a token, an admin with a password */
-static void prepare_server(void) {
-    char path[1024], text[8192];
+/* the path of one of the server's files */
+static void in_folder(const test_server *v, char *out, size_t n, const char *name) {
+    snprintf(out, n, "%s/%s/%s", dir, v->folder, name);
+}
+
+/* its configuration, all in its folder; one user with a token, an admin with a password */
+static void prepare_server(const test_server *v) {
+    char path[1024], own[900], text[8192];
     const char *args[] = {server_program, "--config", path, "--create-admin", "boss", NULL};
     char *said;
     int code = -1;
+    in_dir(own, sizeof own, v->folder);
+    CHECK(SDL_CreateDirectory(own));
+    snprintf(text, sizeof text, "%s %s %s\n", v->user, v->scope, v->token);
+    in_folder(v, path, sizeof path, "tokens");
+    CHECK(write_private(path, text) == 0);
     snprintf(text, sizeof text,
              "[auth]\nmode = users\npassword_iterations = 4096\n"
              "accounts_file = %s/accounts.json\ntokens_file = %s/tokens\n"
              "[storage]\nmodels_dir = %s/models\ndatasets_dir = %s/datasets\n[jobs]\ndir = %s/jobs\n"
-             "[limits]\nmax_epochs = 77\n[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
-             dir, dir, dir, dir, dir, dir, dir);
-    in_dir(path, sizeof path, "tokens");
-    CHECK(write_private(path, "sam train " TOKEN "\n") == 0);
-    in_dir(path, sizeof path, "server.conf");
+             "[limits]\nmax_epochs = %d\n[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
+             own, own, own, own, own, v->max_epochs, own, own);
+    in_folder(v, path, sizeof path, "server.conf");
     CHECK(write_private(path, text) == 0);
     said = run_program(args, PASSWORD "\n", &code);
     CHECK(code == 0);
@@ -44,35 +53,34 @@ static void prepare_server(void) {
     SDL_free(said);
 }
 
-/* start it, on the port it had before, if any */
-void start_server(void) {
+void start_server(test_server *v) {
     char config[1024], port_file[1024], number[16];
     const char *const args[] = {server_program, "--config", config, "--port", number, "--port-file", port_file, NULL};
     Uint64 end = SDL_GetTicks() + PORT_WAIT_MS;
-    in_dir(config, sizeof config, "server.conf");
-    in_dir(port_file, sizeof port_file, "port");
+    in_folder(v, config, sizeof config, "server.conf");
+    in_folder(v, port_file, sizeof port_file, "port");
     SDL_RemovePath(port_file);
-    snprintf(number, sizeof number, "%d", port);
-    port = 0;
-    server = start_program(args, NULL, 0);
-    while (server && !port && SDL_GetTicks() < end && !SDL_WaitProcess(server, false, NULL)) {
+    snprintf(number, sizeof number, "%d", v->port);
+    v->port = 0;
+    v->process = start_program(args, NULL, 0);
+    while (v->process && !v->port && SDL_GetTicks() < end && !SDL_WaitProcess(v->process, false, NULL)) {
         char *text = SDL_LoadFile(port_file, NULL);
-        port = text ? atoi(text) : 0;
+        v->port = text ? atoi(text) : 0;
         SDL_free(text);
         SDL_Delay(20);
     }
-    CHECK(port > 0 && port != NMZP_DEFAULT_PORT);
+    CHECK(v->port > 0 && v->port != NMZP_DEFAULT_PORT);
 }
 
-void stop_server(void) {
-    if (!server) return;
-    SDL_KillProcess(server, false);
-    CHECK(SDL_WaitProcess(server, true, NULL));
-    SDL_DestroyProcess(server);
-    server = NULL;
+void stop_server(test_server *v) {
+    if (!v->process) return;
+    SDL_KillProcess(v->process, false);
+    CHECK(SDL_WaitProcess(v->process, true, NULL));
+    SDL_DestroyProcess(v->process);
+    v->process = NULL;
 }
 
-void as_admin(const char *op, const char *const *args, const char *number, long long value) {
+void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value) {
     nmzp_client *c = malloc(sizeof *c);
     nmzp_error e;
     nmzp_buf b;
@@ -80,7 +88,7 @@ void as_admin(const char *op, const char *const *args, const char *number, long 
     int failed;
     CHECK(c != NULL);
     if (!c) return;
-    nmzp_client_init(c, HOST, port, NULL);
+    nmzp_client_init(c, HOST, v->port, NULL);
     nmzp_client_login(c, "boss", PASSWORD);
     nmzp_buf_init(&b);
     nmzp_mw_init(&w, &b);
@@ -97,8 +105,39 @@ void as_admin(const char *op, const char *const *args, const char *number, long 
     free(c);
 }
 
-/* the profile `gpu` of the client configuration, with this login */
-void write_profile(const char *login) {
+void new_server(test_server *v) {
+    const char *const project[] = {"name", v->project, "owner", v->user, NULL};
+    prepare_server(v);
+    start_server(v);
+    as_admin(v, "projects.create", project, NULL, 0);
+}
+
+/* ---------------------------------------------------- servers that are not */
+
+int silent_port;
+static nmzp_socket listener = NMZP_NO_SOCKET;
+
+void open_silent_port(void) {
+    char err[200];
+    listener = nmzp_listen(HOST, 0, 1, &silent_port, err, sizeof err);
+    CHECK(listener != NMZP_NO_SOCKET);
+}
+
+void write_table(const char *name, int rows, int first) {
+    char path[1024], *text = SDL_malloc((size_t)rows * 12 + 16);
+    size_t n;
+    int i;
+    n = (size_t)sprintf(text, "a,b,y\n");
+    for (i = first; i < first + rows; i++)
+        n += (size_t)sprintf(text + n, "%d,%d,%d\n", i & 1, i >> 1 & 1, (i ^ i >> 1) & 1);
+    in_dir(path, sizeof path, name);
+    CHECK(write_private(path, text) == 0);
+    SDL_free(text);
+}
+
+/* ------------------------------------------------------------ preparations */
+
+void write_profile(int port, const char *login) {
     char text[1024];
     snprintf(text, sizeof text,
              "default = gpu\n[gpu]\nhost = " HOST "\nport = %d\n%s\nsave = server\n[local]\nmode = local\n",
@@ -106,26 +145,14 @@ void write_profile(const char *login) {
     CHECK(write_private(conf, text) == 0);
 }
 
-/* ---------------------------------------------------- servers that are not */
-
-static nmzp_socket listener = NMZP_NO_SOCKET;
-
-/* a port that takes connections and says nothing */
-void listen_silently(void) {
-    char err[200];
-    listener = nmzp_listen(HOST, 0, 1, &port, err, sizeof err);
-    CHECK(listener != NMZP_NO_SOCKET);
-    write_profile("token = " TOKEN);
+void with_server(void) {
+    new_server(&gpu);
+    write_profile(gpu.port, "token = " TOKEN);
 }
 
-/* ------------------------------------------------------------ preparations */
-
-void with_server(void) {
-    static const char *const music[] = {"name", "music", "owner", "sam", NULL}; /* a second project of sam's */
-    prepare_server();
-    start_server();
-    as_admin("projects.create", music, NULL, 0);
-    write_profile("token = " TOKEN);
+void with_silence(void) {
+    open_silent_port();
+    write_profile(silent_port, "token = " TOKEN);
 }
 
 void with_local(void) {
@@ -147,18 +174,25 @@ static int steps_done;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
 Uint64 step_since;
 
-/* the number of the server's port is in a text of n or of what is in it */
+/* the number is in the text, as one of its own */
+static int has_number(const char *text, int number) {
+    char digits[16];
+    const char *at;
+    snprintf(digits, sizeof digits, "%d", number);
+    for (at = text; number && (at = strstr(at, digits)) != NULL; at++)
+        if (at == text || (at[-1] != '.' && !SDL_isdigit((unsigned char)at[-1]))) return 1; /* (not 0.12543) */
+    return 0;
+}
+
+/* the number of a server's port is in a text of n or of what is in it */
 static int shows_port(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
-    char number[16];
     size_t i;
     nodis_node *k;
-    snprintf(number, sizeof number, "%d", port);
-    for (i = 0; port && i < COUNT(keys); i++) {
-        const char *text, *at;
+    for (i = 0; i < COUNT(keys); i++) {
+        const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
-        for (at = text; (at = strstr(at, number)) != NULL; at++) {
-            if (at > text && (at[-1] == '.' || SDL_isdigit((unsigned char)at[-1]))) continue; /* (0.12543) */
+        if (has_number(text, gpu.port) || has_number(text, studio.port) || has_number(text, silent_port)) {
             fprintf(stderr, "  the port shows: \"%s\"\n", text);
             return 1;
         }
@@ -234,8 +268,7 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
         all[i].prepare();
         run(&all[i]);
     }
-    stop_server();
+    for (i = 0; i < COUNT(servers); i++) stop_server(servers[i]);
     if (listener != NMZP_NO_SOCKET) nmzp_close(listener);
-    SDL_Quit();
-    return checks_done(argv[1]);
+    return checks_done(argv[1]); /* (without SDL_Quit, as the program: a thread may still wait for a server) */
 }

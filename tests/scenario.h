@@ -1,8 +1,8 @@
-/* scenario.h — the app with a server, for the tests that need one (scenario.c).
+/* scenario.h — the app with servers, for the tests that need them (scenario.c).
  *
  * A scenario is a list of steps, run on the app's loop: wait until something is so, then check, and do the next
  * thing. All the while the time between two passes of the loop is measured: the window must not freeze. And the
- * server's port must not show. */
+ * servers' ports must not show. */
 #ifndef LAB_SCENARIO_H
 #define LAB_SCENARIO_H
 
@@ -10,7 +10,7 @@
 #include "testing.h"
 
 #define MAX_PASS_MS 1500 /* a pass of the loop, on a busy computer */
-#define STEP_WAIT_MS 90000 /* (a step may train, on a busy computer) */
+#define STEP_WAIT_MS 180000 /* (a step may train, on a busy computer) */
 
 #define HOST "127.0.0.1"
 #define TOKEN "lab-test-token-0123456789abcdef"
@@ -21,26 +21,43 @@ extern const nodis_theme *theme;
 extern const char *cli_program;
 extern char conf[1024]; /* the client configuration */
 
-/* ------------------------------------------------------------- the server */
+/* ------------------------------------------------------------ the servers */
 
-extern int port; /* its port; 0: none yet */
+/* one with a user, who has a token and two projects, and with the admin boss, who has PASSWORD */
+typedef struct test_server {
+    const char *folder; /* in the test's: its files */
+    const char *user, *scope, *token, *project; /* (the second one: the first is `default`) */
+    int max_epochs;
+    int port; /* 0: none yet */
+    SDL_Process *process;
+} test_server;
+
+extern test_server gpu, studio;
+extern int silent_port; /* listen_silently's */
 
 /* the path of a file in the test's folder */
 void in_dir(char *out, size_t n, const char *name);
+/* make its files, start it, and create the project */
+void new_server(test_server *v);
 /* start it, on the port it had before, if any */
-void start_server(void);
-void stop_server(void);
+void start_server(test_server *v);
+void stop_server(test_server *v);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
-void as_admin(const char *op, const char *const *args, const char *number, long long value);
-/* the profile `gpu` of the client configuration, with this login */
-void write_profile(const char *login);
+void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */
-void listen_silently(void);
+void open_silent_port(void);
+/* the client configuration: the profile `gpu`, on this port and with this login, by default; and this computer */
+void write_profile(int port, const char *login);
+
+/* a table to train on, in the test's folder: a, b and a xor b, from row `first` of an endless one */
+void write_table(const char *name, int rows, int first);
 
 /* ------------------------------------------------------------ preparations */
 
-/* a server with the user sam, who has a token and two projects */
+/* the server `gpu` */
 void with_server(void);
+/* a server that takes connections and says nothing */
+void with_silence(void);
 /* the profile is this computer, and the user sam */
 void with_local(void);
 
