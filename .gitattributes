@@ -1,0 +1,3 @@
+# The same bytes on every system: sources are checked out with LF line endings on Windows too.
+* text=auto eol=lf
+*.ttf binary

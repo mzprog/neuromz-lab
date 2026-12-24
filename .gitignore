@@ -1,0 +1,7 @@
+# build trees (cmake -B build, the sanitize target's build-san, ...)
+build/
+build-*/
+# editors
+.vscode/
+.idea/
+*.swp
