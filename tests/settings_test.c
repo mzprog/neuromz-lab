@@ -510,7 +510,7 @@ static void with_wrong_password(void) {
 static void at_wrong_password(void) {
     keep_file();
     CHECK(has(app->home.problem, "|The saved password is wrong|the user name or the password is not valid"));
-    CHECK(app->status->retry_ms > 0 && is_closed()); /* it is tried again, and not asked for */
+    CHECK(app->status->retry_ms == 0 && is_closed()); /* it is not tried again, and not asked for */
     click(correct());
 }
 static int is_in_password(void) { return is_open() && has_focus(form()->password.input); }
@@ -535,6 +535,139 @@ static int is_here(void) {
 static void leave_changed(void) { lab_app_show(app, LAB_PAGE_HOME); }
 static int is_home(void) { return app->pages.current == LAB_PAGE_HOME && is_wrong_now(); }
 static void click_correct(void) { click(correct()); }
+
+/* A refused password is tried again only when the user wants it, whatever else happens. */
+#define SHORT_MS 50 /* between two checks */
+/* when the status was from that a step before saw (another status may get its address) */
+static unsigned long long before;
+static int has_new_status(void) { return app->status->last_checked != before; }
+static Uint64 quiet_until;
+static void wait_quietly(void) {
+    before = app->status->last_checked;
+    quiet_until = SDL_GetTicks() + 30 * SHORT_MS; /* (a refused token is tried each 10 times SHORT_MS) */
+}
+static int is_quiet(void) { return SDL_GetTicks() >= quiet_until; }
+static int is_anew(void) { return is_wrong_now() && has_new_status(); }
+static void check_refused(const char *title, int times) {
+    char want[200];
+    snprintf(want, sizeof want, "|%s|the user name or the password is not valid", title);
+    CHECK(same_text(texts(app->home.problem), want));
+    CHECK(app->status->retry_ms == 0 && !strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Trying again"));
+    CHECK(logins_refused(&gpu) == times);
+}
+static void check_wrong(int times) { check_refused("The saved password is wrong", times); }
+
+static unsigned long long refused_at;
+static void at_first(void) {
+    check_wrong(1);
+    refused_at = app->status->last_checked;
+    wait_quietly();
+}
+static void after_first(void) {
+    CHECK(!has_new_status());
+    check_wrong(1);
+    lab_app_switch(app, "local");
+}
+/* another profile and back: what is known shows, with the time it is from */
+static int is_gpu_again(void) { return is_wrong_now() && !strcmp(app->status->profile, "gpu"); }
+static void at_gpu_again(void) {
+    check_wrong(1);
+    CHECK(app->status->last_checked == refused_at);
+    before = app->status->last_checked;
+    click(app->home.retry);
+}
+static void at_retried(void) {
+    check_wrong(2);
+    CHECK(app->status->last_checked > refused_at);
+    wait_quietly();
+}
+static void after_retry(void) {
+    CHECK(!has_new_status());
+    check_wrong(2);
+    open_settings();
+}
+static void rename_gpu(void) {
+    retype(form()->name, "big"); /* not the password: it stays refused */
+    press(SDLK_RETURN);
+}
+static int is_refused_now(void) { return not_connected() && app->status->failure == LAB_FAILURE_SAVED_PASSWORD; }
+static int is_big(void) { return is_refused_now() && !strcmp(app->status->profile, "big"); }
+static void at_big(void) {
+    check_wrong(2);
+    retype(form()->password.input, PASSWORD);
+    press(SDLK_RETURN);
+}
+static void at_boss_once(void) {
+    CHECK(logins_refused(&gpu) == 2);
+    close_window();
+}
+
+/* another wrong one, then the first again: the user saved it, so it is tried; and the server goes away meanwhile */
+static void save_other(void) {
+    check_wrong(1);
+    before = app->status->last_checked;
+    open_settings();
+}
+static void type_other(void) {
+    retype(form()->password.input, "other");
+    press(SDLK_RETURN);
+}
+static int is_refused_twice(void) { return is_refused_now() && logins_refused(&gpu) == 2; }
+static void type_first(void) {
+    retype(form()->password.input, "old-one");
+    press(SDLK_RETURN);
+}
+static int is_refused_thrice(void) { return is_refused_now() && logins_refused(&gpu) == 3; }
+static void retry_without_server(void) {
+    check_wrong(3);
+    stop_server(&gpu);
+    lab_app_show(app, LAB_PAGE_HOME);
+    lab_backend_refresh(app->backend);
+}
+static int is_unreached(void) { return not_connected() && app->status->failure == LAB_FAILURE_UNREACHED; }
+static void server_returns(void) {
+    CHECK(has(app->home.problem, "|Can't reach " HOST "|") && app->status->retry_ms == 0);
+    start_server(&gpu);
+    wait_quietly();
+}
+static void after_return(void) {
+    CHECK(!has_new_status() && logins_refused(&gpu) == 3);
+    click(app->home.retry);
+}
+static void at_fourth(void) {
+    check_wrong(4);
+    close_window();
+}
+
+/* one that a command prints, and one that is typed */
+static void with_command(void) {
+    with_server();
+    write_profile(gpu.port, "user = boss\npassword_command = echo no");
+}
+static void at_command(void) {
+    check_refused(HOST " refused the login", 1);
+    wait_quietly();
+}
+static void after_command(void) {
+    CHECK(!has_new_status());
+    check_refused(HOST " refused the login", 1);
+    write_profile(gpu.port, "user = boss\npassword_command = echo " PASSWORD);
+    click(app->home.retry);
+}
+static void type_no(void) {
+    type_text("no");
+    press(SDLK_RETURN);
+}
+static void at_no(void) {
+    CHECK(logins_refused(&gpu) == 1);
+    wait_quietly();
+}
+static void type_no_again(void) {
+    CHECK(!has_new_status() && logins_refused(&gpu) == 1);
+    retype(dialog()->input, "no"); /* the user wants it */
+    press(SDLK_RETURN);
+}
+static int is_no_again(void) { return is_wrong() && logins_refused(&gpu) == 2; }
 
 /* two profiles with a mistake each; that of the one in use keeps the whole file from being read */
 #define BROKEN "token " TOKEN
@@ -578,13 +711,13 @@ static void at_repaired(void) {
     choose("other");
 }
 static int is_colour(void) { return shows_line("colour = red"); }
-static const lab_status *before; /* the status that has the change makes the list anew */
+static const lab_status *unchanged; /* the status that has the change makes the list anew */
 static void at_colour(void) {
-    before = app->status;
+    unchanged = app->status;
     CHECK(has(form()->repair, "|other|The profile other has a line for a setting that does not exist|"));
     click(form()->take_out);
 }
-static int is_port(void) { return shows_line("port = none") && app->status != before; }
+static int is_port(void) { return shows_line("port = none") && app->status != unchanged; }
 static void at_port(void) {
     CHECK(connected() && file_has("\n[other]\nhost = far.example\nport = none\n")); /* it goes on meanwhile */
     retype(form()->line.input, "port = 7");
@@ -659,6 +792,18 @@ static const scenario scenarios[] = {
       {is_missing, at_missing}, {connected, close_window}}},
     {"wrong-password", with_wrong_password, LAB_CHECK_INTERVAL_MS, LONG_MS,
      {{is_wrong_now, at_wrong_password}, {is_in_password, correct_password}, {is_boss, at_corrected_password}}},
+    {"refused", with_wrong_password, SHORT_MS, LONG_MS,
+     {{is_wrong_now, at_first}, {is_quiet, after_first}, {is_this_computer, back_to_gpu},
+      {is_gpu_again, at_gpu_again}, {is_anew, at_retried}, {is_quiet, after_retry}, {is_open, rename_gpu},
+      {is_big, at_big}, {is_boss, at_boss_once}}},
+    {"refused-again", with_wrong_password, SHORT_MS, LONG_MS,
+     {{is_wrong_now, save_other}, {is_open, type_other}, {is_refused_twice, type_first},
+      {is_refused_thrice, retry_without_server}, {is_unreached, server_returns}, {is_quiet, after_return},
+      {is_anew, at_fourth}}},
+    {"refused-command", with_command, SHORT_MS, LONG_MS,
+     {{is_wrong_now, at_command}, {is_quiet, after_command}, {is_boss, close_window}}},
+    {"refused-typed", with_user, SHORT_MS, LONG_MS,
+     {{is_asked, type_no}, {is_wrong, at_no}, {is_quiet, type_no_again}, {is_no_again, close_window}}},
     {"wrong-ask", with_wrong_password, LONG_MS, LONG_MS,
      {{is_wrong_now, open_settings}, {is_open, choose_local}, {is_local, change_name}, {is_here, leave_changed},
       {is_home, click_correct}, {asks, agree}, {is_gpu, close_window}}},

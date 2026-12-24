@@ -4,9 +4,6 @@
 #include "assets.h"
 #include "ui.h"
 
-#include <SDL3/SDL.h>
-
-#include <math.h>
 #include <stdlib.h>
 
 #define WINDOW_WIDTH 1280
@@ -81,25 +78,10 @@ void lab_app_min_size(const lab_app *app, double *width, double *height) {
     *height = lab_topbar_height() + lab_sidemenu_min_height(t) + lab_statusbar_height();
 }
 
-/* Nodis has no call for it (NODIS-NOTES.md, 20): the window is SDL's only one. SDL counts in units of its own, which
- * change with the display. */
-static void set_min_size(lab_app *app) {
-    SDL_Window **all = SDL_GetWindows(NULL), *win = all ? all[0] : NULL;
-    float scale = SDL_GetWindowDisplayScale(win), density = SDL_GetWindowPixelDensity(win);
-    double width, height, unit = scale > 0 && density > 0 ? scale / density : 1;
-    SDL_free(all);
-    lab_app_min_size(app, &width, &height);
-    SDL_SetWindowMinimumSize(win, (int)ceil(width * unit), (int)ceil(height * unit)); /* (some systems have none) */
-}
-
-static void on_resize(nodis_event *ev, void *user) {
-    (void)ev;
-    set_min_size(user);
-}
-
 static void build(lab_app *app) {
     const nodis_theme *t = nodis_window_theme(app->win);
     nodis_node *root = nodis_window_root(app->win), *body;
+    double width, height;
     lab_topbar_build(&app->topbar, app, root, t);
     body = lab_node(root, "body");
     lab_str(body, "direction", "row");
@@ -113,8 +95,8 @@ static void build(lab_app *app) {
                                      app));
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_LEAVE, on_leave_connection,
                                      app));
-    lab_check(nodis_node_add_handler(root, NODIS_EVENT_TYPE_RESIZE, on_resize, app));
-    set_min_size(app);
+    lab_app_min_size(app, &width, &height);
+    nodis_window_set_min_size(app->win, (int)width, (int)height); /* (a system that has none: it goes on without) */
     lab_app_show(app, LAB_PAGE_HOME);
     lab_app_set_connection(app, LAB_CONNECTION_NONE, "Not connected", "Never checked");
 }

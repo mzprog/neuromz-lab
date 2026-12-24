@@ -141,19 +141,19 @@ static void at_password(void) {
     close_window();
 }
 
-static const lab_status *refusal;
+static unsigned long long refused_at;
 static void at_refused(void) {
     check_connection(theme->danger, "Not connected · " HOST);
     check_account("?", HOST, "gpu");
     check_error("the token is not valid");
     CHECK(app->status->failure == LAB_FAILURE_REFUSED);
-    refusal = app->status;
+    refused_at = app->status->last_checked;
     mouse_to(app->statusbar.connection);
     look_again_in(4 * INTERVAL_MS);
 }
 static void at_refused_still(void) {
     const char *under = "";
-    CHECK(app->status == refusal); /* it was not tried again so soon */
+    CHECK(app->status->last_checked == refused_at); /* it was not tried again so soon */
     CHECK(checked_ago(&under) >= 1 && strstr(under, "the token is not valid")); /* it counts, with the error under it */
     lab_backend_refresh(app->backend); /* now it is */
 }
@@ -161,11 +161,11 @@ static void at_refused_still(void) {
 static int is_new_refusal(void) {
     const char *under;
     CHECK(checked_ago(&under) >= 0);
-    return not_connected() && app->status != refusal;
+    return not_connected() && app->status->last_checked > refused_at;
 }
 static void at_refused_again(void) {
     check_error("the token is not valid");
-    CHECK(app->status->last_checked > step_since - SDL_GetTicks() + lab_clock());
+    CHECK(app->status->last_checked > refused_at);
     close_window();
 }
 

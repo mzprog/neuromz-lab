@@ -44,6 +44,8 @@ void new_server(test_server *v);
 /* start it, on the port it had before, if any */
 void start_server(test_server *v);
 void stop_server(test_server *v);
+/* how many logins it has refused since it was made, as its audit log says */
+int logins_refused(const test_server *v);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */

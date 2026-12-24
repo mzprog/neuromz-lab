@@ -41,6 +41,7 @@ typedef struct lab_home {
     nodis_node *connecting;    /* the lines in the middle */
     nodis_node *problem;       /* the lines of the alert box */
     nodis_node *again;         /* when it is tried again */
+    nodis_node *middle;        /* the alert box and what is under it */
     nodis_node *buttons, *switch_profile, *retry;
     nodis_node *correct; /* opens the profile in Settings: among the buttons only when that may help */
 } lab_home;

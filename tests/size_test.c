@@ -90,10 +90,50 @@ static void go_home(void) {
 static int is_expanded(void) { return app->pages.current == LAB_PAGE_HOME && !app->sidemenu.collapsed; }
 
 /* the width is that of the page that needs the most: one pixel less and it would be cut */
-static void at_widest(void) {
-    nodis_rect area = nodis_node_rect(app->pages.area), alert = nodis_node_rect(nodis_node_parent(app->home.problem));
-    CHECK(fabs(alert.w + 48 - area.w) < 1);
+static int is_form_seen(void) { return nodis_node_rect(app->settings.form).w > 0 && is_least(); }
+static void at_form(void) {
+    CHECK(fabs(nodis_node_rect(app->settings.form).w + 48 - nodis_node_rect(app->pages.area).w) < 1);
+    go_home();
+}
+
+/* The message box is as wide as the page has room, in the middle, and its text goes on in as many rows as it needs.
+ * Returns how many. */
+static int check_box(double width) {
+    nodis_node *title = nodis_node_first_child(app->home.problem);
+    nodis_rect area = nodis_node_rect(app->pages.area), box = nodis_node_rect(nodis_node_parent(app->home.problem)),
+               text = nodis_node_rect(nodis_node_next_sibling(title)), again = nodis_node_rect(app->home.again);
+    double x, row = 0;
+    CHECK(nodis_window_measure_text(app->win, "x", 0, NULL, NULL, 0, &x, &row) == NODIS_OK && row > 0);
+    CHECK(fabs(box.w - width) < 1 && fabs((box.x + box.w / 2) - (area.x + area.w / 2)) < 1);
+    CHECK(fabs(again.x - box.x) < 1 && again.y > box.y + box.h);
+    CHECK(fabs(nodis_node_rect(app->home.retry).x + nodis_node_rect(app->home.retry).w - (box.x + box.w)) < 1);
+    check_inside(app->home.page);
+    return (int)lround(text.h / row);
+}
+static void at_least_box(void) {
+    CHECK(check_box(least_w - 201 - 48) == 2 && least_w < 700);
+    resize_window(1280, 800);
+}
+static int is_wide(void) { return nodis_node_rect(nodis_window_root(app->win)).w == 1280; }
+static int rows_when_wide;
+static void at_wide_box(void) {
+    rows_when_wide = check_box(640);
+    resize_window(800, 500);
+}
+static int is_between(void) { return nodis_node_rect(nodis_window_root(app->win)).w == 800; }
+static void at_box_between(void) {
+    CHECK(check_box(800 - 201 - 48) >= rows_when_wide);
     close_window();
+}
+/* with the third button, and a text at their left that has no room beside them */
+static void at_three_buttons(void) {
+    nodis_rect again = nodis_node_rect(app->home.again), first = nodis_node_rect(app->home.switch_profile);
+    CHECK(in_window(app->home.correct) && again.w > 0 && first.y > again.y + again.h);
+    close_window();
+}
+static void show_settings(void) {
+    lab_sidemenu_collapse(&app->sidemenu, 0);
+    lab_app_show(app, LAB_PAGE_SETTINGS);
 }
 
 /* the dialogs and the menu fit too */
@@ -174,9 +214,10 @@ static const scenario scenarios[] = {
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,
-     {{is_unreached, shrink}, {is_least, look_at_all}, {all_seen, go_home}, {is_expanded, at_widest}}},
+     {{is_unreached, shrink}, {is_least, look_at_all}, {all_seen, show_settings}, {is_form_seen, at_form},
+      {is_expanded, at_least_box}, {is_wide, at_wide_box}, {is_between, at_box_between}}},
     {"refused", with_wrong_token, LAB_CHECK_INTERVAL_MS, LONG_MS,
-     {{is_refused, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
+     {{is_refused, shrink}, {is_least, look_at_all}, {all_seen, go_home}, {is_expanded, at_three_buttons}}},
     {"wrong-password", with_wrong_password, LAB_CHECK_INTERVAL_MS, LONG_MS,
      {{is_wrong, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"broken", with_broken, LONG_MS, LONG_MS,

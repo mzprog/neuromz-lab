@@ -13,8 +13,10 @@ with the same meaning, but for a saved password (below). What is wrong with the 
 path and the number of the line that `neuromz` gives. What a server answers shows in its words, without the error's name
 (`invalid_name`) and without references to the protocol. Lab opens the default profile: a server, or this computer
 (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when it is lost.
-After a login that the server refused it waits 5 minutes, or as long as the server says, because a server locks out who
-fails too often. The status bar's tooltip says how long ago it was checked, and under that what went wrong.
+A server locks out who fails too often. So after a token that the server refused Lab waits 5 minutes, or as long as the
+server says. A password that was refused it does not try again by itself, until Lab closes, also not after another
+profile was used meanwhile: only when another one is saved in Settings or typed, or with "Retry now". The status bar's
+tooltip says how long ago it was checked, and under that what went wrong.
 
 "Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
 profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
@@ -91,9 +93,10 @@ never read your configuration. The home tests compare the Home page with what `n
 trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection. The switch
 tests go from one profile to another, between two servers and this computer, and to servers that are down or never
 answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
-and correct what keeps Lab from connecting. The size tests look at every page in the window's least size, which Lab
-works out from its own parts (`lab_app_min_size`). Both programs are built from `../neuromz-cli` and
-`../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+and correct what keeps Lab from connecting. They count in the server's audit log how often a refused password is tried.
+The size tests look at every page in the window's least size, which Lab works out from its own parts
+(`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
+`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -118,6 +121,7 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/backend.c` | what talks to NeuroMZ: a thread for the profile in use, which connects and checks; the UI sees `backend.h` and `status.h` only |
 | `src/backend/config.c`, `src/backend/conffile.c` | the client configuration, and the format of its file |
 | `src/backend/profile.c` | changes or deletes a profile in that file |
+| `src/backend/refusals.c` | the passwords that a server refused, in memory |
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
 | `src/backend/name.c` | what is wrong with a name, in words |

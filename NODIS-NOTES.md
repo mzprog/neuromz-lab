@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit c2691c3. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit e6af0f8. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -244,5 +244,17 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   window goes to a display with another scale.
 - **Actual:** there is none, and the window goes down to a pixel.
 - **Steps:** open a window and drag its corner to the opposite one.
-- **Blocking:** no. Lab finds the window with `SDL_GetWindows`, as in note 7, turns the size into SDL's units with the
-  display's scale, and calls `SDL_SetWindowMinimumSize`, again after each new size of the root.
+- **Blocking:** no. Lab found the window with `SDL_GetWindows`, as in note 7, turned the size into SDL's units with the
+  display's scale, and called `SDL_SetWindowMinimumSize`, again after each new size of the root.
+- **Fixed in Nodis:** cb158bc, `nodis_window_set_min_size`. Lab uses it.
+
+## 21. A node has no largest width
+
+- **Kind:** missing feature
+- **Where:** the layout props
+- **Tried:** the message box in the middle of Home: 640 wide, and less where the page has less room.
+- **Expected:** "max_width" and "max_height", beside "min_width" and "min_height": the node grows, or fits its content,
+  up to that.
+- **Actual:** "width" does not shrink, and "grow" has no end.
+- **Steps:** a node with "width" 640 in a window 500 wide; the same with "grow" 1 in a window 1600 wide.
+- **Blocking:** no. Lab sets "width" anew in a handler of the page's NODIS_EVENT_TYPE_RESIZE.

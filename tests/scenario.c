@@ -161,6 +161,18 @@ void write_table(const char *name, int rows, int first) {
 
 /* ------------------------------------------------------------ preparations */
 
+int logins_refused(const test_server *v) {
+    char path[1024], *text;
+    const char *at;
+    int n = 0;
+    in_folder(v, path, sizeof path, "audit.log");
+    text = SDL_LoadFile(path, NULL);
+    CHECK(text != NULL);
+    for (at = text; at && (at = strstr(at, "login_failed")) != NULL; at++) n++;
+    SDL_free(text);
+    return n;
+}
+
 void write_profile(int port, const char *login) {
     char text[1024];
     snprintf(text, sizeof text,

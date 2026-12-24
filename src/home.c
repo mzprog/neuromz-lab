@@ -16,7 +16,8 @@
 #include <string.h>
 
 #define CARD_MIN_WIDTH 320
-#define ALERT_WIDTH 640 /* nothing in the page needs more, whatever it says */
+#define ALERT_WIDTH 640     /* or less, where the page has no more */
+#define ALERT_MIN_WIDTH 400 /* its three buttons beside each other */
 #define MOVING_BAR_HEIGHT 3
 
 /* ----------------------------------------------------------- small parts */
@@ -321,19 +322,16 @@ static void show_connected(lab_home *h, const lab_status *s) {
 /* ------------------------------------------------------------ connecting */
 
 static nodis_node *build_connecting(lab_home *h) {
-    nodis_node *view = NULL, *moving, *middle;
+    nodis_node *view = NULL, *moving;
     lab_check(nodis_node_create(&view, "connecting"));
     lab_num(view, "grow", 1);
     moving = lab_node(view, "progress");
     lab_num(moving, "height", MOVING_BAR_HEIGHT);
     lab_check(nodis_node_set_bool(moving, "indeterminate", 1));
     lab_spacer(view);
-    middle = lab_row(view, "middle");
-    lab_spacer(middle);
-    h->connecting = lab_node(middle, "lines");
-    lab_num(h->connecting, "width", ALERT_WIDTH);
+    h->connecting = lab_node(view, "lines");
+    lab_num(h->connecting, "padding", h->theme->spacing[5]);
     lab_num(h->connecting, "gap", h->theme->spacing[2]);
-    lab_spacer(middle);
     lab_spacer(view);
     return view;
 }
@@ -370,25 +368,35 @@ static void on_correct(nodis_event *ev, void *user) {
 /* what is wrong may be in the profile */
 static int is_in_settings(lab_failure f) { return f != LAB_FAILURE_UNREACHED && f != LAB_FAILURE_ERROR; }
 
+/* The page is as wide as this now, and what is in the middle of it as wide as it can be. */
+static void on_width(nodis_event *ev, void *user) {
+    lab_home *h = user;
+    lab_num(h->middle, "width", fmin(ALERT_WIDTH, (double)ev->width - 2 * (double)h->theme->spacing[5]));
+}
+
 static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     const nodis_theme *t = h->theme;
-    nodis_node *view = NULL, *middle, *alert;
+    nodis_node *view = NULL, *alert, *line;
     lab_check(nodis_node_create(&view, "scroll")); /* (an error may be long, and the window low) */
     lab_num(view, "grow", 1);
     lab_num(view, "padding", t->spacing[5]);
     lab_str(view, "align", "center");
     lab_spacer(view);
-    middle = lab_node(view, "middle");
-    lab_num(middle, "width", ALERT_WIDTH);
-    lab_num(middle, "gap", t->spacing[4]);
-    alert = lab_node(middle, "panel");
+    lab_check(nodis_node_add_handler(view, NODIS_EVENT_TYPE_RESIZE, on_width, h));
+    h->middle = lab_node(view, "middle");
+    lab_num(h->middle, "gap", t->spacing[4]);
+    alert = lab_node(h->middle, "panel");
     lab_color(alert, "border_color", t->danger);
     h->problem = lab_node(alert, "problem");
     lab_num(h->problem, "gap", t->spacing[1]);
-    h->buttons = lab_row(middle, "buttons");
-    lab_num(h->buttons, "gap", t->spacing[2]);
-    h->again = lab_label(h->buttons, "");
+    line = lab_row(h->middle, "line"); /* the buttons go under the text when there is no room beside it */
+    lab_check(nodis_node_set_bool(line, "flex_wrap", 1));
+    lab_num(line, "gap", t->spacing[2]);
+    h->again = lab_label(line, "");
     lab_color(h->again, "color", t->text_muted);
+    h->buttons = lab_row(line, "buttons");
+    lab_num(h->buttons, "grow", 1);
+    lab_num(h->buttons, "gap", t->spacing[2]);
     lab_spacer(h->buttons);
     h->switch_profile = lab_quiet_button(h->buttons, "Switch profile", t);
     lab_on_click(h->switch_profile, on_switch_profile, app);
@@ -431,7 +439,7 @@ void lab_home_build(lab_home *h, struct lab_app *app, nodis_node *page, const no
     h->views[LAB_CONNECTION_CONNECTED] = build_connected(h, app);
 }
 
-double lab_home_min_width(const nodis_theme *t) { return ALERT_WIDTH + 2 * (double)t->spacing[5]; }
+double lab_home_min_width(const nodis_theme *t) { return ALERT_MIN_WIDTH + 2 * (double)t->spacing[5]; }
 
 void lab_home_free(lab_home *h) {
     int i;

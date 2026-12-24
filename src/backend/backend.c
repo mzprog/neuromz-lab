@@ -14,6 +14,7 @@
 #include "config.h"
 #include "devices.h"
 #include "platform.h"
+#include "refusals.h"
 #include "server.h"
 
 #include <SDL3/SDL.h>
@@ -23,11 +24,23 @@
 #include <string.h>
 
 #define STOP_WAIT_MS 300 /* for the threads to end, before they are left to end by themselves */
-/* A login that was refused is refused again, and each time counts: a server locks out who fails too often (by
- * default 20 times in 10 minutes from one address, all its users with it). So those are tried less often. */
+/* A token that was refused is refused again, and each time counts: a server locks out who fails too often (by
+ * default 20 times in 10 minutes from one address, all its users with it). So those are tried less often, and a
+ * password that was refused only when the user wants it (refusals.h). */
 #define REFUSED_FACTOR 10
 #define NEVER ((unsigned long long)-1)
 #define LONGEST_WAIT_MS 3600000 /* at once: then it waits again */
+
+/* why a thread goes on */
+typedef enum wake {
+    WAKE_NOT = 0,
+    WAKE_STOP,  /* the session stops */
+    WAKE_ASKED,
+    WAKE_RETRY, /* the same by the user, who wants a password tried that was refused */
+    WAKE_LIST,  /* the profiles may be others now */
+    WAKE_CHECK, /* it is time to check */
+    WAKE_JOBS   /* it is time to look at the jobs */
+} wake;
 
 typedef struct session {
     lab_backend *backend; /* for deliver(): the thread does not look into it */
@@ -35,6 +48,7 @@ typedef struct session {
     int check_ms, job_ms;
     char profile[64]; /* "": the default one */
     lab_config *test; /* NULL, or what to try once instead */
+    lab_refusals *refusals;
     SDL_Thread *thread;
     struct session *before; /* (the UI's) in the list of those that were left */
 
@@ -42,7 +56,7 @@ typedef struct session {
     SDL_Condition *changed;  /* one of those that follow */
     int stop;                /* the thread shall end */
     int ended, alone;        /* the thread is at its end; it shall free the session itself */
-    int asked;               /* to check now */
+    wake asked;              /* to check now: WAKE_ASKED or WAKE_RETRY */
     int list;                /* to read again which profiles there are */
     char password[512];      /* what the user gave; "": nothing */
     int follow, look;        /* the jobs that run: look every job_ms, and now */
@@ -69,6 +83,7 @@ struct lab_backend {
     session *test; /* the test that runs; NULL: none */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
+    lab_refusals *refusals;
     int follow;
     lab_status *shown; /* the last one delivered */
     lab_done_fn create_fn;
@@ -190,14 +205,6 @@ static void show(session *n, const lab_status *s) {
 
 /* ------------------------------------------------------------- the thread */
 
-typedef enum wake {
-    WAKE_STOP, /* the session stops */
-    WAKE_ASKED,
-    WAKE_LIST,  /* the profiles may be others now */
-    WAKE_CHECK, /* it is time to check */
-    WAKE_JOBS   /* it is time to look at the jobs */
-} wake;
-
 static wake wait_for_anything(session *n, unsigned long long check, const lab_status *s, int busy) {
     int on_server = s->connection == LAB_CONNECTION_CONNECTED && !s->local;
     unsigned long long now = lab_clock(), jobs = busy ? now + (unsigned long long)n->job_ms : NEVER, until;
@@ -208,7 +215,7 @@ static wake wait_for_anything(session *n, unsigned long long check, const lab_st
         n->look = 0;
         until = n->follow && on_server && jobs < check ? jobs : check;
         if (n->stop) w = WAKE_STOP;
-        else if (n->asked) w = WAKE_ASKED;
+        else if (n->asked) w = n->asked;
         else if (n->list) w = WAKE_LIST;
         else if (now >= until) w = until == check ? WAKE_CHECK : WAKE_JOBS;
         else {
@@ -218,7 +225,7 @@ static wake wait_for_anything(session *n, unsigned long long check, const lab_st
         }
         break;
     }
-    if (w == WAKE_ASKED) n->asked = 0;
+    if (w == n->asked) n->asked = WAKE_NOT;
     if (w == WAKE_LIST) n->list = 0;
     SDL_UnlockMutex(n->mutex);
     return w;
@@ -245,7 +252,6 @@ static wake wait_until(session *n, unsigned long long check, lab_status *s, int 
 static void checked(lab_status *s) {
     s->connection = LAB_CONNECTION_CONNECTED;
     s->error[0] = '\0';
-    s->last_checked = lab_clock();
     s->retry_ms = 0;
 }
 
@@ -279,7 +285,6 @@ static void failed(lab_status *s, lab_failure failure, const nmzp_error *e, unsi
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
     error_text(e, s->error, sizeof s->error);
-    s->last_checked = lab_clock();
     s->retry_ms = retry_ms;
 }
 
@@ -362,6 +367,9 @@ static int find_password(session *n, lab_config *c, password_source *source, cha
     return 0;
 }
 
+/* (a token is taken first) */
+static int with_password(const lab_config *c) { return c->user[0] && !c->token[0]; }
+
 /* The server refused what the user gave: it is not tried again. */
 static void drop_password(session *n, lab_status *s) {
     SDL_LockMutex(n->mutex);
@@ -370,57 +378,76 @@ static void drop_password(session *n, lab_status *s) {
     s->ask_password = 1;
 }
 
+/* The login is with a password: note how a check with it ended, at the time `when`. 1 = it is one that was refused, now
+ * or before. */
+static int note_password(session *n, const lab_config *c, int failure, const nmzp_error *e, unsigned long long when) {
+    char error[sizeof n->outcome];
+    if (!failure) lab_refusals_remove(n->refusals, c);
+    if (!failure) return 0;
+    if (e->code != NMZP_E_UNAUTHORIZED) return lab_refusals_find(n->refusals, c, &when, error, sizeof error);
+    error_text(e, error, sizeof error);
+    lab_refusals_add(n->refusals, c, when, error);
+    return 1;
+}
+
 /* Check again and again, until it stops, or is asked while there is no connection. */
 static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_status *s, password_source source) {
     unsigned long long check = 0, pause;
     wake why = WAKE_CHECK;
     nmzp_error e;
-    int failure, busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
+    int failure, refused;
+    int busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
     do {
         char *name = project_to_create(n);
         int created = name && !create_project(n, v, name);
         if (created) why = WAKE_ASKED; /* the projects are looked at, too */
         memset(&e, 0, sizeof e);
         failure = look(c, v, s, why, &e);
-        pause = pause_after(n, &e);
+        s->last_checked = lab_clock();
+        refused = with_password(c) && note_password(n, c, failure, &e, s->last_checked);
+        pause = refused ? 0 : pause_after(n, &e); /* (0: only when the user wants it) */
         if (failure && source == PASSWORD_GIVEN && e.code == NMZP_E_UNAUTHORIZED) drop_password(n, s);
-        if (failure) failed(s, kind_of(v, &e, source), &e, s->ask_password ? 0 : pause);
+        if (failure) failed(s, kind_of(v, &e, source), &e, pause);
         else checked(s);
-        if (why != WAKE_JOBS || failure) check = s->ask_password ? NEVER : lab_clock() + pause;
+        if (why != WAKE_JOBS || failure) check = pause ? lab_clock() + pause : NEVER;
         busy = s->running || (busy && why == WAKE_JOBS);
         if (created) look_for_project(n, s, name);
         SDL_free(name);
         show(n, s);
         why = wait_until(n, check, s, busy);
-    } while (why != WAKE_STOP && (why != WAKE_ASKED || s->connection == LAB_CONNECTION_CONNECTED));
+    } while (why != WAKE_STOP &&
+             ((why != WAKE_ASKED && why != WAKE_RETRY) || s->connection == LAB_CONNECTION_CONNECTED));
     return why;
 }
 
-/* It cannot even try, for the status's reason: wait until it is asked to. */
-static wake run_nothing(session *n, lab_status *s, lab_failure failure) {
+/* It cannot even try, or does not, for the status's reason since `when`: wait until it is asked to. */
+static wake run_nothing(session *n, lab_status *s, lab_failure failure, unsigned long long when) {
     char *name = project_to_create(n);
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
-    s->last_checked = lab_clock();
+    s->last_checked = when;
     if (name) create_project(n, NULL, name);
     SDL_free(name);
     show(n, s);
     return wait_until(n, NEVER, s, 0);
 }
 
-static wake run_profile(session *n, lab_config *c, lab_status *s) {
+static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
     lab_server *v;
-    wake why;
+    unsigned long long when;
     password_source source;
     int missing;
     if (c->local) return run_checks(n, c, NULL, s, PASSWORD_ELSEWHERE);
     missing = find_password(n, c, &source, s->error, sizeof s->error);
     s->ask_password = missing > 0;
-    if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN);
+    if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN, lab_clock());
+    if (why != WAKE_RETRY && with_password(c) &&
+        lab_refusals_find(n->refusals, c, &when, s->error, sizeof s->error))
+        return run_nothing(n, s, source == PASSWORD_SAVED ? LAB_FAILURE_SAVED_PASSWORD : LAB_FAILURE_REFUSED, when);
     v = malloc(sizeof *v);
     if (!v) {
         snprintf(s->error, sizeof s->error, "out of memory");
-        return run_nothing(n, s, LAB_FAILURE_UNREACHED);
+        return run_nothing(n, s, LAB_FAILURE_UNREACHED, lab_clock());
     }
     lab_server_init(v, c);
     why = run_checks(n, c, v, s, source);
@@ -464,8 +491,8 @@ static void run_test(session *n) {
     SDL_UnlockMutex(n->mutex);
 }
 
-/* from the configuration on */
-static wake run(session *n, lab_config *c, lab_status *s) {
+/* from the configuration on, for the reason `why` */
+static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     char path[1024], ignored[64];
     lab_fault fault = {0};
     lab_message m = {ignored, sizeof ignored, &fault};
@@ -481,20 +508,21 @@ static wake run(session *n, lab_config *c, lab_status *s) {
     broken = lab_config_read(path, n->profile, c, &m);
     snprintf(s->profile, sizeof s->profile, "%s", c->profile);
     snprintf(s->error, sizeof s->error, "%s", fault.why);
-    if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS);
+    if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
     if (c->local) lab_platform_user(s->user, sizeof s->user);
     else snprintf(s->user, sizeof s->user, "%s", c->user); /* (the server names a token's) */
     show(n, s);
-    return run_profile(n, c, s);
+    return run_profile(n, c, s, why);
 }
 
 static void destroy(session *n) {
     status_free(n->next);
     SDL_free(n->create);
     free(n->test);
+    lab_refusals_free(n->refusals);
     SDL_DestroyCondition(n->changed);
     SDL_DestroyMutex(n->mutex);
     free(n);
@@ -507,7 +535,7 @@ static void run_to_the_end(session *n) {
     unsigned long long last_checked = 0; /* (the profile stays the same) */
     while (c && why != WAKE_STOP && (s = calloc(1, sizeof *s)) != NULL) {
         s->last_checked = last_checked;
-        why = run(n, c, s);
+        why = run(n, c, s, why);
         last_checked = s->last_checked;
         status_free(s);
     }
@@ -538,6 +566,7 @@ static session *session_start(lab_backend *b, const char *profile, lab_config *t
         return NULL;
     }
     n->test = test;
+    n->refusals = lab_refusals_share(b->refusals);
     n->backend = b;
     n->win = b->win;
     n->check_ms = b->check_ms;
@@ -615,8 +644,10 @@ lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_
     b->job_ms = job_ms;
     b->fn = fn;
     b->user = user;
-    if (!lab_devices_init()) b->now = session_start(b, "", NULL);
+    b->refusals = lab_refusals_create();
+    if (b->refusals && !lab_devices_init()) b->now = session_start(b, "", NULL);
     if (b->now) return b;
+    lab_refusals_free(b->refusals);
     free(b);
     return NULL;
 }
@@ -632,6 +663,7 @@ void lab_backend_stop(lab_backend *b) {
         session_free(n, end);
     }
     while (b->passwords) forget_password(b, b->passwords->profile);
+    lab_refusals_free(b->refusals);
     status_free(b->shown);
     free(b);
 }
@@ -649,7 +681,7 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
 void lab_backend_refresh(lab_backend *b) {
     session *n = b->now;
     SDL_LockMutex(n->mutex);
-    n->asked = 1;
+    n->asked = WAKE_RETRY;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
 }
@@ -675,7 +707,7 @@ void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn
     SDL_LockMutex(n->mutex);
     SDL_free(n->create);
     n->create = copy;
-    n->asked = 1;
+    if (!n->asked) n->asked = WAKE_ASKED;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
 }
@@ -693,7 +725,7 @@ void lab_backend_give_password(lab_backend *b, const char *password) {
     keep_password(b, in_use(b), password);
     SDL_LockMutex(n->mutex);
     snprintf(n->password, sizeof n->password, "%s", password);
-    n->asked = 1;
+    n->asked = WAKE_RETRY;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
 }
@@ -750,10 +782,20 @@ static int after_change(lab_backend *b, const char *next, char *err, size_t errn
     return 0;
 }
 
+/* The user saved another password in the profile: it is tried, also if it was refused once. */
+static void want_password(lab_backend *b, const char *profile) {
+    char path[1024], ignored[64];
+    lab_message m = {ignored, sizeof ignored, NULL};
+    lab_config c;
+    lab_config_path(path, sizeof path);
+    if (!lab_config_read(path, profile, &c, &m)) lab_refusals_remove(b->refusals, &c);
+}
+
 int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now, char *err,
                              size_t errn) {
     if (lab_profile_save(was, now, err, errn)) return -1;
     move_password(b, was, now);
+    if (strcmp(was->password, now->password)) want_password(b, now->name);
     return after_change(b, is_in_use(b, was->name) ? now->name : NULL, err, errn);
 }
 
