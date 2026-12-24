@@ -49,6 +49,7 @@ typedef struct session {
     char *create;            /* the project to create */
     int over, worked;        /* that, or the test, has ended, */
     char outcome[1200];      /* and how: why it failed, or what the test found */
+    int created;             /* (the thread's own) that has ended, and the next status shown brings it */
     lab_status *next;        /* the newest status, not delivered yet */
 } session;
 
@@ -181,6 +182,8 @@ static void show(session *n, const lab_status *s) {
     SDL_LockMutex(n->mutex);
     status_free(n->next);
     n->next = copy;
+    if (n->created) n->over = 1;
+    n->created = 0;
     if (!n->stop) nodis_window_post(n->win, deliver, n->backend);
     SDL_UnlockMutex(n->mutex);
 }
@@ -246,9 +249,15 @@ static void checked(lab_status *s) {
     s->retry_ms = 0;
 }
 
+/* What went wrong, in words: a server's message without the error's name, and without " (PROTOCOL §1)" or the like. */
 static void error_text(const nmzp_error *e, char *out, size_t n) {
-    if (e->code > 0) snprintf(out, n, "%s: %s", e->name, e->message); /* the server's answer */
-    else snprintf(out, n, "%s", e->message);
+    char *at = out, *end;
+    snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
+    while ((at = strstr(at, " (")) != NULL && (end = strchr(at, ')')) != NULL) {
+        const char *section = strstr(at, "§");
+        if (section && section < end) memmove(at, end + 1, strlen(end + 1) + 1);
+        else at = end;
+    }
 }
 
 static void failed(lab_status *s, const nmzp_error *e, unsigned long long retry_ms) {
@@ -264,30 +273,53 @@ static unsigned long long pause_after(const session *n, const nmzp_error *e) {
     return ms > locked ? ms : locked;
 }
 
-/* What the UI waits for has ended like this. */
+/* How what the UI waits for has ended; it is not told yet. */
 static void end_with(session *n, int worked, const char *outcome) {
     SDL_LockMutex(n->mutex);
     snprintf(n->outcome, sizeof n->outcome, "%s", outcome);
     n->worked = worked;
-    n->over = 1;
     SDL_UnlockMutex(n->mutex);
 }
 
-/* Create the project that the UI asked for, if it did; v NULL: there is no server to ask, for the status's reason.
- * The next status shown brings the end of it. */
-static void create_project(session *n, lab_server *v, const lab_status *s) {
-    char error[sizeof n->outcome] = "", *name;
-    nmzp_error e;
+/* The creation of the project has ended: the next status shown brings it, never one from before. */
+static void end_create(session *n, int worked, const char *error) {
+    end_with(n, worked, error);
+    n->created = 1;
+}
+
+/* the project that the UI asked for; NULL: none (free it with SDL_free) */
+static char *project_to_create(session *n) {
+    char *name;
     SDL_LockMutex(n->mutex);
     name = n->create;
     n->create = NULL;
     SDL_UnlockMutex(n->mutex);
-    if (!name) return;
-    memset(&e, 0, sizeof e);
-    if (!v) snprintf(error, sizeof error, "%s", s->error);
-    else if (lab_server_create_project(v, name, &e)) error_text(&e, error, sizeof error);
-    SDL_free(name);
-    end_with(n, !error[0], error);
+    return name;
+}
+
+/* 0 = the server created it; 1 = it did not, and that was the end. */
+static int create_project(session *n, lab_server *v, const char *name) {
+    char error[sizeof n->outcome] = "there is no connection to a server";
+    nmzp_error e;
+    if (v && !lab_server_create_project(v, name, &e)) return 0;
+    if (v) error_text(&e, error, sizeof error);
+    end_create(n, 0, error);
+    return 1;
+}
+
+/* It was created: that went well if it is in the status, which the UI shows next. A login may create a project without
+ * being a member of it, so that its server does not list it. */
+static void look_for_project(session *n, const lab_status *s, const char *name) {
+    char error[sizeof n->outcome];
+    size_t i;
+    for (i = 0; i < s->project_count && strcmp(s->projects[i].name, name); i++) {
+    }
+    if (s->connection != LAB_CONNECTION_CONNECTED)
+        snprintf(error, sizeof error, "%s is created, but then the connection failed: %.900s", name, s->error);
+    else
+        snprintf(error, sizeof error, "%s is created, but the server does not show it to %s with this login. An admin "
+                                      "of the server can change that", name, s->user);
+    end_create(n, s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count, error);
 }
 
 /* check, look at the jobs, or for this computer read its devices */
@@ -327,7 +359,9 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
     nmzp_error e;
     int failure, busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
     do {
-        create_project(n, v, s);
+        char *name = project_to_create(n);
+        int created = name && !create_project(n, v, name);
+        if (created) why = WAKE_ASKED; /* the projects are looked at, too */
         memset(&e, 0, sizeof e);
         failure = look(c, v, s, why, &e);
         pause = pause_after(n, &e);
@@ -336,6 +370,8 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
         else checked(s);
         if (why != WAKE_JOBS || failure) check = s->ask_password ? NEVER : lab_clock() + pause;
         busy = s->running || (busy && why == WAKE_JOBS);
+        if (created) look_for_project(n, s, name);
+        SDL_free(name);
         show(n, s);
         why = wait_until(n, check, s, busy);
     } while (why != WAKE_STOP && (why != WAKE_ASKED || s->connection == LAB_CONNECTION_CONNECTED));
@@ -344,8 +380,10 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
 
 /* It cannot even try, for the status's reason: wait until it is asked to. */
 static wake run_nothing(session *n, lab_status *s) {
+    char *name = project_to_create(n);
     s->connection = LAB_CONNECTION_NONE;
-    create_project(n, NULL, s);
+    if (name) create_project(n, NULL, name);
+    SDL_free(name);
     show(n, s);
     return wait_until(n, NEVER, s, 0);
 }
@@ -399,6 +437,7 @@ static void run_test(session *n) {
     free(s);
     end_with(n, works, out);
     SDL_LockMutex(n->mutex);
+    n->over = 1;
     if (!n->stop) nodis_window_post(n->win, deliver_test, n->backend);
     SDL_UnlockMutex(n->mutex);
 }

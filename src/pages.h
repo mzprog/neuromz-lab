@@ -13,7 +13,7 @@ typedef enum lab_page {
     LAB_PAGE_MODELS,
     LAB_PAGE_TRAIN,
     LAB_PAGE_JOBS,
-    LAB_PAGE_TRY,
+    LAB_PAGE_RUN,
     LAB_PAGE_MENU_COUNT,                      /* how many the side menu has */
     LAB_PAGE_NEW_MODEL = LAB_PAGE_MENU_COUNT, /* opened from the Models page */
     LAB_PAGE_SETTINGS,                        /* opened from the avatar's menu */

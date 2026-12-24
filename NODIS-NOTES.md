@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 812a2c2. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit f286009. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -215,3 +215,4 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** it is one line, as nodis.h says: the dialog is as wide as the window, and the text ends in "…".
 - **Steps:** nodis_window_confirm with a message of 120 characters in a window 820 wide.
 - **Blocking:** no. Lab keeps its messages short, with the name first.
+- **Fixed in Nodis:** f286009, a long message wraps. Resolved: the question shows whole, with the longest name too.

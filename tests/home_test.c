@@ -2,6 +2,7 @@
  * follows the connection. One scenario of those at the end, as connect_test.
  *
  *   home_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#include "backend/name.h"
 #include "scenario.h"
 #include "shown.h"
 
@@ -14,6 +15,7 @@
 #define JOB_MS 100
 #define SOON_MS 300
 #define LAG_S 0.5
+#define SOME 8
 #define ROUNDED_S 0.5 /* ("17s") */
 
 /* ------------------------------------------------------ the training job */
@@ -306,6 +308,7 @@ static void at_end(void) {
 static lab_new_project *dialog(void) { return &app->home.dialog; }
 static int is_open(void) { return dialog()->dialog && nodis_node_rect(dialog()->create).w > 0; }
 static int is_closed(void) { return !dialog()->dialog; }
+static int can_create(void) { return !(nodis_node_state(dialog()->create) & NODIS_STATE_DISABLED); }
 static int is_refused(void) { return dialog()->dialog && texts(dialog()->error)[0]; }
 
 static void click_new(void) { click(app->home.new_project); }
@@ -319,11 +322,86 @@ static void type_taken(void) {
     press(SDLK_RETURN);
 }
 static void at_taken(void) {
-    CHECK(has(dialog()->error, "conflict: "));
-    CHECK(has(dialog()->create, "Create"));
+    CHECK(!strcmp(texts(dialog()->error), "|a project named 'music' exists")); /* (without the error's name) */
+    CHECK(has(dialog()->create, "Create") && can_create());
     type_text("-2");
     click(dialog()->create);
 }
+
+/* the name's rule, while it is typed */
+static int shows_rule(const char *wrong) {
+    return is_open() && has(dialog()->dialog, "|" LAB_NAME_RULE) && !strcmp(texts(dialog()->error), wrong);
+}
+static void type_space(void) {
+    CHECK(shows_rule("") && !can_create()); /* nothing is typed yet */
+    type_text("Test project");
+}
+static void at_wrong(void) {
+    CHECK(shows_rule("|A name cannot have a space in it") && !can_create());
+    press(SDLK_RETURN); /* it does nothing */
+    click(dialog()->create);
+    noted = SDL_GetTicks() + SOON_MS;
+}
+static void correct(void) {
+    int i;
+    CHECK(shows_rule("|A name cannot have a space in it") && !dialog()->waiting);
+    click(dialog()->name);
+    press(SDLK_END);
+    for (i = 0; i < 8; i++) press(SDLK_BACKSPACE);
+    type_text("-project");
+}
+static void at_right(void) {
+    CHECK(shows_rule(""));
+    click(dialog()->create);
+}
+static void at_test_project(void) {
+    CHECK(app->status->project_count == 3 && !strcmp(app->status->role_project, "default")); /* (still) */
+    CHECK(has(card(LAB_CARD_PROJECTS), "|Test-project|0 B|default|current|0 B"));
+    cli("project", "list", NULL, NULL);
+    CHECK(cli_says("Test-project         owner sam ") && cli_says("*default "));
+    close_window();
+}
+
+/* A login that the server lets create a project, and then does not show it: in this mode a token of its tokens file is
+ * a member of `default` only, also when the user has an account. */
+static void with_token_alone(void) {
+    gpu.mode = "both";
+    with_server();
+}
+static void type_hidden(void) {
+    type_text("hidden");
+    press(SDLK_RETURN);
+}
+static void at_hidden(void) {
+    CHECK(has(dialog()->error, "|hidden is created, but the server does not show it to sam with this login. "));
+    CHECK(app->status->project_count == 1 && !dialog()->waiting);
+    cli("project", "list", NULL, NULL);
+    CHECK(!cli_says("hidden")); /* the program does not show it either */
+    click(dialog()->cancel);
+}
+
+/* Create some while a status from before is on its way: when Lab says that one has ended, Home has it. It is after some
+ * answers of the slow server that the window goes on: the project is created, but not in a list yet. */
+static int created, creating;
+static void on_made(const char *error, void *user) {
+    char name[32];
+    snprintf(name, sizeof name, "|made-%d|", created);
+    CHECK(!error && !user && strstr(texts(card(LAB_CARD_PROJECTS)), name));
+    creating = 0;
+    created++;
+}
+static int some_made(void) {
+    char name[32];
+    if (creating || created == SOME) return !creating;
+    snprintf(name, sizeof name, "made-%d", created);
+    creating = 1;
+    lab_backend_follow_jobs(app->backend, 1); /* a look at the jobs, and its status */
+    SDL_Delay(2 * SLOW_MS);
+    lab_backend_create_project(app->backend, name, on_made, NULL);
+    SDL_Delay(3 * SLOW_MS);
+    return 0;
+}
+
 static void at_created(void) {
     CHECK(app->status->project_count == 3);
     CHECK(has(card(LAB_CARD_PROJECTS), "|music-2|0 B"));
@@ -380,7 +458,7 @@ static void at_gone_by_itself(void) {
 }
 
 static void at_refused(void) {
-    CHECK(has(app->home.problem, "|unauthorized: "));
+    CHECK(has(app->home.problem, "|the token is not valid"));
     CHECK(has(app->home.again, "|Trying again every 5 min"));
     write_profile(gpu.port, "token = " TOKEN); /* the user corrects the file */
     click(app->home.retry);
@@ -478,6 +556,12 @@ static const scenario scenarios[] = {
      {{connected, at_wide}, {is_narrow, at_narrow}, {is_middle, at_middle}, {is_collapsed, at_collapsed},
       {is_open, escape}, {is_closed, click_new}, {is_open, click_title}, {is_closed, click_new}, {is_open, type_taken},
       {is_refused, at_taken}, {is_closed, at_created}}},
+    {"names", with_server, LONG_MS, LONG_MS,
+     {{connected, click_new}, {is_open, type_space}, {is_refused, at_wrong}, {soon, correct}, {can_create, at_right},
+      {is_closed, at_test_project}}},
+    {"hidden", with_token_alone, LONG_MS, LONG_MS,
+     {{connected, click_new}, {is_open, type_hidden}, {is_refused, at_hidden}, {is_closed, close_window}}},
+    {"created", with_slow_server, LONG_MS, LONG_MS, {{connected, nothing}, {some_made, close_window}}},
     {"lost", with_server, LONG_MS, LONG_MS,
      {{connected, lose}, {not_connected, at_lost}, {is_menu_open, at_menu}, {gone, at_gone}, {connected, at_back}}},
     {"back", with_server, SOON_MS, SOON_MS,

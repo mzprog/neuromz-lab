@@ -31,7 +31,7 @@ static nodis_status load_fonts(nodis_window *win) {
 }
 
 static nodis_status load_icons(nodis_window *win) {
-    static const char *const names[] = {"house", "folder", "box", "play", "list", "flask-conical",
+    static const char *const names[] = {"house", "folder", "box", "play", "list", "zap",
                                         "panel-left-close", "panel-left-open"};
     nodis_status s = NODIS_OK;
     size_t i;

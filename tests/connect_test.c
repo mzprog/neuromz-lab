@@ -131,7 +131,7 @@ static const lab_status *refusal;
 static void at_refused(void) {
     check_connection(theme->danger, "Not connected · " HOST);
     check_account("?", HOST, "gpu");
-    check_error("unauthorized: ");
+    check_error("the token is not valid");
     refusal = app->status;
     look_again_in(4 * INTERVAL_MS);
 }

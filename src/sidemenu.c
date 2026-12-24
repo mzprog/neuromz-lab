@@ -16,7 +16,7 @@ static const char *const icons[LAB_PAGE_MENU_COUNT] = {
     [LAB_PAGE_MODELS] = "box",
     [LAB_PAGE_TRAIN] = "play",
     [LAB_PAGE_JOBS] = "list",
-    [LAB_PAGE_TRY] = "flask-conical",
+    [LAB_PAGE_RUN] = "zap",
 };
 
 static void on_page(nodis_event *ev, void *user) {

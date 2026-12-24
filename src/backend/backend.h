@@ -38,7 +38,8 @@ void lab_backend_follow_jobs(lab_backend *b, int on);
 void lab_backend_give_password(lab_backend *b, const char *password);
 /* How it ended: error is NULL when it went well. */
 typedef void (*lab_done_fn)(const char *error, void *user);
-/* Create a project on the server, one at a time; a status with it comes before fn is called. */
+/* Create a project on the server, one at a time. It went well when the server lists it, too: the status with it comes
+ * right before fn is called. The project in use stays, as with the neuromz program. */
 void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user);
 
 /* Try what `now` would be once saved (lab_profile_save), and connect to its server, one at a time; fn gets how that

@@ -9,10 +9,11 @@ pages; each other page only shows its title.
 ## The connection
 
 Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
-with the same meaning and the same messages, but for a saved password (below). It opens the default profile: a server,
-or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as
-often when it is lost. After a login that the server refused it waits 5 minutes, or as long as the server says,
-because a server locks out who fails too often.
+with the same meaning and the same messages, but for a saved password (below). What a server answers shows in its
+words, without the error's name (`invalid_name`) and without references to the protocol. Lab opens the default
+profile: a server, or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and
+tries again as often when it is lost. After a login that the server refused it waits 5 minutes, or as long as the
+server says, because a server locks out who fails too often.
 
 "Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
 profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
@@ -46,9 +47,15 @@ without the profile. When it was the default one, that is this computer. When it
 ## Home
 
 What `neuromz show server`, `show storage`, `project list` and `show device` say, asked again with every check and by
-"Refresh": the server, the user, the limits in force, the devices, and the projects with what is stored. "New project"
-creates one. While a job of the user runs in the current project, its progress is at the top, with the figures of
-`neuromz jobs wait MODEL`, asked every 5 s. With several, it is the one that started first.
+"Refresh": the server, the user, the limits in force, the devices, and the projects with what is stored. While a job
+of the user runs in the current project, its progress is at the top, with the figures of `neuromz jobs wait MODEL`,
+asked every 5 s. With several, it is the one that started first.
+
+"New project" creates one. While the name is typed, the dialog says what is wrong with it, by the protocol's rule: 1
+to 64 of `A-Z a-z 0-9 . _ -`, a letter or a digit first, no dot at the end, and no name that Windows keeps for a
+device. The dialog closes when the project is in the list. The current project stays, as with
+`neuromz project create`. A server with `[auth] mode = both` lets a token of its tokens file create a project, but
+then does not show it to that login, neither here nor in `neuromz project list`: the dialog says so, and stays open.
 
 Without a connection it shows why, and "Retry now" starts over, from the configuration file. For a profile of this
 computer it shows only the devices. The server's port shows only in the form of the Settings page.
@@ -75,10 +82,11 @@ They run the app without a display. The smoke test goes through the pages and th
 files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to
 the last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it
 again; they never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a
-small model trains (this needs the program `script`, of util-linux). The switch tests go from one profile to another,
-between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add,
-test and delete profiles in the Settings page, and give passwords in the dialog. Both programs are built from
-`../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+small model trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection.
+The switch tests go from one profile to another, between two servers and this computer, and to servers that are down
+or never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in
+the dialog. Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
+`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -105,6 +113,7 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/profile.c` | changes or deletes a profile in that file |
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
+| `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |

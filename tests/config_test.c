@@ -1,11 +1,12 @@
 /* config_test.c — the reader of the client configuration, against sample files: what it reads from each, and that the
- * neuromz program reads the same from it, but for a password.
+ * neuromz program reads the same from it, but for a password. And what is said of names.
  *
  *   config_test NEUROMZ DIR     the program to compare with; a folder for the files
  *
  * The program tells what it read in the errors of a command for a server that is not there: every host here is this
  * computer, on ports where nothing listens (or a name that never exists). */
 #include "backend/config.h"
+#include "backend/name.h"
 #include "testing.h"
 
 #include <stdio.h>
@@ -264,6 +265,37 @@ static void check_password(void) {
     CHECK(same_text(err, "password_command (exit 3) failed or printed nothing"));
 }
 
+/* what is wrong with a name, in words */
+static void check_names(void) {
+#define TEXT_64 LONG_40 "012345678901234567890123"
+    static const struct {
+        const char *name, *why; /* NULL: nothing */
+    } names[] = {
+        {"Test-project", NULL},
+        {"a", NULL},
+        {"7.b_C-", NULL},
+        {"console", NULL},
+        {TEXT_64, NULL},
+        {"", "The name is empty"},
+        {"Test project", "A name cannot have a space in it"},
+        {" x", "A name cannot have a space in it"},
+        {"caf\xc3\xa9s", "A name cannot have \xc3\xa9 in it"},
+        {"a/b c", "A name cannot have / in it"},
+        {TEXT_64 "x", "The name has 65 characters, and 64 is the most"},
+        {".hidden", "A name begins with a letter or a digit"},
+        {"-x", "A name begins with a letter or a digit"},
+        {"v1.", "A name cannot end with a dot"},
+        {"Con.txt", "Windows keeps this name for a device, so no server takes it"},
+        {"lpt1", "Windows keeps this name for a device, so no server takes it"},
+    };
+    size_t i;
+    for (i = 0; i < COUNT(names); i++) {
+        char why[200] = "";
+        CHECK(lab_name_problem(names[i].name, why, sizeof why) == (names[i].why != NULL));
+        CHECK(same_text(why, names[i].why ? names[i].why : ""));
+    }
+}
+
 int main(int argc, char **argv) {
     size_t i;
     if (argc != 3) {
@@ -288,5 +320,6 @@ int main(int argc, char **argv) {
     check_password();
     check_saved_password();
     check_path();
+    check_names();
     return checks_done("config");
 }

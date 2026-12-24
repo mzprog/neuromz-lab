@@ -17,8 +17,8 @@ static const char *server_program, *dir;
 
 /* ------------------------------------------------------------ the servers */
 
-test_server gpu = {"gpu", "sam", "train", TOKEN, "music", 77, 0, NULL};
-test_server studio = {"studio", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL};
+test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, 0, NULL};
+test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL};
 static test_server *const servers[] = {&gpu, &studio};
 
 void in_dir(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", dir, name); }
@@ -40,11 +40,11 @@ static void prepare_server(const test_server *v) {
     in_folder(v, path, sizeof path, "tokens");
     CHECK(write_private(path, text) == 0);
     snprintf(text, sizeof text,
-             "[auth]\nmode = users\npassword_iterations = 4096\n"
+             "[auth]\nmode = %s\npassword_iterations = 4096\n"
              "accounts_file = %s/accounts.json\ntokens_file = %s/tokens\n"
              "[storage]\nmodels_dir = %s/models\ndatasets_dir = %s/datasets\n[jobs]\ndir = %s/jobs\n"
              "[limits]\nmax_epochs = %d\n[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
-             own, own, own, own, own, v->max_epochs, own, own);
+             v->mode, own, own, own, own, own, v->max_epochs, own, own);
     in_folder(v, path, sizeof path, "server.conf");
     CHECK(write_private(path, text) == 0);
     said = run_program(args, PASSWORD "\n", &code);
@@ -116,11 +116,35 @@ void new_server(test_server *v) {
 
 int silent_port;
 static nmzp_socket listener = NMZP_NO_SOCKET;
+static SDL_Thread *slow; /* relay */
 
 void open_silent_port(void) {
     char err[200];
     listener = nmzp_listen(HOST, 0, 1, &silent_port, err, sizeof err);
     CHECK(listener != NMZP_NO_SOCKET);
+}
+
+/* what comes from one socket, to the other: 0 = one of them is closed */
+static int pass_on(nmzp_socket from, nmzp_socket to, int delay_ms) {
+    char bytes[65536];
+    long n = nmzp_recv(from, bytes, sizeof bytes, 1);
+    if (n == -2) return 1; /* (nothing came) */
+    if (n > 0) SDL_Delay((Uint32)delay_ms);
+    return n > 0 && !nmzp_send_all(to, bytes, (size_t)n);
+}
+
+/* one connection to the server `gpu`, by a slow way */
+static int SDLCALL relay(void *user) {
+    int timed_out;
+    char peer[80], err[200];
+    nmzp_socket client = nmzp_accept(listener, PORT_WAIT_MS, &timed_out, peer, sizeof peer);
+    nmzp_socket server = nmzp_connect(HOST, gpu.port, PORT_WAIT_MS, err, sizeof err);
+    (void)user;
+    while (pass_on(client, server, 0) && pass_on(server, client, SLOW_MS)) {
+    }
+    nmzp_close(client);
+    nmzp_close(server);
+    return 0;
 }
 
 void write_table(const char *name, int rows, int first) {
@@ -148,6 +172,14 @@ void write_profile(int port, const char *login) {
 void with_server(void) {
     new_server(&gpu);
     write_profile(gpu.port, "token = " TOKEN);
+}
+
+void with_slow_server(void) {
+    new_server(&gpu);
+    open_silent_port();
+    write_profile(silent_port, "token = " TOKEN);
+    slow = SDL_CreateThread(relay, "relay", NULL);
+    CHECK(slow != NULL);
 }
 
 void with_silence(void) {
@@ -270,6 +302,7 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
         all[i].prepare();
         run(&all[i]);
     }
+    SDL_WaitThread(slow, NULL);
     for (i = 0; i < COUNT(servers); i++) stop_server(servers[i]);
     if (listener != NMZP_NO_SOCKET) nmzp_close(listener);
     return checks_done(argv[1]); /* (without SDL_Quit, as the program: a thread may still wait for a server) */

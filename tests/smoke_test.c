@@ -12,8 +12,8 @@
 static lab_app *app;
 static const nodis_theme *theme;
 
-static const char *const names[] = {"Home", "Projects", "Models", "Train", "Jobs", "Try"};
-static const char *const icons[] = {"house", "folder", "box", "play", "list", "flask-conical"};
+static const char *const names[] = {"Home", "Projects", "Models", "Train", "Jobs", "Run"};
+static const char *const icons[] = {"house", "folder", "box", "play", "list", "zap"};
 
 /* ----------------------------------------------------------------- checks */
 

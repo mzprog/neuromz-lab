@@ -218,7 +218,7 @@ static void retype_address(void) {
     snprintf(address, sizeof address, HOST ":%d", studio.port);
     retype(form()->host, address);
 }
-static int is_unauthorized(void) { return shows_outcome("unauthorized: "); }
+static int is_unauthorized(void) { return shows_outcome("the token is not valid"); }
 static void at_unauthorized(void) {
     retype(form()->port, "1"); /* the one with the host counts */
     retype_address();
@@ -268,7 +268,8 @@ static void type_wrong(void) {
 }
 /* no file has it, and it is not tried again by itself */
 static void at_wrong(void) {
-    CHECK(has(dialog()->error, "|unauthorized: ") && app->status->retry_ms == 0 && file_is_as_before());
+    CHECK(has(dialog()->error, "|the user name or the password is not valid"));
+    CHECK(app->status->retry_ms == 0 && file_is_as_before());
 }
 static void type_right(void) {
     at_wrong();

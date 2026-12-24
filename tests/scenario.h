@@ -12,6 +12,7 @@
 #define MAX_PASS_MS 1500 /* a pass of the loop, on a busy computer */
 #define STEP_WAIT_MS 180000 /* (a step may train, on a busy computer) */
 
+#define SLOW_MS 20
 #define HOST "127.0.0.1"
 #define TOKEN "lab-test-token-0123456789abcdef"
 #define PASSWORD "a password for the test"
@@ -26,6 +27,7 @@ extern char conf[1024]; /* the client configuration */
 /* one with a user, who has a token and two projects, and with the admin boss, who has PASSWORD */
 typedef struct test_server {
     const char *folder; /* in the test's: its files */
+    const char *mode;   /* [auth] mode */
     const char *user, *scope, *token, *project; /* (the second one: the first is `default`) */
     int max_epochs;
     int port; /* 0: none yet */
@@ -56,6 +58,8 @@ void write_table(const char *name, int rows, int first);
 
 /* the server `gpu` */
 void with_server(void);
+/* the same, but each answer takes SLOW_MS */
+void with_slow_server(void);
 /* a server that takes connections and says nothing */
 void with_silence(void);
 /* the profile is this computer, and the user sam */

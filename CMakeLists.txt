@@ -67,8 +67,8 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/backend.c src/backend/conffile.c src/backend/config.c
-                               src/backend/devices.c src/backend/jobs.c src/backend/platform.c src/backend/profile.c
-                               src/backend/server.c src/backend/state.c)
+                               src/backend/devices.c src/backend/jobs.c src/backend/name.c src/backend/platform.c
+                               src/backend/profile.c src/backend/server.c src/backend/state.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
@@ -153,7 +153,7 @@ foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
 endforeach()
-foreach(s figures project lost back refused connecting local broken)
+foreach(s figures project names hidden created lost back refused connecting local broken)
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
