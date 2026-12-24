@@ -42,8 +42,8 @@ static void on_settings(nodis_event *ev, void *user) {
 static void on_add_profile(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
-    lab_settings_add(&app->settings);
     lab_app_show(app, LAB_PAGE_SETTINGS);
+    lab_settings_add(&app->settings);
 }
 
 static void build_avatar(lab_topbar *b, struct lab_app *app, const nodis_theme *t) {
@@ -112,7 +112,9 @@ static void build_menu(lab_topbar *b, struct lab_app *app, const nodis_theme *t)
 void lab_topbar_build(lab_topbar *b, struct lab_app *app, nodis_node *parent, const nodis_theme *t) {
     nodis_node *name;
     b->bar = lab_row(parent, "topbar");
-    lab_num(b->bar, "height", BAR_HEIGHT);
+    lab_num(b->bar, "height", BAR_HEIGHT + LAB_LINE);
+    lab_num(b->bar, "padding_bottom", LAB_LINE);
+    lab_border(b->bar, "border_bottom", t);
     lab_num(b->bar, "padding_left", t->spacing[4]);
     lab_num(b->bar, "padding_right", t->spacing[4]);
     lab_num(b->bar, "gap", t->spacing[3]);

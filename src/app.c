@@ -72,16 +72,13 @@ static void build(lab_app *app) {
     const nodis_theme *t = nodis_window_theme(app->win);
     nodis_node *root = nodis_window_root(app->win), *body;
     lab_topbar_build(&app->topbar, app, root, t);
-    lab_line(root, "height", t);
     body = lab_node(root, "body");
     lab_str(body, "direction", "row");
     lab_num(body, "grow", 1);
     lab_sidemenu_build(&app->sidemenu, app, body, t);
-    lab_line(body, "width", t);
     lab_pages_build(&app->pages, app, body, t);
     lab_home_build(&app->home, app, app->pages.pages[LAB_PAGE_HOME], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
-    lab_line(root, "height", t);
     lab_statusbar_build(&app->statusbar, root, t);
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
                                      app));

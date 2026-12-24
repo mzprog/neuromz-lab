@@ -9,7 +9,9 @@
 void lab_statusbar_build(lab_statusbar *b, nodis_node *parent, const nodis_theme *t) {
     b->bar = lab_node(parent, "statusbar");
     lab_str(b->bar, "direction", "row"); /* (what is in it is as high as the bar) */
-    lab_num(b->bar, "height", BAR_HEIGHT);
+    lab_num(b->bar, "height", BAR_HEIGHT + LAB_LINE);
+    lab_num(b->bar, "padding_top", LAB_LINE);
+    lab_border(b->bar, "border_top", t);
     lab_color(b->bar, "background", t->surface);
     b->connection = lab_row(b->bar, "connection");
     lab_num(b->connection, "padding_left", t->spacing[4]);

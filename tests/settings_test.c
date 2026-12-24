@@ -206,7 +206,8 @@ static void type_new(void) {
     static char port[16]; /* (typed after this returns) */
     snprintf(port, sizeof port, "%d", studio.port);
     CHECK(has(form()->list, "|New profile|not saved yet") && says(form()->mode, "value", "remote"));
-    retype(form()->name, "studio");
+    CHECK(has_focus(form()->name));
+    type_text("studio");
     retype(form()->host, HOST);
     retype(form()->port, port);
     retype(form()->token.input, "wrong");
@@ -263,7 +264,8 @@ static void type_wrong(void) {
     CHECK(has(dialog()->dialog, "|Save password|"));
     CHECK(nodis_node_get_bool(dialog()->input, "password", &hidden) == NODIS_OK && hidden);
     CHECK(not_connected() && strstr(app->status->error, "no password for boss"));
-    type_text("wrong"); /* (the input has the focus) */
+    CHECK(has_focus(dialog()->input));
+    type_text("wrong");
     press(SDLK_RETURN);
 }
 /* no file has it, and it is not tried again by itself */
@@ -417,9 +419,10 @@ static void change_login(void) {
 }
 static void add_after_login(void) { from_menu(1); }
 static void at_new_form(void) {
+    CHECK(has_focus(form()->name));
     CHECK(!asks() && says(form()->host, "value", "") && says(form()->login, "value", "token"));
     CHECK(nodis_node_state(form()->remove) & NODIS_STATE_DISABLED);
-    retype(form()->name, "x");
+    type_text("x");
     click(form()->add);
 }
 static void at_no_answer(void) {

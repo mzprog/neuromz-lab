@@ -334,6 +334,7 @@ static int shows_rule(const char *wrong) {
 }
 static void type_space(void) {
     CHECK(shows_rule("") && !can_create()); /* nothing is typed yet */
+    CHECK(has_focus(dialog()->name));
     type_text("Test project");
 }
 static void at_wrong(void) {
@@ -474,7 +475,7 @@ static void at_connecting(void) {
     CHECK(nodis_node_first_child(app->home.page) == view);
     CHECK(has(view, "|Connecting to " HOST
                     "|Profile gpu · asking the server for its status, your projects and storage|Times out after 10 s"));
-    CHECK(moving.y == top.y + top.h + 1 && moving.h == 3 && moving.w == area.w);
+    CHECK(moving.y == top.y + top.h && moving.h == 3 && moving.w == area.w);
     CHECK(nodis_node_get_bool(nodis_node_first_child((nodis_node *)view), "indeterminate", &on) == NODIS_OK && on);
     CHECK(fabs((lines.y + lines.h / 2) - (area.y + area.h / 2)) < 4);
     CHECK(first.w > 0 && fabs((first.x + first.w / 2) - (area.x + area.w / 2)) < 2);

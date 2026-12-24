@@ -94,4 +94,5 @@ void lab_new_project_open(lab_new_project *p, struct lab_app *app) {
     p->waiting = 0;
     check_name(p);
     lab_check(nodis_window_open_modal(app->win, p->dialog));
+    lab_focus(p->name);
 }

@@ -3,8 +3,6 @@
 
 #include <stdio.h>
 
-#define LINE_WIDTH 1
-
 static nodis_status failed = NODIS_OK;
 static char message[256];
 
@@ -55,11 +53,9 @@ nodis_node *lab_dot(nodis_node *parent, double size) {
     return n;
 }
 
-nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *t) {
-    nodis_node *n = lab_node(parent, "line");
-    lab_num(n, across, LINE_WIDTH);
-    lab_color(n, "background", t->border);
-    return n;
+void lab_border(nodis_node *n, const char *side, const nodis_theme *t) {
+    lab_num(n, side, LAB_LINE);
+    lab_color(n, "border_color", t->border);
 }
 
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t) {
@@ -123,6 +119,8 @@ void lab_enable(nodis_node *n, int enabled) {
     if (enabled) lab_check(nodis_node_clear_state(n, NODIS_STATE_DISABLED));
     else lab_check(nodis_node_set_state(n, NODIS_STATE_DISABLED));
 }
+
+void lab_focus(nodis_node *n) { lab_check(nodis_node_focus(n)); }
 
 void lab_num(nodis_node *n, const char *key, double value) { lab_check(nodis_node_set_number(n, key, value)); }
 void lab_str(nodis_node *n, const char *key, const char *value) { lab_check(nodis_node_set_string(n, key, value)); }

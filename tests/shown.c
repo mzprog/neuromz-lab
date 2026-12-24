@@ -39,6 +39,8 @@ int in_window(const nodis_node *n) {
     return n != NULL;
 }
 
+int has_focus(const nodis_node *n) { return nodis_window_focused(app->win) == n; }
+
 void value_in(const nodis_node *n, const char *name, char *out, size_t size) {
     char want[96];
     const char *at;

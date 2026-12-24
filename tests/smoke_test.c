@@ -80,6 +80,50 @@ static int shows_color(nodis_rect r, nodis_color want) {
     return found > 0;
 }
 
+/* Every pixel there has this very colour. */
+static int is_all(nodis_rect r, nodis_color want) {
+    SDL_Surface *s = picture(r);
+    int x, y, other = 0;
+    for (y = 0; s && y < s->h; y++)
+        for (x = 0; x < s->w; x++) {
+            Uint8 p[4];
+            SDL_ReadSurfacePixel(s, x, y, &p[0], &p[1], &p[2], &p[3]);
+            other += p[0] != want.r || p[1] != want.g || p[2] != want.b;
+        }
+    SDL_DestroySurface(s);
+    return s && !other;
+}
+
+/* n has a border of 1 pixel at this side alone, and it shows along the whole of it */
+static void check_border(const nodis_node *n, const char *side) {
+    static const char *const sides[] = {"border_top", "border_right", "border_bottom", "border_left"};
+    nodis_rect r = nodis_node_rect(n);
+    nodis_color color = {0};
+    size_t i;
+    for (i = 0; i < COUNT(sides); i++) {
+        double width = 0;
+        nodis_node_get_number(n, sides[i], &width);
+        CHECK(width == !strcmp(sides[i], side));
+    }
+    CHECK(nodis_node_get_color(n, "border_color", &color) == NODIS_OK && !memcmp(&color, &theme->border, sizeof color));
+    if (!strcmp(side, "border_bottom")) r.y += r.h - 1;
+    if (!strcmp(side, "border_right")) r.x += r.w - 1;
+    if (!strcmp(side, "border_right")) r.w = 1;
+    else r.h = 1;
+    CHECK(is_all(r, theme->border));
+}
+
+/* the lines between the parts are borders of the three bars: nothing else is between them */
+static void check_borders(void) {
+    nodis_node *root = nodis_window_root(app->win), *body = nodis_node_parent(app->sidemenu.bar);
+    CHECK(nodis_node_child_count(root) == 3 && nodis_node_child_count(body) == 2);
+    CHECK(nodis_node_next_sibling(app->topbar.bar) == body && nodis_node_next_sibling(body) == app->statusbar.bar);
+    CHECK(nodis_node_next_sibling(app->sidemenu.bar) == app->pages.area);
+    check_border(app->topbar.bar, "border_bottom");
+    check_border(app->sidemenu.bar, "border_right");
+    check_border(app->statusbar.bar, "border_top");
+}
+
 /* each entry has its icon, and its name beside it or as its tooltip */
 static void check_entries(int collapsed) {
     const nodis_node *toggle = app->sidemenu.toggle;
@@ -101,17 +145,17 @@ static void at_start(void) {
                bottom = nodis_node_rect(app->statusbar.bar), menu = nodis_node_rect(app->sidemenu.bar),
                area = nodis_node_rect(app->pages.area), avatar = nodis_node_rect(app->topbar.avatar),
                dot = nodis_node_rect(app->topbar.dot);
-    CHECK(top.y == 0 && top.w == root.w && top.h == 56);
-    CHECK(bottom.h == 32 && bottom.w == root.w && bottom.y + bottom.h == root.h);
-    /* (a line of 1 pixel is between the parts) */
-    CHECK(menu.x == 0 && menu.y == 57 && menu.y + menu.h == bottom.y - 1);
-    CHECK(area.x == menu.w + 1 && area.x + area.w == root.w && area.h == menu.h);
+    CHECK(top.y == 0 && top.w == root.w && top.h == 57);
+    CHECK(bottom.h == 33 && bottom.w == root.w && bottom.y + bottom.h == root.h);
+    CHECK(menu.x == 0 && menu.y == top.h && menu.y + menu.h == bottom.y);
+    CHECK(area.x == menu.w && area.x + area.w == root.w && area.h == menu.h);
     CHECK(avatar.w == avatar.h && avatar.x + avatar.w <= root.w);
     CHECK(dot.x > avatar.x + avatar.w / 2 && dot.x + dot.w <= avatar.x + avatar.w); /* at its bottom right */
     CHECK(dot.y > avatar.y + avatar.h / 2 && dot.y + dot.h <= avatar.y + avatar.h);
     CHECK(says(app->topbar.avatar, "text", "?"));
     CHECK(app->topbar.model == NULL);
     CHECK(nodis_node_rect(app->statusbar.text).w > 0); /* (the fonts are there) */
+    check_borders();
     check_entries(0);
     check_page(LAB_PAGE_HOME);
     check_connection(theme->danger, "Not connected", "Never checked");
@@ -151,7 +195,8 @@ static void at_expanded(void) {
 static void at_collapsed(void) {
     nodis_rect menu = nodis_node_rect(app->sidemenu.bar);
     CHECK(app->sidemenu.collapsed && menu.w < expanded_width / 2);
-    CHECK(nodis_node_rect(app->pages.area).x == menu.w + 1);
+    CHECK(nodis_node_rect(app->pages.area).x == menu.w);
+    check_borders();
     check_entries(1);
     next_page(); /* (the entries work in the strip too) */
 }

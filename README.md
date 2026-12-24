@@ -30,8 +30,8 @@ client.conf"); the file's other profiles still work with it.
 "Settings" in the avatar's menu lists the profiles, with a form for the one chosen: its name, this computer or a server,
 the host and the port, and the token, or the user and the password. It takes what `neuromz` takes: any name that the
 file can hold, and `HOST` or `HOST:PORT`. "Test connection" tries what is in the form, without saving it. "Add profile",
-there or in the avatar's menu, begins a new one. When something in the form is not saved, Lab asks before another
-profile takes its place.
+there or in the avatar's menu, begins a new one, ready to type its name. When something in the form is not saved, Lab
+asks before another profile takes its place.
 
 "Save" reads the file again and changes in it only the values that were changed in the form. Comments, the order, all
 other keys and what others changed meanwhile stay, and so do the file's permissions. When the current profile was

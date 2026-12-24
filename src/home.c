@@ -140,12 +140,16 @@ static void fill_storage(lab_home *h, nodis_node *body, const lab_status *s) {
 }
 
 static void fill_projects(lab_home *h, nodis_node *body, const lab_status *s) {
+    nodis_node *list;
     size_t i;
     fill_storage(h, body, s);
-    lab_line(body, "height", h->theme);
+    list = lab_node(body, "projects");
+    lab_num(list, "gap", h->theme->spacing[2]);
+    lab_num(list, "padding_top", h->theme->spacing[2] + LAB_LINE);
+    lab_border(list, "border_top", h->theme);
     for (i = 0; i < s->project_count; i++) {
         const lab_project *p = &s->projects[i];
-        nodis_node *n = lab_row(body, "line");
+        nodis_node *n = lab_row(list, "line");
         char size[48] = "";
         lab_num(n, "gap", h->theme->spacing[2]);
         lab_num(lab_wrap(lab_label(n, p->name)), "grow", 1);

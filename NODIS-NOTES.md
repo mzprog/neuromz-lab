@@ -193,6 +193,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** a border goes around the whole node.
 - **Steps:** look for a prop for one side in nodis.h.
 - **Blocking:** no. Lab puts a node 1 pixel wide or high, with a background, between the parts.
+- **Fixed in Nodis:** 952eb15, "border_top" and the like. Resolved: the three bars, and the list of projects on Home,
+  have their line as a border on one side. No node is a line any more.
 
 ## 17. An application cannot give a node the focus
 
@@ -204,6 +206,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   but a page that shows gets none.
 - **Steps:** look for a function that sets the focus in nodis.h.
 - **Blocking:** no. The user clicks the field first.
+- **Fixed in Nodis:** 2e66046, nodis_node_focus. Resolved: "Add profile" gives the focus to "Name", and "New project"
+  and the password dialog give it to their field.
 
 ## 18. The message of a confirm does not wrap
 
@@ -216,3 +220,15 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** nodis_window_confirm with a message of 120 characters in a window 820 wide.
 - **Blocking:** no. Lab keeps its messages short, with the name first.
 - **Fixed in Nodis:** f286009, a long message wraps. Resolved: the question shows whole, with the longest name too.
+
+## 19. A scroll cannot be scrolled with the keyboard
+
+- **Kind:** missing feature (a known limit of Nodis)
+- **Where:** the "scroll" widget
+- **Tried:** Home with more projects than fit in the window, without a mouse.
+- **Expected:** Page Up, Page Down, Home, End and the arrows move the scroll, when what has the focus does not take
+  them.
+- **Actual:** nothing moves. Tab goes from "Refresh" at the top to "New project" at the bottom, and the scroll follows
+  it: what is between them, and has nothing to focus, never shows.
+- **Steps:** a "scroll" with a button, 80 labels and a button; press Tab, Page Down and Tab.
+- **Blocking:** no. The mouse's wheel and the scrollbar work, and `neuromz project list` says the same.

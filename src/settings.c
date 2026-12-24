@@ -134,7 +134,10 @@ static void ask(lab_settings *s, const char *title, const char *text, const char
     lab_check(nodis_window_confirm(s->app->win, title, text, yes, NULL, on_answer, s));
 }
 
-static void load_wanted(lab_settings *s) { load(s, s->wanted); }
+static void load_wanted(lab_settings *s) {
+    load(s, s->wanted);
+    if (!s->wanted[0]) lab_focus(s->name); /* (a new one: its name comes first) */
+}
 
 /* Show another profile, or a new one (""), in the form. */
 static void go_to(lab_settings *s, const char *name) {

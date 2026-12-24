@@ -48,6 +48,8 @@ void lab_sidemenu_build(lab_sidemenu *m, struct lab_app *app, nodis_node *parent
     int i;
     m->bar = lab_node(parent, "sidemenu");
     lab_num(m->bar, "padding", t->spacing[2]);
+    lab_num(m->bar, "padding_right", t->spacing[2] + LAB_LINE);
+    lab_border(m->bar, "border_right", t);
     lab_num(m->bar, "gap", t->spacing[1]);
     lab_color(m->bar, "background", t->surface);
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
@@ -76,7 +78,7 @@ void lab_sidemenu_select(lab_sidemenu *m, const nodis_theme *t, lab_page page) {
 void lab_sidemenu_collapse(lab_sidemenu *m, int collapsed) {
     int i;
     m->collapsed = collapsed;
-    lab_num(m->bar, "width", collapsed ? WIDTH_COLLAPSED : WIDTH);
+    lab_num(m->bar, "width", (collapsed ? WIDTH_COLLAPSED : WIDTH) + LAB_LINE);
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++) {
         const lab_menu_entry *e = &m->entries[i];
         lab_str(e->button, "text", collapsed ? "" : lab_page_title(e->page));

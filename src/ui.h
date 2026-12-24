@@ -22,8 +22,9 @@ nodis_node *lab_spacer(nodis_node *parent);
 /* a round dot, `size` logical pixels across */
 nodis_node *lab_dot(nodis_node *parent, double size);
 
-/* a line between two parts of a row ("width") or of a column ("height") */
-nodis_node *lab_line(nodis_node *parent, const char *across, const nodis_theme *t);
+/* a line at one side of the node ("border_top", …). It takes no room: the node's padding there is LAB_LINE more. */
+#define LAB_LINE 1
+void lab_border(nodis_node *n, const char *side, const nodis_theme *t);
 
 /* a button that is not the main thing to do: the text on a quiet background */
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t);
@@ -42,6 +43,8 @@ void lab_clear(nodis_node *n);
 void lab_attach(nodis_node *parent, nodis_node *n);
 void lab_detach(nodis_node *n);
 void lab_enable(nodis_node *n, int enabled);
+/* give it the focus, as a click on it does */
+void lab_focus(nodis_node *n);
 
 void lab_num(nodis_node *n, const char *key, double value);
 void lab_str(nodis_node *n, const char *key, const char *value);

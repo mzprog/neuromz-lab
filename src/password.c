@@ -69,6 +69,7 @@ static void open_dialog(lab_password *p, const lab_status *s) {
     lab_on_click(p->connect, on_connect, p);
     set_waiting(p, 0);
     lab_check(nodis_window_open_modal(p->app->win, p->dialog));
+    lab_focus(p->input);
 }
 
 /* the server took it */
