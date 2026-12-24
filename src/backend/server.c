@@ -40,12 +40,14 @@ static void hide_port(const nmzp_client *c, char *text) {
 
 int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e) {
     int failed, connected = v->client.connected;
-    if (!connected) v->client.server[0] = '\0'; /* its greeting says this again */
+    if (!connected) v->client.server[0] = v->client.auth_used[0] = '\0'; /* its greeting and the login say them anew */
     nmzp_mw_end_map(&r->w);
     failed = nmzp_call(&v->client, &r->b, out, e);
     nmzp_buf_free(&r->b);
     if (failed) {
-        v->answered = e->code > 0 || (!connected && v->client.server[0]); /* (a server's errors have a code) */
+        int greeted = !connected && v->client.server[0];
+        v->answered = e->code > 0 || greeted; /* (a server's errors have a code) */
+        v->needs_login = e->code <= 0 && greeted && !v->client.auth_used[0];
         hide_port(&v->client, e->message);
     }
     return failed ? -1 : 0;

@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit e6af0f8. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit 04a127b. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -257,4 +257,5 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   up to that.
 - **Actual:** "width" does not shrink, and "grow" has no end.
 - **Steps:** a node with "width" 640 in a window 500 wide; the same with "grow" 1 in a window 1600 wide.
-- **Blocking:** no. Lab sets "width" anew in a handler of the page's NODIS_EVENT_TYPE_RESIZE.
+- **Blocking:** no. Lab set "width" anew in a handler of the page's NODIS_EVENT_TYPE_RESIZE.
+- **Fixed in Nodis:** cb751ec, "max_width" and "max_height". Lab uses it.

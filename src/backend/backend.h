@@ -26,8 +26,8 @@ void lab_backend_stop(lab_backend *b);
 
 /* These return at once; what comes of them comes later, on the window's loop. */
 
-/* A password that a server refused is not tried again until lab_backend_refresh, lab_backend_give_password, or
- * lab_backend_save_profile with another password. */
+/* A login that a server refused is not tried again until lab_backend_refresh, lab_backend_give_password, or
+ * lab_backend_save_profile with another login. */
 
 /* Leave the profile in use, whatever it is doing, and connect to this one as lab_backend_start does. No status of the
  * old one comes any more, nor the end of a project's creation. The configuration does not change. 0 = ok; -1 = no

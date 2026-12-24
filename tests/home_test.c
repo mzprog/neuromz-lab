@@ -462,7 +462,7 @@ static void at_gone_by_itself(void) {
 static void at_refused(void) {
     CHECK(has(app->home.problem, "|" HOST " refused the login|the token is not valid") && in_window(app->home.correct));
     CHECK(!strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Can't reach"));
-    CHECK(has(app->home.again, "|Trying again every 5 min"));
+    CHECK(app->status->retry_ms == 0 && !strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Trying again"));
     write_profile(gpu.port, "token = " TOKEN); /* the user corrects the file */
     click(app->home.retry);
 }
@@ -470,11 +470,11 @@ static void at_refused(void) {
 /* the server wants a login, and the profile has none */
 static void at_no_login(void) {
     CHECK(has(app->home.problem, "|Can't sign in to " HOST "|" HOST " needs a token or a user"));
-    CHECK(in_window(app->home.correct));
+    CHECK(in_window(app->home.correct) && app->status->retry_ms == 0); /* (another check would end the same) */
     close_window();
 }
 
-/* too many wrong logins: the server refuses them all for a while, and Lab waits as long as it says */
+/* too many wrong logins: the server refuses them all for a while, and says how long */
 static int tries;
 static int is_locked(void) {
     if (not_connected() && strstr(app->status->error, "too many")) return 1;
@@ -485,7 +485,7 @@ static int is_locked(void) {
     return 0;
 }
 static void at_locked(void) {
-    CHECK(app->status->failure == LAB_FAILURE_REFUSED && app->status->retry_ms > LAB_CHECK_INTERVAL_MS);
+    CHECK(app->status->failure == LAB_FAILURE_REFUSED && app->status->retry_ms == 0);
     CHECK(has(app->home.problem, "|" HOST " refused the login|too many"));
     close_window();
 }

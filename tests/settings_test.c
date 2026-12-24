@@ -536,7 +536,7 @@ static void leave_changed(void) { lab_app_show(app, LAB_PAGE_HOME); }
 static int is_home(void) { return app->pages.current == LAB_PAGE_HOME && is_wrong_now(); }
 static void click_correct(void) { click(correct()); }
 
-/* A refused password is tried again only when the user wants it, whatever else happens. */
+/* A refused login is tried again only when the user wants it, whatever else happens. */
 #define SHORT_MS 50 /* between two checks */
 /* when the status was from that a step before saw (another status may get its address) */
 static unsigned long long before;
@@ -544,16 +544,19 @@ static int has_new_status(void) { return app->status->last_checked != before; }
 static Uint64 quiet_until;
 static void wait_quietly(void) {
     before = app->status->last_checked;
-    quiet_until = SDL_GetTicks() + 30 * SHORT_MS; /* (a refused token is tried each 10 times SHORT_MS) */
+    quiet_until = SDL_GetTicks() + 30 * SHORT_MS;
 }
 static int is_quiet(void) { return SDL_GetTicks() >= quiet_until; }
 static int is_anew(void) { return is_wrong_now() && has_new_status(); }
-static void check_refused(const char *title, int times) {
+static void check_failed(const char *title, const char *why, int times) {
     char want[200];
-    snprintf(want, sizeof want, "|%s|the user name or the password is not valid", title);
+    snprintf(want, sizeof want, "|%s|%s", title, why);
     CHECK(same_text(texts(app->home.problem), want));
     CHECK(app->status->retry_ms == 0 && !strstr(texts(app->home.views[LAB_CONNECTION_NONE]), "Trying again"));
     CHECK(logins_refused(&gpu) == times);
+}
+static void check_refused(const char *title, int times) {
+    check_failed(title, "the user name or the password is not valid", times);
 }
 static void check_wrong(int times) { check_refused("The saved password is wrong", times); }
 
@@ -668,6 +671,98 @@ static void type_no_again(void) {
     press(SDLK_RETURN);
 }
 static int is_no_again(void) { return is_wrong() && logins_refused(&gpu) == 2; }
+
+/* the same with a token */
+#define REFUSED HOST " refused the login"
+static void check_token(int times) { check_failed(REFUSED, "the token is not valid", times); }
+static void with_wrong_token(void) {
+    with_server();
+    write_profile(gpu.port, "token = old-one");
+}
+static int is_token_refused(void) { return not_connected() && app->status->failure == LAB_FAILURE_REFUSED; }
+static void at_token_refused(void) {
+    check_token(1);
+    wait_quietly();
+}
+static void leave_token(void) {
+    CHECK(!has_new_status());
+    check_token(1);
+    lab_app_switch(app, "local");
+}
+static void at_token_again(void) {
+    check_token(1);
+    CHECK(!has_new_status()); /* what is known, with the time it is from */
+    click(app->home.retry);
+}
+static int is_token_anew(void) { return is_token_refused() && has_new_status(); }
+static void at_token_retried(void) {
+    check_token(2);
+    wait_quietly();
+}
+static void after_token_retry(void) {
+    CHECK(!has_new_status());
+    check_token(2);
+    open_settings();
+}
+static int is_big_token(void) { return is_token_refused() && !strcmp(app->status->profile, "big"); }
+static void save_other_token(void) {
+    check_token(2);
+    retype(form()->token.input, "other");
+    press(SDLK_RETURN);
+}
+static int is_other_refused(void) { return is_token_refused() && logins_refused(&gpu) == 3; }
+static void save_first_token(void) {
+    retype(form()->token.input, "old-one"); /* the user wants it, though it was refused */
+    press(SDLK_RETURN);
+}
+static int is_first_refused(void) { return is_token_refused() && logins_refused(&gpu) == 4; }
+static void save_right_token(void) {
+    check_token(4);
+    retype(form()->token.input, TOKEN);
+    press(SDLK_RETURN);
+}
+static int is_sam(void) { return connected() && !strcmp(app->status->user, "sam"); }
+static void at_sam(void) {
+    CHECK(logins_refused(&gpu) == 4);
+    close_window();
+}
+
+/* A project is asked for as the connection is lost: its request signs in anew. When that is refused, it is one attempt,
+ * not another one to check the connection. */
+static int answered;
+static void on_no_project(const char *error, void *user) {
+    CHECK(error && strstr(error, "the token is not valid") && !user);
+    answered = 1;
+}
+static void with_wrong_token_stopped(void) {
+    with_wrong_token();
+    stop_server(&gpu);
+}
+static void create_late(void) {
+    start_server(&gpu);
+    lab_backend_create_project(app->backend, "late", on_no_project, NULL);
+}
+static int is_answered(void) { return answered && is_token_refused(); }
+
+/* no server there: it is tried again and again, and found when it comes back, though nobody asks */
+static int checks_seen;
+static void with_stopped_server(void) {
+    with_server();
+    stop_server(&gpu);
+}
+static void at_unreached(void) {
+    CHECK(app->status->retry_ms == SHORT_MS && has(app->home.again, "|Trying again every 1 s"));
+    before = app->status->last_checked;
+}
+static int is_tried_often(void) {
+    CHECK(!connected());
+    if (is_unreached() && has_new_status()) {
+        before = app->status->last_checked;
+        checks_seen++;
+    }
+    return checks_seen >= 5;
+}
+static void bring_server(void) { start_server(&gpu); }
 
 /* two profiles with a mistake each; that of the one in use keeps the whole file from being read */
 #define BROKEN "token " TOKEN
@@ -804,6 +899,15 @@ static const scenario scenarios[] = {
      {{is_wrong_now, at_command}, {is_quiet, after_command}, {is_boss, close_window}}},
     {"refused-typed", with_user, SHORT_MS, LONG_MS,
      {{is_asked, type_no}, {is_wrong, at_no}, {is_quiet, type_no_again}, {is_no_again, close_window}}},
+    {"refused-token", with_wrong_token, SHORT_MS, LONG_MS,
+     {{is_token_refused, at_token_refused}, {is_quiet, leave_token}, {is_this_computer, back_to_gpu},
+      {is_token_refused, at_token_again}, {is_token_anew, at_token_retried}, {is_quiet, after_token_retry},
+      {is_open, rename_gpu}, {is_big_token, save_other_token}, {is_other_refused, save_first_token},
+      {is_first_refused, save_right_token}, {is_sam, at_sam}}},
+    {"refused-creating", with_wrong_token_stopped, LONG_MS, LONG_MS,
+     {{is_unreached, create_late}, {is_answered, at_token_refused}, {is_quiet, close_window}}},
+    {"unreached", with_stopped_server, SHORT_MS, LONG_MS,
+     {{is_unreached, at_unreached}, {is_tried_often, bring_server}, {is_sam, close_window}}},
     {"wrong-ask", with_wrong_password, LONG_MS, LONG_MS,
      {{is_wrong_now, open_settings}, {is_open, choose_local}, {is_local, change_name}, {is_here, leave_changed},
       {is_home, click_correct}, {asks, agree}, {is_gpu, close_window}}},

@@ -6,8 +6,9 @@
 
 #include <stdlib.h>
 
+/* to start with; it fits a screen of 1366 x 768, with its frame and the system's bar */
 #define WINDOW_WIDTH 1280
-#define WINDOW_HEIGHT 800
+#define WINDOW_HEIGHT 680
 
 /* ------------------------------------------------------- the connection */
 

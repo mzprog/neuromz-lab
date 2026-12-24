@@ -125,10 +125,18 @@ static void at_box_between(void) {
     CHECK(check_box(800 - 201 - 48) >= rows_when_wide);
     close_window();
 }
-/* with the third button, and a text at their left that has no room beside them */
+/* The third button, and a text at their left that has no room beside them. Both show when the line breaks during the
+ * login; here the status only says so. */
+static void add_text(void) {
+    lab_status s = *app->status;
+    s.retry_ms = 300000;
+    lab_home_show(&app->home, &s);
+}
+static int is_text_laid_out(void) { return nodis_node_rect(app->home.again).w > 0; }
 static void at_three_buttons(void) {
     nodis_rect again = nodis_node_rect(app->home.again), first = nodis_node_rect(app->home.switch_profile);
-    CHECK(in_window(app->home.correct) && again.w > 0 && first.y > again.y + again.h);
+    CHECK(in_window(app->home.correct) && first.y > again.y + again.h);
+    check_inside(app->home.page);
     close_window();
 }
 static void show_settings(void) {
@@ -217,7 +225,8 @@ static const scenario scenarios[] = {
      {{is_unreached, shrink}, {is_least, look_at_all}, {all_seen, show_settings}, {is_form_seen, at_form},
       {is_expanded, at_least_box}, {is_wide, at_wide_box}, {is_between, at_box_between}}},
     {"refused", with_wrong_token, LAB_CHECK_INTERVAL_MS, LONG_MS,
-     {{is_refused, shrink}, {is_least, look_at_all}, {all_seen, go_home}, {is_expanded, at_three_buttons}}},
+     {{is_refused, shrink}, {is_least, look_at_all}, {all_seen, go_home}, {is_expanded, add_text},
+      {is_text_laid_out, at_three_buttons}}},
     {"wrong-password", with_wrong_password, LAB_CHECK_INTERVAL_MS, LONG_MS,
      {{is_wrong, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"broken", with_broken, LONG_MS, LONG_MS,

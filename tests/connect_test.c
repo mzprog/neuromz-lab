@@ -153,9 +153,9 @@ static void at_refused(void) {
 }
 static void at_refused_still(void) {
     const char *under = "";
-    CHECK(app->status->last_checked == refused_at); /* it was not tried again so soon */
+    CHECK(app->status->last_checked == refused_at && app->status->retry_ms == 0); /* it is not tried again */
     CHECK(checked_ago(&under) >= 1 && strstr(under, "the token is not valid")); /* it counts, with the error under it */
-    lab_backend_refresh(app->backend); /* now it is */
+    lab_backend_refresh(app->backend); /* now it is, as the user wants it */
 }
 /* the time of the check before stays until the new one has ended */
 static int is_new_refusal(void) {

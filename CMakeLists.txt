@@ -165,7 +165,8 @@ foreach(s all click job silent quick down mistake)
   list(APPEND LAB_TESTS switch-${s})
 endforeach()
 foreach(s edit add password save cancel login discard delete missing wrong-password wrong-ask
-          refused refused-again refused-command refused-typed broken no-host silent)
+          refused refused-again refused-command refused-typed refused-token refused-creating
+          unreached broken no-host silent)
   add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})

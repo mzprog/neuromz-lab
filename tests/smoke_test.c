@@ -140,11 +140,17 @@ static void check_entries(int collapsed) {
 
 /* ------------------------------------------------------------------ steps */
 
+/* a small screen, and what the window's title and the system's bar take of its height */
+#define SCREEN_WIDTH 1366
+#define SCREEN_HEIGHT 768
+#define FRAME_HEIGHT 88
+
 static void at_start(void) {
     nodis_rect root = nodis_node_rect(nodis_window_root(app->win)), top = nodis_node_rect(app->topbar.bar),
                bottom = nodis_node_rect(app->statusbar.bar), menu = nodis_node_rect(app->sidemenu.bar),
                area = nodis_node_rect(app->pages.area), avatar = nodis_node_rect(app->topbar.avatar),
                dot = nodis_node_rect(app->topbar.dot);
+    CHECK(root.w <= SCREEN_WIDTH && root.h <= SCREEN_HEIGHT - FRAME_HEIGHT); /* (the dummy driver's scale is 1) */
     CHECK(top.y == 0 && top.w == root.w && top.h == 57);
     CHECK(bottom.h == 33 && bottom.w == root.w && bottom.y + bottom.h == root.h);
     CHECK(menu.x == 0 && menu.y == top.h && menu.y + menu.h == bottom.y);

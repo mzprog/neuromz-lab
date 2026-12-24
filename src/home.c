@@ -16,7 +16,7 @@
 #include <string.h>
 
 #define CARD_MIN_WIDTH 320
-#define ALERT_WIDTH 640     /* or less, where the page has no more */
+#define ALERT_WIDTH 640     /* at most; the page may have less */
 #define ALERT_MIN_WIDTH 400 /* its three buttons beside each other */
 #define MOVING_BAR_HEIGHT 3
 
@@ -368,28 +368,22 @@ static void on_correct(nodis_event *ev, void *user) {
 /* what is wrong may be in the profile */
 static int is_in_settings(lab_failure f) { return f != LAB_FAILURE_UNREACHED && f != LAB_FAILURE_ERROR; }
 
-/* The page is as wide as this now, and what is in the middle of it as wide as it can be. */
-static void on_width(nodis_event *ev, void *user) {
-    lab_home *h = user;
-    lab_num(h->middle, "width", fmin(ALERT_WIDTH, (double)ev->width - 2 * (double)h->theme->spacing[5]));
-}
-
 static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     const nodis_theme *t = h->theme;
-    nodis_node *view = NULL, *alert, *line;
+    nodis_node *view = NULL, *middle, *alert, *line;
     lab_check(nodis_node_create(&view, "scroll")); /* (an error may be long, and the window low) */
     lab_num(view, "grow", 1);
     lab_num(view, "padding", t->spacing[5]);
     lab_str(view, "align", "center");
     lab_spacer(view);
-    lab_check(nodis_node_add_handler(view, NODIS_EVENT_TYPE_RESIZE, on_width, h));
-    h->middle = lab_node(view, "middle");
-    lab_num(h->middle, "gap", t->spacing[4]);
-    alert = lab_node(h->middle, "panel");
+    middle = lab_node(view, "middle");
+    lab_num(middle, "max_width", ALERT_WIDTH);
+    lab_num(middle, "gap", t->spacing[4]);
+    alert = lab_node(middle, "panel");
     lab_color(alert, "border_color", t->danger);
     h->problem = lab_node(alert, "problem");
     lab_num(h->problem, "gap", t->spacing[1]);
-    line = lab_row(h->middle, "line"); /* the buttons go under the text when there is no room beside it */
+    line = lab_row(middle, "line"); /* the buttons go under the text when there is no room beside it */
     lab_check(nodis_node_set_bool(line, "flex_wrap", 1));
     lab_num(line, "gap", t->spacing[2]);
     h->again = lab_label(line, "");

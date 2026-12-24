@@ -1,4 +1,4 @@
-/* refusals.c — the passwords that a server refused: a list in memory, never in a file. */
+/* refusals.c — the logins that a server refused: a list in memory, never in a file. */
 #include "refusals.h"
 
 #include <SDL3/SDL.h>
@@ -53,15 +53,16 @@ void lab_refusals_free(lab_refusals *r) {
     free(r);
 }
 
+/* (a token is taken first) */
+static int is_same(const lab_config *a, const lab_config *b) {
+    if (strcmp(a->host, b->host) || a->port != b->port || strcmp(a->token, b->token)) return 0;
+    return a->token[0] || (!strcmp(a->user, b->user) && !strcmp(a->password, b->password));
+}
+
 /* where the list has this login, or its end */
 static refusal **place_of(lab_refusals *r, const lab_config *c) {
     refusal **at = &r->first;
-    for (; *at; at = &(*at)->next) {
-        const lab_config *k = &(*at)->login;
-        if (!strcmp(k->host, c->host) && k->port == c->port && !strcmp(k->user, c->user) &&
-            !strcmp(k->password, c->password))
-            break;
-    }
+    while (*at && !is_same(&(*at)->login, c)) at = &(*at)->next;
     return at;
 }
 

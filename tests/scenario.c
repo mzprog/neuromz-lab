@@ -279,6 +279,7 @@ static void run(const scenario *s) {
     Uint64 closing;
     CHECK(lab_app_create(&app) == NODIS_OK);
     if (!app) return;
+    resize_window(1280, 800); /* (at first it is no larger than the display, and the dummy one is small) */
     theme = nodis_window_theme(app->win);
     next = s->steps;
     step_since = last_pass = SDL_GetTicks();

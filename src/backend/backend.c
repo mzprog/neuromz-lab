@@ -24,10 +24,6 @@
 #include <string.h>
 
 #define STOP_WAIT_MS 300 /* for the threads to end, before they are left to end by themselves */
-/* A token that was refused is refused again, and each time counts: a server locks out who fails too often (by
- * default 20 times in 10 minutes from one address, all its users with it). So those are tried less often, and a
- * password that was refused only when the user wants it (refusals.h). */
-#define REFUSED_FACTOR 10
 #define NEVER ((unsigned long long)-1)
 #define LONGEST_WAIT_MS 3600000 /* at once: then it waits again */
 
@@ -36,7 +32,7 @@ typedef enum wake {
     WAKE_NOT = 0,
     WAKE_STOP,  /* the session stops */
     WAKE_ASKED,
-    WAKE_RETRY, /* the same by the user, who wants a password tried that was refused */
+    WAKE_RETRY, /* the same by the user, who wants a login tried that was refused */
     WAKE_LIST,  /* the profiles may be others now */
     WAKE_CHECK, /* it is time to check */
     WAKE_JOBS   /* it is time to look at the jobs */
@@ -288,10 +284,16 @@ static void failed(lab_status *s, lab_failure failure, const nmzp_error *e, unsi
     s->retry_ms = retry_ms;
 }
 
-/* how long to wait after a check that ended with e */
+/* The login must be another one, or must wait: a server that refused one refuses it again, and locks out who fails too
+ * often (by default 20 times in 10 minutes from one address, all its users with it). So only the user has it tried
+ * again. */
+static int is_about_login(const lab_server *v, const nmzp_error *e) {
+    return e->code == NMZP_E_UNAUTHORIZED || e->code == NMZP_E_TOO_MANY_FAILURES || v->needs_login;
+}
+
+/* how long to wait after a check that ended with e, when it is not about the login */
 static unsigned long long pause_after(const session *n, const nmzp_error *e) {
     unsigned long long ms = (unsigned long long)n->check_ms, locked = (unsigned long long)e->retry_after_s * 1000;
-    if (e->code == NMZP_E_UNAUTHORIZED) ms *= REFUSED_FACTOR;
     return ms > locked ? ms : locked;
 }
 
@@ -319,12 +321,11 @@ static char *project_to_create(session *n) {
     return name;
 }
 
-/* 0 = the server created it; 1 = it did not, and that was the end. */
-static int create_project(session *n, lab_server *v, const char *name) {
+/* 0 = the server created it; 1 = it did not (*e: why), and that was the end. */
+static int create_project(session *n, lab_server *v, const char *name, nmzp_error *e) {
     char error[sizeof n->outcome] = "there is no connection to a server";
-    nmzp_error e;
-    if (v && !lab_server_create_project(v, name, &e)) return 0;
-    if (v) error_text(&e, error, sizeof error);
+    if (v && !lab_server_create_project(v, name, e)) return 0;
+    if (v) error_text(e, error, sizeof error);
     end_create(n, 0, error);
     return 1;
 }
@@ -344,8 +345,11 @@ static void look_for_project(session *n, const lab_status *s, const char *name) 
     end_create(n, s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count, error);
 }
 
-/* check, look at the jobs, or for this computer read its devices */
+/* Check, look at the jobs, or for this computer read its devices. *e: how the request before it ended; when that was
+ * with a refused login, it is not sent again. */
 static int look(const lab_config *c, lab_server *v, lab_status *s, wake why, nmzp_error *e) {
+    if (e->code == NMZP_E_UNAUTHORIZED) return -1;
+    memset(e, 0, sizeof *e);
     if (why == WAKE_JOBS) return lab_server_check_jobs(v, s, e);
     if (!s->local) return lab_server_check(v, s, e);
     lab_devices_read(c, s);
@@ -367,9 +371,6 @@ static int find_password(session *n, lab_config *c, password_source *source, cha
     return 0;
 }
 
-/* (a token is taken first) */
-static int with_password(const lab_config *c) { return c->user[0] && !c->token[0]; }
-
 /* The server refused what the user gave: it is not tried again. */
 static void drop_password(session *n, lab_status *s) {
     SDL_LockMutex(n->mutex);
@@ -378,9 +379,8 @@ static void drop_password(session *n, lab_status *s) {
     s->ask_password = 1;
 }
 
-/* The login is with a password: note how a check with it ended, at the time `when`. 1 = it is one that was refused, now
- * or before. */
-static int note_password(session *n, const lab_config *c, int failure, const nmzp_error *e, unsigned long long when) {
+/* Note how a check with c's login ended, at the time `when`. 1 = it is one that was refused, now or before. */
+static int note_login(session *n, const lab_config *c, int failure, const nmzp_error *e, unsigned long long when) {
     char error[sizeof n->outcome];
     if (!failure) lab_refusals_remove(n->refusals, c);
     if (!failure) return 0;
@@ -399,13 +399,14 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
     int busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
     do {
         char *name = project_to_create(n);
-        int created = name && !create_project(n, v, name);
-        if (created) why = WAKE_ASKED; /* the projects are looked at, too */
+        int created;
         memset(&e, 0, sizeof e);
+        created = name && !create_project(n, v, name, &e);
+        if (created) why = WAKE_ASKED; /* the projects are looked at, too */
         failure = look(c, v, s, why, &e);
         s->last_checked = lab_clock();
-        refused = with_password(c) && note_password(n, c, failure, &e, s->last_checked);
-        pause = refused ? 0 : pause_after(n, &e); /* (0: only when the user wants it) */
+        refused = note_login(n, c, failure, &e, s->last_checked);
+        pause = refused || (failure && is_about_login(v, &e)) ? 0 : pause_after(n, &e); /* (0: only when asked) */
         if (failure && source == PASSWORD_GIVEN && e.code == NMZP_E_UNAUTHORIZED) drop_password(n, s);
         if (failure) failed(s, kind_of(v, &e, source), &e, pause);
         else checked(s);
@@ -426,7 +427,7 @@ static wake run_nothing(session *n, lab_status *s, lab_failure failure, unsigned
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
     s->last_checked = when;
-    if (name) create_project(n, NULL, name);
+    if (name) create_project(n, NULL, name, NULL);
     SDL_free(name);
     show(n, s);
     return wait_until(n, NEVER, s, 0);
@@ -441,8 +442,7 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
     missing = find_password(n, c, &source, s->error, sizeof s->error);
     s->ask_password = missing > 0;
     if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN, lab_clock());
-    if (why != WAKE_RETRY && with_password(c) &&
-        lab_refusals_find(n->refusals, c, &when, s->error, sizeof s->error))
+    if (why != WAKE_RETRY && lab_refusals_find(n->refusals, c, &when, s->error, sizeof s->error))
         return run_nothing(n, s, source == PASSWORD_SAVED ? LAB_FAILURE_SAVED_PASSWORD : LAB_FAILURE_REFUSED, when);
     v = malloc(sizeof *v);
     if (!v) {
@@ -782,8 +782,12 @@ static int after_change(lab_backend *b, const char *next, char *err, size_t errn
     return 0;
 }
 
-/* The user saved another password in the profile: it is tried, also if it was refused once. */
-static void want_password(lab_backend *b, const char *profile) {
+static int is_other_login(const lab_profile_values *a, const lab_profile_values *b) {
+    return strcmp(a->token, b->token) || strcmp(a->user, b->user) || strcmp(a->password, b->password);
+}
+
+/* The user saved another login in the profile: it is tried, also if it was refused once. */
+static void want_login(lab_backend *b, const char *profile) {
     char path[1024], ignored[64];
     lab_message m = {ignored, sizeof ignored, NULL};
     lab_config c;
@@ -795,7 +799,7 @@ int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, cons
                              size_t errn) {
     if (lab_profile_save(was, now, err, errn)) return -1;
     move_password(b, was, now);
-    if (strcmp(was->password, now->password)) want_password(b, now->name);
+    if (is_other_login(was, now)) want_login(b, now->name);
     return after_change(b, is_in_use(b, was->name) ? now->name : NULL, err, errn);
 }
 
