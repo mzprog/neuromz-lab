@@ -14,7 +14,7 @@
 #endif
 
 static const char *program;
-static char conf[1024];
+static char conf[1024], state[1024];
 
 /* what the user changes in the form; NULL: nothing there */
 typedef struct sample {
@@ -24,7 +24,15 @@ typedef struct sample {
     const char *want;  /* the file afterwards, or: */
     const char *error; /* it is refused with this in the message, and the file stays */
     const char *says;  /* "HOST:PORT": what the program says of the profile then; NULL: it is not asked */
+    const char *state, *want_state; /* client.state before and afterwards; NULL: there is none */
+    const char *project;            /* the project that the program uses then; NULL: the user's default one */
 } sample;
+
+/* a profile that is deleted */
+typedef struct removal {
+    const char *what, *text, *profile, *want, *error, *state, *want_state;
+    int was_default; /* without --profile the program uses this computer then */
+} removal;
 
 #define NOT_KEPT "cannot be kept in client.conf"
 
@@ -35,7 +43,7 @@ static const sample samples[] = {
      .profile = "gpu", .host = "127.0.0.2", .port = "2", .token = "new#1",
      .want = "# my servers\ndefault = gpu  # the big one\ncompress = no\n\n; two\n[gpu]\n  host = 127.0.0.2 # home\n"
              "port=2\ntoken = new#1 # from the admin\nsave = server\n\n# mine\nproject = music\n\n[b]\ntoken = old\n",
-     .says = "127.0.0.2:2"},
+     .says = "127.0.0.2:2", .project = "music"},
     {.what = "a key that nobody knows stays, and a mistake elsewhere",
      .text = "[a]\nhost = 127.0.0.1:1\ncolour = red\n[b]\nport = none\n", .profile = "a", .token = "x",
      .want = "[a]\nhost = 127.0.0.1:1\ncolour = red\ntoken = x\n[b]\nport = none\n"},
@@ -74,6 +82,26 @@ static const sample samples[] = {
      .text = "default = a # me\n[a]\nhost = 127.0.0.1:1\n[b]\n[a] # 2\n",
      .profile = "a", .name = "gpu", .want = "default = gpu # me\n[gpu]\nhost = 127.0.0.1:1\n[b]\n[gpu] # 2\n",
      .says = "127.0.0.1:1"},
+    {.what = "another name, with the project remembered for it",
+     .text = "default = b\n[a]\nhost = 127.0.0.1:1\n[b]\nmode = local\n", .profile = "a", .name = "c",
+     .want = "default = b\n[c]\nhost = 127.0.0.1:1\n[b]\nmode = local\n", .says = "127.0.0.1:1",
+     .state = "a = old\nb = chess\na = music\nab = x\nc = left\n- = y", /* (left of another c) */
+     .want_state = "b = chess\nab = x\n- = y\nc = music\n", .project = "music"},
+    {.what = "another name, and a project left of another profile with that name",
+     .text = "[a]\nhost = 127.0.0.1:1\n", .profile = "a", .name = "c", .want = "[c]\nhost = 127.0.0.1:1\n",
+     .says = "127.0.0.1:1", .state = "c = left\nb = chess\n", .want_state = "b = chess\n"},
+    {.what = "the name stays, and so does the project", .text = "[a]\nhost = 127.0.0.1:1\n", .profile = "a",
+     .port = "2", .want = "[a]\nhost = 127.0.0.1\nport = 2\n", .says = "127.0.0.1:2", .state = "b=x\na=music",
+     .want_state = "b=x\na=music", .project = "music"},
+    {.what = "a name with spaces and more", .text = "default = a\n[a]\nhost = 127.0.0.1:1\n", .profile = "a",
+     .name = "my gpu; 1/\xC3\xA9", .want = "default = my gpu; 1/\xC3\xA9\n[my gpu; 1/\xC3\xA9]\nhost = 127.0.0.1:1\n",
+     .says = "127.0.0.1:1", .state = "a = music\n", .want_state = "my gpu; 1/\xC3\xA9 = music\n", .project = "music"},
+    {.what = "a host with its port", .text = "[a]\nhost = h\nport = 1\n", .profile = "a", .host = "127.0.0.1:2",
+     .want = "[a]\nhost = 127.0.0.1\nport = 2\n", .says = "127.0.0.1:2"},
+    {.what = "an IPv6 address with its port", .text = "[a]\nhost = h\n", .profile = "a", .host = "[::1]:2",
+     .want = "[a]\nhost = [::1]\nport = 2\n", .says = "::1:2"},
+    {.what = "a port with more after it", .text = "[a]\nhost = 127.0.0.1\n", .profile = "a", .port = "7x",
+     .want = "[a]\nhost = 127.0.0.1\nport = 7\n", .says = "127.0.0.1:7"},
     {.what = "a new profile", .text = "default = a\n[a]\nmode = local", .profile = "", .name = "new",
      .mode = "remote", .host = "127.0.0.1", .port = "1", .token = "x",
      .want = "default = a\n[a]\nmode = local\n\n[new]\nhost = 127.0.0.1\nport = 1\ntoken = x\n",
@@ -84,12 +112,20 @@ static const sample samples[] = {
      .want = "[a]\nhost = h\n\n[local]\nmode = local\n"},
 
     {.what = "a port", .text = "[a]\nhost = h\n", .profile = "a", .port = "70000", .error = "port is 1..65535"},
-    {.what = "a port with a letter", .text = "[a]\nhost = h\n", .profile = "a", .port = "7o", .error = "port is 1.."},
+    {.what = "a port that is no number", .text = "[a]\nhost = h\n", .profile = "a", .port = "x", .error = "port is"},
     {.what = "a URL", .text = "[a]\nhost = h\n", .profile = "a", .host = "http://h", .error = "not a URL"},
-    {.what = "a port in the host", .text = "[a]\nhost = h\n", .profile = "a", .host = "h:1", .error = "without a port"},
+    {.what = "a port in the host that is none", .text = "[a]\nhost = h\n", .profile = "a", .host = "h:0",
+     .error = "host is HOST or HOST:PORT"},
     {.what = "no host", .text = "[a]\nhost = h\n", .profile = "a", .host = "", .error = "has no host"},
-    {.what = "a name", .text = "[a]\nhost = h\n", .profile = "a", .name = "b]c", .error = "name is a name"},
-    {.what = "no name", .text = "", .profile = "", .mode = "remote", .host = "h", .error = "name is a name"},
+    {.what = "a name", .text = "[a]\nhost = h\n", .profile = "a", .name = "b]c", .error = "has a name, with no",
+     .state = "a = music\n", .want_state = "a = music\n"},
+    {.what = "a name that client.state cannot hold", .text = "[a]\nhost = h\n", .profile = "a", .name = "b=c",
+     .error = "has a name, with no"},
+    {.what = "a name with a space at its end", .text = "[a]\nhost = h\n", .profile = "a", .name = "b ",
+     .error = "no space at its ends"},
+    {.what = "a name with a comment", .text = "[a]\nhost = h\n", .profile = "a", .name = "b #1",
+     .error = "has a name, with no"},
+    {.what = "no name", .text = "", .profile = "", .mode = "remote", .host = "h", .error = "has a name, with no"},
     {.what = "a name that is taken", .text = "[a]\nhost = h\n[b]\n", .profile = "a", .name = "b",
      .error = "there is a profile b already"},
     {.what = "a user", .text = "[a]\nhost = h\n", .profile = "a", .user = "a b", .error = "user is a name"},
@@ -101,6 +137,27 @@ static const sample samples[] = {
      .error = "one line of text"},
     {.what = "a file that is broken", .text = "[a]\nhost = h\nnonsense\n", .profile = "", .name = "b",
      .error = ":3: expected KEY = VALUE"},
+};
+
+static const removal removals[] = {
+    {.what = "delete: one in the middle", .profile = "b",
+     .text = "default = a # me\n\n# one\n[a]\nhost = h\n\n[b] # two\nhost = i\n\n# and\ntoken = x\n# token = y\n\n"
+             "# later\n\n# three\n[c]\nmode = local\n",
+     .want = "default = a # me\n\n# one\n[a]\nhost = h\n\n# later\n\n# three\n[c]\nmode = local\n",
+     .state = "a = x\nb = music\nc = y\n", .want_state = "a = x\nc = y\n"},
+    {.what = "delete: the default one, the last in the file", .profile = "a", .was_default = 1,
+     .text = "compress = no\ndefault = a\n[b]\nhost = h\n\n[a]\nhost = i", .want = "compress = no\n[b]\nhost = h\n",
+     .state = "a = music", .want_state = ""},
+    {.what = "delete: one in two parts, CRLF", .profile = "a", .was_default = 1,
+     .text = "default = b\r\ndefault = a\r\n[a]\r\nhost = h\r\n# b's\r\n[b]\r\nhost = i\r\n\r\n[a]\r\nport = 1\r\n",
+     .want = "# b's\r\n[b]\r\nhost = i\r\n"},
+    {.what = "delete: the only one", .text = "[a]\nhost = h\n", .profile = "a", .want = "", .was_default = 1},
+    {.what = "delete: one with a mistake", .text = "[a]\ncolour = red\n[b]\nhost = h\n", .profile = "a",
+     .want = "[b]\nhost = h\n", .was_default = 1},
+    {.what = "delete: local", .text = "[a]\nhost = h\n[local]\nmode = local\n", .profile = "local",
+     .error = "local is always there", .state = "local = x\n", .want_state = "local = x\n"},
+    {.what = "delete: from a file that is broken", .text = "[a]\nhost = h\nnonsense\n", .profile = "a",
+     .error = ":3: expected KEY = VALUE", .state = "a = x\n", .want_state = "a = x\n"},
 };
 
 static void edit(char *out, size_t n, const char *text) {
@@ -117,11 +174,19 @@ static void change(const sample *s, lab_profile_values *v) {
     if (s->mode) v->local = !strcmp(s->mode, "local");
 }
 
-/* the file is this now */
-static void check_file(const char *want) {
-    char *text = SDL_LoadFile(conf, NULL);
-    CHECK(want ? same_text(text, want) : !text);
+/* a file is this now */
+static void check_text(const char *path, const char *want) {
+    char *text = SDL_LoadFile(path, NULL);
+    CHECK(want ? text && same_text(text, want) : !text);
     SDL_free(text);
+}
+static void check_file(const char *want) { check_text(conf, want); }
+
+static void write_files(const char *text, const char *remembered) {
+    SDL_RemovePath(conf);
+    SDL_RemovePath(state);
+    if (text) CHECK(write_private(conf, text) == 0);
+    if (remembered) CHECK(write_private(state, remembered) == 0);
 }
 
 /* The form gets what was saved, and the file does not change when it is saved again. */
@@ -138,12 +203,13 @@ static void check_again(const lab_profile_values *now) {
 }
 
 /* the program tries this address for the profile: nothing listens there */
-static void check_program(const char *profile, const char *address) {
+static void check_program(const char *profile, const char *address, const char *project) {
     const char *const args[] = {program, "--verbose", "show", "device", "--profile", profile, NULL};
     char want[400];
     int code = 0;
     char *said = run_program(args, NULL, &code);
-    snprintf(want, sizeof want, "error: server %s (profile %s", address, profile);
+    snprintf(want, sizeof want, "error: server %s (profile %s)%s%s: ", address, profile, project ? ", project " : "",
+             project ? project : "");
     CHECK(code == 1 && said && strstr(said, want));
     if (said && !strstr(said, want)) fprintf(stderr, "  the program says: %s\n  expected: %s\n", said, want);
     SDL_free(said);
@@ -153,8 +219,7 @@ static void check_sample(const sample *s) {
     lab_profile_values was, now;
     lab_config c;
     char err[1200] = "";
-    SDL_RemovePath(conf);
-    if (s->text) CHECK(write_private(conf, s->text) == 0);
+    write_files(s->text, s->state);
     if (lab_profile_read(s->profile, &was, err, sizeof err)) memset(&was, 0, sizeof was); /* (it is broken) */
     now = was;
     change(s, &now);
@@ -162,16 +227,54 @@ static void check_sample(const sample *s) {
         CHECK(lab_profile_save(&was, &now, err, sizeof err) == -1 && strstr(err, s->error));
         if (!strstr(err, s->error)) fprintf(stderr, "  the error is \"%s\"\n", err);
         check_file(s->text);
+        check_text(state, s->state);
         return;
     }
     if (lab_profile_config(&was, &now, &c, err, sizeof err)) CHECK(strstr(s->text, "colour")); /* the one mistake */
     else CHECK(same_text(c.profile, now.name) && same_text(c.token, now.token) && same_text(c.password, now.password));
     check_file(s->text); /* (it only says how it would be) */
+    check_text(state, s->state);
     err[0] = '\0';
     CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0 && same_text(err, ""));
     check_file(s->want);
+    check_text(state, s->want_state);
+    if (lab_profile_read(now.name, &was, err, sizeof err) == 0 && s->host) { /* (a port has its own field) */
+        memcpy(now.host, was.host, sizeof now.host);
+        memcpy(now.port, was.port, sizeof now.port);
+    }
+    if (s->port) edit(now.port, sizeof now.port, was.port); /* (as the program understands it) */
     check_again(&now);
-    if (s->says) check_program(now.name, s->says);
+    if (s->says) check_program(now.name, s->says, s->project);
+}
+
+/* Lab's --profile NAME ("": none) and the program's say the same: this computer, or that there is no such profile. */
+static void check_missing(const char *profile) {
+    const char *const args[] = {program, "show", "device", *profile ? "--profile" : NULL, profile, NULL};
+    char err[1200] = "", want[1400];
+    lab_config c;
+    int code = 0, failed = lab_config_read(conf, profile, &c, err, sizeof err);
+    char *said = run_program(args, NULL, &code);
+    if (*profile) {
+        snprintf(want, sizeof want, "error: --profile %s: %s\n", profile, err);
+        CHECK(failed && code == 2 && said && same_text(said, want));
+    } else {
+        CHECK(!failed && c.local && same_text(c.profile, "local"));
+        CHECK(code == 0 && said && strstr(said, "Device: cpu, ready"));
+    }
+    SDL_free(said);
+}
+
+static void check_removal(const removal *r) {
+    char err[1200] = "";
+    int refused;
+    write_files(r->text, r->state);
+    refused = lab_profile_delete(r->profile, err, sizeof err) != 0;
+    CHECK(refused == (r->error != NULL) && strstr(err, r->error ? r->error : ""));
+    check_file(r->error ? r->text : r->want);
+    check_text(state, r->want_state);
+    if (refused) return;
+    check_missing(r->profile);
+    if (r->was_default) check_missing("");
 }
 
 /* The file is another one by the time it is saved: what others did stays, in the profile too. */
@@ -194,6 +297,31 @@ static void check_meanwhile(void) {
 static void check_mode(const char *path, unsigned want) {
     struct stat st;
     CHECK(lstat(path, &st) == 0 && (st.st_mode & 0777) == want && S_ISREG(st.st_mode));
+}
+
+/* Both files change, or neither. The one with the projects gets private, as when the program writes it. */
+static void check_both(void) {
+    lab_profile_values was, now;
+    char err[1200] = "";
+    write_files("[a]\nhost = h\n", "a = music\n");
+    CHECK(lab_profile_read("a", &was, err, sizeof err) == 0);
+    now = was;
+    edit(now.name, sizeof now.name, "b");
+    CHECK(chmod(state, 0400) == 0);
+    if (geteuid()) {
+        CHECK(lab_profile_save(&was, &now, err, sizeof err) == -1 && strstr(err, "client.state cannot be written"));
+        CHECK(lab_profile_delete("a", err, sizeof err) == -1);
+        check_file("[a]\nhost = h\n");
+        check_text(state, "a = music\n");
+    }
+    CHECK(chmod(state, 0644) == 0 && chmod(conf, 0400) == 0);
+    if (geteuid()) CHECK(lab_profile_delete("a", err, sizeof err) == -1 && strstr(err, "client.conf cannot be"));
+    check_text(state, "a = music\n");
+    CHECK(chmod(conf, 0640) == 0 && lab_profile_save(&was, &now, err, sizeof err) == 0);
+    check_text(state, "b = music\n");
+    check_mode(state, 0600);
+    check_mode(conf, 0640);
+    write_files(NULL, NULL);
 }
 
 /* Who may read the file stays; a link stays a link; a file that is read-only is not written. */
@@ -240,6 +368,7 @@ int main(int argc, char **argv) {
     }
     program = argv[1];
     snprintf(conf, sizeof conf, "%s/client.conf", argv[2]);
+    snprintf(state, sizeof state, "%s/client.state", argv[2]);
     CHECK(SDL_CreateDirectory(argv[2]));
     set_variable("NEUROMZ_CLIENT_CONFIG", conf);
     set_variable("NEUROMZ_PROJECT", NULL);
@@ -248,8 +377,15 @@ int main(int argc, char **argv) {
         fflush(stdout);
         check_sample(&samples[i]);
     }
+    for (i = 0; i < COUNT(removals); i++) {
+        printf("%s\n", removals[i].what);
+        fflush(stdout);
+        check_removal(&removals[i]);
+    }
+    write_files(NULL, NULL);
     check_meanwhile();
 #if !defined(_WIN32)
+    check_both();
     check_permissions(argv[2]);
 #endif
     return checks_done("profile");

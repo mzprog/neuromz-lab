@@ -4,12 +4,14 @@
 #include "profile.h"
 
 #include "platform.h"
+#include "state.h"
 
 #include <nmzp.h>
 
 #include <SDL3/SDL.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* the file's text, while it is changed */
@@ -137,6 +139,15 @@ static int has_control_character(const char *s) {
     return 0;
 }
 
+/* The program takes any name, but the file and client.state must have room for it as it is. */
+static int check_name(const char *name, lab_message *m) {
+    size_t n = strlen(name);
+    if (n && name[0] != ' ' && name[n - 1] != ' ' && !strpbrk(name, "]=") && !strstr(name, " #") &&
+        !has_control_character(name))
+        return 0;
+    return lab_fail(m, "a profile has a name, with no \"]\", \"=\" or \" #\" in it, and no space at its ends");
+}
+
 static void copy(char *out, size_t n, const char *was, const char *now) {
     if (strcmp(was, now)) snprintf(out, n, "%s", now);
 }
@@ -145,21 +156,20 @@ static void copy(char *out, size_t n, const char *was, const char *now) {
 static int take_changes(lab_config *c, const lab_profile_values *was, const lab_profile_values *now, lab_message *m) {
     if (has_control_character(now->host) || has_control_character(now->token) || has_control_character(now->password))
         return lab_fail(m, "a value is one line of text");
-    if ((!now->name[0] || strcmp(was->name, now->name)) && !nmzp_name_valid(now->name))
-        return lab_fail(m, "the profile's name is a name (A-Z a-z 0-9 . _ -)");
+    if ((!now->name[0] || strcmp(was->name, now->name)) && check_name(now->name, m)) return -1;
     if (strcmp(was->port, now->port)) {
-        size_t digits = strspn(now->port, "0123456789");
-        c->port = now->port[0] ? SDL_atoi(now->port) : NMZP_DEFAULT_PORT;
-        if (now->port[digits] || c->port < 1 || c->port > 65535) return lab_fail(m, "port is 1..65535");
+        long port = now->port[0] ? atol(now->port) : NMZP_DEFAULT_PORT;
+        if (port < 1 || port > 65535) return lab_fail(m, "port is 1..65535");
+        c->port = (int)port;
     }
     c->local = was->local == now->local ? c->local : now->local;
     if (strcmp(was->host, now->host)) {
-        char both[300];
-        int port;
-        snprintf(both, sizeof both, "%s:1", now->host); /* (the port has a field of its own) */
+        const char *colon = strrchr(now->host, ':');
+        int port = 0;
         if (!now->host[0]) c->host[0] = '\0';
-        else if (nmzp_parse_hostport(both, c->host, sizeof c->host, &port))
-            return lab_fail(m, "host is a name or an address (an IPv6 one in [ ]), without a port, not a URL");
+        else if (nmzp_parse_hostport(now->host, c->host, sizeof c->host, &port))
+            return lab_fail(m, "host is HOST or HOST:PORT, not a URL (the server does not speak HTTP)");
+        if (colon && !strchr(colon, ']')) c->port = port; /* (not a colon of an address in [ ]) */
     }
     if (!c->local && !c->host[0]) return lab_fail(m, "the profile has no host");
     copy(c->token, sizeof c->token, was->token, now->token);
@@ -177,14 +187,20 @@ static int has_section(const edit *e, const char *profile) {
     return *profile ? find_after(e, &f, profile, NULL, 0) : 0;
 }
 
-/* another name for a section, in all its parts, and for the default profile if it is that */
-static int rename_section(edit *e, const char *was, const char *now) {
+/* the same name in `default`, if it is there */
+static int rename_default(edit *e, const char *was, const char *now) {
     lab_conffile f;
     size_t n;
     int found;
     for (n = 0; (found = find_after(e, &f, "", "default", n)) > 0; n++)
         if (!strcmp(f.value, was) && replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
-    if (found) return -1;
+    return found;
+}
+
+/* another name for a section, in all its parts */
+static int rename_section(edit *e, const char *was, const char *now) {
+    lab_conffile f;
+    int found;
     while ((found = find_after(e, &f, was, NULL, 0)) > 0)
         if (replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
     return found;
@@ -199,6 +215,46 @@ static int add_section(edit *e, const char *profile, int local) {
     return local ? add_line(e, profile, "mode", "local") : 0;
 }
 
+/* 1 = it is the one that `default` names, by its last line; 0; -1 */
+static int is_default(const edit *e, const char *profile) {
+    lab_conffile f;
+    int found, is = 0;
+    lab_conf_begin(&f, e->path, e->text);
+    while ((found = find(&f, "", "default", e->m)) > 0) is = !strcmp(f.value, profile);
+    return found ? found : is;
+}
+
+/* Where the section ends whose header f has read: after its last key, with the comments right under that. But comments
+ * right above the next header are about what follows. */
+static size_t end_of_section(lab_conffile *f) {
+    size_t keys = f->next, end = f->next;
+    int under = 1; /* nothing but comments since the last key */
+    const char *s;
+    while ((s = lab_conf_line(f)) != NULL && *s != '[') {
+        if (!*s) under = 0;
+        else if (*s != '#' && *s != ';') keys = end = f->next, under = 1;
+        else if (under) end = f->next;
+    }
+    return s && under ? keys : end;
+}
+
+/* the end of the last line before `at` that is not empty */
+static size_t before_empty_lines(const char *text, size_t at) {
+    while (at && strchr(" \t\r\n", text[at - 1])) at--;
+    return at ? at + strcspn(text + at, "\n") + 1 : 0;
+}
+
+/* Take a section out, in all its parts, with the empty lines above them. */
+static int remove_section(edit *e, const char *profile) {
+    lab_conffile f;
+    int found;
+    while ((found = find_after(e, &f, profile, NULL, 0)) > 0) {
+        size_t at = before_empty_lines(e->text, f.at);
+        if (replace(e, at, end_of_section(&f) - at, "")) return -1;
+    }
+    return found;
+}
+
 static int change(edit *e, const lab_profile_values *was, const lab_profile_values *now) {
     static const char *const keys[] = {"host", "port", "mode", "token", "user", "password"}; /* (a new one's order) */
     static const lab_profile_values nothing = {.local = 1};
@@ -209,9 +265,10 @@ static int change(edit *e, const lab_profile_values *was, const lab_profile_valu
     if (taken) return lab_fail(e->m, "there is a profile %s already", now->name);
     if (lab_config_read_loosely(e->path, e->text, there ? was->name : "", &want, e->m) < 0) return -1;
     if (take_changes(&want, there ? was : &nothing, now, e->m)) return -1;
-    if (there ? strcmp(was->name, now->name) && rename_section(e, was->name, now->name)
-              : add_section(e, now->name, now->local))
+    if (was->name[0] && strcmp(was->name, now->name) &&
+        (rename_default(e, was->name, now->name) || rename_section(e, was->name, now->name)))
         return -1;
+    if (!there && add_section(e, now->name, now->local)) return -1;
     snprintf(want.profile, sizeof want.profile, "%s", now->name);
     /* (a new host alone would say it too, and leave a line that says the contrary) */
     if (was->local != now->local && set_lines(e, now->name, "mode", now->local ? "local" : "remote")) return -1;
@@ -231,14 +288,48 @@ static char *load(const char *path, lab_message *m) {
     return NULL;
 }
 
+static edit begin(const char *path, char *text, lab_message *m) {
+    edit e = {path, text, strstr(text, "\r\n") ? "\r\n" : "\n", m};
+    return e;
+}
+
 /* the text of the file at path with the changes, to free; NULL: it cannot be */
 static char *changed(const char *path, const lab_profile_values *was, const lab_profile_values *now, lab_message *m) {
-    edit e = {path, load(path, m), "\n", m};
-    if (!e.text) return NULL;
-    if (strstr(e.text, "\r\n")) e.eol = "\r\n";
+    char *text = load(path, m);
+    edit e;
+    if (!text) return NULL;
+    e = begin(path, text, m);
     if (!change(&e, was, now)) return e.text;
     SDL_free(e.text);
     return NULL;
+}
+
+/* the same without the profile */
+static char *without(const char *path, const char *profile, lab_message *m) {
+    char *text = load(path, m);
+    edit e;
+    int is;
+    if (!text) return NULL;
+    e = begin(path, text, m);
+    is = is_default(&e, profile);
+    if (is >= 0 && (!is || !set_lines(&e, "", "default", "")) && !remove_section(&e, profile)) return e.text;
+    SDL_free(e.text);
+    return NULL;
+}
+
+/* Write the text (which is freed), and give what is remembered for the profile `was` to `now`: both, or neither. */
+static int keep(const char *path, char *text, const char *was, const char *now, lab_message *m) {
+    char *before = text ? load(path, m) : NULL;
+    int failed = !before;
+    if (before && lab_platform_replace_file(path, text, 0))
+        failed = lab_fail(m, "%s cannot be written: %s", path, SDL_GetError());
+    if (!failed && *was && strcmp(was, now) && lab_state_move(path, was, now, m)) {
+        failed = 1;
+        lab_platform_replace_file(path, before, 0);
+    }
+    SDL_free(before);
+    SDL_free(text);
+    return failed ? -1 : 0;
 }
 
 int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t errn) {
@@ -265,13 +356,17 @@ int lab_profile_read(const char *name, lab_profile_values *v, char *err, size_t 
 
 int lab_profile_save(const lab_profile_values *was, const lab_profile_values *now, char *err, size_t errn) {
     lab_message m = {err, errn};
-    char path[1024], *text;
-    int failed;
+    char path[1024];
     lab_config_path(path, sizeof path);
-    if (!(text = changed(path, was, now, &m))) return -1;
-    failed = lab_platform_replace_file(path, text);
-    SDL_free(text);
-    return failed ? lab_fail(&m, "%s cannot be written: %s", path, SDL_GetError()) : 0;
+    return keep(path, changed(path, was, now, &m), was->name, now->name, &m);
+}
+
+int lab_profile_delete(const char *name, char *err, size_t errn) {
+    lab_message m = {err, errn};
+    char path[1024];
+    if (!strcmp(name, LAB_LOCAL_PROFILE)) return lab_fail(&m, "the profile %s is always there", name);
+    lab_config_path(path, sizeof path);
+    return keep(path, without(path, name, &m), name, "", &m);
 }
 
 int lab_profile_config(const lab_profile_values *was, const lab_profile_values *now, lab_config *c, char *err,

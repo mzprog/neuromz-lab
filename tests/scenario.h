@@ -76,7 +76,7 @@ typedef struct scenario {
     const char *name;
     void (*prepare)(void);
     int check_ms, job_ms; /* the backend's intervals */
-    step steps[12]; /* (the last one empty) */
+    step steps[14]; /* (the last one empty) */
 } scenario;
 
 extern Uint64 step_since; /* when the step before ended */

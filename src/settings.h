@@ -23,8 +23,11 @@ typedef struct lab_settings {
     nodis_node *no_token;                 /* or nothing */
     nodis_node *account, *user;           /* a row, for a login with a password */
     lab_secret token, password;
-    nodis_node *outcome, *test, *save;
+    nodis_node *outcome, *test, *remove, *save;
     lab_profile_values was; /* the form as it was filled; its name "": a new profile */
+    int was_with_password;  /* the login that was chosen then */
+    char wanted[64];        /* the profile to show next, if the user agrees; "": a new one */
+    void (*agreed)(struct lab_settings *s); /* what the open question is about; NULL: none is open */
 } lab_settings;
 
 /* Build it in its page, under the title. */
@@ -33,7 +36,7 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
 void lab_settings_free(lab_settings *s);
 /* The page is about to show: the form gets the profile in use, unless something in it is not saved. */
 void lab_settings_open(lab_settings *s);
-/* Begin a new profile. */
+/* Begin a new profile; what is not saved in the form is asked about first. */
 void lab_settings_add(lab_settings *s);
 /* Show which profiles there are; the form stays as it is. */
 void lab_settings_show(lab_settings *s, const lab_status *status);

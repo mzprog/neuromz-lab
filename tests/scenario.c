@@ -184,12 +184,12 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
-/* the number of a server's port is in a text of n or of what is in it, but for the field where the user sets it */
+/* the number of a server's port is in a text of n or of what is in it, but for the fields where the user sets it */
 static int shows_port(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
     size_t i;
     nodis_node *k;
-    if (n == app->settings.port) return 0;
+    if (n == app->settings.port || n == app->settings.host) return 0;
     for (i = 0; i < COUNT(keys); i++) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;

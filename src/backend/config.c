@@ -13,6 +13,7 @@
 
 #include "conffile.h"
 #include "platform.h"
+#include "state.h"
 
 #include <SDL3/SDL.h>
 #include <neuromz.h>
@@ -23,7 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LOCAL "local"
 #define DEFAULT_PASSWORD_ENV "NEUROMZ_PASSWORD"
 
 /* ------------------------------------------------------------------- keys */
@@ -70,8 +70,8 @@ static int one_of(const char *s, const char *a, const char *b) { return !strcmp(
 /* a key of the profile */
 static int set_key(lab_config *c, const lab_conffile *f, const char *key, const char *value, lab_message *m) {
     if (!strcmp(key, "mode")) {
-        if (!one_of(value, LOCAL, "remote")) return lab_fail_at(m, f, "mode is local or remote");
-        c->local = !strcmp(value, LOCAL);
+        if (!one_of(value, LAB_LOCAL_PROFILE, "remote")) return lab_fail_at(m, f, "mode is local or remote");
+        c->local = !strcmp(value, LAB_LOCAL_PROFILE);
         return 0;
     }
     if (!strcmp(key, "host")) { /* (it says "remote" too) */
@@ -162,22 +162,6 @@ static int read_text(lab_config *c, const char *path, const char *text, const ch
     return found < 0 ? -1 : 0;
 }
 
-/* The project `neuromz project use` remembers for the profile: "PROFILE = PROJECT" lines in client.state, beside
- * the configuration. */
-static void remembered_project(lab_config *c, const char *path) {
-    char state[1100], *text, *s;
-    const char *slash = strrchr(path, '/');
-    lab_conffile f;
-    if (!slash) slash = strrchr(path, '\\');
-    snprintf(state, sizeof state, "%.*sclient.state", slash ? (int)(slash - path + 1) : 0, path);
-    if (!(text = SDL_LoadFile(state, NULL))) return;
-    lab_conf_begin(&f, state, text);
-    while ((s = lab_conf_line(&f)) != NULL)
-        if (!lab_conf_split(&f, s) && !strcmp(f.key, c->profile[0] ? c->profile : "-") && nmzp_name_valid(f.value))
-            snprintf(c->project, sizeof c->project, "%s", f.value);
-    SDL_free(text);
-}
-
 /* the values that the program checks when it starts, whatever the profile */
 static int check_preferences(const lab_config *c, lab_message *m) {
     nmz_cpu_kernels kernels;
@@ -209,17 +193,17 @@ int lab_config_read_text(const char *path, const char *text, const char *profile
     lab_message m = {err, errn};
     clear(c);
     if (text && read_text(c, path, text, profile, &m)) return -1;
-    if (!c->profile[0] && *profile && strcmp(profile, LOCAL)) {
+    if (!c->profile[0] && *profile && strcmp(profile, LAB_LOCAL_PROFILE)) {
         snprintf(c->profile, sizeof c->profile, "%s", profile);
         if (!text) return lab_fail(&m, "no client configuration at %s", path);
         return lab_fail(&m, "no [%s] in %s", profile, path);
     }
-    remembered_project(c, path);
+    lab_state_project(path, c->profile[0] ? c->profile : "-", c->project, sizeof c->project); /* (`project use`) */
     if (project && *project) snprintf(c->project, sizeof c->project, "%s", project);
     if (c->project[0] && !nmzp_name_valid(c->project))
         return lab_fail(&m, "the project '%s' (NEUROMZ_PROJECT) is not a valid name", c->project);
     if (!c->local && !c->host[0]) return lab_fail(&m, "the profile %s has no host", c->profile);
-    if (!c->profile[0]) snprintf(c->profile, sizeof c->profile, LOCAL);
+    if (!c->profile[0]) snprintf(c->profile, sizeof c->profile, LAB_LOCAL_PROFILE);
     return check_preferences(c, &m);
 }
 
@@ -228,6 +212,14 @@ int lab_config_read(const char *path, const char *profile, lab_config *c, char *
     int failed = lab_config_read_text(path, text, profile, c, err, errn);
     SDL_free(text);
     return failed;
+}
+
+void lab_config_default(char *out, size_t n) {
+    char path[1024], ignored[1200];
+    lab_config c;
+    lab_config_path(path, sizeof path);
+    lab_config_read(path, "", &c, ignored, sizeof ignored);
+    snprintf(out, n, "%s", c.profile);
 }
 
 int lab_config_read_loosely(const char *path, const char *text, const char *profile, lab_config *c, lab_message *m) {
@@ -276,8 +268,8 @@ size_t lab_config_profiles(const char *path, lab_profile **out) {
         if (f.section[0] && !has_profile(*out, n, f.section) && (more = add_profile(out, &n, f.section, text)) != 0)
             break;
     }
-    if (!more && !has_profile(*out, n, first) && !has_profile(*out, n, LOCAL))
-        more = add_profile(out, &n, LOCAL, "");
+    if (!more && !has_profile(*out, n, first) && !has_profile(*out, n, LAB_LOCAL_PROFILE))
+        more = add_profile(out, &n, LAB_LOCAL_PROFILE, "");
     SDL_free(text);
     if (!more) return n;
     free(*out);

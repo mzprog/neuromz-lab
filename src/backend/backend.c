@@ -133,6 +133,21 @@ static void keep_password(lab_backend *b, const char *profile, const char *passw
     b->passwords = k;
 }
 
+/* the login is the same, on the same server */
+static int same_login(const lab_profile_values *a, const lab_profile_values *b) {
+    return !strcmp(a->host, b->host) && !strcmp(a->port, b->port) && !strcmp(a->user, b->user) &&
+           !strcmp(a->password, b->password);
+}
+
+/* A profile was saved: the password given for it stays only with the login it was for, also under another name. */
+static void move_password(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now) {
+    char password[sizeof b->passwords->password];
+    snprintf(password, sizeof password, "%s", password_for(b, was->name));
+    forget_password(b, was->name);
+    forget_password(b, now->name);
+    if (password[0] && same_login(was, now)) keep_password(b, now->name, password);
+}
+
 /* ------------------------------------------------------------- to the UI */
 
 /* on the window's loop */
@@ -652,19 +667,33 @@ void lab_backend_cancel_test(lab_backend *b) {
     if (b) leave(b, &b->test);
 }
 
-int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now, char *err,
-                             size_t errn) {
+/* The profile `was` is another one now: when it is in use, `next` is used from now on. Else only the list changes. */
+static int after_change(lab_backend *b, const char *was, const char *next, char *err, size_t errn) {
     session *n = b->now;
     lab_message m = {err, errn};
-    if (lab_profile_save(was, now, err, errn)) return -1;
-    forget_password(b, was->name); /* it was for the old values */
-    if (was->name[0] && !strcmp(was->name, in_use(b)))
-        return lab_backend_switch(b, now->name) ? lab_fail(&m, "it is saved, but there is no memory to connect") : 0;
+    if (*was && !strcmp(was, in_use(b)))
+        return lab_backend_switch(b, next) ? lab_fail(&m, "client.conf is changed, but there is no memory to connect")
+                                           : 0;
     SDL_LockMutex(n->mutex);
     n->list = 1;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
     return 0;
+}
+
+int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now, char *err,
+                             size_t errn) {
+    if (lab_profile_save(was, now, err, errn)) return -1;
+    move_password(b, was, now);
+    return after_change(b, was->name, now->name, err, errn);
+}
+
+int lab_backend_delete_profile(lab_backend *b, const char *name, char *err, size_t errn) {
+    char first[64];
+    lab_config_default(first, sizeof first);
+    if (lab_profile_delete(name, err, errn)) return -1;
+    forget_password(b, name);
+    return after_change(b, name, strcmp(name, first) ? name : "", err, errn);
 }
 
 int lab_backend_save_password(lab_backend *b, char *err, size_t errn) {

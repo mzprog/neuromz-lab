@@ -94,8 +94,17 @@ static void fill(lab_settings *s, const lab_profile_values *v) {
     lab_str(s->password.input, "placeholder", v->has_source ? "From where the profile says" : "Asked when connecting");
     arrange(s);
     say(s, "", nodis_window_theme(s->app->win)->text_muted);
+    lab_enable(s->remove, v->name[0] && strcmp(v->name, LAB_LOCAL_PROFILE));
     s->was.has_source = v->has_source;
     read_form(s, &s->was); /* (what the form cannot show is no change) */
+    s->was_with_password = with_password(s);
+}
+
+/* something in the form is not saved */
+static int is_changed(lab_settings *s) {
+    lab_profile_values now;
+    if (!text_of(s->mode, "value")[0]) return 0; /* it was never filled */
+    return read_form(s, &now) || memcmp(&now, &s->was, sizeof now) || with_password(s) != s->was_with_password;
 }
 
 /* Fill the form with a profile, as it is in the file now. */
@@ -109,17 +118,61 @@ static void load(lab_settings *s, const char *name) {
     if (s->app->status) lab_settings_show(s, s->app->status);
 }
 
+/* ---------------------------------------------------------- the questions */
+
+static void on_answer(nodis_window *win, nodis_dialog_result result, void *user) {
+    lab_settings *s = user;
+    void (*agreed)(lab_settings *) = s->agreed;
+    (void)win;
+    s->agreed = NULL;
+    if (result == NODIS_DIALOG_RESULT_OK) agreed(s);
+}
+
+/* Call agreed(s) if the user clicks the button `yes`. */
+static void ask(lab_settings *s, const char *title, const char *text, const char *yes, void (*agreed)(lab_settings *)) {
+    s->agreed = agreed;
+    lab_check(nodis_window_confirm(s->app->win, title, text, yes, NULL, on_answer, s));
+}
+
+static void load_wanted(lab_settings *s) { load(s, s->wanted); }
+
+/* Show another profile, or a new one (""), in the form. */
+static void go_to(lab_settings *s, const char *name) {
+    snprintf(s->wanted, sizeof s->wanted, "%s", name);
+    if (is_changed(s)) ask(s, "Discard changes?", "The changes in the form are not saved.", "Discard", load_wanted);
+    else load_wanted(s);
+}
+
+static void delete_profile(lab_settings *s) {
+    const nodis_theme *t = nodis_window_theme(s->app->win);
+    char name[64], text[100], err[1200];
+    if (lab_backend_delete_profile(s->app->backend, s->was.name, err, sizeof err)) {
+        say(s, err, t->danger);
+        return;
+    }
+    snprintf(text, sizeof text, "%s is deleted", s->was.name);
+    lab_config_default(name, sizeof name);
+    load(s, name);
+    say(s, text, t->success);
+}
+
 /* -------------------------------------------------------- what is clicked */
 
 static void on_profile(nodis_event *ev, void *user) {
-    char name[64];
-    snprintf(name, sizeof name, "%s", text_of(nodis_node_first_child(ev->current), "text"));
-    load(user, name);
+    go_to(user, text_of(nodis_node_first_child(ev->current), "text"));
 }
 
 static void on_add(nodis_event *ev, void *user) {
     (void)ev;
-    load(user, "");
+    go_to(user, "");
+}
+
+static void on_delete(nodis_event *ev, void *user) {
+    lab_settings *s = user;
+    char text[200];
+    (void)ev;
+    snprintf(text, sizeof text, "%s will be removed from client.conf. This cannot be undone.", s->was.name);
+    ask(s, "Delete this profile?", text, "Delete", delete_profile);
 }
 
 /* what was found is about other values */
@@ -283,6 +336,9 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
     s->test = lab_quiet_button(buttons, "Test connection", t);
     lab_on_click(s->test, on_test, s);
     lab_spacer(buttons);
+    s->remove = lab_quiet_button(buttons, "Delete", t);
+    lab_color(s->remove, "color", t->danger);
+    lab_on_click(s->remove, on_delete, s);
     s->save = lab_node(buttons, "button");
     lab_str(s->save, "text", "Save");
     lab_on_click(s->save, on_save, s);
@@ -299,12 +355,10 @@ void lab_settings_free(lab_settings *s) {
 /* --------------------------------------------------------------- the page */
 
 void lab_settings_open(lab_settings *s) {
-    lab_profile_values now;
-    if (!text_of(s->mode, "value")[0] || (!read_form(s, &now) && !memcmp(&now, &s->was, sizeof now)))
-        load(s, s->app->status ? s->app->status->profile : "");
+    if (!is_changed(s)) load(s, s->app->status ? s->app->status->profile : "");
 }
 
-void lab_settings_add(lab_settings *s) { load(s, ""); }
+void lab_settings_add(lab_settings *s) { go_to(s, ""); }
 
 static void add_entry(lab_settings *s, const char *name, const char *where, int chosen) {
     const nodis_theme *t = nodis_window_theme(s->app->win);

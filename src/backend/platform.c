@@ -35,7 +35,7 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
     return 0;
 }
 
-int lab_platform_replace_file(const char *path, const char *text) {
+int lab_platform_replace_file(const char *path, const char *text, int is_private) {
     return SDL_SaveFile(path, text, strlen(text)) ? 0 : -1;
 }
 
@@ -81,16 +81,16 @@ static int write_all(int fd, const char *text) {
     return fsync(fd);
 }
 
-/* the mode and the owner of the file that it will replace */
-static int look_as(int fd, const struct stat *st) {
+/* the owner and the mode of the file that it will replace */
+static int look_as(int fd, const struct stat *st, int is_private) {
     struct stat own;
     if (fstat(fd, &own)) return -1;
     if ((own.st_uid != st->st_uid || own.st_gid != st->st_gid) && fchown(fd, st->st_uid, st->st_gid)) return -1;
-    return fchmod(fd, st->st_mode & 07777);
+    return fchmod(fd, is_private ? 0600 : st->st_mode & 07777);
 }
 
 /* A new file beside it takes its place: nobody reads half of it, and it is not lost when the disk is full. */
-static int replace_file(const char *path, const char *text) {
+static int replace_file(const char *path, const char *text, int is_private) {
     size_t size = strlen(path) + 8;
     char *beside = malloc(size);
     struct stat st;
@@ -99,7 +99,7 @@ static int replace_file(const char *path, const char *text) {
     snprintf(beside, size, "%s.XXXXXX", path);
     fd = (there && access(path, W_OK)) ? -1 : mkstemp(beside); /* (it is the user's alone) */
     if (fd >= 0) {
-        failed = (there && look_as(fd, &st)) || write_all(fd, text);
+        failed = (there && look_as(fd, &st, is_private)) || write_all(fd, text);
         error = errno;
         if (close(fd) && !failed) failed = 1, error = errno;
         if (!failed && rename(beside, path)) failed = 1, error = errno;
@@ -110,7 +110,7 @@ static int replace_file(const char *path, const char *text) {
     return failed ? -1 : 0;
 }
 
-int lab_platform_replace_file(const char *path, const char *text) {
+int lab_platform_replace_file(const char *path, const char *text, int is_private) {
     char *file = realpath(path, NULL); /* what a link leads to; NULL: there is no file */
     int failed;
     if (!file && strrchr(path, '/')) {
@@ -118,7 +118,7 @@ int lab_platform_replace_file(const char *path, const char *text) {
         if (folder && *folder) SDL_CreateDirectory(folder);
         SDL_free(folder);
     }
-    failed = replace_file(file ? file : path, text);
+    failed = replace_file(file ? file : path, text, is_private);
     if (failed) SDL_SetError("%s", strerror(errno));
     free(file);
     return failed;

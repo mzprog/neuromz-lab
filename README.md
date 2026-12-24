@@ -27,14 +27,21 @@ client.conf"); the file's other profiles still work with it.
 ## Settings
 
 "Settings" in the avatar's menu lists the profiles, with a form for the one chosen: its name, this computer or a server,
-the host and the port, and the token, or the user and the password. "Test connection" tries what is in the form, without
-saving it. "Add profile", there or in the avatar's menu, begins a new one.
+the host and the port, and the token, or the user and the password. It takes what `neuromz` takes: any name that the
+file can hold, and `HOST` or `HOST:PORT`. "Test connection" tries what is in the form, without saving it. "Add profile",
+there or in the avatar's menu, begins a new one. When something in the form is not saved, Lab asks before another
+profile takes its place.
 
 "Save" reads the file again and changes in it only the values that were changed in the form. Comments, the order, all
 other keys and what others changed meanwhile stay, and so do the file's permissions. When the current profile was
 edited, Lab connects again. A value that the file cannot hold is refused: one with ` #` in it, or with a space at an
-end. A new name does not take along the project that `neuromz project use` remembers for the old one, in
-`client.state`.
+end. Another name goes also into `default =`, and into `client.state`, where `neuromz project use` remembers a project
+for the profile.
+
+"Delete" asks, then takes the profile out of both files, and `default =` too if it names that profile. Comments above a
+profile stay. The profile `local` cannot be deleted: `neuromz` always has it. After that, Lab does what `neuromz` does
+without the profile. When it was the default one, that is this computer. When it was the current one, but only chosen in
+"Switch profile", as with `--profile NAME`, there is `no [NAME]` in the file, and Lab says so until another is chosen.
 
 ## Home
 
@@ -69,9 +76,9 @@ files, and checks that `neuromz` reads the same from them. The profile test chan
 the last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it
 again; they never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a
 small model trains (this needs the program `script`, of util-linux). The switch tests go from one profile to another,
-between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add and
-test profiles in the Settings page, and give passwords in the dialog. Both programs are built from `../neuromz-cli`
-and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add,
+test and delete profiles in the Settings page, and give passwords in the dialog. Both programs are built from
+`../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -95,7 +102,8 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/assets.c`, `src/ui.c`, `src/format.c` | loading the fonts and icons; helpers to build nodes; times and sizes as text |
 | `src/backend/backend.c` | what talks to NeuroMZ: a thread for the profile in use, which connects and checks; the UI sees `backend.h` and `status.h` only |
 | `src/backend/config.c`, `src/backend/conffile.c` | the client configuration, and the format of its file |
-| `src/backend/profile.c` | changes a profile in that file |
+| `src/backend/profile.c` | changes or deletes a profile in that file |
+| `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |

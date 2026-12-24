@@ -13,6 +13,8 @@
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define JOB_MS 100
 #define SOON_MS 300
+#define LAG_S 0.5
+#define ROUNDED_S 0.5 /* ("17s") */
 
 /* ------------------------------------------------------ the training job */
 
@@ -69,6 +71,9 @@ static void start_waiting(void) {
     waiting = start_program(args, NULL, 0);
 }
 
+/* the shorter of two times, or the one that is known */
+static double shorter(double a, double b) { return a < 0 || (b >= 0 && b < a) ? b : a; }
+
 /* keep what Home shows of the job now, as the program would say it */
 static void note_job(void) {
     const nodis_node *body = app->home.running.body;
@@ -99,8 +104,8 @@ static void note_job(void) {
     for (i = 0; i < home_count; i++) {
         known = &home_lines[i];
         if (strcmp(known->text, now.text) || strcmp(known->loss, now.loss) || strcmp(known->val, now.val)) continue;
-        known->left = SDL_min(known->left, now.left);
-        known->plan = SDL_min(known->plan, now.plan);
+        known->left = shorter(known->left, now.left);
+        known->plan = shorter(known->plan, now.plan);
         known->most_left = SDL_max(known->most_left, now.left);
         known->most_plan = SDL_max(known->most_plan, now.plan);
         return;
@@ -125,9 +130,38 @@ static int read_line(const char *line, job_line *j) {
 }
 
 static int within(double value, double least, double most, double off) {
-    if (value < 0 || least < 0 || (value >= least - off && value <= most + off)) return 1; /* (-1: not known yet) */
+    if (value >= least - off && value <= most + off) return 1;
     fprintf(stderr, "  the program says %.1f s, Home %.1f to %.1f s\n", value, least, most);
     return 0;
+}
+
+/* The program's times, against those that Home said in the same epoch at the same percent of the stage: they are about
+ * that point, whatever the phase. They count when both know them. At one percent such a time grows as the seconds go
+ * by, the faster the less is done, and the two do not look at the same moment: LAG_S apart is right. */
+static void compare_times(const job_line *j, int *timed, int *planned) {
+    size_t i, point = (size_t)(strstr(j->text, "  epoch ") - j->text) + strlen("  epoch 1/2");
+    job_line home = {.left = -1, .plan = -1, .most_left = -1, .most_plan = -1};
+    int stage = 0, stages = 0, percent = 0;
+    double off;
+    CHECK(sscanf(j->text, "stage %d/%d  %d%%", &stage, &stages, &percent) == 3);
+    for (i = 0; i < home_count; i++) {
+        const job_line *k = &home_lines[i];
+        if (strncmp(k->text, j->text, point)) continue;
+        home.left = shorter(home.left, k->left);
+        home.plan = shorter(home.plan, k->plan);
+        home.most_left = SDL_max(home.most_left, k->most_left);
+        home.most_plan = SDL_max(home.most_plan, k->most_plan);
+    }
+    off = ROUNDED_S + LAG_S * (100 - percent) / percent;
+    if (j->left >= 0 && home.left >= 0) {
+        CHECK(within(j->left, home.left, home.most_left, off));
+        ++*timed;
+    }
+    if (j->plan >= 0 && home.plan >= 0) {
+        off += LAG_S * (stages - stage) * 100 / percent;
+        CHECK(within(j->plan, home.plan, home.most_plan, off));
+        ++*planned;
+    }
 }
 
 /* Home showed this loss and this validation loss in that stage, not in the same state */
@@ -159,6 +193,7 @@ static void compare_with_wait(void) {
         snprintf(percent, sizeof percent, "%.*s", (int)strcspn(j.text, "%"), j.text);
         if (!strncmp(percent, "stage 1/", 8) && strcmp(percent, before)) j.plan = -1;
         snprintf(before, sizeof before, "%s", percent);
+        compare_times(&j, &timed, &planned);
         for (i = 0; i < home_count && strcmp(home_lines[i].text, j.text); i++) {
         }
         if (i == home_count) { /* a state shorter than Home's interval */
@@ -175,16 +210,12 @@ static void compare_with_wait(void) {
             continue;
         }
         same++;
-        timed += j.left >= 0;
-        planned += j.plan >= 0;
-        CHECK(within(j.left, home_lines[i].left, home_lines[i].most_left, 1.0));
-        CHECK(within(j.plan, home_lines[i].plan, home_lines[i].most_plan, 2.0));
     }
     SDL_free(text);
-    printf("figures: %d states of `jobs wait` the same on Home (%d with the stage's time left, %d with the "
-           "plan's), %d too short for Home\n",
-           same, timed, planned, other);
-    CHECK(same >= 3 && timed >= 1 && planned >= 1);
+    printf("figures: %d states of `jobs wait` the same on Home, %d too short for Home; the stage's time left compared "
+           "%d times, the plan's %d times\n",
+           same, other, timed, planned);
+    CHECK(same >= 3 && timed >= 3 && planned >= 1);
     CHECK(val[0] && same_text(last_val, val));
 }
 

@@ -7,6 +7,8 @@
 
 #include <stddef.h>
 
+#define LAB_LOCAL_PROFILE "local" /* it is always there: this computer, unless the file has another one of this name */
+
 /* a profile, with the preferences in force for it */
 typedef struct lab_config {
     char profile[64]; /* its name; "local" when the file has no default profile, or there is no file */
@@ -30,7 +32,9 @@ void lab_config_path(char *out, size_t n);
  * there. 0 = read (no file: this computer); -1 = it is not there, or broken: err says why as the program does
  * ("PATH:LINE: what is wrong"). */
 int lab_config_read(const char *path, const char *profile, lab_config *c, char *err, size_t errn);
-/* the same from the text of the file at path; NULL: there is no file */
+/* the name of the profile that is read for "" */
+void lab_config_default(char *out, size_t n);
+/* lab_config_read from the text of the file at path; NULL: there is no file */
 int lab_config_read_text(const char *path, const char *text, const char *profile, lab_config *c, char *err,
                          size_t errn);
 /* The profiles in the file at path, in its order, into *out (to free); returns how many. When the file has no default

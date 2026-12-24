@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 467bbdd. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit 812a2c2. The notes that Nodis has answered since say so at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -204,3 +204,14 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   but a page that shows gets none.
 - **Steps:** look for a function that sets the focus in nodis.h.
 - **Blocking:** no. The user clicks the field first.
+
+## 18. The message of a confirm does not wrap
+
+- **Kind:** missing feature
+- **Where:** nodis_window_confirm and nodis_window_alert
+- **Tried:** "NAME will be removed from client.conf. This cannot be undone.", with the longest name (63 characters),
+  in a window 820 wide.
+- **Expected:** the message goes on in a new row, as a label with "wrap" (note 12).
+- **Actual:** it is one line, as nodis.h says: the dialog is as wide as the window, and the text ends in "…".
+- **Steps:** nodis_window_confirm with a message of 120 characters in a window 820 wide.
+- **Blocking:** no. Lab keeps its messages short, with the name first.

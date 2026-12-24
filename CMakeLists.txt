@@ -68,7 +68,7 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/backend.c src/backend/conffile.c src/backend/config.c
                                src/backend/devices.c src/backend/jobs.c src/backend/platform.c src/backend/profile.c
-                               src/backend/server.c)
+                               src/backend/server.c src/backend/state.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
@@ -161,7 +161,7 @@ foreach(s all job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
   list(APPEND LAB_TESTS switch-${s})
 endforeach()
-foreach(s edit add password save cancel login silent)
+foreach(s edit add password save cancel login discard delete missing silent)
   add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})

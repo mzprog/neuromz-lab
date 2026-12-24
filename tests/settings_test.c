@@ -24,6 +24,13 @@ static int file_has(const char *want) {
     return found;
 }
 
+static int file_has_password(void) {
+    char *text = SDL_LoadFile(conf, NULL);
+    int found = text && strstr(text, "password");
+    SDL_free(text);
+    return found;
+}
+
 static char *kept; /* the file, as it was */
 static void keep_file(void) {
     SDL_free(kept);
@@ -75,6 +82,30 @@ static void choose(const char *name) {
         return;
     }
     CHECK(!"the profile is in the list");
+}
+
+/* a question is open; its Cancel button has the focus */
+static int asks(void) { return form()->agreed != NULL; }
+static void escape(void) { press(SDLK_ESCAPE); }
+static void agree(void) {
+    press(SDLK_TAB);
+    press(SDLK_RETURN);
+}
+
+/* the project that `neuromz project use` remembers for the profiles */
+static void write_state(const char *text) {
+    char path[1024];
+    in_dir(path, sizeof path, "client.state");
+    CHECK(write_private(path, text) == 0);
+}
+static int state_is(const char *want) {
+    char path[1024], *text;
+    int same;
+    in_dir(path, sizeof path, "client.state");
+    text = SDL_LoadFile(path, NULL);
+    same = text && same_text(text, want);
+    SDL_free(text);
+    return same;
 }
 
 /* the option after the one chosen */
@@ -130,6 +161,7 @@ static void change_host(void) {
 }
 static int is_reconnected(void) { return connected() && !strcmp(app->status->host, "localhost"); }
 static void at_reconnected(void) {
+    CHECK(same_text(app->status->role_project, "music"));
     check_connection(theme->success, "Connected · localhost");
     CHECK(shows_outcome("Saved") && says(form()->host, "value", "localhost"));
     CHECK(file_has("default = gpu\n[gpu]\nhost = localhost\nport = ") && file_has("\n# later\n[other]\nhost = far"));
@@ -142,7 +174,11 @@ static void at_reconnected(void) {
 static int is_renamed(void) { return connected() && !strcmp(app->status->profile, "main"); }
 static void at_renamed(void) {
     CHECK(file_has("default = main\n[main]\nhost = localhost\n"));
-    CHECK(has(form()->list, "|main|localhost · current") && has(app->topbar.role, "trainer · main"));
+    CHECK(state_is("other = x\nmain = music\n") && same_text(app->status->role_project, "music"));
+    cli("project", "list", NULL, NULL);
+    CHECK(cli_says("music"));
+    CHECK(has(form()->list, "|main|localhost · current"));
+    CHECK(has(app->topbar.role, " · main") && has(app->topbar.role, app->status->role));
     retype(form()->port, "0");
     click(form()->save);
     keep_file();
@@ -176,8 +212,16 @@ static void type_new(void) {
     retype(form()->token.input, "wrong");
     click(form()->test);
 }
+/* HOST:PORT, as the program takes it */
+static void retype_address(void) {
+    static char address[40];
+    snprintf(address, sizeof address, HOST ":%d", studio.port);
+    retype(form()->host, address);
+}
 static int is_unauthorized(void) { return shows_outcome("unauthorized: "); }
 static void at_unauthorized(void) {
+    retype(form()->port, "1"); /* the one with the host counts */
+    retype_address();
     CHECK(connected() && !strcmp(app->status->profile, "gpu") && file_is_as_before());
     CHECK(!(nodis_node_state(form()->test) & NODIS_STATE_DISABLED));
     retype(form()->token.input, studio.token);
@@ -255,9 +299,20 @@ static void server_is_back(void) {
     start_server(&gpu);
     lab_backend_refresh(app->backend);
 }
+/* another name is not another login: the password goes on */
 static void at_boss_still(void) {
     CHECK(file_is_as_before());
-    close_window();
+    open_settings();
+}
+static void rename_it(void) {
+    retype(form()->name, "my gpu");
+    click(form()->save);
+}
+static int is_my_gpu(void) { return is_boss() && !strcmp(app->status->profile, "my gpu"); }
+static void at_my_gpu(void) {
+    CHECK(file_has("default = my gpu\n[my gpu]\n") && !file_has_password());
+    retype(form()->host, "localhost"); /* this one is: it is asked for */
+    press(SDLK_RETURN);
 }
 
 /* saved: the profile has it, and nothing else in the file changed */
@@ -291,7 +346,6 @@ static void at_cleared(void) {
     close_window();
 }
 
-static void escape(void) { press(SDLK_ESCAPE); }
 static int is_left(void) { return is_closed() && in_window(app->home.retry); }
 static void at_left(void) {
     CHECK(not_connected() && has(app->home.problem, "|no password for boss"));
@@ -341,11 +395,116 @@ static void test_and_close(void) {
     click(form()->test);
 }
 
+/* ------------------------------------------- steps: changes that are not saved */
+
+static void change_and_leave(void) {
+    retype(form()->host, "elsewhere");
+    choose("local");
+}
+static int is_kept(void) { return !asks(); }
+static void leave_again(void) {
+    CHECK(is_gpu() && says(form()->host, "value", "elsewhere") && says(form()->title, "text", "gpu"));
+    choose("local");
+}
+static void at_discarded(void) {
+    CHECK(file_is_as_before());
+    choose("gpu"); /* nothing is changed: no question */
+}
+static void change_login(void) {
+    CHECK(!asks() && says(form()->host, "value", HOST));
+    pick_next(form()->login);
+}
+static void add_after_login(void) { from_menu(1); }
+static void at_new_form(void) {
+    CHECK(!asks() && says(form()->host, "value", "") && says(form()->login, "value", "token"));
+    CHECK(nodis_node_state(form()->remove) & NODIS_STATE_DISABLED);
+    retype(form()->name, "x");
+    click(form()->add);
+}
+static void at_no_answer(void) {
+    CHECK(is_new() && says(form()->name, "value", "x"));
+    lab_app_show(app, LAB_PAGE_JOBS); /* another page is no loss: it does not ask */
+    from_menu(0);
+}
+static void at_same_form(void) {
+    CHECK(!asks() && says(form()->name, "value", "x") && file_is_as_before());
+    close_window();
+}
+
+/* ----------------------------------------------------- steps: a profile goes */
+
+/* the default profile gpu, then studio; projects are remembered for both */
+static void with_projects(void) {
+    char text[1024];
+    with_server();
+    new_server(&studio);
+    snprintf(text, sizeof text,
+             "# mine\ndefault = gpu\n\n[gpu]\nhost = " HOST "\nport = %d\ntoken = " TOKEN "\n\n# the office\n[studio]\n"
+             "host = " HOST "\nport = %d\ntoken = %s\n\n[local]\nmode = local\n", gpu.port, studio.port, studio.token);
+    CHECK(write_private(conf, text) == 0);
+    write_state("studio = chess\ngpu = music\n");
+}
+static void see_local(void) {
+    CHECK(!(nodis_node_state(form()->remove) & NODIS_STATE_DISABLED));
+    choose("local");
+}
+static void at_local_stays(void) {
+    CHECK(nodis_node_state(form()->remove) & NODIS_STATE_DISABLED);
+    choose("studio");
+}
+static int is_studio_form(void) { return !strcmp(form()->was.name, "studio"); }
+static void click_delete(void) { click(form()->remove); }
+static void delete_after_all(void) {
+    CHECK(file_is_as_before() && is_studio_form() && state_is("studio = chess\ngpu = music\n"));
+    click(form()->remove);
+}
+/* another one than the one in use */
+static int is_deleted(void) { return shows_outcome("studio is deleted") && app->status->profile_count == 2; }
+static void at_deleted(void) {
+    CHECK(connected() && !strcmp(app->status->profile, "gpu") && !strcmp(form()->was.name, "gpu"));
+    CHECK(!has(form()->list, "|studio|") && !has(app->topbar.profiles, "|studio|"));
+    CHECK(file_has("\n\n# the office\n\n[local]\nmode = local\n") && !file_has_password());
+    CHECK(file_has("# mine\ndefault = gpu\n\n[gpu]\n") && state_is("gpu = music\n"));
+    click(form()->remove);
+}
+/* the default one, in use: then the program uses this computer */
+static void at_default_deleted(void) {
+    const char *const args[] = {cli_program, "show", "device", NULL};
+    CHECK(shows_outcome("gpu is deleted") && !strcmp(form()->was.name, "local") && state_is(""));
+    CHECK(has(form()->list, "|local|this computer · current") && !has(form()->list, "|gpu|"));
+    cli_run(args);
+    CHECK(cli_says("Device: cpu, ready"));
+    close_window();
+}
+
+static void use_studio(void) { lab_app_switch(app, "studio"); }
+static void at_studio_project(void) {
+    CHECK(same_text(app->status->role_project, "chess"));
+    open_settings();
+}
+/* one that was chosen by its name: the program says that it is not there */
+static int is_missing(void) { return not_connected() && strstr(app->status->error, "no [studio] in "); }
+static void at_missing(void) {
+    const char *const args[] = {cli_program, "show", "device", "--profile", "studio", NULL};
+    char want[2048];
+    int code = 0;
+    char *said = run_program(args, NULL, &code);
+    snprintf(want, sizeof want, "error: --profile studio: %s\n", app->status->error);
+    CHECK(code == 2 && said && same_text(said, want));
+    SDL_free(said);
+    CHECK(!strcmp(form()->was.name, "gpu") && !has(form()->list, "current") && file_has("default = gpu"));
+    lab_app_switch(app, "gpu");
+}
+
 /* -------------------------------------------------------------- scenarios */
 
 static void with_two(void) {
     with_server();
     new_server(&studio);
+}
+static void with_state(void) {
+    with_server();
+    write_state("gpu = music\nother = x\n");
 }
 static void with_user(void) {
     with_server();
@@ -353,7 +512,7 @@ static void with_user(void) {
 }
 
 static const scenario scenarios[] = {
-    {"edit", with_server, LONG_MS, LONG_MS,
+    {"edit", with_state, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, at_current}, {token_shows, at_token}, {is_local, at_local},
       {is_gpu, change_host}, {is_reconnected, at_reconnected}, {is_renamed, at_renamed}, {is_refused, at_refused},
       {is_open, at_kept}}},
@@ -362,7 +521,8 @@ static const scenario scenarios[] = {
       {is_listed, at_listed}, {is_studio, at_studio}, {is_local, test_local}, {local_works, close_window}}},
     {"password", with_user, LONG_MS, LONG_MS,
      {{is_asked, type_wrong}, {is_wrong, type_right}, {is_boss, at_boss}, {is_this_computer, back_to_gpu},
-      {is_boss, lose_server}, {not_connected, server_is_back}, {is_boss, at_boss_still}}},
+      {is_boss, lose_server}, {not_connected, server_is_back}, {is_boss, at_boss_still}, {is_open, rename_it},
+      {is_my_gpu, at_my_gpu}, {is_asked, close_window}}},
     {"save", with_user, LONG_MS, LONG_MS,
      {{is_asked, type_wrong}, {is_wrong, type_right_and_save}, {is_boss, at_saved}, {is_open, at_saved_form},
       {is_boss_again, clear_password}, {is_asked, at_cleared}}},
@@ -371,6 +531,17 @@ static const scenario scenarios[] = {
     {"login", with_server, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, to_password}, {has_account, test_without}, {lacks_password, test_with},
       {works, at_works_as_boss}, {is_boss, at_saved_login}}},
+    {"discard", with_server, LONG_MS, LONG_MS,
+     {{connected, open_settings}, {is_open, change_and_leave}, {asks, escape}, {is_kept, leave_again}, {asks, agree},
+      {is_local, at_discarded}, {is_gpu, change_login}, {has_account, add_after_login}, {asks, agree},
+      {is_new, at_new_form}, {asks, escape}, {is_kept, at_no_answer}, {is_open, at_same_form}}},
+    {"delete", with_projects, LONG_MS, LONG_MS,
+     {{connected, open_settings}, {is_open, see_local}, {is_local, at_local_stays}, {is_studio_form, click_delete},
+      {asks, escape}, {is_kept, delete_after_all}, {asks, agree}, {is_deleted, at_deleted}, {asks, agree},
+      {is_this_computer, at_default_deleted}}},
+    {"missing", with_projects, LONG_MS, LONG_MS,
+     {{connected, use_studio}, {is_studio, at_studio_project}, {is_open, click_delete}, {asks, agree},
+      {is_missing, at_missing}, {connected, close_window}}},
     {"silent", with_silence, LONG_MS, LONG_MS,
      {{connecting, open_settings}, {is_open, test_silent}, {is_testing, change_while_testing},
       {is_cancelled, test_and_close}, {is_testing, close_window}}},
