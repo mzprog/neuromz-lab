@@ -97,6 +97,15 @@ const lab_item_action *lab_item_actions(lab_item_kind kind) {
     return all[kind];
 }
 
+static int deletes(const lab_item_action *a) {
+    return a->change == LAB_CHANGE_DELETE_MODEL || a->change == LAB_CHANGE_DELETE_LATEST ||
+           a->change == LAB_CHANGE_DELETE_DATASET || a->change == LAB_CHANGE_DELETE_JOB;
+}
+
+nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a) {
+    return deletes(a) ? lab_danger_button(parent, a->text) : lab_quiet_button(parent, a->text);
+}
+
 /* ------------------------------------------------------- what may be done */
 
 static int job_fits(const lab_job *j, lab_change_kind change) {
@@ -287,7 +296,8 @@ static void ask(lab_items *x) {
     if (!list.text) return;
     list.text[list.length - 1] = '\0';
     lab_changer_ask(x->changer, title, list.text, x->doing->yes,
-                    x->doing->change == LAB_CHANGE_CANCEL ? "No" : NULL, run, x);
+                    x->doing->change == LAB_CHANGE_CANCEL ? "No" : NULL, deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
+                    run, x);
     free(list.text);
 }
 

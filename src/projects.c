@@ -32,7 +32,7 @@ static void on_default_used(const char *error, void *user) {
     lab_projects *p = user;
     const nodis_theme *t = nodis_window_theme(p->app->win);
     lab_enable(p->use_default, 1);
-    say(p, error ? error : "Your default project is the current one now", error ? t->danger : t->success);
+    say(p, error ? error : "Your default project is the current one now", error ? lab_error_color() : t->success);
 }
 
 static void on_use_default(nodis_event *ev, void *user) {
@@ -57,8 +57,7 @@ static void build_head(lab_projects *p, const nodis_theme *t) {
     lab_on_click(p->new_project, on_new_project, p);
     lab_check(nodis_node_create(&p->use_default, "button"));
     lab_str(p->use_default, "text", "Use my default project");
-    lab_color(p->use_default, "background", t->surface_alt);
-    lab_color(p->use_default, "color", t->text);
+    lab_str(p->use_default, "variant", "secondary");
     lab_on_click(p->use_default, on_use_default, p);
 }
 

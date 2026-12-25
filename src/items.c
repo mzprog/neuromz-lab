@@ -187,7 +187,7 @@ static void open_model(void *user, size_t i) {
     snprintf(title, sizeof title, "Use the project %s?", x->project);
     snprintf(text, sizeof text, "The Models page shows the models of the current project, which is %s. To open %s "
                                 "there, %s becomes the current project.", current, x->name, x->project);
-    lab_changer_ask(x->changer, title, text, "Use it and open", NULL, use_and_open, x);
+    lab_changer_ask(x->changer, title, text, "Use it and open", NULL, 0, use_and_open, x);
 }
 
 static void open_dataset(void *user, size_t i) {
@@ -322,7 +322,7 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
 
 /* --------------------------------------------------------------- building */
 
-void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent, const nodis_theme *t) {
+void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent) {
     const lab_item_action *all = lab_item_actions(kind);
     int k;
     x->changer = changer;
@@ -331,8 +331,7 @@ void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nod
     x->menu = lab_node(parent, "menu");
     for (k = 0; all[k].text; k++) {
         if (!all[k].is_bulk) continue;
-        x->bulk[k] = lab_quiet_button(x->table.tools, all[k].text, t);
-        if (!strncmp(all[k].text, "Delete", 6)) lab_color(x->bulk[k], "color", t->danger);
+        x->bulk[k] = lab_item_button(x->table.tools, &all[k]);
         lab_on_click(x->bulk[k], on_bulk, x);
         lab_detach(x->bulk[k]);
     }

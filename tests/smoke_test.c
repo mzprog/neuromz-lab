@@ -6,6 +6,8 @@
 #include "app.h"
 #include "testing.h"
 
+#include "ui.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -169,7 +171,7 @@ static void at_start(void) {
     check_borders();
     check_entries(0);
     check_page(LAB_PAGE_HOME);
-    check_connection(theme->danger, "Not connected", "Never checked");
+    check_connection(lab_error_color(), "Not connected", "Never checked");
 }
 
 static int visited; /* the page of the side menu clicked last */

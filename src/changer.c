@@ -41,10 +41,10 @@ static void on_answer(nodis_window *win, nodis_dialog_result result, void *user)
 }
 
 void lab_changer_ask(lab_changer *c, const char *title, const char *text, const char *yes, const char *no,
-                     void (*agreed)(void *user), void *user) {
+                     unsigned flags, void (*agreed)(void *user), void *user) {
     c->agreed = agreed;
     c->user = user;
-    lab_confirm(c->app->win, title, text, yes, no, on_answer, c);
+    lab_check(nodis_window_confirm(c->app->win, title, text, yes, no, flags, on_answer, c));
 }
 
 void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, size_t count, lab_done_fn fn,
@@ -61,7 +61,7 @@ int lab_changer_end(lab_changer *c, const char *error, const char *what) {
     int is_there = !c->waiting || !strcmp(c->changed, c->about);
     set_waiting(c, 0);
     lab_changer_allow(c);
-    if (is_there) lab_changer_say(c, error ? error : what, error ? t->danger : t->success);
+    if (is_there) lab_changer_say(c, error ? error : what, error ? lab_error_color() : t->success);
     else if (c->known(c->page)) lab_changer_say(c, "", t->text_muted);
     return is_there;
 }

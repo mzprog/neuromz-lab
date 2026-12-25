@@ -6,7 +6,7 @@
 
 #include <nodis/nodis.h>
 
-/* red, amber or green, from the theme */
+/* red, amber or green */
 nodis_color lab_connection_color(const nodis_theme *t, lab_connection c);
 /* "Connected · host" */
 void lab_connection_text(const lab_status *s, char *out, size_t n);

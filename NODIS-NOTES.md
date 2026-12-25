@@ -303,6 +303,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "scroll" 300 high with a "table" 1000 high in it; turn the wheel over the rows.
 - **Blocking:** no. Lab moves "offset_y" of the scroll in a handler of NODIS_EVENT_TYPE_SCROLL on the table, and stops
   the event.
+- **Fixed in Nodis:** fff66c1, the wheel goes on to what is around a widget at its end. Resolved: Lab has no handler for
+  the wheel.
 
 ## 25. The current row of a table does not come into view in the scroll around it
 
@@ -314,6 +316,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   goes to its top, wherever the current row is.
 - **Steps:** as in note 24; click a row, then press End.
 - **Blocking:** no. Lab works out where the row is, and moves "offset_y" itself one pass later.
+- **Fixed in Nodis:** edd8c62, what comes into view does so in every scroll around it. Resolved: Lab moves no page
+  itself for the keys, and asks nodis_list_scroll_to for a row that it goes back to.
 
 ## 26. A table's columns cannot be hidden, removed or share the width
 
@@ -324,6 +328,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** there is only nodis_table_add_column, with a fixed width.
 - **Steps:** make a window with a table of eight columns narrower.
 - **Blocking:** no. Lab makes a new table when other columns shall show, and sets each width when the table's changes.
+- **Fixed in Nodis:** c888e2b, nodis_table_set_column_visible and nodis_table_set_column_grow. Resolved: a table has all
+  its columns from the start, hides those that it is too narrow for, and is never made anew.
 
 ## 27. A table's header has only titles, and only for the mouse
 
@@ -334,6 +340,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** a header cell is a text, and only a click sorts by it.
 - **Steps:** a "table" with sorting; use it without a mouse.
 - **Blocking:** no. Lab has a checkbox "All on this page" above the table. It has no sorting with the keyboard now.
+- **Fixed in Nodis:** 7272fa9, nodis_table_set_header, and the header is a stop for Tab. Resolved: the checkbox for all
+  on the page is in the header, and the keys sort.
 
 ## 28. A table is not as high as its rows
 
@@ -345,6 +353,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   bottom, and how Nodis rounds a row's height at each scale.
 - **Steps:** a "table" with four rows and no "height" in a "scroll".
 - **Blocking:** no. Lab works the height out.
+- **Fixed in Nodis:** 90b1aac, "fit_rows". Resolved: every table has it. None has a "max_height": a page of a table has
+  100 rows at most.
 
 ## 29. A list's keys do nothing while a node in one of its rows has the focus
 
@@ -355,6 +365,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** nothing happens until the list itself has the focus.
 - **Steps:** a "multi" list with a checkbox in each row; click one, then press Ctrl+A.
 - **Blocking:** no. Lab does it in a handler of NODIS_EVENT_TYPE_KEY_DOWN on the table.
+- **Fixed in Nodis:** e133983, the list's keys work from a node in a row. Resolved: Lab passes no key on.
 
 ## 30. The button of a dangerous question looks as any other
 
@@ -365,6 +376,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** the button is always in the accent colour.
 - **Steps:** nodis_window_confirm with the button "Delete".
 - **Blocking:** no. Lab colours the node after the one that has the focus: it relies on the order of the two buttons.
+- **Fixed in Nodis:** 34c2ab2, NODIS_CONFIRM_DANGER, and "variant" for buttons. Resolved: every question that deletes
+  something has the first, and the buttons beside the main one the second, instead of colours of their own.
 
 ## 31. A window that closes while an input has the focus reads freed memory
 
@@ -377,3 +390,13 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   to find it (AddressSanitizer: heap-use-after-free in nodis__timer_stop).
 - **Steps:** nodis_window_set_timer with a second; focus an input, also one in a modal; close the window in that second.
 - **Blocking:** no. Lab cancels its timers before it frees the window.
+
+## 32. The theme has no colour for a red text
+
+- **Kind:** missing feature
+- **Where:** nodis_theme, seen with commit 34c2ab2
+- **Tried:** what went wrong as a red text on the theme's surfaces, some of it small, and "failed" in a selected row.
+- **Expected:** a colour for that with a contrast of 4.5:1 on "background", "surface", "surface_alt" and "selection".
+- **Actual:** "danger" is as dark as white text on it needs: as a text itself it has 4.1:1, 3.8:1, 3.4:1 and 2.9:1.
+- **Steps:** a "label" with the "color" of the theme's danger, on a "panel".
+- **Blocking:** no. Lab has a red of its own, #F87171, for texts and dots.

@@ -169,7 +169,7 @@ static void show_news(lab_job_view *v, const lab_job_details *d) {
     if (d->failure[0]) snprintf(text, sizeof text, "%s", d->failure);
     else snprintf(text, sizeof text, "It waits %s", d->waits_for);
     lab_str(v->news, "text", text);
-    lab_color(v->news, "color", d->failure[0] ? t->danger : t->text_muted);
+    lab_color(v->news, "color", d->failure[0] ? lab_error_color() : t->text_muted);
 }
 
 /* (a text that is the same stays as it is, with what is selected in it) */
@@ -247,7 +247,7 @@ static void build_text(lab_text_card *c, const char *title, const nodis_theme *t
     lab_check(nodis_node_set_bool(c->text, "follow", 0)); /* (it starts with the first lines) */
 }
 
-static void build_actions(lab_job_view *v, const nodis_theme *t) {
+static void build_actions(lab_job_view *v) {
     const lab_item_action *all = lab_item_actions(LAB_ITEMS_JOB);
     int i;
     v->monitor = lab_node(v->hero.buttons, "button");
@@ -255,9 +255,7 @@ static void build_actions(lab_job_view *v, const nodis_theme *t) {
     lab_on_click(v->monitor, on_monitor, v);
     lab_detach(v->monitor);
     for (i = 0; all[i].text; i++) {
-        v->actions[i] = lab_quiet_button(v->hero.buttons, all[i].text, t);
-        if (all[i].change == LAB_CHANGE_DELETE_JOB || all[i].change == LAB_CHANGE_CANCEL)
-            lab_color(v->actions[i], "color", t->danger);
+        v->actions[i] = lab_item_button(v->hero.buttons, &all[i]);
         lab_on_click(v->actions[i], on_action, v);
         lab_detach(v->actions[i]);
     }
@@ -273,7 +271,7 @@ static void build_parts(lab_job_view *v, const nodis_theme *t) {
     build_text(&v->output, "Output", t);
     lab_check(nodis_node_set_bool(v->output.text, "wrap", 0));
     lab_spacer(v->output.card.head);
-    v->save = lab_quiet_button(v->output.card.head, "Save as…", t);
+    v->save = lab_quiet_button(v->output.card.head, "Save as…");
     lab_on_click(v->save, on_save, v);
     v->output_about = lab_muted(v->output.card.body, "", t);
     build_card(&v->ranking, "Output: how much the loss rises when these inputs are shuffled", t);
@@ -308,11 +306,11 @@ void lab_job_view_build(lab_job_view *v, struct lab_app *app, const nodis_theme 
     lab_num(v->scroll, "grow", 1);
     v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
-    build_actions(v, t);
+    build_actions(v);
     build_parts(v, t);
     v->loading = lab_loading("Loading the job", t);
     lab_check(nodis_node_create(&v->aside, "aside"));
-    lab_items_build(&v->items, LAB_ITEMS_JOB, &v->changer, v->aside, t);
+    lab_items_build(&v->items, LAB_ITEMS_JOB, &v->changer, v->aside);
     v->items.gone = on_gone;
 }
 
@@ -349,7 +347,7 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, d != NULL);
     if (d && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!d) lab_changer_say(&v->changer, s->job->error, theme_of(v)->danger);
+    if (!d) lab_changer_say(&v->changer, s->job->error, lab_error_color());
     v->is_refused = !d;
     lab_changer_allow(&v->changer);
 }

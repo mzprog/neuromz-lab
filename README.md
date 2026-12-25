@@ -86,10 +86,12 @@ writes them.
 
 At the top of a project's page is what it is and what can be done with it, then its members (the first eight, and a
 button for the rest). Under them are three tabs, "Models", "Datasets" and "Jobs", each with a table. A click on a
-column's title sorts by it, and another click turns the order around. The search field keeps the rows that have the
-text in one of their cells. A page of a table has 50 rows. The saved versions of a model are under it: a click on "117
-versions" shows or hides them. While the window is narrow, the less important columns hide, and the edge of a column
-can be dragged. The limits are at the end, in a section that opens with a click.
+column's title sorts by it, and another click turns the order around. With the keyboard, Tab goes to the titles and then
+to the rows: Left and Right go from title to title, and Enter or Space sorts. The search field keeps the rows that have
+the text in one of their cells. A page of a table has 50 rows. The saved versions of a model are under it: a click on
+"117 versions" shows or hides them. While the window is narrow, the less important columns hide. The edge of a column
+can be dragged, and it keeps that width until Lab closes. The limits are at the end, in a section that opens with a
+click.
 
 A click on the name in a row opens it, and so does a double click on the row, or Enter in the table. A model opens on
 the Models page, which is about the current project: for another one Lab asks first whether to use it. A dataset shows
@@ -122,7 +124,7 @@ Rows are selected as in most programs, with the mouse or the keyboard:
 | a click on a row | selects that one only |
 | Ctrl+click, a click on its checkbox | adds it, or takes it away |
 | Shift+click, Shift+Up and Shift+Down | select from there to here |
-| Ctrl+A, "All on this page" | all rows of the page |
+| Ctrl+A, the checkbox beside the titles | all rows of the page |
 | Up, Down, Page Up, Page Down, Home, End | go to another row, and Space selects it |
 
 These are about the page that shows. What is selected on the other pages stays while rows are added, and goes with a new
@@ -264,21 +266,22 @@ also over a slow connection. The projects tests do the same for the Projects pag
 projects there, and compare the lists and `client.state` with those of `neuromz`; one goes through 80 projects with the
 keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of its tables, select
 rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies of
-them, also when one of several fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the
-window for 50 ms (in an optimized build). The models tests do the same for the Models page and for each tab of a model,
-with 1,000 models and 100 versions of one. They give each command there and with `neuromz` to a copy of the model, and
-compare the two files to the last byte. The jobs tests do it for the Jobs page: the list and each state, the commands, a
-job while it runs and after it, its output, and a plan of three stages while `jobs wait` follows it too; and they
-measure the page with 1,200 jobs and a plan of 100 stages. The new model tests build models of every kind in the form
-with the mouse and the keyboard, give the command that it shows to `neuromz`, and compare the two models to the last
-byte and the parameters that both say; make every kind of mistake, and look at where it is said. All of these do it as
-an admin or owner and as users with fewer rights. The switch tests go from one profile to another, between two servers
-and this computer, and to servers that are down or never answer. The settings tests edit, add, test and delete profiles
-in the Settings page, and give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it
-with a disk that needs a second for each write, which the window must not feel. They count in the server's audit log how
-often a refused login is tried. The size tests look at every page in the window's least size, which Lab works out from
-its own parts (`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
-`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+them, also when one of several fails; and they look at the columns as the window gets narrower and wider. With 1,000
+models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an optimized build). The
+models tests do the same for the Models page and for each tab of a model, with 1,000 models and 100 versions of one.
+They give each command there and with `neuromz` to a copy of the model, and compare the two files to the last byte. The
+jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs and after it, its output,
+and a plan of three stages while `jobs wait` follows it too; and they measure the page with 1,200 jobs and a plan of 100
+stages. The new model tests build models of every kind in the form with the mouse and the keyboard, give the command
+that it shows to `neuromz`, and compare the two models to the last byte and the parameters that both say; make every
+kind of mistake, and look at where it is said. All of these do it as an admin or owner and as users with fewer rights.
+The switch tests go from one profile to another, between two servers and this computer, and to servers that are down or
+never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the
+dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write,
+which the window must not feel. They count in the server's audit log how often a refused login is tried. The size tests
+look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both
+programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
+`-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4

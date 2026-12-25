@@ -43,7 +43,7 @@ void lab_blank_build(lab_blank *m, struct lab_app *app, const nodis_theme *t, co
     m->buttons = lab_row(middle, "buttons");
     lab_num(m->buttons, "gap", t->spacing[2]);
     lab_spacer(m->buttons);
-    m->switch_profile = lab_quiet_button(m->buttons, "Switch profile", t);
+    m->switch_profile = lab_quiet_button(m->buttons, "Switch profile");
     lab_on_click(m->switch_profile, on_switch_profile, m);
     m->retry = lab_node(m->buttons, "button");
     lab_str(m->retry, "text", "Retry now");

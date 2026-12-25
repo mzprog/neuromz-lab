@@ -4,6 +4,8 @@
  *   connect_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "shown.h"
 
+#include "ui.h"
+
 #include <nmzp.h>
 
 #include <stdio.h>
@@ -117,14 +119,14 @@ static void lose_server(void) {
 }
 static void at_lost(void) {
     CHECK(SDL_GetTicks() - step_since < TIMEOUT_MS);
-    check_connection(theme->danger, "Not connected · " HOST);
+    check_connection(lab_error_color(), "Not connected · " HOST);
     check_account("S", "sam@" HOST, "trainer · gpu"); /* (who it was) */
     check_error(app->status->error); /* the server's goodbye, or that there is none */
 }
 /* the mouse is over it still: the seconds go on, and it is checked again meanwhile */
 static int gone(void) { return not_connected() && strstr(app->status->error, "cannot connect") != NULL; }
 static void at_gone(void) {
-    check_connection(theme->danger, "Not connected · " HOST);
+    check_connection(lab_error_color(), "Not connected · " HOST);
     check_error("cannot connect to " HOST);
     CHECK(app->status->failure == LAB_FAILURE_UNREACHED);
     start_server(&gpu);
@@ -143,7 +145,7 @@ static void at_password(void) {
 
 static unsigned long long refused_at;
 static void at_refused(void) {
-    check_connection(theme->danger, "Not connected · " HOST);
+    check_connection(lab_error_color(), "Not connected · " HOST);
     check_account("?", HOST, "gpu");
     check_error("the token is not valid");
     CHECK(app->status->failure == LAB_FAILURE_REFUSED);
@@ -179,7 +181,7 @@ static int at_jobs(void) { return app->pages.current == LAB_PAGE_JOBS; }
 static void on_jobs(void) { CHECK(connecting()); } /* (the window goes on meanwhile) */
 static void at_timeout(void) {
     CHECK(SDL_GetTicks() - noted < TIMEOUT_MS + MAX_PASS_MS);
-    check_connection(theme->danger, "Not connected · " HOST);
+    check_connection(lab_error_color(), "Not connected · " HOST);
     check_error("sent no greeting within 10 s");
     CHECK(app->status->failure == LAB_FAILURE_UNREACHED);
     close_window();
@@ -194,7 +196,7 @@ static void at_local(void) {
 }
 
 static void at_broken(void) {
-    check_connection(theme->danger, "Not connected");
+    check_connection(lab_error_color(), "Not connected");
     check_account("?", "Not connected", "gpu"); /* (the name was read before the mistake) */
     check_error("A line in client.conf is not of the form: name = value");
     CHECK(app->status->failure == LAB_FAILURE_SETTINGS);

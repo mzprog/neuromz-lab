@@ -74,9 +74,9 @@ typedef struct lab_table {
     nodis_node *total;           /* "12 of 1,000 models" */
     nodis_node *tools;           /* what can be done with those that are selected; in the view only while some are, */
     nodis_node *selected_count, *select_all, *clear; /* with these before what the owner put there */
-    nodis_node *all;             /* the checkbox for the whole page; there while something on it can be selected */
-    nodis_node *panel, *table;   /* Nodis's, made anew when other columns show */
-    nodis_node *none;            /* in place of the panel: that there is nothing */
+    nodis_node *table;           /* Nodis's */
+    nodis_node *all_cell, *all;  /* in its header, the checkbox for the page, while something on it can be selected */
+    nodis_node *none;            /* in place of the table: that there is nothing */
     nodis_node *pager, *previous, *page_text, *next; /* there when there is more than one page */
 
     lab_names selected, opened; /* (the owner may change these before lab_table_show) */
@@ -87,16 +87,14 @@ typedef struct lab_table {
     size_t *order;      /* those that are in the table, on all its pages, as it shows them */
     size_t shown;       /* how many that are */
     size_t selectable;  /* and how many of them can be selected */
-    double widths[LAB_TABLE_COLUMNS]; /* 0: the column does not show */
+    double widths[LAB_TABLE_COLUMNS]; /* of the columns, as they were laid out last */
     int parts[LAB_TABLE_COLUMNS + 2]; /* what the columns of Nodis's table are: these, the checkbox and the menu */
     int part_count;
-    double width, scale;              /* of the panel, and how many pixels one is */
 
     char names[LAB_TABLE_MOST][LAB_TABLE_NAME]; /* what the rows of the page are about */
     size_t named;
     char pressed[LAB_TABLE_NAME]; /* what the mouse was pressed on; "": a key does what is done */
     int adds;                     /* what the user selects now is selected with the rest, on all pages */
-    int passes;                   /* until the current row is brought into view; 0: it is not to be */
 } lab_table;
 
 void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const lab_table_kind *kind, void *user);

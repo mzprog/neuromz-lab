@@ -185,7 +185,7 @@ foreach(s list keyboard details use delete delete-current members hero home owne
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
 endforeach()
-foreach(s tabs table pages select select-pages open models datasets jobs reader trainer smooth)
+foreach(s tabs table pages select header select-pages open models datasets jobs reader trainer smooth)
   add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
   list(APPEND LAB_TESTS items-${s})
 endforeach()

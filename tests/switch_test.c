@@ -4,6 +4,8 @@
  *   switch_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "shown.h"
 
+#include "ui.h"
+
 #include <SDL3/SDL_keycode.h>
 
 #include <stdio.h>
@@ -305,7 +307,7 @@ static int has_tooltip(const char *error) {
 }
 
 static void at_down(void) {
-    check_connection(theme->danger, "Not connected · localhost");
+    check_connection(lab_error_color(), "Not connected · localhost");
     check_account("?", "localhost", "studio");
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
     CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(app->status->error, "cannot connect"));
@@ -330,7 +332,7 @@ static void at_up(void) {
 }
 
 static void at_mistake(void) {
-    check_connection(theme->danger, "Not connected");
+    check_connection(lab_error_color(), "Not connected");
     check_account("?", "Not connected", "odd");
     CHECK(has(app->home.problem, "|Your settings have a problem|The profile odd has a line for a setting"));
     CHECK(has_tooltip(app->status->error));

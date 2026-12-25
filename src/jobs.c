@@ -56,7 +56,7 @@ static void build_head(lab_jobs_page *p, const nodis_theme *t) {
     p->head = lab_page_head(p->page, t);
     lab_heading(p->head, lab_page_title(LAB_PAGE_JOBS), t->font_title);
     lab_changer_build(&p->changer, p->head, 0, t);
-    p->prune = lab_quiet_button(p->head, "Prune…", t);
+    p->prune = lab_quiet_button(p->head, "Prune…");
     lab_str(p->prune, "tooltip", "Delete jobs that have finished");
     lab_on_click(p->prune, on_prune, p);
     lab_detach(p->prune);
@@ -70,7 +70,7 @@ static void build_list(lab_jobs_page *p, const nodis_theme *t) {
     p->about = lab_paragraph(p->content, "", t->text_muted);
     p->loading = lab_loading("Loading the jobs", t);
     p->known = lab_node(p->content, "known");
-    lab_items_build(&p->items, LAB_ITEMS_QUEUE, &p->changer, p->known, t);
+    lab_items_build(&p->items, LAB_ITEMS_QUEUE, &p->changer, p->known);
     lab_detach(p->known);
     show_loading(p, 1);
 }

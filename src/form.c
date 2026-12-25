@@ -54,7 +54,7 @@ static void set_waiting(lab_form *f, int waiting) {
 static void check(lab_form *f) {
     char why[300] = "";
     f->is_right = !f->kind->check(f, why, sizeof why);
-    note(f, why, nodis_window_theme(f->app->win)->danger);
+    note(f, why, lab_error_color());
     set_waiting(f, f->is_waiting);
 }
 
@@ -79,7 +79,7 @@ void lab_form_download(long long done, long long size, void *f) {
 
 void lab_form_end(lab_form *f, const char *error) {
     set_waiting(f, 0);
-    if (error) note(f, error, nodis_window_theme(f->app->win)->danger);
+    if (error) note(f, error, lab_error_color());
     else close_dialog(f);
 }
 
@@ -94,7 +94,7 @@ static void on_send(nodis_event *ev, void *user) {
     lab_form *f = user;
     (void)ev;
     if (f->is_waiting || !f->is_right) return; /* (Enter) */
-    note(f, "", nodis_window_theme(f->app->win)->danger);
+    note(f, "", lab_error_color());
     set_waiting(f, 1);
     f->kind->submit(f);
 }
@@ -121,7 +121,7 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
     lab_form *f = user;
     (void)win;
     if (!f->dialog || !f->browse || f->is_waiting) return; /* (it was closed meanwhile) */
-    if (status != NODIS_OK) note(f, nodis_last_error(), nodis_window_theme(f->app->win)->danger);
+    if (status != NODIS_OK) note(f, nodis_last_error(), lab_error_color());
     if (!count) return;
     lab_str(f->fields[0], "value", paths[0]);
     check(f);
@@ -169,7 +169,7 @@ void lab_form_file(lab_form *f, const char *hint, const char *value, int reads) 
     lab_num(row, "gap", t->spacing[2]);
     lab_num(n, "grow", 1);
     f->reads = reads;
-    f->browse = lab_quiet_button(row, "Browse…", t);
+    f->browse = lab_quiet_button(row, "Browse…");
     lab_on_click(f->browse, on_browse, f);
 }
 
@@ -190,11 +190,11 @@ void lab_form_choice(lab_form *f, const char *const *choices) {
 void lab_form_show(lab_form *f) {
     const nodis_theme *t = nodis_window_theme(f->app->win);
     nodis_node *buttons;
-    f->note = lab_paragraph(f->dialog, "", t->danger);
+    f->note = lab_paragraph(f->dialog, "", lab_error_color());
     buttons = lab_row(f->dialog, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
     lab_spacer(buttons);
-    f->cancel = lab_quiet_button(buttons, "Cancel", t);
+    f->cancel = lab_quiet_button(buttons, "Cancel");
     lab_on_click(f->cancel, on_cancel, f);
     f->send = lab_node(buttons, "button");
     lab_on_click(f->send, on_send, f);

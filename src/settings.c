@@ -63,7 +63,7 @@ static int take(lab_settings *s, const nodis_node *input, const char *what, char
     char text[80];
     if (snprintf(out, n, "%s", text_of(input, "value")) < (int)n) return 0;
     snprintf(text, sizeof text, "the %s is longer than %d characters", what, (int)n - 1);
-    say(s, text, nodis_window_theme(s->app->win)->danger);
+    say(s, text, lab_error_color());
     return -1;
 }
 
@@ -138,7 +138,7 @@ static void load(lab_settings *s, const char *name) {
         fill(s, &v);
     }
     if (failed || (wrong && !s->fault.line))
-        say(s, failed ? err : s->fault.why, nodis_window_theme(s->app->win)->danger);
+        say(s, failed ? err : s->fault.why, lab_error_color());
     if (s->app->status) lab_settings_show(s, s->app->status);
 }
 
@@ -153,9 +153,10 @@ static void on_answer(nodis_window *win, nodis_dialog_result result, void *user)
 }
 
 /* Call agreed(s) if the user clicks the button `yes`. */
-static void ask(lab_settings *s, const char *title, const char *text, const char *yes, void (*agreed)(lab_settings *)) {
+static void ask(lab_settings *s, const char *title, const char *text, const char *yes, unsigned flags,
+                void (*agreed)(lab_settings *)) {
     s->agreed = agreed;
-    lab_confirm(s->app->win, title, text, yes, NULL, on_answer, s);
+    lab_check(nodis_window_confirm(s->app->win, title, text, yes, NULL, flags, on_answer, s));
 }
 
 static void load_wanted(lab_settings *s) {
@@ -168,7 +169,7 @@ static void go_to(lab_settings *s, const char *name) {
     snprintf(s->wanted, sizeof s->wanted, "%s", name);
     s->goes_on = s->is_saving;
     if (s->is_saving) return; /* (it goes there when that is over) */
-    if (is_changed(s)) ask(s, "Discard changes?", "The changes in the form are not saved.", "Discard", load_wanted);
+    if (is_changed(s)) ask(s, "Discard changes?", "The changes in the form are not saved.", "Discard", 0, load_wanted);
     else load_wanted(s);
 }
 
@@ -181,7 +182,7 @@ static void begin_saving(lab_settings *s, const char *what) {
 /* It is over; 1 = it went well, else why not is said. */
 static int end_saving(lab_settings *s, const char *error) {
     s->is_saving = 0;
-    if (error) say(s, error, nodis_window_theme(s->app->win)->danger);
+    if (error) say(s, error, lab_error_color());
     return !error;
 }
 
@@ -226,7 +227,7 @@ static void on_delete(nodis_event *ev, void *user) {
     (void)ev;
     if (s->is_saving) return;
     snprintf(text, sizeof text, "%s will be removed from client.conf. This cannot be undone.", s->was.name);
-    ask(s, "Delete this profile?", text, "Delete", delete_profile);
+    ask(s, "Delete this profile?", text, "Delete", NODIS_CONFIRM_DANGER, delete_profile);
 }
 
 /* what was found is about other values */
@@ -251,7 +252,7 @@ static void on_tested(int works, const char *text, void *user) {
     lab_settings *s = user;
     const nodis_theme *t = nodis_window_theme(s->app->win);
     lab_enable(s->test, 1);
-    say(s, text, works ? t->success : t->danger);
+    say(s, text, works ? t->success : lab_error_color());
 }
 
 static void on_test(nodis_event *ev, void *user) {
@@ -354,7 +355,7 @@ static void build_secret(lab_settings *s, lab_secret *x, nodis_node *parent, con
     lab_num(n, "gap", t->spacing[1]);
     x->input = input(s, n, on_enter);
     lab_num(x->input, "grow", 1);
-    x->show = lab_quiet_button(n, "Show", t);
+    x->show = lab_quiet_button(n, "Show");
     lab_num(x->show, "width", SHOW_WIDTH);
     lab_on_click(x->show, on_show, x);
 }
@@ -412,12 +413,6 @@ static nodis_node *build_outcome(nodis_node *panel, const nodis_theme *t) {
     return n;
 }
 
-static nodis_node *red_button(nodis_node *parent, const char *text, const nodis_theme *t) {
-    nodis_node *n = lab_quiet_button(parent, text, t);
-    lab_color(n, "color", t->danger);
-    return n;
-}
-
 static void build_form(lab_settings *s, const nodis_theme *t) {
     nodis_node *buttons;
     s->form = build_panel(&s->title, t);
@@ -425,10 +420,10 @@ static void build_form(lab_settings *s, const nodis_theme *t) {
     s->outcome = build_outcome(s->form, t);
     buttons = lab_row(s->form, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
-    s->test = lab_quiet_button(buttons, "Test connection", t);
+    s->test = lab_quiet_button(buttons, "Test connection");
     lab_on_click(s->test, on_test, s);
     lab_spacer(buttons);
-    s->remove = red_button(buttons, "Delete", t);
+    s->remove = lab_danger_button(buttons, "Delete");
     lab_on_click(s->remove, on_delete, s);
     s->save = lab_node(buttons, "button");
     lab_str(s->save, "text", "Save");
@@ -444,7 +439,7 @@ static void build_repair(lab_settings *s, const nodis_theme *t) {
     buttons = lab_row(s->repair, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
     lab_spacer(buttons);
-    s->take_out = red_button(buttons, "Take it out", t);
+    s->take_out = lab_danger_button(buttons, "Take it out");
     lab_on_click(s->take_out, on_take_out, s);
     s->save_line = lab_node(buttons, "button");
     lab_str(s->save_line, "text", "Save");
@@ -469,7 +464,7 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
     lab_heading(panel, "Profiles", t->font_normal);
     s->list = lab_node(panel, "profiles");
     lab_num(s->list, "gap", t->spacing[1]);
-    s->add = lab_quiet_button(panel, "Add profile", t);
+    s->add = lab_quiet_button(panel, "Add profile");
     lab_on_click(s->add, on_add, s);
 
     build_form(s, t);

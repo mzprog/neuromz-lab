@@ -26,8 +26,11 @@ nodis_node *lab_dot(nodis_node *parent, double size);
 #define LAB_LINE 1
 void lab_border(nodis_node *n, const char *side, const nodis_theme *t);
 
-/* a button that is not the main thing to do: the text on a quiet background */
-nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t);
+/* a button that is not the main thing to do; one that deletes something */
+nodis_node *lab_quiet_button(nodis_node *parent, const char *text);
+nodis_node *lab_danger_button(nodis_node *parent, const char *text);
+/* the colour of what went wrong: a text or a dot (the theme's "danger" is that of buttons, too dark to read) */
+nodis_color lab_error_color(void);
 /* a small label to read; a title */
 nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t);
 nodis_node *lab_heading(nodis_node *parent, const char *text, double size);
@@ -37,10 +40,6 @@ nodis_node *lab_wrap(nodis_node *label);
 nodis_node *lab_paragraph(nodis_node *parent, const char *text, nodis_color color);
 /* a panel with a title, to fill and to open as a modal */
 nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t);
-/* Ask the user something, and call fn with the answer. `yes` and `no` (NULL: "Cancel") are on the buttons; one that
- * says "Delete" is red. */
-void lab_confirm(nodis_window *win, const char *title, const char *text, const char *yes, const char *no,
-                 nodis_dialog_fn fn, void *user);
 /* free what is in n */
 void lab_clear(nodis_node *n);
 /* Put n in parent as its last child, or take it out of where it is; it may be there already. */

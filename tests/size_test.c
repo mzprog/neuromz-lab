@@ -50,14 +50,17 @@ static void check_inside(const nodis_node *n) {
     nodis_rect in = nodis_node_rect(n);
     int scrolls = !strcmp(nodis_node_tag(n), "scroll");
     nodis_node *k, *other;
+    if (!strcmp(nodis_node_tag(n), "table")) check_fit((nodis_node *)n);
     for (k = nodis_node_first_child((nodis_node *)n); k; k = nodis_node_next_sibling(k)) {
         nodis_rect r = nodis_node_rect(k);
         if (k == app->topbar.dot || r.w <= 0 || r.h <= 0 || is_behind(k)) continue; /* (the dot lies on the avatar) */
+        if (is_hidden_cell(k)) continue;
         CHECK(is_in(in, r, scrolls));
         if (!is_in(in, r, scrolls)) complain("it is cut", k, r, in);
         for (other = nodis_node_next_sibling(k); other; other = nodis_node_next_sibling(other)) {
             nodis_rect o = nodis_node_rect(other);
             if (other == app->topbar.dot || o.w <= 0 || o.h <= 0 || is_behind(other) || !overlap(r, o)) continue;
+            if (is_hidden_cell(other)) continue;
             CHECK(!"it covers what is beside it");
             complain("they overlap", k, r, o);
         }

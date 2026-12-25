@@ -38,7 +38,7 @@ nodis_node *lab_loading(const char *text, const nodis_theme *t) {
 }
 
 nodis_node *lab_step(nodis_node *way, const char *text, const nodis_theme *t) {
-    nodis_node *n = lab_quiet_button(way, text, t);
+    nodis_node *n = lab_quiet_button(way, text);
     lab_muted(way, "›", t);
     return n;
 }

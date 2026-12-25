@@ -44,7 +44,7 @@ void lab_dataset_open(lab_app *app, const lab_stored *x) {
     if (x->sha256[0]) lab_line(lines, "SHA-256", x->sha256, t);
     buttons = lab_row(dialog, "buttons");
     lab_spacer(buttons);
-    close = lab_quiet_button(buttons, "Close", t);
+    close = lab_quiet_button(buttons, "Close");
     lab_on_click(close, on_close, app);
     lab_check(nodis_window_open_modal(app->win, dialog));
     lab_focus(close);

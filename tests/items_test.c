@@ -308,7 +308,7 @@ static void at_only_second(void) {
 static int is_nothing(void) { return is_laid_out(table(LAB_ITEMS_MODELS)->none); }
 static void at_nothing(void) {
     CHECK(has(table(LAB_ITEMS_MODELS)->none, "|Nothing here has this in it"));
-    CHECK(total_has(table(LAB_ITEMS_MODELS), "|0 of 3 models") && !in_window(table(LAB_ITEMS_MODELS)->panel));
+    CHECK(total_has(table(LAB_ITEMS_MODELS), "|0 of 3 models") && !in_window(table(LAB_ITEMS_MODELS)->table));
     next_tab();
 }
 static void by_size(void) { sort_by(table(LAB_ITEMS_DATASETS), 2); }
@@ -578,8 +578,11 @@ static int is_range_on_page_2(void) {
     return !strcmp(selected_in(models_table()), " model-54 model-55 model-56 model-57");
 }
 /* the keys bring the current row into view, and the wheel turns the page */
+static double lowest_offset;
 static void press_end(void) {
     CHECK(models_table()->selected.count == 4);
+    check_fit(models_table()->table); /* (it is higher than the window) */
+    CHECK(nodis_node_rect(models_table()->table).h > nodis_node_rect(one()->scroll).h);
     press(SDLK_END);
 }
 static int is_in_view(const char *name) {
@@ -587,14 +590,131 @@ static int is_in_view(const char *name) {
     return is_current(models_table(), name) && r.y >= view.y - 1 && r.y + r.h <= view.y + view.h + 1;
 }
 static int is_at_end(void) { return is_in_view("model-101"); }
-static void press_home(void) { press(SDLK_HOME); }
-static int is_at_start(void) { return is_in_view("model-52"); }
+static void press_home(void) {
+    lowest_offset = offset();
+    check_fit(models_table()->table); /* the page went there, and not the table */
+    press(SDLK_HOME);
+}
+static int is_at_start(void) { return is_in_view("model-52") && offset() < lowest_offset - 1000; }
+/* the same with a key while a checkbox in a row has the focus */
+static void focus_checkbox(void) { lab_focus(checkbox(LAB_ITEMS_MODELS, "model-52")); }
+static int is_on_checkbox(void) { return has_focus(checkbox(LAB_ITEMS_MODELS, "model-52")); }
+static void press_end_there(void) { press(SDLK_END); }
 static double before_wheel;
 static void wheel_down(void) {
     before_wheel = offset();
     turn_wheel(row(LAB_ITEMS_MODELS, "model-54"), -3);
 }
 static int is_scrolled(void) { return offset() > before_wheel + 100; }
+
+/* ----------------------------------------------------- steps: the header */
+
+/* From the search on, Tab goes to the choice beside it, if there is one, the checkbox in the header, the header and
+ * the rows. */
+static void tab_from_search(void) {
+    lab_table *t = models_table();
+    check_columns_shown(t);
+    CHECK(nodis_node_parent(t->all) == t->all_cell && nodis_node_parent(t->all_cell) == header_of(t));
+    lab_focus(t->search);
+    press(SDLK_TAB);
+}
+static int is_on_all(void) { return has_focus(models_table()->all); }
+static void check_all(void) {
+    press(SDLK_SPACE);
+    wanted = " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+static int is_all_checked(void) {
+    int is_checked = 0;
+    nodis_node_get_bool(models_table()->all, "checked", &is_checked);
+    return is_checked;
+}
+/* one that is taken out takes the check away, and the mouse gives it back */
+static void uncheck_one(void) {
+    CHECK(is_all_checked());
+    click(checkbox(LAB_ITEMS_MODELS, "cli-a"));
+    wanted = " and-9 and-10 cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+static void click_all(void) {
+    CHECK(!is_all_checked());
+    click(models_table()->all);
+    wanted = " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+static void uncheck_all(void) {
+    CHECK(is_all_checked() && is_sorted_by(models_table(), 0, 0)); /* (a click on it does not sort) */
+    click(models_table()->all);
+    wanted = "";
+}
+/* neither does one beside it */
+static void click_beside_all(void) {
+    nodis_rect r = nodis_node_rect(models_table()->all_cell);
+    CHECK(!is_all_checked());
+    click_at(r.x + 4, r.y + r.h / 2, 1, SDL_KMOD_NONE);
+}
+static int laid_out;
+static int is_settled(void) { return ++laid_out % 4 == 0; }
+static void tab_to_header(void) {
+    CHECK(is_wanted() && is_sorted_by(models_table(), 0, 0));
+    lab_focus(models_table()->all);
+    press(SDLK_TAB);
+}
+static int is_on_header(void) { return has_focus(header_of(models_table())); }
+/* it begins at the column of the order */
+static void sort_down(void) { press(SDLK_RETURN); }
+static int is_down(void) { return is_sorted_by(models_table(), 0, 1); }
+static void sort_by_next(void) {
+    CHECK(is_on_header() && !strncmp(rows_of(LAB_ITEMS_MODELS), " xor lab-old ", 13));
+    press(SDLK_RIGHT);
+    press(SDLK_RIGHT);
+    press(SDLK_SPACE);
+}
+static int is_by_third(void) { return is_sorted_by(models_table(), 2, 0); }
+static void sort_back(void) {
+    press(SDLK_LEFT);
+    press(SDLK_LEFT);
+    press(SDLK_RETURN);
+}
+static int is_by_first(void) { return is_sorted_by(models_table(), 0, 0); }
+/* the column of the checkboxes is none to sort by */
+static void sort_by_none(void) {
+    press(SDLK_LEFT);
+    press(SDLK_RETURN);
+}
+static void tab_to_rows(void) {
+    CHECK(is_on_header() && is_by_first());
+    press(SDLK_TAB);
+}
+static int is_on_rows(void) { return has_focus(models_table()->table); }
+
+/* the columns, as the window gets narrower and wider; one that the user made wider stays so */
+static int width_of_title(size_t column) { return (int)nodis_node_rect(title_of(models_table(), column)).w; }
+static void make_narrow(void) { resize_window(700, 700); }
+static int is_narrow(void) { return nodis_node_rect(models_table()->table).w < 560 && is_settled(); }
+static void at_narrow(void) {
+    check_columns_shown(models_table());
+    CHECK(is_hidden_cell(title_of(models_table(), 3)) && is_hidden_cell(title_of(models_table(), 4)));
+    CHECK(is_on_rows() && are_rows_shown(models_table()));
+    resize_window(1500, 1100);
+}
+static int is_wide(void) { return nodis_node_rect(models_table()->table).w > 1000 && is_settled(); }
+static int was_wide;
+static void at_wide(void) {
+    check_columns_shown(models_table());
+    CHECK(!is_hidden_cell(title_of(models_table(), 3)) && !is_hidden_cell(title_of(models_table(), 4)));
+    was_wide = width_of_title(0);
+    lab_check(nodis_table_set_column_width(models_table()->table, 2, 200)); /* (as a drag of the edge of "Versions") */
+}
+static int is_wider(void) { return width_of_title(1) == 200 && is_settled(); }
+static void at_wider(void) { /* the one that grows gave it the room */
+    check_fit(models_table()->table);
+    CHECK(width_of_title(0) == was_wide - 86);
+    resize_window(1280, 1100);
+}
+static int is_as_wide(void) { return nodis_node_rect(models_table()->table).w < 1100 && is_settled(); }
+static void at_as_wide(void) {
+    CHECK(width_of_title(1) == 200);
+    check_fit(models_table()->table);
+    close_window();
+}
 
 /* ------------------------------------------------------------- steps: open */
 
@@ -996,9 +1116,16 @@ static const scenario scenarios[] = {
       {is_group_open, click_under}, {is_wanted, range_under}, {is_wanted, close_group},
       {is_group_closed, range_of_three}, {is_wanted, whole_range}, {is_wanted, delete_range},
       {is_asked, agree_range}, {is_done, at_range_deleted}}},
+    {"header", with_twins, LONG_MS, LONG_MS,
+     {{connected, open_high}, {are_models, tab_from_search}, {is_on_all, check_all}, {is_wanted, uncheck_one},
+      {is_wanted, click_all}, {is_wanted, uncheck_all}, {is_wanted, click_beside_all}, {is_settled, tab_to_header},
+      {is_on_header, sort_down}, {is_down, sort_by_next}, {is_by_third, sort_back}, {is_by_first, sort_by_none},
+      {is_settled, tab_to_rows}, {is_on_rows, make_narrow}, {is_narrow, at_narrow}, {is_wide, at_wide},
+      {is_wider, at_wider}, {is_as_wide, at_as_wide}}},
     {"select-pages", with_thousands, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, press_page}, {is_page_all, turn_page}, {is_page_2, add_on_page_2},
       {is_one_more, range_on_page_2}, {is_range_on_page_2, press_end}, {is_at_end, press_home},
+      {is_at_start, focus_checkbox}, {is_on_checkbox, press_end_there}, {is_at_end, press_home},
       {is_at_start, wheel_down}, {is_scrolled, close_window}}},
     {"open", with_music, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, open_model}, {is_asked, refuse_use}, {is_kept, open_model},

@@ -2,8 +2,8 @@
  *
  *   checkbox | a cell for each column that shows | the button of its menu
  *
- * Nodis's table is as high as its rows, and never scrolls: the page does, for the wheel and for the keys, too. The
- * columns get their widths anew when the table's changes, and the user can drag them until then. */
+ * Nodis's table is as high as its rows, and never scrolls: the page does. (A page of rows is not long, so it needs no
+ * largest height.) It has all the columns, and hides those that it is too narrow for. */
 #include "table.h"
 
 #include "format.h"
@@ -14,7 +14,6 @@
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_stdinc.h>
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,10 +24,7 @@
 #define MENU_WIDTH 44
 #define BUTTON_WIDTH 72
 #define ROW_HEIGHT 36
-#define BAR_HEIGHT 10 /* that a table needs, when the user made it wider than it is */
-#define INDENT 20     /* of what is under another */
-#define WHEEL_STEP 48 /* as Nodis scrolls */
-#define FIRST_WIDTH 800 /* until the table is laid out */
+#define INDENT 20 /* of what is under another */
 #define SHAPE_KEY "shape"
 #define TEXT 256 /* bytes of a cell */
 
@@ -43,12 +39,6 @@ static int is_group(const lab_table *t, size_t i) {
 static const char *name_of(const lab_table *t, size_t i) { return t->kind->name(t->user, i); }
 static int may_select(const lab_table *t, size_t i) { return t->kind->may_select && t->kind->may_select(t->user, i); }
 static int has_menu(const lab_table *t, size_t i) { return t->kind->has_menu && t->kind->has_menu(t->user, i); }
-
-/* what is before the first column, and after the last */
-static double check_width(const lab_table *t) { return t->kind->may_select ? CHECK_WIDTH : 0; }
-static double menu_width(const lab_table *t) {
-    return !t->kind->has_menu ? 0 : t->kind->button ? BUTTON_WIDTH : MENU_WIDTH;
-}
 
 static void read_cell(const lab_table *t, size_t i, size_t column, char *out) {
     out[0] = '\0';
@@ -336,7 +326,7 @@ static void add_menu_button(lab_table *t, nodis_node *cell) {
     const nodis_theme *theme = theme_of(t);
     nodis_node *n;
     if (t->kind->button) {
-        n = lab_quiet_button(cell, t->kind->button, theme);
+        n = lab_quiet_button(cell, t->kind->button);
         lab_on_click(n, on_menu, t);
     } else {
         n = add_text_button(t, cell, on_menu);
@@ -472,51 +462,10 @@ static nodis_node *row_at(const lab_table *t, size_t k) {
     return NULL;
 }
 
-/* ---------------------------------------------------------- into the view */
-
-/* what the table scrolls in */
-static nodis_node *scroll_around(const lab_table *t) {
-    nodis_node *n = nodis_node_parent(t->view);
-    while (n && strcmp(nodis_node_tag(n), "scroll")) n = nodis_node_parent(n);
-    return n;
-}
-
-static void scroll_by(nodis_node *scroll, double y) {
-    double offset = 0;
-    nodis_node_get_number(scroll, "offset_y", &offset);
-    lab_num(scroll, "offset_y", offset + y > 0 ? offset + y : 0);
-}
-
 static size_t current_row(const lab_table *t) {
     int64_t row = -1;
     nodis_node_get_int(t->table, "current_row", &row);
     return row < 0 || (size_t)row >= t->named ? t->named : (size_t)row;
-}
-
-static void show_current(void *user);
-
-/* Bring the current row into view after so many passes of the window: once it is laid out. */
-static void show_current_after(lab_table *t, int passes) {
-    if (!t->passes) lab_check(nodis_window_post(t->win, show_current, t));
-    t->passes = passes;
-}
-
-static void show_current(void *user) {
-    lab_table *t = user;
-    nodis_node *scroll = scroll_around(t);
-    size_t k = current_row(t);
-    nodis_rect all = nodis_node_rect(t->table), view;
-    double top, end;
-    if (--t->passes) {
-        lab_check(nodis_window_post(t->win, show_current, t));
-        return;
-    }
-    if (!scroll || k == t->named || !nodis_node_parent(t->panel)) return;
-    view = nodis_node_rect(scroll);
-    end = all.y + (theme_of(t)->row_height + (double)(k + 1) * ROW_HEIGHT + LAB_LINE) * t->scale;
-    top = k ? end - ROW_HEIGHT * t->scale : all.y; /* (with the first one, the titles) */
-    if (top < view.y) scroll_by(scroll, (top - view.y) / t->scale);
-    else if (end > view.y + view.h) scroll_by(scroll, (end - view.y - view.h) / t->scale);
 }
 
 /* ---------------------------------------------------------- the selection */
@@ -537,7 +486,7 @@ static void show_selection(lab_table *t) {
         lab_check(nodis_list_select(t->table, k, 1, 1));
     }
     lab_check(nodis_node_set_bool(t->all, "checked", able && able == selected));
-    lab_place(bar, t->all, nodis_node_next_sibling(t->total), able > 0);
+    lab_place(t->all_cell, t->all, NULL, able > 0);
     lab_format_count((long long)t->selected.count, count, sizeof count);
     snprintf(text, sizeof text, "%s selected", count);
     lab_str(t->selected_count, "text", text);
@@ -622,22 +571,8 @@ static void on_mouse_down(nodis_event *ev, void *user) {
 
 static void on_key_down(nodis_event *ev, void *user) {
     lab_table *t = user;
-    int is_all = ev->key == SDLK_A && ev->mods == NODIS_MOD_CTRL;
     t->pressed[0] = '\0';
-    t->adds = ev->key == SDLK_SPACE || ((ev->mods & NODIS_MOD_CTRL) && !is_all);
-    if (ev->target == t->table) show_current_after(t, 1);
-    else if (is_all) nodis_node_focus(t->table); /* (a checkbox or a button in it had it) */
-    if (!is_all || ev->target == t->table || !t->count) return;
-    lab_names_clear(&t->selected);
-    select_range(t, page_start(t), page_rows(t), 1);
-}
-
-/* The page scrolls, not the table. */
-static void on_wheel(nodis_event *ev, void *user) {
-    nodis_node *scroll = scroll_around(user);
-    if (!scroll || ev->scroll_y == 0) return;
-    scroll_by(scroll, -WHEEL_STEP * (double)ev->scroll_y);
-    nodis_event_stop(ev);
+    t->adds = ev->key == SDLK_SPACE || ((ev->mods & NODIS_MOD_CTRL) && ev->key != SDLK_A);
 }
 
 /* ------------------------------------------------------- Nodis's own table */
@@ -647,24 +582,6 @@ static void show_sort(lab_table *t) {
     while (k < t->part_count && t->parts[k] != (int)t->sort) k++;
     lab_check(nodis_node_set_int(t->table, "sort_column", k < t->part_count ? k : -1));
     lab_check(nodis_node_set_bool(t->table, "sort_descending", t->is_descending));
-}
-
-/* Make it as high as what is in it, to the pixel. */
-static void fit_height(lab_table *t) {
-    double wide = 2 * LAB_LINE, high;
-    float width = 0;
-    int k;
-    for (k = 0; k < t->part_count; k++) {
-        lab_check(nodis_table_get_column_width(t->table, k, &width));
-        wide += width;
-    }
-    high = round(theme_of(t)->row_height * t->scale) + (double)page_rows(t) * round(ROW_HEIGHT * t->scale);
-    if (wide > t->width) high += BAR_HEIGHT * t->scale;
-    lab_num(t->table, "height", ceil(high) / t->scale + 2 * LAB_LINE);
-}
-
-static double width_of(const lab_table *t, int part) {
-    return part == LAB_TABLE_CHECKBOX ? check_width(t) : part == LAB_TABLE_MENU ? menu_width(t) : t->widths[part];
 }
 
 /* Show it from the first page on, in another order or with others in it. */
@@ -690,57 +607,82 @@ static void on_sort(nodis_event *ev, void *user) {
     show_sort(t);
 }
 
-/* The user drags the edge of a column. (The two at the sides stay as they are.) */
+/* The table shows the columns that it is wide enough for. */
+static void on_resize(nodis_event *ev, void *user) {
+    lab_table *t = user;
+    int k;
+    for (k = 0; k < t->part_count; k++)
+        if (t->parts[k] >= 0)
+            lab_check(nodis_table_set_column_visible(t->table, k, ev->width >= t->kind->columns[t->parts[k]].from));
+}
+
+/* A column has another width: more of its texts has room, or less. */
+static void on_column_resize(nodis_event *ev, void *user) {
+    lab_table *t = user;
+    nodis_node *cell = ev->current;
+    int k = 0;
+    while ((cell = nodis_node_prev_sibling(cell)) != NULL) k++;
+    t->widths[t->parts[k]] = ev->width;
+    if (t->count) lab_check(nodis_table_refresh(t->table, page_rows(t)));
+}
+
+static double end_width(const lab_table *t, int part) {
+    return part == LAB_TABLE_CHECKBOX ? CHECK_WIDTH : t->kind->button ? BUTTON_WIDTH : MENU_WIDTH;
+}
+
+/* The user drags the edge of a column. The two at the ends stay as they are. */
 static void on_drag(nodis_event *ev, void *user) {
     lab_table *t = user;
-    float width = 0;
-    int k, changed = 0;
+    int k;
     (void)ev;
-    for (k = 0; k < t->part_count; k++) {
-        lab_check(nodis_table_get_column_width(t->table, k, &width));
-        if (fabs(width - width_of(t, t->parts[k])) < 0.01) continue;
-        changed = 1;
-        if (t->parts[k] >= 0) t->widths[t->parts[k]] = width;
-        else lab_check(nodis_table_set_column_width(t->table, k, (float)width_of(t, t->parts[k])));
-    }
-    if (!changed) return; /* (something else is dragged) */
-    fit_height(t);
-    if (t->count) lab_check(nodis_table_refresh(t->table, page_rows(t)));
+    for (k = 0; k < t->part_count; k++)
+        if (t->parts[k] < 0) lab_check(nodis_table_set_column_width(t->table, k, (float)end_width(t, t->parts[k])));
 }
 
 static void add_part(lab_table *t, int part) {
     const lab_table_column *c = part >= 0 ? &t->kind->columns[part] : NULL;
-    t->parts[t->part_count++] = part;
-    lab_check(nodis_table_add_column(t->table, c ? c->title : "", (float)width_of(t, part),
+    int k = t->part_count++;
+    t->parts[k] = part;
+    lab_check(nodis_table_add_column(t->table, c ? c->title : "", (float)(c ? c->width : end_width(t, part)),
                                      c && c->is_right ? NODIS_TABLE_ALIGN_RIGHT : NODIS_TABLE_ALIGN_LEFT));
+    if (c) lab_check(nodis_table_set_column_grow(t->table, k, (float)c->grows));
 }
 
-/* Make it with the columns that show now: a table keeps those that it has. */
-static void make_table(lab_table *t) {
+/* (the checkbox for all rows gets its place with them) */
+static void set_up_header(nodis_node *table, nodis_node *header, void *user) {
+    lab_table *t = user;
+    nodis_node *cell = nodis_node_first_child(header);
+    int k;
+    (void)table;
+    for (k = 0; k < t->part_count; k++, cell = nodis_node_next_sibling(cell)) {
+        if (t->parts[k] >= 0) lab_check(nodis_node_add_handler(cell, NODIS_EVENT_TYPE_RESIZE, on_column_resize, t));
+        if (t->parts[k] == LAB_TABLE_CHECKBOX) t->all_cell = cell;
+    }
+}
+
+static void build_table(lab_table *t) {
     static const struct {
         nodis_event_type type;
         nodis_handler_fn fn;
     } handlers[] = {{NODIS_EVENT_TYPE_CHANGE, on_select},       {NODIS_EVENT_TYPE_SUBMIT, on_submit},
                     {NODIS_EVENT_TYPE_MOUSE_DOWN, on_mouse_down}, {NODIS_EVENT_TYPE_KEY_DOWN, on_key_down},
-                    {NODIS_EVENT_TYPE_SCROLL, on_wheel},        {NODIS_EVENT_TYPE_SORT, on_sort},
+                    {NODIS_EVENT_TYPE_RESIZE, on_resize},       {NODIS_EVENT_TYPE_SORT, on_sort},
                     {NODIS_EVENT_TYPE_DRAG_MOVE, on_drag},      {NODIS_EVENT_TYPE_DRAG_END, on_drag}};
-    nodis_node *focused = nodis_window_focused(t->win);
-    int had_focus = t->table && (focused == t->table || row_of(t, focused));
-    size_t current = t->table ? current_row(t) : 0, i;
-    nodis_node_free(t->table);
-    t->table = lab_node(t->panel, "table");
+    size_t i;
+    lab_check(nodis_node_create(&t->all, "checkbox"));
+    lab_str(t->all, "tooltip", "All on this page");
+    lab_check(nodis_node_add_handler(t->all, NODIS_EVENT_TYPE_CHANGE, on_all, t));
+    t->table = lab_node(t->view, "table");
     lab_num(t->table, "row_height", ROW_HEIGHT);
-    t->part_count = 0;
-    if (check_width(t) > 0) add_part(t, LAB_TABLE_CHECKBOX);
-    for (i = 0; i < t->kind->column_count; i++)
-        if (t->widths[i] > 0) add_part(t, (int)i);
-    if (menu_width(t) > 0) add_part(t, LAB_TABLE_MENU);
+    lab_check(nodis_node_set_bool(t->table, "fit_rows", 1));
+    if (t->kind->may_select) add_part(t, LAB_TABLE_CHECKBOX);
+    for (i = 0; i < t->kind->column_count; i++) add_part(t, (int)i);
+    if (t->kind->has_menu) add_part(t, LAB_TABLE_MENU);
     for (i = 0; i < sizeof handlers / sizeof handlers[0]; i++)
         lab_check(nodis_node_add_handler(t->table, handlers[i].type, handlers[i].fn, t));
+    lab_check(nodis_table_set_header(t->table, set_up_header, t));
     lab_check(nodis_table_set_rows(t->table, 0, set_up, bind, t));
-    if (current < t->named) lab_check(nodis_node_set_int(t->table, "current_row", (int64_t)current));
     show_sort(t);
-    if (had_focus) nodis_node_focus(t->table);
 }
 
 /* ------------------------------------------------------- what the page has */
@@ -780,8 +722,7 @@ static void show_page(lab_table *t) {
     t->named = page_rows(t);
     for (k = 0; k < t->named; k++) snprintf(t->names[k], LAB_TABLE_NAME, "%s", name_of(t, thing_at(t, k)));
     lab_check(nodis_node_set_int(t->table, "current_row", current < t->named ? (int64_t)current : -1));
-    fit_height(t);
-    lab_place(t->view, t->panel, t->pager, t->shown > 0);
+    lab_place(t->view, t->table, t->pager, t->shown > 0);
     lab_place(t->view, t->none, t->pager, !t->shown);
     show_pager(t);
     show_selection(t);
@@ -799,7 +740,7 @@ static void turn(lab_table *t, size_t page) {
     if (!t->count) return;
     t->page = page;
     show_page(t);
-    nodis_node_focus(t->table); /* (this scrolls its top into view) */
+    nodis_node_focus(t->table);
 }
 
 static void on_previous(nodis_event *ev, void *user) {
@@ -814,43 +755,10 @@ static void on_next(nodis_event *ev, void *user) {
     turn(t, t->page + 1);
 }
 
-/* -------------------------------------------------------------- the width */
-
-/* What each column gets of a table that is so wide; 1 = other columns show than before. */
-static int share_width(lab_table *t) {
-    double width = t->width - 2 * LAB_LINE, rest = width - check_width(t) - menu_width(t);
-    int grow = 0, others = 0;
-    size_t i;
-    for (i = 0; i < t->kind->column_count; i++) {
-        const lab_table_column *c = &t->kind->columns[i];
-        int shows = width >= c->from;
-        others |= shows != (t->widths[i] > 0);
-        t->widths[i] = shows ? c->width : 0;
-        if (shows) rest -= c->width;
-        if (shows) grow += c->grows;
-    }
-    for (i = 0; rest > 0 && i < t->kind->column_count; i++) /* (whole ones: together they are not wider than it) */
-        if (t->widths[i] > 0) t->widths[i] = floor(t->widths[i] + rest * t->kind->columns[i].grows / grow);
-    return others;
-}
-
-static void on_resize(nodis_event *ev, void *user) {
-    lab_table *t = user;
-    int k;
-    if (ev->width <= 0) return;
-    t->width = ev->width;
-    t->scale = nodis_node_rect(t->panel).w / ev->width;
-    if (share_width(t)) make_table(t);
-    for (k = 0; k < t->part_count; k++)
-        lab_check(nodis_table_set_column_width(t->table, k, (float)width_of(t, t->parts[k])));
-    fit_height(t);
-    if (t->count) show_page(t);
-}
-
 /* --------------------------------------------------------------- building */
 
 static nodis_node *add_small_button(nodis_node *parent, const char *text, nodis_handler_fn fn, lab_table *t) {
-    nodis_node *n = lab_quiet_button(parent, text, theme_of(t));
+    nodis_node *n = lab_quiet_button(parent, text);
     lab_on_click(n, fn, t);
     return n;
 }
@@ -877,10 +785,6 @@ static void build_bar(lab_table *t, const nodis_theme *theme) {
     lab_check(nodis_node_add_handler(t->search, NODIS_EVENT_TYPE_CHANGE, on_search, t));
     if (t->kind->choices) build_choice(t, bar);
     t->total = lab_muted(bar, "", theme);
-    t->all = lab_node(bar, "checkbox");
-    lab_str(t->all, "text", "All on this page");
-    lab_check(nodis_node_add_handler(t->all, NODIS_EVENT_TYPE_CHANGE, on_all, t));
-    lab_detach(t->all);
     lab_spacer(bar);
     t->tools = lab_row(bar, "tools");
     lab_check(nodis_node_set_bool(t->tools, "flex_wrap", 1));
@@ -898,13 +802,10 @@ void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const 
     t->user = user;
     t->sort = kind->sort;
     t->is_descending = kind->is_descending;
-    t->width = FIRST_WIDTH;
-    t->scale = 1;
     t->view = lab_node(parent, "items");
     lab_num(t->view, "gap", theme->spacing[2]);
     build_bar(t, theme);
-    t->panel = lab_node(t->view, "rows");
-    lab_check(nodis_node_add_handler(t->panel, NODIS_EVENT_TYPE_RESIZE, on_resize, t));
+    build_table(t);
     t->none = lab_muted(t->view, "", theme);
     t->pager = lab_row(t->view, "pager");
     lab_num(t->pager, "gap", theme->spacing[2]);
@@ -912,18 +813,16 @@ void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const 
     t->previous = add_small_button(t->pager, "Previous", on_previous, t);
     t->page_text = lab_muted(t->pager, "", theme);
     t->next = add_small_button(t->pager, "Next", on_next, t);
-    lab_detach(t->panel);
+    lab_detach(t->table);
     lab_detach(t->none);
     lab_detach(t->pager);
-    share_width(t);
-    make_table(t);
 }
 
 void lab_table_free(lab_table *t) {
     nodis_node_free(t->select_all);
     nodis_node_free(t->tools);
     nodis_node_free(t->all);
-    nodis_node_free(t->panel);
+    nodis_node_free(t->table);
     nodis_node_free(t->none);
     nodis_node_free(t->pager);
     lab_names_clear(&t->selected);
@@ -972,7 +871,7 @@ void lab_table_focus(lab_table *t, const char *name) {
     show_page(t);
     lab_check(nodis_node_set_int(t->table, "current_row", (int64_t)(k - page_start(t))));
     nodis_node_focus(t->table); /* (not while a dialog is in front: that is no failure) */
-    show_current_after(t, 2);
+    lab_check(nodis_list_scroll_to(t->table, k - page_start(t)));
 }
 
 void lab_table_title(nodis_node *tab, const char *name, size_t count) {

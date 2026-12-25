@@ -198,7 +198,7 @@ static void on_add_inside(nodis_event *ev, void *user) {
 /* ------------------------------------------------------------ the form */
 
 static nodis_node *add_button(lab_layerform *f, nodis_node *parent, const char *text, nodis_handler_fn fn) {
-    nodis_node *n = lab_quiet_button(parent, text, theme_of(f));
+    nodis_node *n = lab_quiet_button(parent, text);
     lab_on_click(n, fn, f);
     return n;
 }
@@ -221,8 +221,8 @@ static void build_buttons(lab_layerform *f, nodis_node *parent, int is_group) {
     lab_check(nodis_node_set_int(f->times, "decimals", 0));
     lab_num(f->times, "value", 2);
     lab_label(repeat, "times");
-    f->remove = add_button(f, n, "Delete", on_remove);
-    lab_color(f->remove, "color", t->danger);
+    f->remove = lab_danger_button(n, "Delete");
+    lab_on_click(f->remove, on_remove, f);
 }
 
 /* the fields of the chosen layer, under its row */
@@ -255,7 +255,7 @@ static void build_form(lab_layerform *f, nodis_node *row) {
 
 /* what is wrong with the layer, under its button */
 static void add_problem(const lab_layerform *f, nodis_node *row) {
-    nodis_node *n = lab_paragraph(row, f->why, theme_of(f)->danger);
+    nodis_node *n = lab_paragraph(row, f->why, lab_error_color());
     lab_num(n, "padding", theme_of(f)->spacing[1]);
     lab_detach(n);
     lab_place(row, n, nodis_node_next_sibling(nodis_node_first_child(row)), 1);
@@ -263,17 +263,15 @@ static void add_problem(const lab_layerform *f, nodis_node *row) {
 
 static void add_row(lab_layerlist *l, size_t i) {
     lab_layerform *f = l->form;
-    const nodis_theme *t = theme_of(f);
     const lab_spec_layer *x = &layers_of(l)->all[i];
     int is_chosen = f->is_chosen && f->at == l->at && f->chosen == i;
     char line[500];
     nodis_node *row = lab_node(l->rows, "layer"), *button;
     lab_num(row, "padding_left", INDENT * (double)x->depth);
     write_row(x, i, line, sizeof line);
-    button = lab_quiet_button(row, line, t);
+    button = lab_quiet_button(row, line);
     lab_str(button, "text_align", "start");
-    lab_num(button, "border_width", LAB_LINE);
-    lab_color(button, "border_color", is_chosen ? t->accent : t->surface_alt);
+    if (is_chosen) lab_color(button, "border_color", theme_of(f)->accent);
     lab_on_click(button, on_row, l);
     if (f->faulty == first_of(l) + (int)i) add_problem(f, row);
     if (is_chosen) build_form(f, row);
@@ -309,7 +307,7 @@ void lab_layerform_build(lab_layerform *f, nodis_node *parent, nodis_window *win
         l->rows = lab_node(l->card.body, "rows");
         lab_num(l->rows, "gap", t->spacing[1]);
         lab_spacer(l->card.head);
-        l->add = lab_quiet_button(l->card.head, "Add layer", t);
+        l->add = lab_quiet_button(l->card.head, "Add layer");
         lab_on_click(l->add, on_add, l);
         l->menu = lab_node(l->card.panel, "menu");
         lab_attach(parent, l->card.panel);

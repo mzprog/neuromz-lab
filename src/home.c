@@ -156,12 +156,12 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     lab_num(h->title, "font_size", t->font_title);
     lab_str(h->title, "font_family", "mono");
     h->subtitle = lab_paragraph(names, "", t->text_muted);
-    h->refresh = lab_quiet_button(h->header, "Refresh", t);
+    h->refresh = lab_quiet_button(h->header, "Refresh");
     lab_on_click(h->refresh, on_refresh, app);
 
     lab_live_build(&h->running, t);
     lab_spacer(h->running.head);
-    h->monitor = lab_quiet_button(h->running.head, "Open monitor", t);
+    h->monitor = lab_quiet_button(h->running.head, "Open monitor");
     lab_on_click(h->monitor, on_monitor, app);
 
     h->rows = lab_cards(h->content, t);
@@ -170,7 +170,7 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     lab_project_list_build(&h->projects, app, projects);
     lab_num(h->projects.rows.box, "padding_top", t->spacing[2] + LAB_LINE);
     lab_border(h->projects.rows.box, "border_top", t);
-    h->new_project = lab_quiet_button(projects, "+ New project", t); /* (while the user may create one) */
+    h->new_project = lab_quiet_button(projects, "+ New project"); /* (while the user may create one) */
     lab_on_click(h->new_project, on_new_project, app);
     return view;
 }
@@ -270,7 +270,7 @@ static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     lab_num(middle, "max_width", ALERT_WIDTH);
     lab_num(middle, "gap", t->spacing[4]);
     alert = lab_node(middle, "panel");
-    lab_color(alert, "border_color", t->danger);
+    lab_color(alert, "border_color", lab_error_color());
     h->problem = lab_node(alert, "problem");
     lab_num(h->problem, "gap", t->spacing[1]);
     line = lab_row(middle, "line"); /* the buttons go under the text when there is no room beside it */
@@ -282,9 +282,9 @@ static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     lab_num(h->buttons, "grow", 1);
     lab_num(h->buttons, "gap", t->spacing[2]);
     lab_spacer(h->buttons);
-    h->switch_profile = lab_quiet_button(h->buttons, "Switch profile", t);
+    h->switch_profile = lab_quiet_button(h->buttons, "Switch profile");
     lab_on_click(h->switch_profile, on_switch_profile, app);
-    h->retry = lab_quiet_button(h->buttons, "Retry now", t);
+    h->retry = lab_quiet_button(h->buttons, "Retry now");
     lab_on_click(h->retry, on_refresh, app);
     lab_check(nodis_node_create(&h->correct, "button"));
     lab_str(h->correct, "text", "Open Settings");
@@ -295,7 +295,6 @@ static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
 
 static void show_not_connected(lab_home *h, const lab_status *s) {
     unsigned long long seconds = (s->retry_ms + 999) / 1000;
-    const nodis_theme *t = h->theme;
     int in_settings = is_in_settings(s->failure);
     char text[400];
     lab_clear(h->problem);
@@ -307,8 +306,7 @@ static void show_not_connected(lab_home *h, const lab_status *s) {
     else snprintf(text, sizeof text, "Trying again every %llu min", (seconds + 59) / 60);
     lab_str(h->again, "text", text);
     /* the main thing to do is one of the two */
-    lab_color(h->retry, "background", in_settings ? t->surface_alt : t->accent);
-    lab_color(h->retry, "color", in_settings ? t->text : t->accent_text);
+    lab_str(h->retry, "variant", in_settings ? "secondary" : "primary");
     if (!in_settings) lab_detach(h->correct);
     else if (!nodis_node_parent(h->correct)) lab_attach(h->buttons, h->correct);
 }

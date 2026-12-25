@@ -59,12 +59,19 @@ void lab_border(nodis_node *n, const char *side, const nodis_theme *t) {
     lab_color(n, "border_color", t->border);
 }
 
-nodis_node *lab_quiet_button(nodis_node *parent, const char *text, const nodis_theme *t) {
+static nodis_node *add_button(nodis_node *parent, const char *text, const char *variant) {
     nodis_node *n = lab_node(parent, "button");
     lab_str(n, "text", text);
-    lab_color(n, "background", t->surface_alt);
-    lab_color(n, "color", t->text);
+    lab_str(n, "variant", variant);
     return n;
+}
+
+nodis_node *lab_quiet_button(nodis_node *parent, const char *text) { return add_button(parent, text, "secondary"); }
+nodis_node *lab_danger_button(nodis_node *parent, const char *text) { return add_button(parent, text, "danger"); }
+
+nodis_color lab_error_color(void) {
+    static const nodis_color red = {0xF8, 0x71, 0x71, 0xFF};
+    return red;
 }
 
 nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t) {
@@ -100,14 +107,6 @@ nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t) {
     lab_num(n, "shadow", 3);
     lab_heading(n, title, t->font_large);
     return n;
-}
-
-/* Nodis's dialog has the button `no`, which has the focus when it opens, and after that the one of `yes`. */
-void lab_confirm(nodis_window *win, const char *title, const char *text, const char *yes, const char *no,
-                 nodis_dialog_fn fn, void *user) {
-    lab_check(nodis_window_confirm(win, title, text, yes, no, fn, user));
-    if (!strcmp(yes, "Delete"))
-        lab_color(nodis_node_next_sibling(nodis_window_focused(win)), "background", nodis_window_theme(win)->danger);
 }
 
 void lab_clear(nodis_node *n) {

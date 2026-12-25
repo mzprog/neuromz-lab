@@ -152,7 +152,7 @@ static void ask_to_delete(lab_model_view *v, lab_model_action a) {
         snprintf(title, sizeof title, "Delete the model %s?", v->name);
         snprintf(text, sizeof text, "%s This cannot be undone.", versions);
     }
-    lab_changer_ask(&v->changer, title, text, "Delete", NULL,
+    lab_changer_ask(&v->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER,
                     a == LAB_MODEL_DELETE_LATEST ? delete_latest : delete_model, v);
 }
 
@@ -464,17 +464,14 @@ static void build_actions(lab_model_view *v, const nodis_theme *t) {
         [LAB_MODEL_DELETE] = "Delete…",
     };
     int i;
-    v->monitor = lab_quiet_button(v->hero.buttons, "Open monitor", t);
+    v->monitor = lab_quiet_button(v->hero.buttons, "Open monitor");
     lab_on_click(v->monitor, on_monitor, v);
     lab_detach(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) {
+        int deletes = i == LAB_MODEL_DELETE || i == LAB_MODEL_DELETE_LATEST;
         nodis_node *n = v->actions[i] = lab_node(v->hero.buttons, "button");
         lab_str(n, "text", names[i]);
-        if (i != LAB_MODEL_LOAD) {
-            int deletes = i == LAB_MODEL_DELETE || i == LAB_MODEL_DELETE_LATEST;
-            lab_color(n, "background", t->surface_alt);
-            lab_color(n, "color", deletes ? t->danger : t->text);
-        }
+        lab_str(n, "variant", i == LAB_MODEL_LOAD ? "primary" : deletes ? "danger" : "secondary");
         lab_num(n, "padding_left", t->spacing[3]); /* (there are many) */
         lab_num(n, "padding_right", t->spacing[3]);
         lab_on_click(n, on_action, v);
@@ -483,13 +480,13 @@ static void build_actions(lab_model_view *v, const nodis_theme *t) {
     lab_str(v->actions[LAB_MODEL_DOWNLOAD], "tooltip", "To send the model elsewhere");
 }
 
-static void build_tabs(lab_model_view *v, const nodis_theme *t) {
+static void build_tabs(lab_model_view *v) {
     nodis_window *win = v->app->win;
     int i;
     v->tabs = lab_node(v->known, "tabs");
     for (i = 0; i < LAB_MODEL_TAB_COUNT; i++) v->tab[i] = lab_node(v->tabs, "tab");
     lab_table_build(&v->layers, win, v->tab[LAB_MODEL_LAYERS], &layers_kind, v);
-    lab_items_build(&v->versions, LAB_ITEMS_VERSIONS, &v->changer, v->tab[LAB_MODEL_VERSIONS], t);
+    lab_items_build(&v->versions, LAB_ITEMS_VERSIONS, &v->changer, v->tab[LAB_MODEL_VERSIONS]);
     lab_table_build(&v->jobs, win, v->tab[LAB_MODEL_JOBS], &jobs_kind, v);
     lab_table_build(&v->settings, win, v->tab[LAB_MODEL_SETTINGS], &settings_kind, v);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
@@ -512,7 +509,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
     build_actions(v, t);
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
-    build_tabs(v, t);
+    build_tabs(v);
     v->details = lab_node(v->known, "collapsible");
     lab_str(v->details, "title", "Details");
     v->lines = lab_node(v->details, "lines");
@@ -573,7 +570,7 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
         show_details(v, m);
     }
     if (m && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!m) lab_changer_say(&v->changer, s->model->error, theme_of(v)->danger);
+    if (!m) lab_changer_say(&v->changer, s->model->error, lab_error_color());
     v->is_refused = !m;
     lab_changer_allow(&v->changer);
 }

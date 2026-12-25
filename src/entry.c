@@ -88,7 +88,7 @@ static void build_path(lab_entry *e, const nodis_theme *t) {
     e->control = build_control(e, row, "input");
     lab_num(e->control, "grow", 1);
     lab_num(e->control, "min_width", 0);
-    button = lab_quiet_button(row, "Browse…", t);
+    button = lab_quiet_button(row, "Browse…");
     lab_on_click(button, on_browse, e);
 }
 
@@ -113,7 +113,7 @@ void lab_entry_build(lab_entry *e, nodis_node *parent, const lab_field *field, n
     else if (field->type == LAB_FIELD_FILE) build_path(e, t);
     else e->control = build_control(e, e->view, "input");
     e->problem = lab_wrap(lab_muted(e->view, "", t));
-    lab_color(e->problem, "color", t->danger);
+    lab_color(e->problem, "color", lab_error_color());
     lab_detach(e->problem);
     lab_entry_set(e, "", "");
     lab_entry_set_default(e, field->hint ? field->hint : "");

@@ -66,9 +66,9 @@ void lab_setform_build(lab_setform *f, nodis_node *panel, lab_set_choice_fn choi
     lab_num(f->value, "grow", 1);
     lab_num(f->value, "min_width", VALUE_MIN_WIDTH);
     lab_check(nodis_node_add_handler(f->value, NODIS_EVENT_TYPE_SUBMIT, on_set, f));
-    f->set = lab_quiet_button(row, "Set", t);
+    f->set = lab_quiet_button(row, "Set");
     lab_on_click(f->set, on_set, f);
-    f->inherit = lab_quiet_button(row, "Inherit", t);
+    f->inherit = lab_quiet_button(row, "Inherit");
     lab_str(f->inherit, "tooltip", "The project sets none itself: the server's value holds");
     lab_on_click(f->inherit, on_inherit, f);
     f->hint = lab_wrap(lab_muted(f->view, "", t));

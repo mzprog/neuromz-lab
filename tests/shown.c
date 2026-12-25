@@ -103,12 +103,11 @@ int is_asked(void) { return dialog() && passes++ > 2; }
 
 void check_yes(void) {
     const nodis_node *yes = nodis_node_next_sibling(nodis_window_focused(app->win));
-    const char *text = "";
-    nodis_color c = {0};
+    const char *text = "", *variant = "";
     if (!yes) return; /* (it is a message, with one button) */
     nodis_node_get_string(yes, "text", &text);
-    nodis_node_get_color(yes, "background", &c);
-    CHECK(text[0] && !strcmp(text, "Delete") == !memcmp(&c, &theme->danger, sizeof c));
+    nodis_node_get_string(yes, "variant", &variant);
+    CHECK(text[0] && !strcmp(text, "Delete") == !strcmp(variant, "danger"));
 }
 
 void answer(int yes) { /* (Cancel has the focus) */
@@ -155,7 +154,7 @@ void check_state(const nodis_node *n, const char *state) {
     if (!word) return;
     c = prop_color(word, "color");
     if (is_running || !strcmp(state, "preparing")) CHECK(same_color(c, theme->accent));
-    else if (!strcmp(state, "failed") || !strcmp(state, "interrupted")) CHECK(same_color(c, theme->danger));
+    else if (!strcmp(state, "failed") || !strcmp(state, "interrupted")) CHECK(same_color(c, lab_error_color()));
     else if (!strcmp(state, "paused")) CHECK(same_color(c, theme->warning));
     else if (!strcmp(state, "queued") || !strcmp(state, "waiting")) CHECK(same_color(c, theme->text_muted));
     else if (!strcmp(state, "cancelled")) CHECK(is_between(c, theme->border, theme->text_muted));
@@ -263,16 +262,65 @@ static int place_of(const lab_table *t, size_t column) {
     CHECK(k < t->part_count);
     return k;
 }
-void sort_by(const lab_table *t, size_t column) {
-    nodis_rect r = nodis_node_rect(t->table), all = nodis_node_rect(nodis_window_root(app->win));
-    float x = r.x + 1, width = 0;
-    int k, place = place_of(t, column);
-    for (k = 0; k <= place; k++) {
-        x += width;
-        CHECK(nodis_table_get_column_width(t->table, k, &width) == NODIS_OK);
+nodis_node *header_of(const lab_table *t) {
+    nodis_node *n = nodis_node_first_child(t->table);
+    while (n && strcmp(nodis_node_tag(n), "header")) n = nodis_node_next_sibling(n);
+    CHECK(n != NULL);
+    return n;
+}
+nodis_node *title_of(const lab_table *t, size_t column) {
+    nodis_node *n = nodis_node_first_child(header_of(t));
+    int k = place_of(t, column);
+    while (k--) n = nodis_node_next_sibling(n);
+    return n;
+}
+int is_hidden_cell(nodis_node *n) {
+    nodis_node *table = nodis_node_parent(n) ? nodis_node_parent(nodis_node_parent(n)) : NULL;
+    int column = 0, is_visible = 1;
+    if (!table || strcmp(nodis_node_tag(n), "cell") || strcmp(nodis_node_tag(table), "table")) return 0;
+    while ((n = nodis_node_prev_sibling(n)) != NULL) column++;
+    CHECK(nodis_table_get_column_visible(table, column, &is_visible) == NODIS_OK);
+    return !is_visible;
+}
+
+void check_fit(nodis_node *table) {
+    nodis_rect all = nodis_node_rect(table);
+    double high = 0, wide = 0, x = 0, y = 0;
+    nodis_node *n, *cell;
+    size_t k;
+    for (n = nodis_node_first_child(table); n; n = nodis_node_next_sibling(n)) {
+        int is_header = !strcmp(nodis_node_tag(n), "header");
+        if (!is_header && nodis_list_row_index(table, n, &k) != NODIS_OK) continue; /* (a spare one) */
+        high += nodis_node_rect(n).h;
+        for (cell = is_header ? nodis_node_first_child(n) : NULL; cell; cell = nodis_node_next_sibling(cell))
+            if (!is_hidden_cell(cell)) wide += nodis_node_rect(cell).w;
     }
-    CHECK(r.w > 0 && r.y > all.y && r.y + theme->row_height < all.y + all.h); /* (it can be clicked) */
-    click_at(x + width / 2, r.y + theme->row_height / 2, 1, SDL_KMOD_NONE);
+    nodis_node_get_number(table, "offset_x", &x);
+    nodis_node_get_number(table, "offset_y", &y);
+    CHECK(fabs(high - all.h) < 1.5 && fabs(wide - all.w) < 1.5 && x == 0 && y == 0);
+    if (fabs(high - all.h) >= 1.5 || fabs(wide - all.w) >= 1.5)
+        fprintf(stderr, "  the table is %gx%g, what is in it %gx%g\n", all.w, all.h, wide, high);
+}
+
+void check_columns_shown(const lab_table *t) {
+    double width = nodis_node_rect(t->table).w; /* (the scale of the tests' display is 1) */
+    size_t i;
+    check_fit(t->table);
+    for (i = 0; i < t->kind->column_count; i++) {
+        const lab_table_column *c = &t->kind->columns[i];
+        nodis_node *title = title_of(t, i);
+        double is = nodis_node_rect(title).w;
+        CHECK(is_hidden_cell(title) == (width < c->from));
+        if (is_hidden_cell(title)) continue;
+        CHECK(c->grows ? is >= c->width - 0.5 : fabs(is - c->width) < 1);
+        CHECK(fabs(t->widths[i] - is) < 1);
+    }
+}
+
+void sort_by(const lab_table *t, size_t column) {
+    nodis_rect r = nodis_node_rect(title_of(t, column)), all = nodis_node_rect(nodis_window_root(app->win));
+    CHECK(r.w > 0 && r.y > all.y && r.y + r.h < all.y + all.h); /* (it can be clicked) */
+    click_at(r.x + r.w / 2, r.y + r.h / 2, 1, SDL_KMOD_NONE);
 }
 int is_sorted_by(const lab_table *t, size_t column, int is_descending) {
     int64_t k = -1;

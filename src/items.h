@@ -59,7 +59,7 @@ typedef struct lab_items {
     void (*gone)(void *page, const char *text);
 } lab_items;
 
-void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent, const nodis_theme *t);
+void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent);
 /* Free it, and what is not in the tree now: before the window. */
 void lab_items_free(lab_items *x);
 /* Show what the page knows. */
@@ -73,6 +73,8 @@ int lab_item_is_job(lab_item_kind kind);
 
 /* what can be done with the items of a kind: a list that ends with one without a text */
 const lab_item_action *lab_item_actions(lab_item_kind kind);
+/* a button for it: one that deletes something is red */
+nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a);
 /* It can be done with this item, as it is now, and the user may. */
 int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i);
 /* Do it with the item that x->name says, or with all that are selected. It asks first, or opens a dialog, when it

@@ -229,7 +229,7 @@ void lab_plan_view_show(lab_plan_view *v, const lab_status *s) {
     if (!is_told(v, s)) return;
     lab_detach(v->loading);
     if (p) show_all(v, p);
-    say(v, p ? "" : s->plan->error, theme_of(v)->danger);
+    say(v, p ? "" : s->plan->error, lab_error_color());
     lab_place(v->content, v->known, NULL, p && p->count);
 }
 

@@ -30,9 +30,10 @@ void lab_changer_build(lab_changer *c, nodis_node *head, double min_width, const
 /* Free what is not in the tree now: before the window. */
 void lab_changer_free(lab_changer *c);
 void lab_changer_say(lab_changer *c, const char *text, nodis_color color);
-/* Call agreed(user) if the user clicks the button `yes` (no NULL: "Cancel" is on the other one). */
+/* Call agreed(user) if the user clicks the button `yes` (no NULL: "Cancel" is on the other one); flags as those of
+ * nodis_window_confirm. */
 void lab_changer_ask(lab_changer *c, const char *title, const char *text, const char *yes, const char *no,
-                     void (*agreed)(void *user), void *user);
+                     unsigned flags, void (*agreed)(void *user), void *user);
 /* Ask the server for these changes; `what` says what is done ("Deleting…"), until lab_changer_end. Nothing else can be
  * changed then. */
 void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, size_t count, lab_done_fn fn,

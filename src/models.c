@@ -67,7 +67,7 @@ static void build_list(lab_models_page *p, const nodis_theme *t) {
     p->about = lab_paragraph(p->content, "", t->text_muted);
     p->loading = lab_loading("Loading the models", t);
     p->known = lab_node(p->content, "known");
-    lab_items_build(&p->items, LAB_ITEMS_CURRENT, &p->changer, p->known, t);
+    lab_items_build(&p->items, LAB_ITEMS_CURRENT, &p->changer, p->known);
     lab_detach(p->known);
     show_loading(p, 1);
 }

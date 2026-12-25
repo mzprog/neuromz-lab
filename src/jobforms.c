@@ -99,7 +99,7 @@ static void on_counted(const char *error, void *user) {
     count_jobs((long long)found->jobs, some, sizeof some);
     snprintf(title, sizeof title, "Delete %s?", some);
     describe(x, text, sizeof text);
-    lab_changer_ask(x->changer, title, text, "Delete", NULL, prune, x);
+    lab_changer_ask(x->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER, prune, x);
 }
 
 static void count_them(lab_form *f) {

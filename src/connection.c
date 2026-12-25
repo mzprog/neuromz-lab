@@ -1,11 +1,13 @@
 /* connection.c — the colour and the texts of each state of the connection. */
 #include "connection.h"
 
+#include "ui.h"
+
 #include <stdio.h>
 
 nodis_color lab_connection_color(const nodis_theme *t, lab_connection c) {
     const nodis_color colors[LAB_CONNECTION_COUNT] = {
-        [LAB_CONNECTION_NONE] = t->danger,
+        [LAB_CONNECTION_NONE] = lab_error_color(),
         [LAB_CONNECTION_CONNECTING] = t->warning,
         [LAB_CONNECTION_CONNECTED] = t->success,
     };

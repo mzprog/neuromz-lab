@@ -70,6 +70,15 @@ const char *selected_in(const lab_table *t);
 int are_rows_shown(const lab_table *t);
 /* the current row is about this, and the table has the focus */
 int is_current(const lab_table *t, const char *name);
+nodis_node *header_of(const lab_table *t);
+nodis_node *title_of(const lab_table *t, size_t column); /* its cell in the header */
+/* a cell, in the header or in a row, of a column that is hidden: it has the place that it had last */
+int is_hidden_cell(nodis_node *n);
+/* A table is as high as its header and its rows, and the columns that show fill its width; so it has nothing to
+ * scroll. */
+void check_fit(nodis_node *table);
+/* Those that show are the ones that it is wide enough for, and none is narrower than it must be. */
+void check_columns_shown(const lab_table *t);
 /* Click the title of a column; it is sorted by it, and its title has the arrow for that. */
 void sort_by(const lab_table *t, size_t column);
 int is_sorted_by(const lab_table *t, size_t column, int is_descending);

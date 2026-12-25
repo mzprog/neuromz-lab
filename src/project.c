@@ -130,7 +130,7 @@ static void on_delete(nodis_event *ev, void *user) {
     snprintf(title, sizeof title, "Delete the project %s?", v->name);
     snprintf(text, sizeof text, "%s%s. This cannot be undone.",
              contents[0] ? "All that is in it is deleted too: " : "It is empty", contents);
-    lab_changer_ask(&v->changer, title, text, "Delete", NULL, delete_project, v);
+    lab_changer_ask(&v->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER, delete_project, v);
 }
 
 static void on_member_set(const char *error, void *user) {
@@ -148,7 +148,7 @@ static void on_give(nodis_event *ev, void *user) {
     nodis_node_get_string(v->user, "value", &c.other);
     nodis_node_get_string(v->role, "value", &c.value);
     if (lab_name_problem(c.other, why, sizeof why)) { /* (the names of users have the rule of those of projects) */
-        say(v, *c.other ? why : "Type the name of a user first", theme_of(v)->danger);
+        say(v, *c.other ? why : "Type the name of a user first", lab_error_color());
         return;
     }
     change(v, "Changing the members…", &c, on_member_set);
@@ -176,7 +176,7 @@ static void on_revoke(nodis_event *ev, void *user) {
     snprintf(v->member, sizeof v->member, "%s", member_of(nodis_node_parent(ev->current)));
     snprintf(title, sizeof title, "Remove %s from %s?", v->member, v->name);
     snprintf(text, sizeof text, "%s has no role in the project then. Their jobs and models stay.", v->member);
-    lab_changer_ask(&v->changer, title, text, "Remove", NULL, revoke, v);
+    lab_changer_ask(&v->changer, title, text, "Remove", NULL, 0, revoke, v);
 }
 
 static void on_limit_set(const char *error, void *user) {
@@ -188,7 +188,7 @@ static void set_limit(void *user, const char *key, const char *value) {
     lab_project_view *v = user;
     lab_change c = {LAB_CHANGE_LIMIT, NULL, NULL, NULL, 0, 0, NULL};
     if (!value[0]) {
-        say(v, "Type the new value first", theme_of(v)->danger);
+        say(v, "Type the new value first", lab_error_color());
         return;
     }
     c.name = v->name;
@@ -273,7 +273,7 @@ static void add_member(lab_project_view *v, const lab_member *m, int has_button)
     lab_label(n, m->user);
     lab_muted(n, m->role, t);
     if (!has_button) return;
-    button = lab_quiet_button(n, "Remove", t);
+    button = lab_quiet_button(n, "Remove");
     lab_num(button, "padding", t->spacing[0]);
     lab_num(button, "padding_left", t->spacing[2]);
     lab_num(button, "padding_right", t->spacing[2]);
@@ -344,29 +344,28 @@ static void on_tab(nodis_event *ev, void *user) {
 
 /* --------------------------------------------------------------- building */
 
-static void build_tabs(lab_project_view *v, const nodis_theme *t) {
+static void build_tabs(lab_project_view *v) {
     int kind;
     v->tabs = lab_node(v->known, "tabs");
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) {
         v->tab[kind] = lab_node(v->tabs, "tab");
-        lab_items_build(&v->items[kind], (lab_item_kind)kind, &v->changer, v->tab[kind], t);
+        lab_items_build(&v->items[kind], (lab_item_kind)kind, &v->changer, v->tab[kind]);
     }
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }
 
 static void build_bar(lab_project_view *v, const nodis_theme *t) {
     nodis_node *bar = lab_page_head(v->view, t);
-    v->back = lab_quiet_button(bar, "All projects", t);
+    v->back = lab_quiet_button(bar, "All projects");
     lab_on_click(v->back, on_back, v);
     lab_changer_build(&v->changer, bar, 0, t);
 }
 
 static void build_hero(lab_project_view *v, const nodis_theme *t) {
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
-    v->remove = lab_quiet_button(v->hero.buttons, "Delete…", t);
-    lab_color(v->remove, "color", t->danger);
+    v->remove = lab_danger_button(v->hero.buttons, "Delete…");
     lab_on_click(v->remove, on_delete, v);
-    v->use_default = lab_quiet_button(v->hero.buttons, "Use my default project", t);
+    v->use_default = lab_quiet_button(v->hero.buttons, "Use my default project");
     lab_on_click(v->use_default, on_use_default, v);
     v->use = lab_node(v->hero.buttons, "button");
     lab_str(v->use, "text", "Use this project");
@@ -392,7 +391,7 @@ static void build_member_form(lab_project_view *v, const nodis_theme *t) {
     lab_num(v->role, "width", ROLE_WIDTH);
     for (i = 0; i < sizeof roles / sizeof roles[0]; i++) lab_str(lab_node(v->role, "option"), "text", roles[i]);
     lab_str(v->role, "value", roles[0]);
-    v->give = lab_quiet_button(form, "Give role", t);
+    v->give = lab_quiet_button(form, "Give role");
     lab_on_click(v->give, on_give, v);
 }
 
@@ -403,7 +402,7 @@ static void build_members(lab_project_view *v, const nodis_theme *t) {
     head = lab_row(v->members_box, "head");
     lab_num(head, "gap", t->spacing[2]);
     v->members_title = lab_heading(head, "", t->font_normal);
-    v->show_all = lab_quiet_button(head, "", t);
+    v->show_all = lab_quiet_button(head, "");
     lab_num(v->show_all, "padding", t->spacing[0]);
     lab_num(v->show_all, "padding_left", t->spacing[2]);
     lab_num(v->show_all, "padding_right", t->spacing[2]);
@@ -443,7 +442,7 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
     build_members(v, t);
-    build_tabs(v, t);
+    build_tabs(v);
     build_limits(v, t);
     lab_detach(v->known);
     v->loading = lab_loading("Loading the project", t);
@@ -480,7 +479,7 @@ void lab_project_view_show(lab_project_view *v, const lab_status *s) {
     }
     if (d && !was_known) lab_setform_reset(&v->limits); /* (it had another project's) */
     if (d && !was_known && !v->changer.waiting) say(v, "", theme_of(v)->text_muted);
-    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger);
+    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, lab_error_color());
     if (s->details && !strcmp(s->details->name, v->name)) lab_detach(v->loading);
     lab_changer_allow(&v->changer);
 }
