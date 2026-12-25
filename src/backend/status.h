@@ -63,12 +63,14 @@ typedef struct lab_stored {
     char kind[16];     /* where a model is kept: "server", "client"; the format of a dataset: "csv" */
     char made_by[32];  /* the job that made a model's version; "": none did */
     char path[256];    /* the file on the server that a dataset is, when it was not uploaded; "" */
+    char sha256[65], labels[256]; /* a dataset's, as the server tells them; "": it has none */
     long long size;    /* in bytes */
     long long version; /* a model's; 0: a dataset */
     long long changed; /* when a model was changed, or a dataset made: seconds since 1970, as the next two */
     long long created;
     long long expires;    /* when it is deleted; 0: it stays */
-    int goes_when_loaded; /* a model that the server deletes once it was downloaded */
+    int goes_when_loaded; /* a model that the server deletes once it was downloaded, */
+    int goes_when_used;   /* a dataset that it deletes once a job has trained on it */
     long long params;     /* a model's, as the next two */
     size_t versions;      /* how many saved versions it has: they follow it in lab_models */
     int is_version;       /* it is one of those (one whose model is not in the list is there as a model) */
@@ -77,7 +79,9 @@ typedef struct lab_stored {
 
 /* a job of a project, whoever's it is */
 typedef struct lab_project_job {
-    char id[32], type[16], state[16], model[128], dataset[128];
+    char id[32], type[16], state[16], owner[65], model[128], dataset[128];
+    int is_paused;     /* it waits, and does not start */
+    long long created; /* seconds since 1970 */
 } lab_project_job;
 
 /* a setting in force in a project */
@@ -88,7 +92,6 @@ typedef struct lab_setting {
     char own[64];    /* the value that the project itself sets; "": it sets none */
 } lab_setting;
 
-#define LAB_NEWEST_JOBS 10
 #define LAB_MAX_SETTINGS 16
 
 /* all that a server tells about one project */
@@ -99,11 +102,10 @@ typedef struct lab_details {
     int is_default;           /* the user's default project */
     long long created, usage; /* bytes stored; -1 when unknown */
     lab_member *members;
-    lab_stored *models, *datasets;
-    size_t member_count, model_count, dataset_count;
-    lab_project_job jobs[LAB_NEWEST_JOBS]; /* the newest first */
-    size_t shown_jobs;
-    long long job_count, batch_count; /* all of them */
+    lab_stored *models; /* by name; the versions of a model right after it */
+    lab_stored *datasets;
+    lab_project_job *jobs; /* the newest first */
+    size_t member_count, model_count, dataset_count, job_count;
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
 } lab_details;

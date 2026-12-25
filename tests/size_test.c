@@ -149,7 +149,6 @@ static void show_settings(void) {
 }
 
 /* the Projects page with a name that is as long as can be: the list, all about the project, and the question */
-static int is_laid_out(const nodis_node *n) { return in_window(n) && nodis_node_rect(n).w > 0; }
 static void show_projects(void) {
     lab_app_show(app, LAB_PAGE_PROJECTS);
 }
@@ -158,7 +157,7 @@ static void open_long(void) {
     check_inside(app->projects.page);
     lab_app_open_project(app, LONG_PROJECT);
 }
-static int is_long_open(void) { return is_laid_out(app->projects.one.cards[LAB_PROJECT_ABOUT].panel); }
+static int is_long_open(void) { return is_laid_out(app->projects.one.known); }
 static void use_long(void) {
     check_inside(app->projects.page);
     click(app->projects.one.use);
@@ -176,7 +175,7 @@ static void ask_to_delete(void) {
     check_inside(app->projects.page);
     click(app->projects.one.remove);
 }
-static nodis_node *question(void) {
+static nodis_node *open_question(void) {
     nodis_node *n = nodis_window_focused(app->win);
     while (n && nodis_node_parent(n)) n = nodis_node_parent(n);
     return n;
@@ -186,9 +185,9 @@ static int is_question(void) {
     return app->projects.one.agreed && laid_out++ > 2;
 }
 static void at_question(void) {
-    CHECK(strstr(texts(question()), "Delete the project " LONG_PROJECT "?") != NULL);
-    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(question()), 0));
-    check_inside(question());
+    CHECK(strstr(texts(open_question()), "Delete the project " LONG_PROJECT "?") != NULL);
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(open_question()), 0));
+    check_inside(open_question());
     press(SDLK_RETURN); /* (Cancel) */
     lab_projects_close(&app->projects, "");
 }
@@ -231,8 +230,12 @@ static int asked; /* the dialogs in turn */
 static void next_dialog(void) {
     static const lab_model_action all[] = {LAB_MODEL_COPY, LAB_MODEL_GROW, LAB_MODEL_RENAME, LAB_MODEL_REINIT,
                                            LAB_MODEL_DOWNLOAD};
+    static lab_model_target target;
     check_inside(nodis_window_root(app->win));
-    lab_model_form_open(model(), all[asked++]);
+    target.app = app;
+    target.may_change = 1;
+    snprintf(target.name, sizeof target.name, "%s", LONG_MODEL);
+    lab_model_form_open(&target, all[asked++]);
 }
 static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
 static void at_form_open(void) {
@@ -255,9 +258,9 @@ static int is_model_question(void) {
     return model()->asked != LAB_MODEL_ACTION_COUNT && laid_out++ > 2;
 }
 static void at_model_question(void) {
-    CHECK(strstr(texts(question()), "Delete the model " LONG_MODEL "?") != NULL);
-    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(question()), 0));
-    check_inside(question());
+    CHECK(strstr(texts(open_question()), "Delete the model " LONG_MODEL "?") != NULL);
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(open_question()), 0));
+    check_inside(open_question());
     press(SDLK_RETURN); /* (Cancel) */
     lab_models_page_open(&app->models, LONG_MODEL "@" LONG_LABEL);
 }

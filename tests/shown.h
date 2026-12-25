@@ -22,6 +22,23 @@ const nodis_node *card(lab_card_id id);
 void check_connection(nodis_color color, const char *text);
 void check_account(const char *letter, const char *account, const char *role);
 
+/* n shows, and a layout has given it room */
+int is_laid_out(const nodis_node *n);
+
+/* ----------------------------------------------------------- the dialogs */
+
+/* A question or a message of Nodis's is open, and can be answered with the keyboard. */
+int is_asked(void);
+void answer(int yes);
+/* what it says */
+const char *question(void);
+int question_has(const char *want);
+
+/* ---------------------------------------------- the project that is open */
+
+/* a change has ended, and what the page says of it begins like this */
+int outcome_is(const char *text);
+
 /* ----------------------------------------------------- the neuromz program */
 
 /* Run it with these arguments (NULL: no more), or with a whole list of them, the program's path first; it must go

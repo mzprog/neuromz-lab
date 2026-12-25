@@ -67,12 +67,16 @@ int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *
 /* The same for a download: the answer's first part into *head (NULL: none came), its bytes to write(user, ...). */
 int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
                          nmzp_error *e);
+/* The same for an upload: these bytes follow the request. What the server answers then is not told. */
+int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t size, nmzp_error *e);
 /* Connect, if it is not: from then on the server has said what it can do. */
 int lab_server_connect(lab_server *v, nmzp_error *e);
 /* The server can do this (a capability of the protocol). 0 = yes; -1 = *e says that it is too old, or not there. */
 int lab_server_can(lab_server *v, const char *capability, nmzp_error *e);
-/* all the models, or the datasets, of a project into *out, to free (also after a failure) */
+/* all the models, or the datasets, of a project into *out, to free (also after a failure); the models are sorted */
 int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored **out, size_t *count, nmzp_error *e);
+/* by name, the versions of a model right after it, and each knows what it is */
+void lab_sort_models(lab_stored *all, size_t count);
 /* the string at key, or ""; the number, or `none` */
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n);
 long long lab_get_int(const nmzp_val *map, const char *key, long long none);

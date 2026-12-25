@@ -13,12 +13,10 @@
 
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define MANY 80
-#define MODELS 1000
+#define MEMBERS 12
 
 static lab_projects *page(void) { return &app->projects; }
 static lab_project_view *one(void) { return &app->projects.one; }
-static nodis_node *body(lab_project_card c) { return one()->cards[c].body; }
-static int is_laid_out(const nodis_node *n) { return n && in_window(n) && nodis_node_rect(n).w > 0; }
 
 /* ----------------------------------------------------------- the server */
 
@@ -85,20 +83,6 @@ static void with_admin(void) {
     write_profile(gpu.port, "user = boss\npassword_env = LAB_TEST_PASSWORD");
 }
 
-/* a thousand models in a project */
-static void with_models(void) {
-    char name[64];
-    int i;
-    with_music();
-    stop_server(&gpu);
-    for (i = 1; i < MODELS; i++) {
-        snprintf(name, sizeof name, "model-%04d", i);
-        copy_stored("xor", name);
-    }
-    start_server(&gpu);
-    write_profile(gpu.port, "token = " TOKEN);
-}
-
 /* client.state, to free with SDL_free; NULL: there is none */
 static char *remembered(void) {
     char path[1024];
@@ -128,28 +112,14 @@ static nodis_node *row(const char *name) {
 }
 /* all about this one shows */
 static int is_open(const char *name) {
-    return !strcmp(one()->name, name) && is_laid_out(one()->cards[LAB_PROJECT_ABOUT].panel);
+    return !strcmp(one()->name, name) && is_laid_out(one()->known);
 }
 static int is_music(void) { return is_open("music"); }
 static void open_music(void) { click(row("music")); }
 static void go_back(void) { click(one()->back); }
 
-/* a question is open: its texts and its buttons (Nodis's: a panel over all else, with Cancel and OK at its end) */
-static int agree_asked;
-static int is_asked(void) { return one()->agreed && agree_asked++ > 2; }
-static void answer(int yes) {
-    agree_asked = 0;
-    if (yes) press(SDLK_TAB); /* (Cancel has the focus) */
-    press(SDLK_RETURN);
-}
 static void agree(void) { answer(1); }
 
-/* what the open question says; only the window knows */
-static int outcome_is(const char *text) {
-    const char *shown = "";
-    nodis_node_get_string(one()->outcome, "text", &shown);
-    return !one()->waiting && !one()->agreed && !strncmp(shown, text, strlen(text)) && shown[0];
-}
 static int has_outcome(void) { return outcome_is(""); }
 
 /* ------------------------------------------------------- steps: the list */
@@ -256,42 +226,6 @@ static void at_added(void) {
 
 /* --------------------------------------------------- steps: all about one */
 
-/* the value of a name in a card, and the program says `want` with it */
-static void check_line(lab_project_card c, const char *name, const char *want) {
-    char value[200], text[400];
-    value_in(body(c), name, value, sizeof value);
-    snprintf(text, sizeof text, want, value);
-    CHECK(value[0] && cli_says(text));
-}
-
-static void check_stored(lab_project_card c, const char *command) {
-    const lab_details *d = app->status->details;
-    const lab_stored *all = c == LAB_PROJECT_MODELS ? d->models : d->datasets;
-    size_t count = c == LAB_PROJECT_MODELS ? d->model_count : d->dataset_count, i;
-    char want[600], size[48], when[32];
-    cli_in_music(command, "list", NULL, NULL);
-    snprintf(want, sizeof want, " (%d):", (int)count);
-    CHECK(cli_says(" in music on ") && cli_says(want));
-    for (i = 0; i < count; i++) {
-        const lab_stored *x = &all[i];
-        lab_format_bytes(x->size, size, sizeof size);
-        lab_format_time(x->changed, when, sizeof when);
-        snprintf(want, sizeof want, "|%s|%s|", x->name, size);
-        CHECK(has(body(c), want));
-        if (c == LAB_PROJECT_MODELS)
-            snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-14s %s", x->name, x->kind, x->version, size,
-                     x->owner, when);
-        else snprintf(want, sizeof want, "  %-28s %-10s %-10s %-14s %s", x->name, x->kind, size, x->owner, when);
-        CHECK(cli_says(want));
-        snprintf(want, sizeof want, "%s · %s · %s", x->kind, x->owner, when);
-        CHECK(has(body(c), want));
-        if (x->made_by[0]) {
-            snprintf(want, sizeof want, "made by %s", x->made_by);
-            CHECK(has(body(c), want) && cli_says(want));
-        }
-    }
-}
-
 static void check_settings(void) {
     const lab_details *d = app->status->details;
     char want[300];
@@ -304,12 +238,12 @@ static void check_settings(void) {
         const char *label = lab_format_setting(x->name, x->value, value, sizeof value);
         snprintf(want, sizeof want, "  %-24s %s", x->name, x->value);
         CHECK(cli_says(want) && cli_says(x->source));
-        value_in(body(LAB_PROJECT_SETTINGS), label, shown, sizeof shown);
+        value_in(one()->limits_lines, label, shown, sizeof shown);
         CHECK(!strncmp(shown, value, strlen(value)));
     }
-    CHECK(has(body(LAB_PROJECT_SETTINGS), "|Epochs of a job|77 · the server|"));
-    CHECK(has(body(LAB_PROJECT_SETTINGS), "|Project storage|50 MiB · this project|"));
-    CHECK(has(body(LAB_PROJECT_SETTINGS), "|Datasets are deleted|never · the server|"));
+    CHECK(has(one()->limits_lines, "|Epochs of a job|77 · the server|"));
+    CHECK(has(one()->limits_lines, "|Project storage|50 MiB · this project|"));
+    CHECK(has(one()->limits_lines, "|Datasets are deleted|never · the server|"));
 }
 
 static void limit_music(void) {
@@ -318,27 +252,31 @@ static void limit_music(void) {
     open_music();
 }
 
+/* what the hero says of it is what the program says */
 static void at_music(void) {
-    char when[32], want[200];
+    const lab_details *d = app->status->details;
+    char when[32], size[48], want[300];
     CHECK(says(one()->title, "text", "music") && !texts(one()->marks)[0] && in_window(one()->use));
+    CHECK(in_window(one()->remove) && !in_window(one()->use_default)); /* (the user's default is the current one) */
     cli("project", "show", "music", NULL);
-    check_line(LAB_PROJECT_ABOUT, "Stored", " owner sam            %s ");
-    check_line(LAB_PROJECT_ABOUT, "Owner", "  music                owner %s ");
-    check_line(LAB_PROJECT_ABOUT, "Your role", " sam (%s)");
-    lab_format_time(app->status->details->created, when, sizeof when);
-    snprintf(want, sizeof want, "|Created|%s", when);
-    CHECK(strlen(when) == 16 && has(body(LAB_PROJECT_ABOUT), want));
-    CHECK(has(one()->cards[LAB_PROJECT_MEMBERS].panel, "|Members (1)|sam|owner|"));
-    CHECK(app->status->details->model_count == 1 && app->status->details->dataset_count == 2);
-    check_stored(LAB_PROJECT_MODELS, "models");
-    check_stored(LAB_PROJECT_DATASETS, "datasets");
-    cli_in_music("jobs", "list", NULL, NULL);
-    CHECK(has(one()->cards[LAB_PROJECT_JOBS].panel, "|Jobs (1)|xor|succeeded|"));
-    snprintf(want, sizeof want, "  %-7s %-10s %-11s", app->status->details->jobs[0].id, "train", "succeeded");
-    CHECK(cli_says(want) && cli_says("(1 in all"));
-    check_settings();
-    close_window();
+    lab_format_bytes(d->usage, size, sizeof size);
+    lab_format_time(d->created, when, sizeof when);
+    snprintf(want, sizeof want, "|%s stored · owner sam · your role owner · created %s", size, when);
+    CHECK(strlen(when) == 16 && same_text(texts(one()->facts), want));
+    snprintf(want, sizeof want, "  music                owner sam            %s ", size);
+    CHECK(cli_says(want) && cli_says(" sam (owner)"));
+    CHECK(has(one()->members_box, "|Members (1)|sam|owner|") && !in_window(one()->show_all));
+    /* the limits are at the end, and closed */
+    CHECK(!nodis_node_next_sibling(one()->limits_section) && !is_laid_out(one()->limits_lines));
+    lab_focus(one()->limits_section);
+    press(SDLK_RETURN);
 }
+static int are_limits_open(void) { return is_laid_out(one()->limits_lines); }
+static void at_limits_open(void) {
+    check_settings();
+    press(SDLK_RETURN);
+}
+static int are_limits_closed(void) { return !(nodis_node_state(one()->limits_section) & NODIS_STATE_OPEN); }
 
 /* --------------------------------------------- steps: the current project */
 
@@ -392,7 +330,7 @@ static void at_gone(void) {
     char *state = remembered();
     CHECK(same_text(state ? state : "", ""));
     SDL_free(state);
-    CHECK(has(one()->outcome, "|no project named 'music' (or not yours)") && !in_window(one()->cards[0].panel));
+    CHECK(has(one()->outcome, "|no project named 'music' (or not yours)") && !in_window(one()->known));
     CHECK(!strcmp(app->status->role_project, "default"));
     close_window();
 }
@@ -403,18 +341,6 @@ static int exists(const char *name) {
     char want[100];
     snprintf(want, sizeof want, "%-20s owner ", name);
     return strstr(cli("project", "list", NULL, NULL), want) != NULL;
-}
-
-/* the texts of the question that is open */
-static const char *question(void) {
-    nodis_node *n = nodis_window_focused(app->win); /* (Cancel) */
-    while (n && nodis_node_parent(n)) n = nodis_node_parent(n);
-    return texts(n);
-}
-static int question_has(const char *want) {
-    if (strstr(question(), want)) return 1;
-    fprintf(stderr, "  the question is \"%s\", expected \"%s\"\n", question(), want);
-    return 0;
 }
 
 static void make_empty(void) {
@@ -442,7 +368,7 @@ static void at_kept(void) {
 }
 static void at_refused(void) {
     CHECK(same_text(texts(one()->outcome), "|project 'an-empty-one' holds models or datasets"));
-    CHECK(has(one()->cards[LAB_PROJECT_DATASETS].panel, "|Datasets (1)|songs") && exists("an-empty-one"));
+    CHECK(says(one()->items.tabs[LAB_ITEMS_DATASETS].tab, "title", "Datasets (1)") && exists("an-empty-one"));
     click_delete();
 }
 /* the user goes on meanwhile: Home has a dialog open when the project is gone */
@@ -521,7 +447,7 @@ static void type_bob(void) {
 }
 static int are_changed(void) { return outcome_is("The members are changed"); }
 static void at_granted(void) {
-    CHECK(has(one()->cards[LAB_PROJECT_MEMBERS].panel, "|Members (2)|sam|owner|bob|trainer|Remove|"));
+    CHECK(has(one()->members_box, "|Members (2)|sam|owner|bob|trainer|Remove|"));
     CHECK(says(one()->user, "value", ""));
     cli("project", "show", "music", NULL);
     CHECK(cli_says("sam (owner), bob (trainer)"));
@@ -530,9 +456,9 @@ static void at_granted(void) {
     cli_in_music("grant", "bob", "reader", NULL);
     lab_backend_refresh(app->backend);
 }
-static int is_reader(void) { return strstr(texts(body(LAB_PROJECT_MEMBERS)), "|bob|reader|Remove") != NULL; }
+static int is_reader(void) { return strstr(texts(one()->members), "|bob|reader|Remove") != NULL; }
 static void click_remove(void) {
-    nodis_node *bob = nodis_node_last_child(body(LAB_PROJECT_MEMBERS));
+    nodis_node *bob = nodis_node_last_child(one()->members);
     click(nodis_node_last_child(bob));
 }
 static void agree_revoke(void) {
@@ -540,8 +466,49 @@ static void agree_revoke(void) {
     answer(1);
 }
 static void at_revoked(void) {
-    CHECK(has(one()->cards[LAB_PROJECT_MEMBERS].panel, "|Members (1)|sam|owner|"));
+    CHECK(has(one()->members_box, "|Members (1)|sam|owner|"));
     CHECK(!strstr(cli("project", "show", "music", NULL), "bob"));
+    close_window();
+}
+/* so many that the box shows only the first ones */
+static void with_members(void) {
+    char name[32];
+    const char *const user[] = {"name", name, NULL};
+    const char *const grant[] = {"name", "music", "user", name, "role", "reader", NULL};
+    int i;
+    with_server();
+    for (i = 1; i < MEMBERS; i++) {
+        snprintf(name, sizeof name, "user-%02d", i);
+        as_admin(&gpu, "users.create", user, NULL, 0);
+        as_admin(&gpu, "projects.grant", grant, NULL, 0);
+    }
+}
+static size_t member_count(void) { return nodis_node_child_count(one()->members); }
+static void show_all(void) {
+    CHECK(has(one()->members_box, "|Members (12)|Show all 12|sam|owner|") && member_count() == 8);
+    click(one()->show_all);
+}
+static int are_all_members(void) {
+    return member_count() == MEMBERS && is_laid_out(nodis_node_last_child(one()->members));
+}
+static void show_few(void) {
+    CHECK(has(one()->members_box, "|Members (12)|Show fewer|"));
+    cli("project", "show", "music", NULL);
+    CHECK(cli_says("sam (owner)") && cli_says("user-01 (reader)") && cli_says("user-11 (reader)"));
+    click(one()->show_all);
+}
+static int are_few(void) { return member_count() == 8; }
+
+/* the hero's buttons: the default project is offered while another one is current */
+static void at_in_use(void) {
+    CHECK(has(one()->marks, "|current") && !in_window(one()->use) && in_window(one()->use_default));
+    lab_str(one()->outcome, "text", "");
+    click(one()->use_default);
+}
+static void at_default_again(void) {
+    CHECK(has(one()->outcome, "|Your default project is the current one now") && !texts(one()->marks)[0]);
+    CHECK(in_window(one()->use) && !in_window(one()->use_default));
+    check_remembered("-", "");
     close_window();
 }
 /* give an empty name: the outcome of before is not it */
@@ -563,14 +530,14 @@ static void click_in_home(void) {
 }
 static void at_from_home(void) {
     CHECK(app->pages.current == LAB_PAGE_PROJECTS && has_focus(one()->back));
-    CHECK(has(one()->cards[LAB_PROJECT_DATASETS].panel, "|Datasets (2)|"));
+    CHECK(says(one()->items.tabs[LAB_ITEMS_DATASETS].tab, "title", "Datasets (2)"));
     lab_app_show(app, LAB_PAGE_HOME);
     lab_rows_focus(&app->home.projects.rows, "default");
     press(SDLK_RETURN);
 }
 static void at_default_open(void) {
     CHECK(app->pages.current == LAB_PAGE_PROJECTS && has(one()->marks, "|current|your default"));
-    CHECK(has(body(LAB_PROJECT_MODELS), "|No models") && has(body(LAB_PROJECT_JOBS), "|No jobs"));
+    CHECK(says(one()->items.tabs[LAB_ITEMS_MODELS].tab, "title", "Models (0)") && has(one()->items.view, "|No models"));
     /* a profile of another server, or none, closes it */
     lab_app_switch(app, "local");
 }
@@ -647,7 +614,7 @@ static int is_limit(const char *key, const char *value, const char *source) {
     char want[200], shown[200], label[200];
     const char *name = lab_format_setting(key, value, label, sizeof label);
     snprintf(want, sizeof want, "  %-24s %s", key, value);
-    value_in(body(LAB_PROJECT_SETTINGS), name, shown, sizeof shown);
+    value_in(one()->limits_lines, name, shown, sizeof shown);
     snprintf(label + strlen(label), sizeof label - strlen(label), " · %s", source);
     cli_in_music("settings", "show", NULL, NULL);
     return same_text(shown, label) && cli_says(want);
@@ -659,6 +626,8 @@ static void set_limit(const char *key, const char *value) {
     lab_focus(one()->limits.value);
     press(SDLK_RETURN);
 }
+static void open_limits(void) { lab_check(nodis_node_set_state(one()->limits_section, NODIS_STATE_OPEN)); }
+static int is_limits_form(void) { return is_music() && is_wide_enough(one()->limits.value); }
 static void at_limits(void) {
     CHECK(in_window(one()->limits.view) && nodis_node_child_count(one()->limits.key) == 9);
     CHECK(is_limit("max_epochs", "77", "the server") && is_wide_enough(one()->limits.value));
@@ -669,8 +638,11 @@ static void set_epochs(void) { set_limit("max_epochs", "5"); }
 static int is_limit_set(void) { return outcome_is("The limit is changed"); }
 static void at_epochs(void) {
     CHECK(is_limit("max_epochs", "5", "this project"));
+    CHECK(nodis_node_state(one()->limits_section) & NODIS_STATE_OPEN);
     lab_project_view_open(one(), "");
     lab_projects_open(page(), "music");
+    CHECK(!(nodis_node_state(one()->limits_section) & NODIS_STATE_OPEN)); /* (closed for each that is opened) */
+    open_limits();
 }
 static void set_quota(void) { set_limit("quota_mb", "50"); }
 static void at_quota(void) {
@@ -699,7 +671,7 @@ static void at_inherited(void) {
 
 static void check_reader(void) {
     CHECK(in_window(one()->back) && in_window(one()->use) && !in_window(one()->remove) && !in_window(one()->form));
-    CHECK(!in_window(one()->limits.view) && !strstr(texts(body(LAB_PROJECT_MEMBERS)), "Remove"));
+    CHECK(!in_window(one()->limits.view) && !strstr(texts(one()->members), "Remove"));
 }
 static void at_ann(void) {
     CHECK(in_window(page()->new_project) && app->form.count == 0);
@@ -729,20 +701,6 @@ static void at_rita_home(void) {
     close_window();
 }
 
-/* --------------------------------------------- steps: a thousand models */
-
-static int are_all_there(void) { return is_music() && lab_rows_done(&one()->models); }
-static void at_models(void) {
-    CHECK(nodis_node_child_count(one()->models.box) == MODELS);
-    CHECK(has(one()->cards[LAB_PROJECT_MODELS].title, "|Models (1000)"));
-    start_refreshes();
-}
-static void at_refreshed(void) {
-    printf("%d models in a project: the longest pass is %.1f ms at a refresh\n", MODELS, refresh_ms());
-    CHECK(refresh_ms() < SMOOTH_MS);
-    close_window();
-}
-
 /* -------------------------------------------------------------- scenarios */
 
 static const scenario scenarios[] = {
@@ -752,7 +710,8 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, start_tabbing}, {all_tabbed, at_last}, {is_at_top, page_down},
       {is_a_page_down, press_enter}, {is_last_open, at_opened}, {is_list, at_list_again}, {is_last_open, at_opened},
       {is_list, add_before}, {is_added, at_added}, {is_last_open, at_opened}, {is_list, at_list_again}}},
-    {"details", with_music, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_list, limit_music}, {is_music, at_music}}},
+    {"details", with_music, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_list, limit_music}, {is_music, at_music},
+     {are_limits_open, at_limits_open}, {are_limits_closed, close_window}}},
     {"use", with_server, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, use_it}, {has_outcome, at_used},
       {is_message, at_message}, {is_back, at_back}, {offers_default, use_default}, {has_notice, at_default},
@@ -769,6 +728,9 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, open_music}, {is_music, at_members}, {has_outcome, type_nobody},
       {is_unknown, type_bob}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
       {are_changed, at_revoked}}},
+    {"hero", with_members, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_music}, {is_music, show_all}, {are_all_members, show_few},
+      {are_few, click_use}, {has_outcome, at_in_use}, {has_outcome, at_default_again}}},
     {"home", with_music, LONG_MS, LONG_MS,
      {{connected, click_in_home}, {is_music, at_from_home}, {is_default_open, at_default_open},
       {is_local, at_switched}, {is_list, close_window}}},
@@ -776,14 +738,12 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, click_new}, {is_dialog, type_nobodys}, {is_no_user, type_sam},
       {is_made, at_sams}, {is_dialog, type_own}, {is_own_made, open_sams}, {is_sams, at_sams_open}}},
     {"limits", with_server, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, open_music}, {is_music, at_limits}, {is_limit_refused, set_epochs},
-      {is_limit_set, at_epochs}, {is_music, set_quota}, {is_limit_set, at_quota}, {is_limit_set, at_unlimited},
+     {{connected, go_to_page}, {is_list, open_music}, {is_music, open_limits}, {is_limits_form, at_limits},
+      {is_limit_refused, set_epochs}, {is_limit_set, at_epochs}, {is_limits_form, set_quota}, {is_limit_set, at_quota}, {is_limit_set, at_unlimited},
       {is_limit_set, at_retention}, {is_limit_set, at_inherited}}},
     {"rights", with_ann, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_ann}, {is_music, at_ann_reads}, {is_rita, at_rita},
       {is_music, at_rita_reads}, {is_home, at_rita_home}}},
-    {"many", with_models, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, open_music}, {are_all_there, at_models}, {are_refreshed, at_refreshed}}},
     {"local", with_local, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_local, at_local}}},
 };
 

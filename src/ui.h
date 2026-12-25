@@ -39,9 +39,6 @@ nodis_node *lab_paragraph(nodis_node *parent, const char *text, nodis_color colo
 nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t);
 /* free what is in n */
 void lab_clear(nodis_node *n);
-/* The padding of what scrolls under a page's title: it goes to the window's edges, and the focus ring of what is at
- * its top has room. */
-void lab_pad_view(nodis_node *content, const nodis_theme *t);
 /* Put n in parent as its last child, or take it out of where it is; it may be there already. */
 void lab_attach(nodis_node *parent, nodis_node *n);
 void lab_detach(nodis_node *n);
@@ -52,6 +49,8 @@ void lab_pad_view(nodis_node *content, const nodis_theme *t);
  * it when that is so already: it keeps the focus, and a press on it. */
 void lab_place(nodis_node *parent, nodis_node *n, nodis_node *next, int shown);
 void lab_enable(nodis_node *n, int enabled);
+/* What scrolls in n, and n itself, goes back to its start. */
+void lab_scroll_to_top(nodis_node *n);
 /* give it the focus, as a click on it does */
 void lab_focus(nodis_node *n);
 

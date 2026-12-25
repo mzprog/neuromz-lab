@@ -20,7 +20,7 @@ static int check(lab_form *f, char *why, size_t n) {
 static void on_done(const char *error, void *user) { lab_form_end(user, error); }
 
 static void submit(lab_form *f) {
-    lab_change c = {LAB_CHANGE_CREATE, NULL, NULL, NULL, 0, 0};
+    lab_change c = {LAB_CHANGE_CREATE, NULL, NULL, NULL, 0, 0, NULL};
     c.name = lab_form_value(f, NAME);
     c.value = owner_of(f);
     lab_backend_change(f->app->backend, &c, on_done, f);

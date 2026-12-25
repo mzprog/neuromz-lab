@@ -259,3 +259,17 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a node with "width" 640 in a window 500 wide; the same with "grow" 1 in a window 1600 wide.
 - **Blocking:** no. Lab set "width" anew in a handler of the page's NODIS_EVENT_TYPE_RESIZE.
 - **Fixed in Nodis:** cb751ec, "max_width" and "max_height". Lab uses it.
+
+## 22. A table's cells hold only text
+
+- **Kind:** missing feature
+- **Where:** the "table" widget
+- **Tried:** the models of a project in a table: a checkbox in each row, a button for its menu, and a row that opens to
+  show the saved versions under it.
+- **Expected:** a cell that can be a checkbox, a button or an icon, or be drawn from a node of the application; rows
+  that can be under another one, as in a "tree"; and a column that takes the width that the others leave.
+- **Actual:** the application gives a text for a cell and nothing else, all rows are alike, and each column has a fixed
+  width.
+- **Steps:** a "table" whose first column shall be a checkbox.
+- **Blocking:** no. Lab shows 50 rows at a time, made of ordinary nodes (`src/table.c`), and works out the widths itself
+  in a handler of NODIS_EVENT_TYPE_RESIZE.

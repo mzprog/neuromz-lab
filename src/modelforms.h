@@ -1,0 +1,39 @@
+/* modelforms.h — the dialogs that ask for something to do with a model, wherever it is shown (modelforms.c). */
+#ifndef LAB_MODELFORMS_H
+#define LAB_MODELFORMS_H
+
+struct lab_app;
+
+/* what can be done with a model */
+typedef enum lab_model_action {
+    LAB_MODEL_LOAD = 0,
+    LAB_MODEL_UNLOAD,
+    LAB_MODEL_COPY,
+    LAB_MODEL_GROW,
+    LAB_MODEL_RENAME,
+    LAB_MODEL_REINIT,
+    LAB_MODEL_DOWNLOAD,
+    LAB_MODEL_DELETE_LATEST,
+    LAB_MODEL_DELETE,
+    LAB_MODEL_ACTION_COUNT
+} lab_model_action;
+
+/* the model that a dialog is about; it must stay for as long as that is open */
+typedef struct lab_model_target {
+    struct lab_app *app;
+    char project[65];     /* "": the one in use */
+    char name[130];
+    int may_change;       /* the user may: then it can grow in place */
+    int goes_when_loaded; /* the server deletes it once it was downloaded */
+    void (*done)(void *user, const char *text); /* it went well, and `text` says so; the dialog closes then */
+    void *user;
+
+    lab_model_action action; /* what is done */
+    char other[130];         /* the name that this gives */
+    char path[1024];         /* the file of a download */
+} lab_model_target;
+
+/* Open the dialog of an action that asks for something: copy, grow, rename, reinit, download. */
+void lab_model_form_open(lab_model_target *x, lab_model_action a);
+
+#endif /* LAB_MODELFORMS_H */

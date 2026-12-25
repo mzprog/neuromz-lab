@@ -54,7 +54,8 @@ typedef struct wanted {
 typedef struct pending {
     struct pending *next;
     lab_change change;    /* its texts are these: */
-    char name[200], other[200], value[1000];
+    char name[200], other[200], value[1000], project[65];
+    int goes_on;    /* the next one was asked for together with it */
     lab_done_fn fn; /* the UI's */
     void *user;
     int worked;
@@ -202,18 +203,28 @@ static void move_password(lab_backend *b, const lab_profile_values *was, const l
 
 /* ------------------------------------------------------------- to the UI */
 
-/* put it at the end of a list */
-static void append(pending **list, pending *x) {
-    while (*list) list = &(*list)->next;
-    x->next = NULL;
-    *list = x;
-}
-
 /* take the first out of a list; NULL: it is empty */
 static pending *take(pending **list) {
     pending *x = *list;
-    if (x) *list = x->next;
+    if (!x) return NULL;
+    *list = x->next;
+    x->next = NULL;
     return x;
+}
+
+/* put x, and what follows it, at the end of a list */
+static void append(pending **list, pending *x) {
+    while (*list) list = &(*list)->next;
+    *list = x;
+}
+
+static pending *reversed(pending *list) {
+    pending *out = NULL, *x;
+    while ((x = take(&list)) != NULL) {
+        x->next = out;
+        out = x;
+    }
+    return out;
 }
 
 /* on the window's loop */
@@ -243,12 +254,12 @@ static void deliver(void *user) {
 /* on the thread; once the session is stopped, the window is not touched */
 static void show(session *n, const lab_status *s) {
     lab_status *copy = status_copy(s);
-    pending *x;
     if (!copy) return; /* no memory: the next one, then */
     SDL_LockMutex(n->mutex);
     status_free(n->next);
     n->next = copy;
-    while ((x = take(&n->finished)) != NULL) append(&n->made, x);
+    append(&n->made, n->finished);
+    n->finished = NULL;
     if (!n->stop) nodis_window_post(n->win, deliver, n->backend);
     SDL_UnlockMutex(n->mutex);
 }
@@ -342,11 +353,11 @@ static unsigned long long pause_after(const session *n, const nmzp_error *e) {
     return ms > locked ? ms : locked;
 }
 
-/* what the UI wants changed next; NULL: nothing */
+/* what the UI wants changed next; NULL: nothing, or the session stops */
 static pending *next_change(session *n) {
     pending *x;
     SDL_LockMutex(n->mutex);
-    x = take(&n->changes);
+    x = n->stop ? NULL : take(&n->changes);
     SDL_UnlockMutex(n->mutex);
     return x;
 }
@@ -373,6 +384,7 @@ static void set_loaded(session *n, const char *name, const char *project) {
  * one that is deleted is not loaded any more. */
 static void follow_change(session *n, const char *project, const lab_change *c) {
     size_t base = strlen(c->name);
+    if (c->project[0] && strcmp(c->project, project)) return; /* (the loaded one is in the project in use) */
     if (c->kind == LAB_CHANGE_LOAD) set_loaded(n, c->name, project);
     if (c->kind == LAB_CHANGE_UNLOAD) set_loaded(n, "", "");
     if (c->kind == LAB_CHANGE_DELETE_MODEL && !strcmp(n->loaded, c->name)) set_loaded(n, "", "");
@@ -403,6 +415,23 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (x->worked) follow_change(n, s->role_project, &x->change);
     if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) s->model->told[0] = '\0'; /* to read again */
     append(&n->finished, x);
+}
+
+/* Make it, and all that were asked for together with it. Once the connection is lost, the rest are not tried. Returns
+ * the last one. */
+static pending *make_changes(session *n, lab_server *v, lab_status *s, pending *x, nmzp_error *e) {
+    pending *next;
+    make_change(n, v, s, x, e);
+    while (x->goes_on && (next = next_change(n)) != NULL) {
+        if (v && !v->client.connected && !x->worked) {
+            memcpy(next->error, x->error, sizeof next->error);
+            append(&n->finished, next);
+        } else {
+            make_change(n, v, s, next, e);
+        }
+        x = next;
+    }
+    return x;
 }
 
 /* A project was created: that went well if it is in the status, which the UI shows next. A login may create a project
@@ -505,7 +534,7 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
         pending *x = next_change(n);
         int is_check; /* of everything */
         memset(&e, 0, sizeof e);
-        if (x) make_change(n, v, s, x, &e);
+        if (x) x = make_changes(n, v, s, x, &e);
         if (x) why = WAKE_ASKED; /* the projects are looked at, too */
         is_check = why != WAKE_JOBS && why != WAKE_OPEN;
         failure = look(n, c, v, s, why, &e);
@@ -532,7 +561,7 @@ static wake run_nothing(session *n, lab_status *s, lab_failure failure, unsigned
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
     s->last_checked = when;
-    if (x) make_change(n, NULL, s, x, NULL);
+    if (x) make_changes(n, NULL, s, x, NULL);
     show(n, s);
     return wait_until(n, NEVER, s, 0);
 }
@@ -885,23 +914,35 @@ static const char *keep_text(char *place, size_t n, const char *text) {
     return place;
 }
 
-void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, void *user) {
+void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count, lab_done_fn fn, void *user) {
     session *n = b->now;
-    pending *x = calloc(1, sizeof *x);
-    if (!x) {
-        fn("out of memory", user);
+    pending *list = NULL, *x;
+    size_t i;
+    for (i = 0; i < count && (x = calloc(1, sizeof *x)) != NULL; i++) {
+        x->change = all[i];
+        x->change.name = keep_text(x->name, sizeof x->name, all[i].name);
+        x->change.other = keep_text(x->other, sizeof x->other, all[i].other);
+        x->change.value = keep_text(x->value, sizeof x->value, all[i].value);
+        x->change.project = keep_text(x->project, sizeof x->project, all[i].project);
+        x->goes_on = i + 1 < count;
+        x->fn = fn;
+        x->user = user;
+        x->next = list; /* (the last one first: that is quick) */
+        list = x;
+    }
+    if (i < count) {
+        free_all(list);
+        for (i = 0; i < count; i++) fn("out of memory", user);
         return;
     }
-    x->change = *c;
-    x->change.name = keep_text(x->name, sizeof x->name, c->name);
-    x->change.other = keep_text(x->other, sizeof x->other, c->other);
-    x->change.value = keep_text(x->value, sizeof x->value, c->value);
-    x->fn = fn;
-    x->user = user;
     SDL_LockMutex(n->mutex);
-    append(&n->changes, x);
+    append(&n->changes, reversed(list));
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
+}
+
+void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, void *user) {
+    lab_backend_change_all(b, c, 1, fn, user);
 }
 
 /* ------------------------------------------------------------- a download */

@@ -10,7 +10,7 @@ typedef enum lab_change_kind {
     LAB_CHANGE_REVOKE,     /* revoke OTHER --project NAME */
     LAB_CHANGE_LIMIT,      /* settings set OTHER VALUE --project NAME, as also `quota set` and `retention set` */
 
-    /* the models of the project in use; NAME may be a saved version, NAME@LABEL, where it says so */
+    /* the models of a project; NAME may be a saved version, NAME@LABEL, where it says so */
     LAB_CHANGE_LOAD,        /* load NAME (or a version): it becomes the loaded model */
     LAB_CHANGE_UNLOAD,      /* clear: none is loaded */
     LAB_CHANGE_COPY,        /* models copy NAME (or a version) OTHER [--overwrite: flag] */
@@ -20,15 +20,28 @@ typedef enum lab_change_kind {
     LAB_CHANGE_SET,         /* -m NAME set OTHER VALUE */
     LAB_CHANGE_DELETE_MODEL, /* models delete NAME (with its versions; or a version alone) */
     LAB_CHANGE_DELETE_LATEST, /* models delete --latest NAME */
+
+    /* its datasets */
+    LAB_CHANGE_DELETE_DATASET, /* datasets delete NAME */
+    LAB_CHANGE_DERIVE,         /* datasets derive OTHER --from NAME --columns-file VALUE */
+
+    /* its jobs: NAME is the id of one */
+    LAB_CHANGE_CANCEL,     /* jobs cancel NAME */
+    LAB_CHANGE_RETRY,      /* jobs retry NAME */
+    LAB_CHANGE_DELETE_JOB, /* jobs delete NAME */
+    LAB_CHANGE_PAUSE,      /* jobs pause NAME */
+    LAB_CHANGE_RESUME,     /* jobs resume NAME */
+    LAB_CHANGE_MOVE,       /* jobs move NAME --before OTHER, or (OTHER "") --first */
     LAB_CHANGE_COUNT
 } lab_change_kind;
 
 typedef struct lab_change {
     lab_change_kind kind;
-    const char *name;         /* the project, or the model */
+    const char *name;         /* the project, the model, the dataset or the job */
     const char *other, *value; /* what the kind says (NULL is "") */
     long long number;
     int flag;
+    const char *project; /* where the model or the dataset is; "" (or NULL): in the project in use */
 } lab_change;
 
 #endif /* LAB_CHANGE_H */

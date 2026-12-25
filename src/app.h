@@ -62,8 +62,12 @@ void lab_app_min_size(const lab_app *app, double *width, double *height);
 
 /* Go to a page. */
 void lab_app_show(lab_app *app, lab_page page);
+/* The same, and what scrolls in it is at its top: the side menu does it. */
+void lab_app_show_top(lab_app *app, lab_page page);
 /* Go to the Projects page, to all about this project. */
 void lab_app_open_project(lab_app *app, const char *name);
+/* Go to the Models page, to all about this model of the project in use. */
+void lab_app_open_model(lab_app *app, const char *name);
 /* What a page shows has changed: have the backend read what that needs, and no more. */
 void lab_app_follow(lab_app *app);
 /* Show the name of the loaded model (NULL: none). */

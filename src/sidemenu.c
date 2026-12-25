@@ -29,7 +29,7 @@ double lab_sidemenu_min_height(const nodis_theme *t) {
 static void on_page(nodis_event *ev, void *user) {
     lab_menu_entry *e = user;
     (void)ev;
-    lab_app_show(e->app, e->page);
+    lab_app_show_top(e->app, e->page);
 }
 
 static void on_toggle(nodis_event *ev, void *user) {

@@ -32,7 +32,8 @@ static nodis_status load_fonts(nodis_window *win) {
 
 static nodis_status load_icons(nodis_window *win) {
     static const char *const names[] = {"house", "folder", "box", "play", "list", "zap",
-                                        "panel-left-close", "panel-left-open"};
+                                        "panel-left-close", "panel-left-open", "chevron-right", "chevron-down",
+                                        "ellipsis"};
     nodis_status s = NODIS_OK;
     size_t i;
     for (i = 0; s == NODIS_OK && i < SDL_arraysize(names); i++) {

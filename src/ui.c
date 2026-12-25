@@ -127,6 +127,12 @@ void lab_place(nodis_node *parent, nodis_node *n, nodis_node *next, int shown) {
     else lab_check(nodis_node_append(parent, n));
 }
 
+void lab_scroll_to_top(nodis_node *n) {
+    double offset = 0;
+    if (nodis_node_get_number(n, "offset_y", &offset) == NODIS_OK && offset != 0) lab_num(n, "offset_y", 0);
+    for (n = nodis_node_first_child(n); n; n = nodis_node_next_sibling(n)) lab_scroll_to_top(n);
+}
+
 void lab_enable(nodis_node *n, int enabled) {
     if (enabled) lab_check(nodis_node_clear_state(n, NODIS_STATE_DISABLED));
     else lab_check(nodis_node_set_state(n, NODIS_STATE_DISABLED));

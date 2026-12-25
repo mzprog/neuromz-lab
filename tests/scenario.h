@@ -30,6 +30,7 @@ typedef struct test_server {
     const char *mode;   /* [auth] mode */
     const char *user, *scope, *token, *project; /* (the second one: the first is `default`) */
     int max_epochs;
+    int max_running; /* jobs at the same time; 0: as many as a server lets by itself */
     const char *others; /* more users, as the server's tokens file has them: "NAME SCOPE TOKEN\n"; NULL: none */
     int port; /* 0: none yet */
     SDL_Process *process;
@@ -50,6 +51,9 @@ int logins_refused(const test_server *v);
 /* Copy a model of the project `music` of `gpu`, in the server's folder: it must be stopped. (So a thousand models are
  * there in a moment.) */
 void copy_stored(const char *from, const char *to);
+/* The same with a dataset, and with the job j1: another one that ended as it, with this number. */
+void copy_dataset(const char *from, const char *to);
+void copy_first_job(int number);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */

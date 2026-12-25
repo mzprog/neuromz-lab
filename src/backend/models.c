@@ -34,13 +34,13 @@ static int by_model(const void *pa, const void *pb) {
 }
 
 /* (A version whose model is not in the list is there as a model.) */
-static void count_versions(lab_models *m) {
+void lab_sort_models(lab_stored *all, size_t count) {
     size_t i, of = 0;
-    for (i = 0; i < m->count; i++) {
-        lab_stored *x = &m->all[i];
-        x->is_version = i > 0 && has_label(x->name) && same_model(m->all[of].name, x->name) &&
-                        !has_label(m->all[of].name);
-        if (x->is_version) m->all[of].versions++;
+    if (count) qsort(all, count, sizeof *all, by_model);
+    for (i = 0; i < count; i++) {
+        lab_stored *x = &all[i];
+        x->is_version = i > 0 && has_label(x->name) && same_model(all[of].name, x->name) && !has_label(all[of].name);
+        if (x->is_version) all[of].versions++;
         else of = i;
     }
 }
@@ -79,8 +79,6 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
             return -1;
         }
     }
-    if (m->count) qsort(m->all, m->count, sizeof *m->all, by_model);
-    count_versions(m);
     *out = m;
     return 0;
 }

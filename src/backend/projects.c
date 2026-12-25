@@ -43,6 +43,7 @@ void lab_details_free(lab_details *d) {
     free(d->members);
     free(d->models);
     free(d->datasets);
+    free(d->jobs);
     free(d);
 }
 
@@ -52,7 +53,8 @@ lab_details *lab_details_copy(const lab_details *d) {
     c->members = lab_copy_of(d->members, d->member_count * sizeof *d->members);
     c->models = lab_copy_of(d->models, d->model_count * sizeof *d->models);
     c->datasets = lab_copy_of(d->datasets, d->dataset_count * sizeof *d->datasets);
-    if (c->members && c->models && c->datasets) return c;
+    c->jobs = lab_copy_of(d->jobs, d->job_count * sizeof *d->jobs);
+    if (c->members && c->models && c->datasets && c->jobs) return c;
     lab_details_free(c);
     return NULL;
 }
@@ -104,6 +106,9 @@ static void read_stored(const nmzp_val *item, int is_model, lab_stored *x) {
     x->expires = lab_get_int(item, "expires", 0);
     x->params = lab_get_int(item, "params", 0);
     nmzp_get_bool(item, "deleted_when_downloaded", &x->goes_when_loaded);
+    nmzp_get_bool(item, "deleted_after_training", &x->goes_when_used);
+    lab_get_text(item, "sha256", x->sha256, sizeof x->sha256);
+    lab_get_text(item, "labels", x->labels, sizeof x->labels);
     x->loss = x->val = NAN;
 }
 
@@ -129,33 +134,43 @@ int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored
         nmzp_val_free(a);
         if (!more) return lab_no_memory(e);
     } while (cursor[0]);
+    if (is_model) lab_sort_models(*out, *count);
     return 0;
 }
 
+static void read_job(const nmzp_val *item, lab_project_job *j) {
+    memset(j, 0, sizeof *j);
+    lab_get_text(item, "id", j->id, sizeof j->id);
+    lab_get_text(item, "type", j->type, sizeof j->type);
+    lab_get_text(item, "state", j->state, sizeof j->state);
+    lab_get_text(item, "owner", j->owner, sizeof j->owner);
+    lab_get_text(item, "model", j->model, sizeof j->model);
+    lab_get_text(item, "dataset", j->dataset, sizeof j->dataset);
+    nmzp_get_bool(item, "paused", &j->is_paused);
+    j->created = lab_get_int(item, "created", 0);
+}
+
 static int read_jobs(lab_server *v, lab_details *d, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *items;
-    size_t i;
-    lab_request_begin(&r, "jobs.list", d->name);
-    nmzp_mw_kint(&r.w, "limit", LAB_NEWEST_JOBS);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    d->job_count = lab_get_int(a, "total", 0);
-    items = nmzp_get(a, "items");
-    for (i = 0; items && i < items->n && i < LAB_NEWEST_JOBS; i++) {
-        lab_project_job *j = &d->jobs[d->shown_jobs++];
-        lab_get_text(items->items[i], "id", j->id, sizeof j->id);
-        lab_get_text(items->items[i], "type", j->type, sizeof j->type);
-        lab_get_text(items->items[i], "state", j->state, sizeof j->state);
-        lab_get_text(items->items[i], "model", j->model, sizeof j->model);
-        lab_get_text(items->items[i], "dataset", j->dataset, sizeof j->dataset);
-    }
-    nmzp_val_free(a);
-    lab_request_begin(&r, "batches.list", d->name);
-    nmzp_mw_kint(&r.w, "limit", 1);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    d->batch_count = lab_get_int(a, "total", 0);
-    nmzp_val_free(a);
+    char cursor[200] = "";
+    do {
+        lab_request r;
+        nmzp_val *a;
+        const nmzp_val *items;
+        lab_project_job *more;
+        size_t i, n;
+        lab_request_begin(&r, "jobs.list", d->name);
+        nmzp_mw_kint(&r.w, "limit", PAGE);
+        if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (lab_request_send(v, &r, &a, e)) return -1;
+        items = nmzp_get(a, "items");
+        n = items ? items->n : 0;
+        more = realloc(d->jobs, (d->job_count + n + 1) * sizeof *more);
+        if (more) d->jobs = more;
+        for (i = 0; more && i < n; i++) read_job(items->items[i], &more[d->job_count++]);
+        lab_get_text(a, "next", cursor, sizeof cursor);
+        nmzp_val_free(a);
+        if (!more) return lab_no_memory(e);
+    } while (cursor[0]);
     return 0;
 }
 

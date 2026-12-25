@@ -107,7 +107,8 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
 static void on_browse(nodis_event *ev, void *user) {
     lab_form *f = user;
     (void)ev;
-    lab_check(nodis_window_save_file(f->app->win, NULL, 0, lab_form_value(f, 0), on_file, f));
+    if (f->reads) lab_check(nodis_window_open_file(f->app->win, NULL, 0, NULL, 0, on_file, f));
+    else lab_check(nodis_window_save_file(f->app->win, NULL, 0, lab_form_value(f, 0), on_file, f));
 }
 
 /* --------------------------------------------------------------- building */
@@ -139,11 +140,12 @@ static nodis_node *add_input(lab_form *f, nodis_node *parent, const char *hint, 
 
 void lab_form_input(lab_form *f, const char *hint, const char *value) { add_input(f, f->dialog, hint, value); }
 
-void lab_form_file(lab_form *f, const char *hint, const char *value) {
+void lab_form_file(lab_form *f, const char *hint, const char *value, int reads) {
     const nodis_theme *t = nodis_window_theme(f->app->win);
     nodis_node *row = lab_row(f->dialog, "file"), *n = add_input(f, row, hint, value);
     lab_num(row, "gap", t->spacing[2]);
     lab_num(n, "grow", 1);
+    f->reads = reads;
     f->browse = lab_quiet_button(row, "Browse…", t);
     lab_on_click(f->browse, on_browse, f);
 }

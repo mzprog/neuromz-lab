@@ -22,13 +22,15 @@ const char *lab_row_name(nodis_node *row) {
     return name;
 }
 
-static nodis_node *find_from(nodis_node *row, const char *name) {
+void lab_row_set_name(nodis_node *row, const char *name) { lab_str(row, NAME_KEY, name); }
+
+nodis_node *lab_row_find(nodis_node *row, const char *name) {
     while (row && strcmp(lab_row_name(row), name)) row = nodis_node_next_sibling(row);
     return row;
 }
 
 nodis_node *lab_rows_find(const lab_rows *r, const char *name) {
-    return find_from(nodis_node_first_child(r->box), name);
+    return lab_row_find(nodis_node_first_child(r->box), name);
 }
 
 void lab_rows_focus(const lab_rows *r, const char *name) {
@@ -71,7 +73,7 @@ static nodis_node *add_row(lab_rows *r, nodis_node *next, const lab_row_text *x)
     lab_check(nodis_node_create(&row, r->on_click ? "button" : "entry"));
     lab_str(row, "direction", "column");
     lab_str(row, "align", "stretch");
-    lab_str(row, NAME_KEY, x->name);
+    lab_row_set_name(row, x->name);
     if (r->on_click) {
         lab_num(row, "padding", t->spacing[1]);
         lab_num(row, "padding_left", t->spacing[2]);
@@ -88,8 +90,7 @@ static nodis_node *add_row(lab_rows *r, nodis_node *next, const lab_row_text *x)
     return row;
 }
 
-/* Remove the rows from `row` to before `end`: what they are about is there no more. */
-static void remove_rows(nodis_node *row, const nodis_node *end) {
+void lab_rows_remove(nodis_node *row, const nodis_node *end) {
     while (row && row != end) {
         nodis_node *next = nodis_node_next_sibling(row);
         nodis_node_free(row);
@@ -108,9 +109,9 @@ static void write_some(lab_rows *r) {
         nodis_node *row;
         memset(&x, 0, sizeof x);
         if (!r->text(r->user, r->next, &x)) continue;
-        row = find_from(r->at, x.name);
+        row = lab_row_find(r->at, x.name);
         if (row) {
-            remove_rows(r->at, row);
+            lab_rows_remove(r->at, row);
             changed += write_row(row, &x, t);
             r->at = nodis_node_next_sibling(row);
         } else {
@@ -119,7 +120,7 @@ static void write_some(lab_rows *r) {
         }
     }
     if (r->next == r->count) {
-        remove_rows(r->at, NULL);
+        lab_rows_remove(r->at, NULL);
         r->at = NULL;
     } else if (!r->posted) {
         r->posted = 1;

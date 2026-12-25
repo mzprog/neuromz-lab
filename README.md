@@ -78,9 +78,20 @@ computer it shows only the devices. The server's port shows only in the form of 
 ## Projects
 
 The projects of `neuromz project list`, with what is stored in each, and the current one marked. Tab goes from one to
-the next, and Enter or Space opens it: `project show`, `models list`, `datasets list`, the newest ten of `jobs list` and
-`settings show`, all of that project. It is read when it is opened, and again with every check. Times are in UTC, as
-`neuromz` writes them.
+the next, and Enter or Space opens it: `project show`, `models list`, `datasets list`, `jobs list` and `settings
+show`, all of that project. It is read when it is opened, and again with every check. Times are in UTC, as `neuromz`
+writes them.
+
+At the top of a project's page is what it is and what can be done with it, then its members (the first eight, and a
+button for the rest). Under them are three tabs, "Models", "Datasets" and "Jobs", each with a table. A click on a
+column's title sorts by it, and another click turns the order around. The search field keeps the rows that have the
+text in one of their cells. A page of a table has 50 rows. The saved versions of a model are under it: a click on "117
+versions" shows or hides them. While the window is narrow, the less important columns hide. The limits are at the end,
+in a section that opens with a click.
+
+A click on a model opens it on the Models page, which is about the current project: for another one Lab asks first
+whether to use it. A click on a dataset shows all that the server tells about it. The jobs get a page of their own
+later.
 
 What `neuromz` changes about projects, the page changes with the same requests:
 
@@ -90,12 +101,25 @@ What `neuromz` changes about projects, the page changes with the same requests:
 | "Use this project", "Use my default project" | `project use NAME`, `project use -` |
 | "Delete" | `project delete NAME`, with `--force` when something is in it |
 | "Give role", "Remove" | `grant USER ROLE`, `revoke USER` |
+| Models: "Copy", "Grow", "Rename" | `models copy`, `models grow`, `models rename` |
+| Models: "Delete latest", "Delete" * | `models delete --latest NAME...`, `models delete NAME...` |
+| Datasets: "Derive" | `datasets derive NEW --from OLD --columns-file FILE` |
+| Datasets: "Delete" * | `datasets delete NAME...` |
+| Jobs: "Cancel", "Retry", "Delete" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
+| Jobs: "Pause", "Resume" * | `jobs pause ID`, `jobs resume ID` |
+| Jobs: "Start first", "Start before" | `jobs move ID --first`, `jobs move ID --before ID2` |
 | "Set", "Inherit" under the limits | `settings set KEY VALUE --project NAME`, with `inherit` as the value |
 
-"Delete" and "Remove" ask first. The question names the project, and says what is deleted with it; what was added
-since then, the server does not delete, and the page says so. Only the owners of a project and the server's admins see
-"Delete", the roles and the form of the limits. Nobody can delete the project `default` or take a project from its
-owner.
+The button at the end of a row has what can be done with that one. Those with a * can be done with several at once: a
+checkbox selects a row, the one in the head all rows of the page, and "Select all" all that the table has. Lab asks
+once and lists every name, then does them one after the other as `neuromz` does, whatever becomes of each, and says
+which ones failed, and why. These stay selected.
+
+"Delete" and "Remove" ask first. The question about a project names it, and says what is deleted with it; what was
+added since then, the server does not delete, and the page says so. Only the owners of a project and the server's
+admins see "Delete", the roles and the form of the limits. The checkboxes and the buttons of the rows are there for
+one's own models, datasets and jobs, and for those who may change all; who may train may also make new ones from any.
+Nobody can delete the project `default` or take a project from its owner.
 
 The project in use is remembered in `client.state`, for `neuromz` too. Until Lab closes or changes the profile, it also
 comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is deleted, it stays the current one, as with
@@ -156,15 +180,18 @@ on a free port, stop it and start it again; they never read your configuration. 
 with what `neuromz` says, also while a small model trains (this needs the program `script`, of util-linux), and create
 projects, also over a slow connection. The projects tests do the same for the Projects page: they open, use, delete
 and share projects there, and compare the lists and `client.state` with those of `neuromz`; one goes through 80
-projects with the keyboard. The models tests give each command on the Models page and with `neuromz` to a copy of the
-model, and compare the two files to the last byte. Both do it as an admin or owner and as users with fewer rights, and
-measure that a refresh with 1,000 models holds the window for less than 50 ms (in an optimized build). The switch
-tests go from one profile to another, between two servers and this computer, and to servers that are down or never
-answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
-and correct what keeps Lab from connecting. They count in the server's audit log how often a refused login is tried.
-The size tests look at every page in the window's least size, which Lab works out from its own parts
-(`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
-`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+projects with the keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of
+its tables, give each command there to one or several, and with `neuromz` to copies of them, also when one of several
+fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an
+optimized build). The models tests give each command on the Models page and with `neuromz` to a copy of the model, and
+compare the two files to the last byte. Both do it as an admin or owner and as users with fewer rights, and measure
+that a refresh with 1,000 models holds the window for less than 50 ms (in an optimized build). The switch tests go
+from one profile to another, between two servers and this computer, and to servers that are down or never answer. The
+settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog, and correct
+what keeps Lab from connecting. They count in the server's audit log how often a refused login is tried. The size
+tests look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both
+programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
+`-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -182,6 +209,9 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/pages.c` | the pages of the main area |
 | `src/home.c`, `src/newproject.c` | the Home page; the "New project" dialog |
 | `src/projects.c`, `src/project.c` | the Projects page; all about one project |
+| `src/items.c`, `src/itemactions.c` | the tabs with its models, datasets and jobs; what can be done with one or several |
+| `src/table.c`, `src/names.c` | a table with sorting, search, pages and a selection; a set of names |
+| `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
 | `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the cards, and what shows without a connection |
 | `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |

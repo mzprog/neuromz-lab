@@ -393,7 +393,7 @@ static void on_made(const char *error, void *user) {
 }
 static int some_made(void) {
     char name[32];
-    const lab_change create = {LAB_CHANGE_CREATE, name, NULL, NULL, 0, 0};
+    const lab_change create = {LAB_CHANGE_CREATE, name, NULL, NULL, 0, 0, NULL};
     if (creating || created == SOME) return !creating;
     snprintf(name, sizeof name, "made-%d", created);
     creating = 1;

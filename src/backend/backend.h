@@ -53,6 +53,9 @@ void lab_backend_open_models(lab_backend *b, int on, const char *model);
  * went well when the server lists it, too; the project in use stays. The one that is used is used for as long as the
  * profile is, and remembered for it. The texts are copied. */
 void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, void *user);
+/* The same with several at once, one after the other, whatever becomes of those before: fn is called for each, in
+ * their order, all of them after the one status with what is so then. */
+void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count, lab_done_fn fn, void *user);
 
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */

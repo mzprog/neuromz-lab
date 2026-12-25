@@ -1,6 +1,6 @@
 /* modelforms.c — the dialogs that ask for something to do with a model: as `models copy`, `models grow`,
  * `models rename`, `reinit` and `save` of the neuromz program. */
-#include "model.h"
+#include "modelforms.h"
 
 #include "app.h"
 #include "backend/name.h"
@@ -26,17 +26,19 @@ static int read_number(const char *text, long long least, long long *out) {
     return *text && !*end && *out >= least;
 }
 
-/* what was changed about it; the dialog closes when that went well, and the page says `text` */
+/* The dialog closes when it went well, and `text` says so. */
 static void end(lab_form *f, const char *error, const char *text) {
+    const lab_model_target *x = f->user;
+    if (!error) x->done(x->user, text);
     lab_form_end(f, error);
-    if (!error) lab_model_view_say(f->user, text);
 }
 
 static void send(lab_form *f, const lab_change *change, lab_done_fn fn) {
-    lab_model_view *v = f->user;
+    lab_model_target *x = f->user;
     lab_change c = *change;
-    snprintf(v->other, sizeof v->other, "%s", c.other ? c.other : "");
-    c.name = v->name;
+    snprintf(x->other, sizeof x->other, "%s", c.other ? c.other : "");
+    c.name = x->name;
+    c.project = x->project;
     lab_backend_change(f->app->backend, &c, fn, f);
 }
 
@@ -49,14 +51,14 @@ static int check_copy(lab_form *f, char *why, size_t n) {
 
 static void on_copied(const char *error, void *user) {
     lab_form *f = user;
-    lab_model_view *v = f->user;
+    lab_model_target *x = f->user;
     char text[300];
-    snprintf(text, sizeof text, "%s is copied as %s", v->name, v->other);
+    snprintf(text, sizeof text, "%s is copied as %s", x->name, x->other);
     end(f, error, text);
 }
 
 static void copy(lab_form *f) {
-    lab_change c = {LAB_CHANGE_COPY, NULL, NULL, NULL, 0, 0};
+    lab_change c = {LAB_CHANGE_COPY, NULL, NULL, NULL, 0, 0, NULL};
     c.other = lab_form_value(f, COPY_NAME);
     c.flag = lab_form_is_checked(f, COPY_REPLACE);
     send(f, &c, on_copied);
@@ -71,30 +73,28 @@ static void fill_copy(lab_form *f) {
 /* ---------------------------------------------------------------- rename */
 
 static int check_rename(lab_form *f, char *why, size_t n) {
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     const char *name = lab_form_value(f, 0);
-    return !*name || !strcmp(name, v->name) || lab_name_problem(name, why, n) ? -1 : 0;
+    return !*name || !strcmp(name, x->name) || lab_name_problem(name, why, n) ? -1 : 0;
 }
 
 static void on_renamed(const char *error, void *user) {
     lab_form *f = user;
-    lab_model_view *v = f->user;
-    char text[300], name[sizeof v->name];
-    snprintf(text, sizeof text, "%s is renamed to %s", v->name, v->other);
-    snprintf(name, sizeof name, "%s", v->other);
-    if (!error) lab_models_page_open(&f->app->models, name);
+    lab_model_target *x = f->user;
+    char text[300];
+    snprintf(text, sizeof text, "%s is renamed to %s", x->name, x->other);
     end(f, error, text);
 }
 
 static void rename_model(lab_form *f) {
-    lab_change c = {LAB_CHANGE_RENAME, NULL, NULL, NULL, 0, 0};
+    lab_change c = {LAB_CHANGE_RENAME, NULL, NULL, NULL, 0, 0, NULL};
     c.other = lab_form_value(f, 0);
     send(f, &c, on_renamed);
 }
 
 static void fill_rename(lab_form *f) {
-    const lab_model_view *v = f->user;
-    lab_form_input(f, "New name", v->name);
+    const lab_model_target *x = f->user;
+    lab_form_input(f, "New name", x->name);
     lab_form_say(f, LAB_NAME_RULE);
     lab_form_say(f, "Its saved versions are renamed with it.");
 }
@@ -102,6 +102,7 @@ static void fill_rename(lab_form *f) {
 /* ------------------------------------------------------------------ grow */
 
 static int check_grow(lab_form *f, char *why, size_t n) {
+    const lab_model_target *x = f->user;
     const char *blocks = lab_form_value(f, GROW_BLOCKS), *name = lab_form_value(f, GROW_NAME);
     long long add;
     if (*blocks && (!read_number(blocks, 1, &add) || add > MAX_BLOCKS)) {
@@ -109,27 +110,27 @@ static int check_grow(lab_form *f, char *why, size_t n) {
         return -1;
     }
     if (*name && lab_name_problem(name, why, n)) return -1;
-    return *blocks && (*name || lab_model_view_may_change(f->user)) ? 0 : -1;
+    return *blocks && (*name || x->may_change) ? 0 : -1;
 }
 
 static void on_grown(const char *error, void *user) {
     lab_form *f = user;
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     char text[200];
-    if (v->other[0]) snprintf(text, sizeof text, "%s is made: the model with more blocks", v->other);
-    else snprintf(text, sizeof text, "%s has more blocks now", v->name);
+    if (x->other[0]) snprintf(text, sizeof text, "%s is made: the model with more blocks", x->other);
+    else snprintf(text, sizeof text, "%s has more blocks now", x->name);
     end(f, error, text);
 }
 
 static void grow(lab_form *f) {
-    lab_change c = {LAB_CHANGE_GROW, NULL, NULL, NULL, 0, 0};
+    lab_change c = {LAB_CHANGE_GROW, NULL, NULL, NULL, 0, 0, NULL};
     read_number(lab_form_value(f, GROW_BLOCKS), 1, &c.number);
     c.other = lab_form_value(f, GROW_NAME);
     send(f, &c, on_grown);
 }
 
 static void fill_grow(lab_form *f) {
-    int in_place = lab_model_view_may_change(f->user);
+    int in_place = ((const lab_model_target *)f->user)->may_change;
     lab_form_say(f, "Adds Transformer blocks. The model answers as before until it is trained on.");
     lab_form_input(f, "Blocks to add", "1");
     lab_form_input(f, in_place ? "Name of a new model (this one, when it is empty)" : "Name of the new model", "");
@@ -147,23 +148,23 @@ static int check_reinit(lab_form *f, char *why, size_t n) {
 
 static void on_reinit(const char *error, void *user) {
     lab_form *f = user;
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     char text[200];
-    snprintf(text, sizeof text, "%s has new random weights", v->name);
+    snprintf(text, sizeof text, "%s has new random weights", x->name);
     end(f, error, text);
 }
 
 static void reinit(lab_form *f) {
-    lab_change c = {LAB_CHANGE_REINIT, NULL, NULL, NULL, -1, 0};
+    lab_change c = {LAB_CHANGE_REINIT, NULL, NULL, NULL, -1, 0, NULL};
     if (!read_number(lab_form_value(f, 0), 0, &c.number)) c.number = -1;
     send(f, &c, on_reinit);
 }
 
 static void fill_reinit(lab_form *f) {
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     char text[400];
     snprintf(text, sizeof text, "%s gets new random weights: what it has learned is lost. Its saved versions stay. "
-                                "This cannot be undone.", v->name);
+                                "This cannot be undone.", x->name);
     lab_form_say(f, text);
     lab_form_input(f, "Seed (a random one, when it is empty)", "");
 }
@@ -192,38 +193,37 @@ static void on_progress(long long done, long long size, void *user) {
 
 static void on_downloaded(const char *error, void *user) {
     lab_form *f = user;
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     char text[1200];
-    snprintf(text, sizeof text, "%s is downloaded to %s", v->name, v->path);
+    snprintf(text, sizeof text, "%s is downloaded to %s", x->name, x->path);
     end(f, error, text);
 }
 
 static void download(lab_form *f) {
-    lab_model_view *v = f->user;
-    snprintf(v->path, sizeof v->path, "%s", lab_form_value(f, SAVE_PATH));
+    lab_model_target *x = f->user;
+    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, SAVE_PATH));
     on_progress(0, 0, f);
-    lab_backend_download(f->app->backend, v->name, v->path, lab_form_is_checked(f, SAVE_WITHOUT_OPTIMIZER),
+    lab_backend_download(f->app->backend, x->name, x->path, lab_form_is_checked(f, SAVE_WITHOUT_OPTIMIZER),
                          on_progress, on_downloaded, f);
 }
 
 static void stop_download(lab_form *f) { lab_backend_stop_download(f->app->backend); }
 
 static void fill_download(lab_form *f) {
-    const lab_model_view *v = f->user;
+    const lab_model_target *x = f->user;
     const char *folder = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
-    const lab_model *m = lab_model_view_known(v);
     char path[1024];
-    snprintf(path, sizeof path, "%s%s.nmz", folder ? folder : "", v->name); /* (it ends with a separator) */
+    snprintf(path, sizeof path, "%s%s.nmz", folder ? folder : "", x->name); /* (it ends with a separator) */
     lab_form_say(f, "Only for sending the model elsewhere: Lab works with it on the server, and never with this file.");
-    if (m && m->about.goes_when_loaded) lab_form_say(f, "The server deletes this model once it is downloaded.");
-    lab_form_file(f, "File", path);
+    if (x->goes_when_loaded) lab_form_say(f, "The server deletes this model once it is downloaded.");
+    lab_form_file(f, "File", path, 0);
     lab_form_checkbox(f, "Without the optimizer's state (smaller)");
     lab_form_checkbox(f, "Replace the file if it is there");
 }
 
 /* ------------------------------------------------------------ all of them */
 
-void lab_model_form_open(lab_model_view *v, lab_model_action a) {
+void lab_model_form_open(lab_model_target *x, lab_model_action a) {
     static const struct {
         lab_form_kind kind;
         void (*fill)(lab_form *f);
@@ -237,8 +237,9 @@ void lab_model_form_open(lab_model_view *v, lab_model_action a) {
         [LAB_MODEL_DOWNLOAD] = {{"Download to send elsewhere", "Download", "Downloading…", check_download, download,
                                  stop_download}, fill_download},
     };
-    lab_form *f = &v->app->form;
-    lab_form_begin(f, v->app, &forms[a].kind, v);
+    lab_form *f = &x->app->form;
+    x->action = a;
+    lab_form_begin(f, x->app, &forms[a].kind, x);
     forms[a].fill(f);
     lab_form_show(f);
 }

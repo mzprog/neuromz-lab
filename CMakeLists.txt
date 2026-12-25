@@ -76,6 +76,7 @@ target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
+                           src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
                            src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
                            src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
@@ -132,15 +133,15 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
-foreach(t smoke_test config_test profile_test connect_test home_test projects_test models_test switch_test
-          settings_test size_test)
+foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
+          switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test models_test switch_test
-                      size_test PROPERTIES
+set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
+                      models_test switch_test size_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -148,6 +149,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(connect_test ${p}_program)
     add_dependencies(home_test ${p}_program)
     add_dependencies(projects_test ${p}_program)
+    add_dependencies(items_test ${p}_program)
     add_dependencies(models_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
@@ -169,10 +171,14 @@ foreach(s figures project names hidden created lost back refused no-login locked
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
-foreach(s list keyboard details use delete delete-current members home owner limits rights many local)
+foreach(s list keyboard details use delete delete-current members hero home owner limits rights local)
   add_test(NAME projects-${s} COMMAND projects_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
+endforeach()
+foreach(s tabs table pages open models datasets jobs reader trainer smooth)
+  add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
+  list(APPEND LAB_TESTS items-${s})
 endforeach()
 foreach(s list many details commands grow download reader trainer lost local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})

@@ -20,8 +20,8 @@ int lab_may_delete_project(const lab_status *s, const char *role, const char *na
 
 int lab_may_change_limits(const char *role) { return is_owner(role); }
 
-int lab_may_make_model(const char *role) { return is_trainer(role); }
+int lab_may_add(const char *role) { return is_trainer(role); }
 
-int lab_may_change_model(const lab_status *s, const char *role, const char *owner) {
+int lab_may_change(const lab_status *s, const char *role, const char *owner) {
     return is_owner(role) || (is_trainer(role) && !strcmp(owner, s->user));
 }

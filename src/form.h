@@ -31,7 +31,8 @@ typedef struct lab_form {
     nodis_node *dialog; /* NULL: none is open */
     nodis_node *fields[LAB_FORM_FIELDS]; /* the inputs and the checkboxes, in the order they were added */
     size_t count;
-    nodis_node *browse;           /* the button beside a file's path, if it has one */
+    nodis_node *browse;           /* the button beside a file's path (the first field), if it has one */
+    int reads;                    /* that file is there: it is read */
     nodis_node *note;             /* what is wrong, or how far it is */
     nodis_node *cancel, *send;
     int is_right;   /* what is typed */
@@ -42,7 +43,8 @@ typedef struct lab_form {
 void lab_form_begin(lab_form *f, struct lab_app *app, const lab_form_kind *kind, void *user);
 void lab_form_say(lab_form *f, const char *text);                              /* a paragraph */
 void lab_form_input(lab_form *f, const char *hint, const char *value);         /* a line to type in */
-void lab_form_file(lab_form *f, const char *hint, const char *value);          /* a path to save to */
+/* the path of a file, the first field: one to read, or else to save to */
+void lab_form_file(lab_form *f, const char *hint, const char *value, int reads);
 void lab_form_checkbox(lab_form *f, const char *text);
 void lab_form_show(lab_form *f);
 

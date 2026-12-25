@@ -151,6 +151,16 @@ void lab_app_show(lab_app *app, lab_page page) {
     lab_app_follow(app);
 }
 
+void lab_app_show_top(lab_app *app, lab_page page) {
+    lab_app_show(app, page);
+    lab_scroll_to_top(app->pages.pages[page]);
+}
+
+void lab_app_open_model(lab_app *app, const char *name) {
+    lab_app_show(app, LAB_PAGE_MODELS);
+    lab_models_page_open(&app->models, name);
+}
+
 void lab_app_open_project(lab_app *app, const char *name) {
     lab_app_show(app, LAB_PAGE_PROJECTS);
     lab_projects_open(&app->projects, name);

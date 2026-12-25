@@ -1,6 +1,8 @@
 /* shown.c — what the window shows, and that the neuromz program says the same. */
 #include "shown.h"
 
+#include <SDL3/SDL_keycode.h>
+
 #include "format.h"
 
 #include <math.h>
@@ -63,6 +65,44 @@ void check_account(const char *letter, const char *account, const char *role) {
     CHECK(says(app->topbar.avatar, "text", letter));
     CHECK(says(app->topbar.account, "text", account));
     CHECK(says(app->topbar.role, "text", role));
+}
+
+int is_laid_out(const nodis_node *n) { return n && in_window(n) && nodis_node_rect(n).w > 0; }
+
+/* ----------------------------------------------------------- the dialogs */
+
+/* only the window knows Nodis's; it has the focus in it */
+static nodis_node *dialog(void) {
+    nodis_node *n = nodis_window_focused(app->win);
+    while (n && nodis_node_parent(n)) n = nodis_node_parent(n);
+    return n == nodis_window_root(app->win) || n == app->form.dialog ? NULL : n;
+}
+
+static int passes; /* since it was there: it is laid out after a few */
+int is_asked(void) { return dialog() && passes++ > 2; }
+
+void answer(int yes) { /* (Cancel has the focus) */
+    passes = 0;
+    if (yes) press(SDLK_TAB);
+    press(SDLK_RETURN);
+}
+
+const char *question(void) { return texts(dialog()); }
+
+int question_has(const char *want) {
+    if (strstr(question(), want)) return 1;
+    fprintf(stderr, "  the question is \"%s\", expected \"%s\"\n", question(), want);
+    return 0;
+}
+
+/* ---------------------------------------------- the project that is open */
+
+static lab_project_view *project(void) { return &app->projects.one; }
+
+int outcome_is(const char *text) {
+    const char *said_there = "";
+    nodis_node_get_string(project()->outcome, "text", &said_there);
+    return !project()->waiting && !project()->agreed && !strncmp(said_there, text, strlen(text)) && said_there[0];
 }
 
 /* ----------------------------------------------------- the neuromz program */

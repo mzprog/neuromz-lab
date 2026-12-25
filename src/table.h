@@ -1,0 +1,87 @@
+/* table.h — a table of things, a row for each: sorted by a click on a column's title, filtered by what is typed in its
+ * search field, and in pages of LAB_TABLE_PAGE rows. A row can be opened, has a checkbox and a menu when something can
+ * be done with it, and may have others under it, which it shows or hides (table.c).
+ *
+ * The things stay the owner's: the table asks for what it shows. A row stays for as long as what it is about is on
+ * the page, so that it keeps the focus and a press on it when a status comes. */
+#ifndef LAB_TABLE_H
+#define LAB_TABLE_H
+
+#include "names.h"
+
+#include <nodis/nodis.h>
+
+#include <stddef.h>
+
+#define LAB_TABLE_PAGE 50
+#define LAB_TABLE_COLUMNS 8
+
+typedef struct lab_table_column {
+    const char *title;
+    double width;      /* the least one, for a column that grows */
+    int grows;         /* it shares the width that the others leave */
+    int is_right;      /* its text ends at the right: a size */
+    double from;       /* it shows only in a table that is at least so wide */
+} lab_table_column;
+
+/* What the table is about. The functions are asked about the i-th thing, 0 <= i < the count of lab_table_show. */
+typedef struct lab_table_kind {
+    const char *one, *many; /* "model", "models" */
+    lab_table_column columns[LAB_TABLE_COLUMNS]; /* the first is what a click opens */
+    size_t column_count;
+    size_t sort;        /* the column that it is sorted by at first, */
+    int is_descending;  /* and how */
+    int group;          /* the column with the button that shows what is under a thing; -1: nothing is ever */
+
+    const char *(*name)(void *user, size_t i); /* no other thing has it */
+    /* It is under the first one before it that is under none; NULL: none is. */
+    int (*is_under)(void *user, size_t i);
+    void (*cell)(void *user, size_t i, size_t column, char *out, size_t n); /* (out is "") */
+    /* 1 = the column is sorted by this number, and not by its text */
+    int (*number)(void *user, size_t i, size_t column, long long *out);
+    int (*may_select)(void *user, size_t i);
+    int (*has_menu)(void *user, size_t i);
+    void (*open)(void *user, size_t i);                       /* it was clicked; NULL: it opens nothing */
+    void (*menu)(void *user, size_t i, nodis_node *button);   /* its menu shall open at this button */
+    void (*selected)(void *user);                             /* others are selected now */
+} lab_table_kind;
+
+typedef struct lab_table {
+    nodis_window *win;
+    const lab_table_kind *kind;
+    void *user;
+    nodis_node *view;
+    nodis_node *search, *total;  /* "12 of 1,000 models" */
+    nodis_node *tools;           /* what can be done with those that are selected; in the view only while some are, */
+    nodis_node *selected_count, *select_all, *clear; /* with these before what the owner put there */
+    nodis_node *panel, *head, *all, *titles[LAB_TABLE_COLUMNS], *rows;
+    nodis_node *none;            /* in place of the panel: that there is nothing */
+    nodis_node *pager, *previous, *page_text, *next; /* there when there is more than one page */
+
+    lab_names selected, opened; /* (the owner may change these before lab_table_show) */
+    size_t sort;
+    int is_descending;
+    size_t page;
+    size_t count;       /* the things there are; 0 also while nothing is known of them */
+    size_t *order;      /* those that are in the table, on all its pages, as it shows them */
+    size_t shown;       /* how many that are */
+    size_t selectable;  /* and how many of them can be selected */
+    double widths[LAB_TABLE_COLUMNS]; /* 0: the column does not show */
+} lab_table;
+
+void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const lab_table_kind *kind, void *user);
+/* Free it, and what is not in the tree now: before the window. */
+void lab_table_free(lab_table *t);
+/* It is about others now: nothing is selected, searched for or open, and it is sorted as at first. */
+void lab_table_reset(lab_table *t);
+/* There are `count` things now: show them. */
+void lab_table_show(lab_table *t, size_t count);
+/* Nothing is known of them now: the rows stay as they are, and do nothing. */
+void lab_table_hold(lab_table *t);
+
+/* its row, if it is on the page */
+nodis_node *lab_table_row(const lab_table *t, const char *name);
+/* which one has this name; `count`: none */
+size_t lab_table_find(const lab_table *t, const char *name);
+
+#endif /* LAB_TABLE_H */

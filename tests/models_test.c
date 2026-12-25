@@ -21,7 +21,6 @@ static lab_models_page *page(void) { return &app->models; }
 static lab_model_view *one(void) { return &app->models.one; }
 static nodis_node *body(lab_model_card c) { return one()->cards[c].body; }
 static nodis_node *action(lab_model_action a) { return one()->actions[a]; }
-static int is_laid_out(const nodis_node *n) { return n && in_window(n) && nodis_node_rect(n).w > 0; }
 
 /* ----------------------------------------------------------- the server */
 
@@ -112,21 +111,7 @@ static int is_xor(void) { return is_open("xor"); }
 static int is_names(void) { return is_open("names"); }
 static void click_xor(void) { click(row("xor")); }
 
-/* a question is open: its texts and its buttons (Nodis's: a panel over all else, with Cancel and OK at its end) */
-static int seen;
-static int is_asked(void) { return one()->asked != LAB_MODEL_ACTION_COUNT && seen++ > 2; }
-static void answer(int yes) {
-    seen = 0;
-    if (yes) press(SDLK_TAB); /* (Cancel has the focus) */
-    press(SDLK_RETURN);
-}
-static int question_has(const char *want) {
-    nodis_node *n = nodis_window_focused(app->win); /* (Cancel) */
-    while (n && nodis_node_parent(n)) n = nodis_node_parent(n);
-    return has(n, want);
-}
-
-static int outcome_is(const char *text) {
+static int said(const char *text) {
     const char *shown = "";
     nodis_node_get_string(one()->outcome, "text", &shown);
     return !one()->waiting && one()->asked == LAB_MODEL_ACTION_COUNT && !strcmp(shown, text);
@@ -194,7 +179,7 @@ static void on_used(const char *error, void *user) {
     CHECK(!error);
 }
 static void use_default(void) {
-    static const lab_change change = {LAB_CHANGE_USE, "", "", "", 0, 0};
+    static const lab_change change = {LAB_CHANGE_USE, "", "", "", 0, 0, NULL};
     lab_backend_change(app->backend, &change, on_used, NULL);
 }
 static int is_empty(void) {
@@ -398,7 +383,7 @@ static int exists(const char *model) {
 }
 
 static void load_xor(void) { click(action(LAB_MODEL_LOAD)); }
-static int is_loaded(void) { return outcome_is("xor is the loaded model now"); }
+static int is_loaded(void) { return said("xor is the loaded model now"); }
 static void at_loaded(void) {
     CHECK(app->topbar.model && says(app->topbar.model, "text", "Model: xor") && has(one()->marks, "|loaded"));
     CHECK(!in_window(action(LAB_MODEL_LOAD)) && in_window(action(LAB_MODEL_UNLOAD)));
@@ -416,7 +401,7 @@ static void type_other(void) { /* (one of this name is there, and nobody said th
     fill(0, "lab-copy");
     press(SDLK_RETURN);
 }
-static int is_copied(void) { return outcome_is("xor is copied as lab-copy"); }
+static int is_copied(void) { return said("xor is copied as lab-copy"); }
 static void at_copied(void) {
     cli_in_music("models", "copy", "xor", "cli-copy");
     CHECK(same_models("lab-copy", "cli-copy") && has(row("lab-copy"), "|13 parameters · 0 versions · sam"));
@@ -427,7 +412,7 @@ static void type_rename(void) {
     fill(0, "xor-2");
     press(SDLK_RETURN);
 }
-static int is_renamed(void) { return is_open("xor-2") && outcome_is("xor is renamed to xor-2"); }
+static int is_renamed(void) { return is_open("xor-2") && said("xor is renamed to xor-2"); }
 static void at_renamed(void) {
     CHECK(says(app->topbar.model, "text", "Model: xor-2") && has(one()->marks, "|loaded"));
     CHECK(exists("xor-2") && exists("xor-2@first") && exists("xor-2@second") && !exists("xor"));
@@ -438,7 +423,7 @@ static void type_seed(void) {
     type_text("7");
     press(SDLK_RETURN);
 }
-static int is_reinit(void) { return outcome_is("xor-2 has new random weights"); }
+static int is_reinit(void) { return said("xor-2 has new random weights"); }
 static void set_rate(void) {
     static const char *const same[] = {"-m", "cli-copy", "reinit", "7", NULL};
     run_in_music(same);
@@ -458,7 +443,7 @@ static void set_right(void) {
     lab_focus(one()->settings.value);
     press(SDLK_RETURN);
 }
-static int is_set(void) { return outcome_is("lr is changed"); }
+static int is_set(void) { return said("lr is changed"); }
 static void at_set(void) {
     static const char *const same[] = {"-m", "cli-copy", "set", "lr", "0.25", NULL};
     run_in_music(same);
@@ -472,7 +457,7 @@ static void at_latest_question(void) {
     answer(1);
 }
 static int is_latest_gone(void) {
-    return outcome_is("The latest state of xor-2 is deleted: it is what its newest version was");
+    return said("The latest state of xor-2 is deleted: it is what its newest version was");
 }
 static void at_latest_gone(void) {
     CHECK(same_models("xor-2", "xor-2@second") && exists("xor-2@first"));
@@ -526,7 +511,7 @@ static void type_right(void) {
     type_text("lab-big");
     press(SDLK_RETURN);
 }
-static int is_made(void) { return outcome_is("lab-big is made: the model with more blocks"); }
+static int is_made(void) { return said("lab-big is made: the model with more blocks"); }
 static void at_made(void) {
     static const char *const same[] = {"models", "grow", "names", "--add", "2", "--as", "cli-big", NULL};
     run_in_music(same);
@@ -534,20 +519,20 @@ static void at_made(void) {
     click_grow();
 }
 static void type_one(void) { press(SDLK_RETURN); }
-static int is_grown(void) { return outcome_is("names has more blocks now"); }
+static int is_grown(void) { return said("names has more blocks now"); }
 static void at_grown(void) {
     CHECK(has(body(LAB_MODEL_ABOUT), "|text 8 -> embed 8 -> block 8 x3 -> out 96|"));
     lab_models_page_open(page(), "xor");
 }
 static void click_second(void) { click(lab_rows_find(&one()->versions, "xor@second")); }
 static void load_version(void) { click(action(LAB_MODEL_LOAD)); }
-static int is_version_loaded(void) { return outcome_is("xor@second is the loaded model now"); }
+static int is_version_loaded(void) { return said("xor@second is the loaded model now"); }
 static void at_version_loaded(void) {
     CHECK(says(app->topbar.model, "text", "Model: xor@second") && has(row("xor"), "|xor|loaded|"));
     CHECK(!strstr(texts(row("names")), "loaded"));
     click(action(LAB_MODEL_UNLOAD));
 }
-static int is_unloaded(void) { return outcome_is("No model is loaded now"); }
+static int is_unloaded(void) { return said("No model is loaded now"); }
 static void at_unloaded(void) {
     CHECK(app->topbar.model == NULL && !texts(one()->marks)[0]);
     /* somebody else deletes what is open */
@@ -606,7 +591,7 @@ static void at_downloaded(void) {
     click_download();
 }
 static void type_half(void) {
-    lab_model_view_say(one(), "");
+    lab_str(one()->outcome, "text", "");
     fill_path("half.nmz");
     press(SDLK_RETURN);
 }
@@ -617,7 +602,7 @@ static void at_half(void) {
 static void type_there(void) { fill_path("half.nmz"); }
 static int is_there(void) { return !can_send() && !strcmp(texts(app->form.note), "|This file is there already"); }
 static void replace(void) {
-    lab_model_view_say(one(), "");
+    lab_str(one()->outcome, "text", "");
     lab_focus(app->form.fields[1]);
     press(SDLK_SPACE);
     press(SDLK_TAB);
@@ -636,7 +621,7 @@ static void at_replaced(void) {
 }
 /* it is stopped at once */
 static void type_stopped(void) {
-    lab_model_view_say(one(), "");
+    lab_str(one()->outcome, "text", "");
     fill_path("stopped.nmz");
 }
 static int is_typed(void) {
@@ -700,7 +685,7 @@ static void type_mine(void) {
     type_text("mine");
     press(SDLK_RETURN);
 }
-static int is_mine_made(void) { return outcome_is("xor is copied as mine"); }
+static int is_mine_made(void) { return said("xor is copied as mine"); }
 static void open_mine(void) { lab_models_page_open(page(), "mine"); }
 static int is_mine(void) { return is_open("mine"); }
 static void at_mine(void) {
@@ -713,7 +698,7 @@ static void type_no_name(void) {
     fill(1, "bigger");
     press(SDLK_RETURN);
 }
-static int is_bigger(void) { return outcome_is("bigger is made: the model with more blocks"); }
+static int is_bigger(void) { return said("bigger is made: the model with more blocks"); }
 
 /* ------------------------------------------------- steps: this computer */
 

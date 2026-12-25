@@ -1,6 +1,8 @@
 /* scenario.c — the app with servers: neuromz-servers of the test's own on free ports of this computer. */
 #include "scenario.h"
 
+#include "ui.h"
+
 #include <nmzp.h>
 
 #include <stdio.h>
@@ -17,8 +19,8 @@ static const char *server_program, *dir;
 
 /* ------------------------------------------------------------ the servers */
 
-test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, NULL, 0, NULL};
-test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, NULL, 0, NULL};
+test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, 0, NULL, 0, NULL};
+test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL, 0, NULL};
 static test_server *const servers[] = {&gpu, &studio};
 
 void in_dir(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", dir, name); }
@@ -43,8 +45,9 @@ static void prepare_server(const test_server *v) {
              "[auth]\nmode = %s\npassword_iterations = 4096\n"
              "accounts_file = %s/accounts.json\ntokens_file = %s/tokens\n"
              "[storage]\nmodels_dir = %s/models\ndatasets_dir = %s/datasets\n[jobs]\ndir = %s/jobs\n"
-             "[limits]\nmax_epochs = %d\n[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
-             v->mode, own, own, own, own, own, v->max_epochs, own, own);
+             "max_concurrent = %d\n[limits]\nmax_epochs = %d\n"
+             "[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
+             v->mode, own, own, own, own, own, v->max_running ? v->max_running : 2, v->max_epochs, own, own);
     in_folder(v, path, sizeof path, "server.conf");
     CHECK(write_private(path, text) == 0);
     said = run_program(args, PASSWORD "\n", &code);
@@ -112,17 +115,39 @@ void new_server(test_server *v) {
     as_admin(v, "projects.create", project, NULL, 0);
 }
 
-void copy_stored(const char *from, const char *to) {
-    static const char *const ends[] = {".nmz", ".meta.json"};
+/* Copy the files of something that the project `music` of `gpu` has, in this folder of the server's. */
+static void copy_files(const char *folder, const char *const *ends, const char *from, const char *to) {
     char a[1024], b[1024], name[300];
     size_t i;
-    for (i = 0; i < COUNT(ends); i++) {
-        snprintf(name, sizeof name, "models/.projects/music/%s%s", from, ends[i]);
+    for (i = 0; i < 2; i++) {
+        snprintf(name, sizeof name, "%s/.projects/music/%s%s", folder, from, ends[i]);
         in_folder(&gpu, a, sizeof a, name);
-        snprintf(name, sizeof name, "models/.projects/music/%s%s", to, ends[i]);
+        snprintf(name, sizeof name, "%s/.projects/music/%s%s", folder, to, ends[i]);
         in_folder(&gpu, b, sizeof b, name);
         CHECK(SDL_CopyFile(a, b));
     }
+}
+void copy_stored(const char *from, const char *to) {
+    static const char *const ends[] = {".nmz", ".meta.json"};
+    copy_files("models", ends, from, to);
+}
+void copy_dataset(const char *from, const char *to) {
+    static const char *const ends[] = {".data", ".meta.json"};
+    copy_files("datasets", ends, from, to);
+}
+void copy_first_job(int number) {
+    static const char first[] = "{\"id\":\"j1\",\"type\":\"train\",\"seq\":1,";
+    char path[1024], name[64], *job, *copy = NULL;
+    in_folder(&gpu, path, sizeof path, "jobs/j1.json");
+    job = SDL_LoadFile(path, NULL);
+    CHECK(job && !strncmp(job, first, strlen(first)));
+    if (job && !strncmp(job, first, strlen(first)))
+        SDL_asprintf(&copy, "{\"id\":\"j%d\",\"type\":\"train\",\"seq\":%d,%s", number, number, job + strlen(first));
+    snprintf(name, sizeof name, "jobs/j%d.json", number);
+    in_folder(&gpu, path, sizeof path, name);
+    CHECK(copy && write_private(path, copy) == 0);
+    SDL_free(copy);
+    SDL_free(job);
 }
 
 /* ---------------------------------------------------- servers that are not */
@@ -329,6 +354,7 @@ static void run(const scenario *s) {
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
     CHECK(lab_app_connect(app, s->check_ms, s->job_ms) == NODIS_OK);
     CHECK(lab_app_run(app) == NODIS_OK);
+    if (lab_failed() != NODIS_OK) fprintf(stderr, "  %s\n", lab_failed_message());
     CHECK(!next->until); /* it ended by the last step */
     if (next->until) fprintf(stderr, "  %d steps were done\n", steps_done);
     closing = SDL_GetTicks();

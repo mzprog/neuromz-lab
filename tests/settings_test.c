@@ -254,9 +254,9 @@ static int local_works(void) { return shows_outcome("This computer"); }
 /* ------------------------------------------------------ steps: a password */
 
 static lab_password *dialog(void) { return &app->password; }
-static int is_asked(void) { return dialog()->dialog && !dialog()->waiting && nodis_node_rect(dialog()->input).w > 0; }
+static int is_asking(void) { return dialog()->dialog && !dialog()->waiting && nodis_node_rect(dialog()->input).w > 0; }
 static int is_closed(void) { return !dialog()->dialog; }
-static int is_wrong(void) { return is_asked() && texts(dialog()->error)[0]; }
+static int is_wrong(void) { return is_asking() && texts(dialog()->error)[0]; }
 static int is_boss(void) { return is_closed() && connected() && !strcmp(app->status->user, "boss"); }
 
 static void type_wrong(void) {
@@ -741,7 +741,7 @@ static void with_wrong_token_stopped(void) {
     stop_server(&gpu);
 }
 static void create_late(void) {
-    static const lab_change create = {LAB_CHANGE_CREATE, "late", NULL, NULL, 0, 0};
+    static const lab_change create = {LAB_CHANGE_CREATE, "late", NULL, NULL, 0, 0, NULL};
     start_server(&gpu);
     lab_backend_change(app->backend, &create, on_no_project, NULL);
 }
@@ -866,14 +866,14 @@ static const scenario scenarios[] = {
      {{connected, add_profile}, {is_new, type_new}, {is_unauthorized, at_unauthorized}, {works, at_works},
       {is_listed, at_listed}, {is_studio_shown, at_studio}, {is_local, test_local}, {local_works, close_window}}},
     {"password", with_user, LONG_MS, LONG_MS,
-     {{is_asked, type_wrong}, {is_wrong, type_right}, {is_boss, at_boss}, {is_this_computer, back_to_gpu},
+     {{is_asking, type_wrong}, {is_wrong, type_right}, {is_boss, at_boss}, {is_this_computer, back_to_gpu},
       {is_boss, lose_server}, {not_connected, server_is_back}, {is_boss, at_boss_still}, {is_open, rename_it},
-      {is_my_gpu, at_my_gpu}, {is_asked, close_window}}},
+      {is_my_gpu, at_my_gpu}, {is_asking, close_window}}},
     {"save", with_user, LONG_MS, LONG_MS,
-     {{is_asked, type_wrong}, {is_wrong, type_right_and_save}, {is_boss, at_saved}, {is_open, at_saved_form},
-      {is_boss_again, clear_password}, {is_asked, at_cleared}}},
+     {{is_asking, type_wrong}, {is_wrong, type_right_and_save}, {is_boss, at_saved}, {is_open, at_saved_form},
+      {is_boss_again, clear_password}, {is_asking, at_cleared}}},
     {"cancel", with_user, LONG_MS, LONG_MS,
-     {{is_asked, escape}, {is_left, at_left}, {is_asked, click_beside}, {is_left, retry}, {is_asked, close_window}}},
+     {{is_asking, escape}, {is_left, at_left}, {is_asking, click_beside}, {is_left, retry}, {is_asking, close_window}}},
     {"login", with_server, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, to_password}, {has_account, test_without}, {lacks_password, test_with},
       {works, at_works_as_boss}, {is_boss, at_saved_login}}},
@@ -901,7 +901,7 @@ static const scenario scenarios[] = {
     {"refused-command", with_command, SHORT_MS, LONG_MS,
      {{is_wrong_now, at_command}, {is_quiet, after_command}, {is_boss, close_window}}},
     {"refused-typed", with_user, SHORT_MS, LONG_MS,
-     {{is_asked, type_no}, {is_wrong, at_no}, {is_quiet, type_no_again}, {is_no_again, close_window}}},
+     {{is_asking, type_no}, {is_wrong, at_no}, {is_quiet, type_no_again}, {is_no_again, close_window}}},
     {"refused-token", with_wrong_token, SHORT_MS, LONG_MS,
      {{is_token_refused, at_token_refused}, {is_quiet, leave_token}, {is_this_computer, back_to_gpu},
       {is_token_refused, at_token_again}, {is_token_anew, at_token_retried}, {is_quiet, after_token_retry},

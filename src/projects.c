@@ -34,7 +34,7 @@ static void on_default_used(const char *error, void *user) {
 }
 
 static void on_use_default(nodis_event *ev, void *user) {
-    static const lab_change change = {LAB_CHANGE_USE, "", "", "", 0, 0};
+    static const lab_change change = {LAB_CHANGE_USE, "", "", "", 0, 0, NULL};
     lab_projects *p = user;
     (void)ev;
     lab_enable(p->use_default, 0);

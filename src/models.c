@@ -132,7 +132,7 @@ void lab_models_page_show(lab_models_page *p, const lab_status *s) {
         snprintf(p->project, sizeof p->project, "%s", s->role_project);
         start_anew(p);
     }
-    lab_place(p->head, p->new_model, NULL, s->local || !s->role[0] || lab_may_make_model(s->role));
+    lab_place(p->head, p->new_model, NULL, s->local || !s->role[0] || lab_may_add(s->role));
     if (lab_blank_is_needed(s)) lab_blank_show(&p->message, s);
     else show_list(p, s);
     lab_model_view_show(&p->one, s);

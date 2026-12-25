@@ -36,14 +36,16 @@ static void hide_port(const nmzp_client *c, char *text) {
     for (; (at = strstr(text, address)) != NULL; text = at + host) memmove(at + host, at + n, strlen(at + n) + 1);
 }
 
-/* (write NULL: the answer is no download) */
-static int send_request(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
-                        nmzp_error *e) {
-    int failed, connected = v->client.connected;
-    if (!connected) v->client.server[0] = v->client.auth_used[0] = '\0'; /* its greeting and the login say them anew */
+/* before a request is sent: whether there is a connection for it already */
+static int begin_send(lab_server *v, lab_request *r) {
+    if (!v->client.connected) /* its greeting and the login say them anew */
+        v->client.server[0] = v->client.auth_used[0] = '\0';
     nmzp_mw_end_map(&r->w);
-    failed = write ? nmzp_call_download(&v->client, &r->b, head, write, user, e)
-                   : nmzp_call(&v->client, &r->b, head, e);
+    return v->client.connected;
+}
+
+/* after it: note why it failed, if it did */
+static int end_send(lab_server *v, lab_request *r, int failed, int connected, nmzp_error *e) {
     nmzp_buf_free(&r->b);
     if (failed) {
         int greeted = !connected && v->client.server[0];
@@ -55,12 +57,21 @@ static int send_request(lab_server *v, lab_request *r, nmzp_val **head, nmzp_wri
 }
 
 int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e) {
-    return send_request(v, r, out, NULL, NULL, e);
+    int connected = begin_send(v, r);
+    return end_send(v, r, nmzp_call(&v->client, &r->b, out, e), connected, e);
 }
 
 int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
                          nmzp_error *e) {
-    return send_request(v, r, head, write, user, e);
+    int connected = begin_send(v, r);
+    return end_send(v, r, nmzp_call_download(&v->client, &r->b, head, write, user, e), connected, e);
+}
+
+int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t size, nmzp_error *e) {
+    int connected;
+    nmzp_mw_kint(&r->w, "size", (long long)size);
+    connected = begin_send(v, r);
+    return end_send(v, r, nmzp_call_upload_mem(&v->client, &r->b, data, size, NULL, e), connected, e);
 }
 
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {

@@ -44,9 +44,17 @@ void lab_rows_clear(lab_rows *r);
 int lab_rows_done(const lab_rows *r);
 
 const char *lab_row_name(nodis_node *row);
+void lab_row_set_name(nodis_node *row, const char *name);
 /* the row about this; NULL: there is none (yet) */
 nodis_node *lab_rows_find(const lab_rows *r, const char *name);
 /* Give it the focus, if there is one and it is in front. */
 void lab_rows_focus(const lab_rows *r, const char *name);
+
+/* ---- for what has rows of another kind */
+
+/* the one with this name, from this row on; NULL: there is none */
+nodis_node *lab_row_find(nodis_node *row, const char *name);
+/* Free those from `row` to before `end` (NULL: to the last). */
+void lab_rows_remove(nodis_node *row, const nodis_node *end);
 
 #endif /* LAB_ROWS_H */
