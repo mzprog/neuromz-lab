@@ -241,6 +241,8 @@ static void at_listed(void) {
     lab_app_switch(app, "studio");
 }
 static int is_studio(void) { return connected() && !strcmp(app->status->profile, "studio"); }
+/* (the list is built anew for it) */
+static int is_studio_shown(void) { return is_studio() && nodis_node_rect(nodis_node_first_child(form()->list)).w > 0; }
 static void at_studio(void) {
     check_account("M", "mia@" HOST, "reader · studio");
     CHECK(has(form()->list, "|studio|" HOST " · current"));
@@ -739,8 +741,9 @@ static void with_wrong_token_stopped(void) {
     stop_server(&gpu);
 }
 static void create_late(void) {
+    static const lab_change create = {LAB_CHANGE_CREATE, "late", NULL, NULL, 0, 0};
     start_server(&gpu);
-    lab_backend_create_project(app->backend, "late", on_no_project, NULL);
+    lab_backend_change(app->backend, &create, on_no_project, NULL);
 }
 static int is_answered(void) { return answered && is_token_refused(); }
 
@@ -861,7 +864,7 @@ static const scenario scenarios[] = {
       {is_open, at_kept}}},
     {"add", with_two, LONG_MS, LONG_MS,
      {{connected, add_profile}, {is_new, type_new}, {is_unauthorized, at_unauthorized}, {works, at_works},
-      {is_listed, at_listed}, {is_studio, at_studio}, {is_local, test_local}, {local_works, close_window}}},
+      {is_listed, at_listed}, {is_studio_shown, at_studio}, {is_local, test_local}, {local_works, close_window}}},
     {"password", with_user, LONG_MS, LONG_MS,
      {{is_asked, type_wrong}, {is_wrong, type_right}, {is_boss, at_boss}, {is_this_computer, back_to_gpu},
       {is_boss, lose_server}, {not_connected, server_is_back}, {is_boss, at_boss_still}, {is_open, rename_it},

@@ -8,6 +8,7 @@
 #include "home.h"
 
 #include "app.h"
+#include "backend/rights.h"
 #include "format.h"
 #include "ui.h"
 
@@ -182,7 +183,7 @@ static void on_refresh(nodis_event *ev, void *user) {
 static void on_new_project(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
-    lab_new_project_open(&app->new_project, app);
+    lab_new_project_open(app);
 }
 
 static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
@@ -215,9 +216,9 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     for (i = 0; i < LAB_CARD_COUNT; i++) lab_card_build(&h->cards[i], cards[i].title, t);
     projects = h->cards[LAB_CARD_PROJECTS].panel;
     lab_project_list_build(&h->projects, app, projects);
-    lab_num(h->projects.box, "padding_top", t->spacing[2] + LAB_LINE);
-    lab_border(h->projects.box, "border_top", t);
-    h->new_project = lab_quiet_button(projects, "+ New project", t);
+    lab_num(h->projects.rows.box, "padding_top", t->spacing[2] + LAB_LINE);
+    lab_border(h->projects.rows.box, "border_top", t);
+    h->new_project = lab_quiet_button(projects, "+ New project", t); /* (while the user may create one) */
     lab_on_click(h->new_project, on_new_project, app);
     return view;
 }
@@ -243,22 +244,17 @@ static void show_connected(lab_home *h, const lab_status *s) {
         snprintf(text, sizeof text, "Profile %s · %s %s · up %s", s->profile, s->server, s->version, up);
     }
     lab_str(h->subtitle, "text", text);
-    if (s->local) lab_detach(h->refresh); /* (it asks a server) */
-    else if (!nodis_node_parent(h->refresh)) lab_attach(h->header, h->refresh);
+    lab_place(h->header, h->refresh, NULL, !s->local); /* (it asks a server) */
     lab_clear(h->running.body);
-    if (s->running) {
-        fill_running(h, s);
-        if (!nodis_node_parent(h->running.panel))
-            lab_check(nodis_node_insert_before(h->content, h->running.panel, h->rows));
-    } else {
-        lab_detach(h->running.panel);
-    }
+    if (s->running) fill_running(h, s);
+    lab_place(h->content, h->running.panel, h->rows, s->running > 0);
     choose_cards(h, s->local);
     for (i = 0; i < LAB_CARD_COUNT; i++) {
         lab_clear(h->cards[i].body);
         cards[i].fill(h, h->cards[i].body, s);
     }
     lab_project_list_show(&h->projects, s);
+    lab_place(h->cards[LAB_CARD_PROJECTS].panel, h->new_project, NULL, lab_may_create_project(s));
 }
 
 /* ------------------------------------------------------------ connecting */
@@ -382,6 +378,7 @@ void lab_home_free(lab_home *h) {
     nodis_node_free(h->running.panel);
     nodis_node_free(h->refresh);
     nodis_node_free(h->correct);
+    nodis_node_free(h->new_project);
     for (i = 0; i < LAB_CARD_COUNT; i++) nodis_node_free(h->cards[i].panel);
     for (i = 0; i < LAB_CONNECTION_COUNT; i++) nodis_node_free(h->views[i]);
 }
@@ -394,6 +391,7 @@ void lab_home_show(lab_home *h, const lab_status *s) {
     };
     nodis_node *view = h->views[s->connection];
     int i;
+    lab_rows_hold(&h->projects.rows);
     show[s->connection](h, s);
     if (nodis_node_parent(view)) return;
     for (i = 0; i < LAB_CONNECTION_COUNT; i++) lab_detach(h->views[i]);

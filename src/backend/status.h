@@ -57,7 +57,7 @@ typedef struct lab_member {
     char user[65], role[16]; /* "reader", "trainer", "owner" */
 } lab_member;
 
-/* a model or a dataset of a project */
+/* a model, a saved version of one (NAME@LABEL), or a dataset of a project */
 typedef struct lab_stored {
     char name[200], owner[65];
     char kind[16];     /* where a model is kept: "server", "client"; the format of a dataset: "csv" */
@@ -65,8 +65,14 @@ typedef struct lab_stored {
     char path[256];    /* the file on the server that a dataset is, when it was not uploaded; "" */
     long long size;    /* in bytes */
     long long version; /* a model's; 0: a dataset */
-    long long changed; /* when a model was changed, or a dataset made: seconds since 1970, as the next */
-    long long expires; /* when it is deleted; 0: it stays */
+    long long changed; /* when a model was changed, or a dataset made: seconds since 1970, as the next two */
+    long long created;
+    long long expires;    /* when it is deleted; 0: it stays */
+    int goes_when_loaded; /* a model that the server deletes once it was downloaded */
+    long long params;     /* a model's, as the next two */
+    size_t versions;      /* how many saved versions it has: they follow it in lab_models */
+    int is_version;       /* it is one of those (one whose model is not in the list is there as a model) */
+    double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
 } lab_stored;
 
 /* a job of a project, whoever's it is */
@@ -79,6 +85,7 @@ typedef struct lab_setting {
     char name[32];   /* "max_epochs", "model_retention", ... */
     char value[64];  /* a number, or for a retention its rule */
     char source[96]; /* what sets it: "system", "user:NAME" or "project:NAME" */
+    char own[64];    /* the value that the project itself sets; "": it sets none */
 } lab_setting;
 
 #define LAB_NEWEST_JOBS 10
@@ -100,6 +107,49 @@ typedef struct lab_details {
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
 } lab_details;
+
+/* the models of the project in use */
+typedef struct lab_models {
+    char project[65];
+    char error[1200]; /* why the server does not list them; "": it does */
+    lab_stored *all;  /* by name; the versions of a model right after it */
+    size_t count;
+} lab_models;
+
+/* something about a model, with its name */
+typedef struct lab_fact {
+    char name[24], value[1000];
+} lab_fact;
+
+typedef struct lab_layer {
+    char description[200];
+    long long params;
+} lab_layer;
+
+/* a job on a model, as `neuromz status MODEL` lists it */
+typedef struct lab_model_job {
+    char id[32], type[16], state[16], dataset[128];
+    char version[80];  /* the label of the version it saved, "@stage101"; "" */
+    char stage[24];    /* its place in a plan, "2/5"; "" */
+    double done;       /* the part of it that is done, 0 to 1 */
+    double elapsed_s;  /* the time it has run */
+    int is_paused;
+    char after[32];    /* the job that it waits for; "" */
+} lab_model_job;
+
+/* all that a server tells about one model, or one version of it, in the project in use */
+typedef struct lab_model {
+    char name[130];
+    char error[1200]; /* why the server does not show it, and then nothing else is known; "": it does */
+    lab_stored about;
+    char told[800];        /* the settings as the server sums them up: the same while they are; "": to read again */
+    lab_fact *facts;       /* what it is: its input, its vocabulary, ... */
+    lab_layer *layers;
+    lab_fact *settings;    /* every one that `neuromz set` changes, by the name it has there */
+    lab_stored *versions;  /* the newest first; none for a version */
+    lab_model_job *jobs;   /* the oldest first */
+    size_t fact_count, layer_count, setting_count, version_count, job_count;
+} lab_model;
 
 /* a job of the user's that runs: the figures that the neuromz program's `jobs wait` shows */
 typedef struct lab_job {
@@ -133,6 +183,9 @@ typedef struct lab_status {
     /* The rest is known from the first connection on, new with each check, and stays when the connection is lost. */
     char user[65], role[32], role_project[65]; /* the role is the user's in that project; "" for a local profile */
     char signed_in[32];                        /* how: "token", "password", "none" */
+    int is_admin;    /* the user is an admin of the server */
+    int may_train;   /* the login may do more than read */
+    int has_users;   /* the server has users and projects of theirs (not one with only a file of tokens) */
     char server[64], version[32];              /* the server's program */
     long long uptime_s;
     long long storage_used; /* bytes the user has stored there */
@@ -147,6 +200,9 @@ typedef struct lab_status {
     size_t running; /* how many jobs of the user's run in the project */
     lab_job job;    /* the first of them, if any */
     lab_details *details; /* of the project that lab_backend_open_project named; NULL: none, or not known yet */
+    lab_models *models;   /* while lab_backend_open_models wants them; NULL: not known yet */
+    lab_model *model;     /* the one that it named; NULL: none, or not known yet */
+    char loaded[130];     /* the model that is loaded: the one to work with; "": none */
 } lab_status;
 
 #endif /* LAB_STATUS_H */

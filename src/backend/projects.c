@@ -1,7 +1,7 @@
-/* projects.c — the projects on a server: the list, all about one of them, and the changes that the neuromz program's
- * `project`, `grant` and `revoke` make. */
+/* projects.c — the projects on a server: the list, and all about one of them. */
 #include "server.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,19 +46,12 @@ void lab_details_free(lab_details *d) {
     free(d);
 }
 
-/* a copy of an array; NULL when there is no memory */
-static void *copy_of(const void *p, size_t bytes) {
-    void *copy = malloc(bytes ? bytes : 1);
-    if (copy && bytes) memcpy(copy, p, bytes);
-    return copy;
-}
-
 lab_details *lab_details_copy(const lab_details *d) {
-    lab_details *c = copy_of(d, sizeof *d);
+    lab_details *c = lab_copy_of(d, sizeof *d);
     if (!c) return NULL;
-    c->members = copy_of(d->members, d->member_count * sizeof *d->members);
-    c->models = copy_of(d->models, d->model_count * sizeof *d->models);
-    c->datasets = copy_of(d->datasets, d->dataset_count * sizeof *d->datasets);
+    c->members = lab_copy_of(d->members, d->member_count * sizeof *d->members);
+    c->models = lab_copy_of(d->models, d->model_count * sizeof *d->models);
+    c->datasets = lab_copy_of(d->datasets, d->dataset_count * sizeof *d->datasets);
     if (c->members && c->models && c->datasets) return c;
     lab_details_free(c);
     return NULL;
@@ -98,6 +91,7 @@ static int read_project(lab_server *v, lab_details *d, nmzp_error *e) {
 }
 
 static void read_stored(const nmzp_val *item, int is_model, lab_stored *x) {
+    memset(x, 0, sizeof *x);
     lab_get_text(item, "name", x->name, sizeof x->name);
     lab_get_text(item, "owner", x->owner, sizeof x->owner);
     lab_get_text(item, is_model ? "storage" : "format", x->kind, sizeof x->kind);
@@ -105,14 +99,17 @@ static void read_stored(const nmzp_val *item, int is_model, lab_stored *x) {
     lab_get_text(item, "path", x->path, sizeof x->path);
     x->size = lab_get_int(item, "size", 0);
     x->version = is_model ? lab_get_int(item, "version", 0) : 0;
+    x->created = lab_get_int(item, "created", 0);
     x->changed = lab_get_int(item, is_model ? "updated" : "created", 0);
     x->expires = lab_get_int(item, "expires", 0);
+    x->params = lab_get_int(item, "params", 0);
+    nmzp_get_bool(item, "deleted_when_downloaded", &x->goes_when_loaded);
+    x->loss = x->val = NAN;
 }
 
-/* all the models, or the datasets, page after page */
-static int list_stored(lab_server *v, const char *project, int is_model, lab_stored **out, size_t *count,
-                       nmzp_error *e) {
+int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored **out, size_t *count, nmzp_error *e) {
     char cursor[200] = "";
+    *count = 0;
     do {
         lab_request r;
         nmzp_val *a;
@@ -162,6 +159,13 @@ static int read_jobs(lab_server *v, lab_details *d, nmzp_error *e) {
     return 0;
 }
 
+/* a number or a text at key, as a text; "" for neither */
+static void read_value(const nmzp_val *map, const char *key, char *out, size_t n) {
+    long long number;
+    if (nmzp_get_int(map, key, &number)) snprintf(out, n, "%lld", number);
+    else lab_get_text(map, key, out, n);
+}
+
 static int read_settings(lab_server *v, lab_details *d, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
@@ -172,10 +176,9 @@ static int read_settings(lab_server *v, lab_details *d, nmzp_error *e) {
     all = nmzp_get(a, "settings");
     for (i = 0; all && i < all->n && i < LAB_MAX_SETTINGS; i++) {
         lab_setting *x = &d->settings[d->setting_count++];
-        long long number;
         snprintf(x->name, sizeof x->name, "%s", all->items[i]->key);
-        if (nmzp_get_int(all->items[i], "value", &number)) snprintf(x->value, sizeof x->value, "%lld", number);
-        else lab_get_text(all->items[i], "value", x->value, sizeof x->value);
+        read_value(all->items[i], "value", x->value, sizeof x->value);
+        read_value(all->items[i], "set", x->own, sizeof x->own);
         lab_get_text(all->items[i], "source", x->source, sizeof x->source);
     }
     nmzp_val_free(a);
@@ -189,8 +192,8 @@ int lab_server_details(lab_server *v, const char *name, lab_details **out, nmzp_
     if (!d) return lab_no_memory(e);
     snprintf(d->name, sizeof d->name, "%s", name);
     failed = read_project(v, d, e) || read_role(v, d, e) ||
-             list_stored(v, name, 1, &d->models, &d->model_count, e) ||
-             list_stored(v, name, 0, &d->datasets, &d->dataset_count, e) || read_jobs(v, d, e) ||
+             lab_server_list(v, name, 1, &d->models, &d->model_count, e) ||
+             lab_server_list(v, name, 0, &d->datasets, &d->dataset_count, e) || read_jobs(v, d, e) ||
              read_settings(v, d, e);
     if (failed && e->code > 0 && v->client.connected) { /* the server is there, and says no */
         lab_error_text(e, d->error, sizeof d->error);
@@ -199,25 +202,4 @@ int lab_server_details(lab_server *v, const char *name, lab_details **out, nmzp_
     if (failed) lab_details_free(d);
     else *out = d;
     return failed ? -1 : 0;
-}
-
-/* -------------------------------------------------------------- the changes */
-
-int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e) {
-    static const char *const ops[LAB_CHANGE_COUNT] = {
-        [LAB_CHANGE_CREATE] = "projects.create", [LAB_CHANGE_USE] = "projects.describe",
-        [LAB_CHANGE_DELETE] = "projects.delete", [LAB_CHANGE_DELETE_ALL] = "projects.delete",
-        [LAB_CHANGE_GRANT] = "projects.grant",   [LAB_CHANGE_REVOKE] = "projects.revoke",
-    };
-    if (c->name[0]) { /* (the user's default project is always there) */
-        lab_request r;
-        lab_request_begin(&r, ops[c->kind], "");
-        nmzp_mw_kstr(&r.w, "name", c->name);
-        if (c->user[0]) nmzp_mw_kstr(&r.w, "user", c->user);
-        if (c->role[0]) nmzp_mw_kstr(&r.w, "role", c->role);
-        if (c->kind == LAB_CHANGE_DELETE_ALL) nmzp_mw_kbool(&r.w, "force", 1);
-        if (lab_request_send(v, &r, NULL, e)) return -1;
-    }
-    if (c->kind == LAB_CHANGE_USE) snprintf(v->project, sizeof v->project, "%s", c->name);
-    return 0;
 }

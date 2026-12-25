@@ -13,7 +13,9 @@
 
 #include "backend/backend.h"
 #include "connection.h"
+#include "form.h"
 #include "home.h"
+#include "models.h"
 #include "newproject.h"
 #include "pages.h"
 #include "password.h"
@@ -32,9 +34,10 @@ typedef struct lab_app {
     lab_pages pages;
     lab_home home;
     lab_projects projects;
+    lab_models_page models;
     lab_settings settings;
     lab_password password;
-    lab_new_project new_project; /* the dialog, for Home and the Projects page */
+    lab_form form; /* the dialog that asks for a few things, for all pages */
     lab_statusbar statusbar;
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
@@ -61,6 +64,8 @@ void lab_app_min_size(const lab_app *app, double *width, double *height);
 void lab_app_show(lab_app *app, lab_page page);
 /* Go to the Projects page, to all about this project. */
 void lab_app_open_project(lab_app *app, const char *name);
+/* What a page shows has changed: have the backend read what that needs, and no more. */
+void lab_app_follow(lab_app *app);
 /* Show the name of the loaded model (NULL: none). */
 void lab_app_set_model(lab_app *app, const char *name);
 /* Show the state of the connection: on the avatar, and in the status bar with this text and tooltip. */

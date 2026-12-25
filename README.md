@@ -3,8 +3,12 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home,
-Projects and Settings pages; each other page only shows its title.
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models and
+Settings pages; each other page only shows its title.
+
+A button or a field shows only when your role lets you do what it is for, by the server's own rules. What a server does
+not tell beforehand, as whether a login of its tokens file may create a project, it decides when it is asked, and Lab
+shows its answer.
 
 ## The connection
 
@@ -59,9 +63,10 @@ asked every 5 s. With several, it is the one that started first.
 
 "New project" creates one. While the name is typed, the dialog says what is wrong with it, by the protocol's rule: 1
 to 64 of `A-Z a-z 0-9 . _ -`, a letter or a digit first, no dot at the end, and no name that Windows keeps for a
-device. The dialog closes when the project is in the list. The current project stays, as with
-`neuromz project create`. A server with `[auth] mode = both` lets a token of its tokens file create a project, but
-then does not show it to that login, neither here nor in `neuromz project list`: the dialog says so, and stays open.
+device. The dialog closes when the project is in the list. The current project stays, as with `neuromz project
+create`. An admin of the server can name another owner there, as with `--owner`. A server with `[auth] mode = both`
+lets a token of its tokens file create a project, but then does not show it to that login, neither here nor in
+`neuromz project list`: the dialog says so, and stays open.
 
 A click on a project opens it on the Projects page.
 
@@ -81,18 +86,50 @@ What `neuromz` changes about projects, the page changes with the same requests:
 
 | On the page | `neuromz` |
 |---|---|
-| "+ New project" | `project create NAME` |
+| "+ New project" | `project create NAME`, for an admin also `--owner USER` |
 | "Use this project", "Use my default project" | `project use NAME`, `project use -` |
 | "Delete" | `project delete NAME`, with `--force` when something is in it |
 | "Give role", "Remove" | `grant USER ROLE`, `revoke USER` |
+| "Set", "Inherit" under the limits | `settings set KEY VALUE --project NAME`, with `inherit` as the value |
 
-"Delete" and "Remove" ask first. The question names the project, and says what is deleted with it; what was added since
-then, the server does not delete, and the page says so. The buttons are there whatever your role in the project is: the
-server decides, and the page shows its answer.
+"Delete" and "Remove" ask first. The question names the project, and says what is deleted with it; what was added
+since then, the server does not delete, and the page says so. Only the owners of a project and the server's admins see
+"Delete", the roles and the form of the limits. Nobody can delete the project `default` or take a project from its
+owner.
 
 The project in use is remembered in `client.state`, for `neuromz` too. Until Lab closes or changes the profile, it also
 comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is deleted, it stays the current one, as with
 `neuromz`, and the page says that it is not there. This computer has no projects: they are a server's.
+
+## Models
+
+The models of the current project, as `neuromz models list` has them: size, parameters, saved versions, owner, time,
+and which one is loaded. Tab, Enter and Space work as on the Projects page, and Page Up, Page Down, Home and End
+scroll. An opened model shows what `show --full`, `models list` and `status MODEL` say: its layers, its settings, its
+saved versions (`NAME@LABEL`, the newest first) with the losses that their jobs ended with, and its jobs. A version
+opens the same way.
+
+| On the page | `neuromz` | Who |
+|---|---|---|
+| "Load", "Unload" | `load NAME`, `clear` | everybody in the project |
+| "Copy…" | `models copy NAME NEW`, with `--overwrite` | trainers |
+| "Grow…" | `models grow NAME --add N`, with `--as NEW` | who may change it; trainers into a new model |
+| "Rename…" | `models rename NAME NEW` | who may change it |
+| "Reinitialize…" | `reinit [SEED]` | who may change it |
+| "Set" under the settings | `set NAME VALUE` | who may change it |
+| "Delete latest…" | `models delete --latest NAME` | who may change it |
+| "Delete…" | `models delete NAME`, of a version `NAME@LABEL` | who may change it |
+| "Download…" | `save FILE`, with `--no-optimizer` | everybody in the project |
+
+Who may change a model are its owner, the project's owners and the server's admins. A saved version never changes: it
+can be loaded, copied, grown into a new model, downloaded and deleted. The questions before something is deleted name
+it, and the versions that go with it.
+
+Lab works with a model on its server. A download is only for sending the model elsewhere. It goes on where it was
+interrupted, and is checked against the server's SHA-256; a file that is there already is replaced only when you say so.
+The loaded model is Lab's until it closes, or another project or profile is used.
+
+On this computer models are files: `neuromz` has no list of them there, and so the page has none.
 
 ## Build and run
 
@@ -112,13 +149,16 @@ cmake --build build
 
 ## Tests
 
-They run the app without a display. The smoke test goes through the pages and the menus. The config test reads sample
-files, and checks that `neuromz` reads the same from them. The profile test changes such files, and compares them to the
-last character. The connect tests start a `neuromz-server` of their own on a free port, stop it and start it again; they
-never read your configuration. The home tests compare the Home page with what `neuromz` says, also while a small model
-trains (this needs the program `script`, of util-linux), and create projects, also over a slow connection. The projects
-tests do the same for the Projects page: they open, use, delete and share projects there, and compare the lists and
-`client.state` with those of `neuromz`; one goes through 80 projects with the keyboard. The switch
+They run the app without a display, and with a home folder of their own. The smoke test goes through the pages and the
+menus. The config test reads sample files, and checks that `neuromz` reads the same from them. The profile test
+changes such files, and compares them to the last character. The connect tests start a `neuromz-server` of their own
+on a free port, stop it and start it again; they never read your configuration. The home tests compare the Home page
+with what `neuromz` says, also while a small model trains (this needs the program `script`, of util-linux), and create
+projects, also over a slow connection. The projects tests do the same for the Projects page: they open, use, delete
+and share projects there, and compare the lists and `client.state` with those of `neuromz`; one goes through 80
+projects with the keyboard. The models tests give each command on the Models page and with `neuromz` to a copy of the
+model, and compare the two files to the last byte. Both do it as an admin or owner and as users with fewer rights, and
+measure that a refresh with 1,000 models holds the window for less than 50 ms (in an optimized build). The switch
 tests go from one profile to another, between two servers and this computer, and to servers that are down or never
 answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
 and correct what keeps Lab from connecting. They count in the server's audit log how often a refused login is tried.
@@ -142,7 +182,10 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/pages.c` | the pages of the main area |
 | `src/home.c`, `src/newproject.c` | the Home page; the "New project" dialog |
 | `src/projects.c`, `src/project.c` | the Projects page; all about one project |
-| `src/projectlist.c`, `src/card.c` | what both pages have: the list of projects, and the cards |
+| `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
+| `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the cards, and what shows without a connection |
+| `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |
+| `src/form.c`, `src/setform.c` | a dialog with fields; the form that sets one of several settings |
 | `src/settings.c` | the Settings page |
 | `src/password.c` | the dialog that asks for a password |
 | `src/statusbar.c` | the connection, at the bottom |
@@ -154,13 +197,16 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/refusals.c` | the logins that a server refused, in memory |
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
-| `src/backend/projects.c` | the projects of a server, all about one, and the changes to them |
+| `src/backend/projects.c` | the projects of a server, and all about one |
+| `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
+| `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
+| `src/backend/download.c` | downloads a model into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
 | `icons/` | the icons that Lab uses, from Lucide, copied next to the program too |
-| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares Home with `neuromz` |
+| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares it with `neuromz` |
 | `NODIS-NOTES.md` | what Lab needs from Nodis |
 
 ## Licence

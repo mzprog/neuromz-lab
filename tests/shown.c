@@ -3,6 +3,7 @@
 
 #include "format.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,7 @@ static void add_texts(const nodis_node *n, char *out, size_t size) {
     for (k = nodis_node_first_child((nodis_node *)n); k; k = nodis_node_next_sibling(k)) add_texts(k, out, size);
 }
 
-static char shown[8192];
+static char shown[65536];
 const char *texts(const nodis_node *n) {
     shown[0] = '\0';
     add_texts(n, shown, sizeof shown);
@@ -86,6 +87,25 @@ void cli_free(void) {
     SDL_free(said);
     said = NULL;
 }
+
+const char *cli_in_music(const char *a, const char *b, const char *c, const char *d) {
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", a, b, c, d, NULL};
+    return cli_run(args);
+}
+
+int cli_has_result(const char *key, double value) {
+    char want[64];
+    double number = 0;
+    const char *at;
+    snprintf(want, sizeof want, "\"%s\":", key);
+    at = said ? strstr(said, "\"result\":") : NULL; /* (before it is the progress, maybe of an earlier epoch) */
+    at = at ? strstr(at, want) : NULL;
+    if (at && SDL_sscanf(at + strlen(want), "%lf", &number) == 1 && fabs(number - value) < 1e-5) return 1;
+    fprintf(stderr, "  the program says: %s\n  expected: %s %g\n", said ? said : "", want, value);
+    return 0;
+}
+
+int is_wide_enough(const nodis_node *n) { return nodis_node_rect(n).w >= 150; }
 
 int cli_says(const char *want) {
     if (said && strstr(said, want)) return 1;

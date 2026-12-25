@@ -36,11 +36,14 @@ static void hide_port(const nmzp_client *c, char *text) {
     for (; (at = strstr(text, address)) != NULL; text = at + host) memmove(at + host, at + n, strlen(at + n) + 1);
 }
 
-int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e) {
+/* (write NULL: the answer is no download) */
+static int send_request(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
+                        nmzp_error *e) {
     int failed, connected = v->client.connected;
     if (!connected) v->client.server[0] = v->client.auth_used[0] = '\0'; /* its greeting and the login say them anew */
     nmzp_mw_end_map(&r->w);
-    failed = nmzp_call(&v->client, &r->b, out, e);
+    failed = write ? nmzp_call_download(&v->client, &r->b, head, write, user, e)
+                   : nmzp_call(&v->client, &r->b, head, e);
     nmzp_buf_free(&r->b);
     if (failed) {
         int greeted = !connected && v->client.server[0];
@@ -49,6 +52,15 @@ int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *
         hide_port(&v->client, e->message);
     }
     return failed ? -1 : 0;
+}
+
+int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e) {
+    return send_request(v, r, out, NULL, NULL, e);
+}
+
+int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
+                         nmzp_error *e) {
+    return send_request(v, r, head, write, user, e);
 }
 
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {
@@ -71,11 +83,40 @@ void lab_error_text(const nmzp_error *e, char *out, size_t n) {
     }
 }
 
-int lab_no_memory(nmzp_error *e) {
+int lab_refuse(nmzp_error *e, const char *text) {
     memset(e, 0, sizeof *e);
     e->code = -1;
-    snprintf(e->message, sizeof e->message, "out of memory");
+    snprintf(e->message, sizeof e->message, "%s", text);
     return -1;
+}
+
+int lab_no_memory(nmzp_error *e) { return lab_refuse(e, "out of memory"); }
+
+int lab_server_connect(lab_server *v, nmzp_error *e) {
+    lab_request r;
+    if (v->client.connected) return 0;
+    lab_request_begin(&r, "server.info", "");
+    return lab_request_send(v, &r, NULL, e);
+}
+
+int lab_server_can(lab_server *v, const char *capability, nmzp_error *e) {
+    if (lab_server_connect(v, e)) return -1;
+    return nmzp_client_has(&v->client, capability) ? 0 : lab_refuse(e, "The server is too old for this: it needs a "
+                                                                       "newer neuromz-server");
+}
+
+void *lab_copy_of(const void *p, size_t bytes) {
+    void *copy = malloc(bytes ? bytes : 1);
+    if (copy && bytes) memcpy(copy, p, bytes);
+    return copy;
+}
+
+/* a list of texts has this one */
+static int lists(const nmzp_val *list, const char *want) {
+    size_t i;
+    for (i = 0; list && i < list->n; i++)
+        if (nmzp_str(list->items[i]) && !strcmp(nmzp_str(list->items[i]), want)) return 1;
+    return 0;
 }
 
 int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e) {
@@ -92,6 +133,10 @@ int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_get_text(user, "role_project", s->role_project, sizeof s->role_project);
     lab_get_text(user, "auth", s->signed_in, sizeof s->signed_in);
     if (!strcmp(s->signed_in, "hmac-sha256")) snprintf(s->signed_in, sizeof s->signed_in, "token"); /* (its proof) */
+    s->is_admin = 0;
+    nmzp_get_bool(user, "admin", &s->is_admin);
+    s->may_train = lists(nmzp_get(user, "permissions"), "train");
+    s->has_users = strcmp(nmzp_get_str(a, "mode") ? nmzp_get_str(a, "mode") : "", "tokens") != 0;
     s->uptime_s = s->storage_used = 0;
     nmzp_get_int(a, "uptime_s", &s->uptime_s);
     nmzp_get_int(user, "usage", &s->storage_used);

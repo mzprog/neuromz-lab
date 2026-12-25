@@ -58,30 +58,53 @@ static void format_retention(const char *value, char *out, size_t n) {
     }
 }
 
-const char *lab_format_setting(const char *name, const char *value, char *out, size_t n) {
-    static const struct {
-        const char *name, *label, *unit; /* (without a unit it is a retention) */
-        int may_be_none;                 /* 0 is no limit */
-    } known[] = {
-        {"quota_mb", "Project storage", " MiB", 1},
-        {"max_concurrent_jobs", "Jobs at the same time", "", 0},
-        {"max_queued_jobs", "Jobs waiting", "", 0},
-        {"max_epochs", "Epochs of a job", "", 0},
-        {"gpu_minutes_per_day", "GPU time a day", " min", 1},
-        {"max_keep_alive_minutes", "Model kept loaded", " min", 1},
-        {"dataset_retention", "Datasets are deleted", NULL, 0},
-        {"model_retention", "Models are deleted", NULL, 0},
-        {"client_model_retention", "Client models are deleted", NULL, 0},
-    };
+#define ONE_OR_MORE "A whole number, 1 or more"
+
+static const struct setting {
+    const char *name, *label, *unit; /* (without a unit it is a retention) */
+    int may_be_none;                 /* 0 is no limit */
+    const char *hint;
+} settings[] = {
+    {"quota_mb", "Project storage", " MiB", 1, "In MiB: a whole number, or unlimited"},
+    {"max_concurrent_jobs", "Jobs at the same time", "", 0, ONE_OR_MORE},
+    {"max_queued_jobs", "Jobs waiting", "", 0, ONE_OR_MORE},
+    {"max_epochs", "Epochs of a job", "", 0, ONE_OR_MORE},
+    {"gpu_minutes_per_day", "GPU time a day", " min", 1, "In minutes: a whole number, or unlimited"},
+    {"max_keep_alive_minutes", "Model kept loaded", " min", 1, "In minutes: a whole number, or unlimited"},
+    {"dataset_retention", "Datasets are deleted", NULL, 0,
+     "keep, or one or both of delete_after_training,ttl:HOURS"},
+    {"model_retention", "Models are deleted", NULL, 0, "keep, or one or both of downloaded,ttl:HOURS"},
+    {"client_model_retention", "Client models are deleted", NULL, 0, "keep, or one or both of downloaded,ttl:HOURS"},
+};
+
+/* NULL: this Lab does not know it */
+static const struct setting *find_setting(const char *name) {
     size_t i;
-    for (i = 0; i < sizeof known / sizeof known[0] && strcmp(known[i].name, name); i++) {
+    for (i = 0; i < sizeof settings / sizeof settings[0]; i++)
+        if (!strcmp(settings[i].name, name)) return &settings[i];
+    return NULL;
+}
+
+const char *lab_format_setting(const char *name, const char *value, char *out, size_t n) {
+    const struct setting *x = find_setting(name);
+    if (!x) snprintf(out, n, "%s", value);
+    else if (!x->unit) format_retention(value, out, n);
+    else if (x->may_be_none && !strcmp(value, "0")) snprintf(out, n, "no limit");
+    else snprintf(out, n, "%s%s", value, x->unit);
+    return x ? x->label : name;
+}
+
+const char *lab_setting_hint(const char *name) {
+    const struct setting *x = find_setting(name);
+    return x ? x->hint : "";
+}
+
+void lab_format_count(long long count, char *out, size_t n) {
+    char digits[32];
+    size_t i, length = (size_t)snprintf(digits, sizeof digits, "%lld", count), used = 0;
+    for (i = 0; i < length && used + 2 < n; i++) {
+        if (i && (length - i) % 3 == 0) out[used++] = ',';
+        out[used++] = digits[i];
     }
-    if (i == sizeof known / sizeof known[0]) {
-        snprintf(out, n, "%s", value);
-        return name;
-    }
-    if (!known[i].unit) format_retention(value, out, n);
-    else if (known[i].may_be_none && !strcmp(value, "0")) snprintf(out, n, "no limit");
-    else snprintf(out, n, "%s%s", value, known[i].unit);
-    return known[i].label;
+    out[used] = '\0';
 }

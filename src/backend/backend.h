@@ -4,6 +4,7 @@
 #ifndef LAB_BACKEND_H
 #define LAB_BACKEND_H
 
+#include "change.h"
 #include "profile.h"
 #include "status.h"
 
@@ -30,7 +31,7 @@ void lab_backend_stop(lab_backend *b);
  * lab_backend_save_profile with another login. */
 
 /* Leave the profile in use, whatever it is doing, and connect to this one as lab_backend_start does. No status of the
- * old one comes any more, nor the end of a change to a project. The configuration does not change. 0 = ok; -1 = no
+ * old one comes any more, nor the end of a change. The configuration does not change. 0 = ok; -1 = no
  * memory or thread for it: the old one stays. */
 int lab_backend_switch(lab_backend *b, const char *profile);
 /* Check now. When it is not connected, start again from the configuration, which may have changed. */
@@ -43,20 +44,23 @@ void lab_backend_give_password(lab_backend *b, const char *password);
 typedef void (*lab_done_fn)(const char *error, void *user);
 /* Read all about this project, now and with every check: lab_status's details. "": about none, as at first. */
 void lab_backend_open_project(lab_backend *b, const char *name);
+/* Read the models of the project in use, now and with every check: lab_status's models; and all about one of them, or
+ * ("") about none: its model. on 0: no models, as at first. */
+void lab_backend_open_models(lab_backend *b, int on, const char *model);
 
-/* These change something about a project, one after the other in the order they are asked for, as the neuromz program's
- * commands do. The status with what is so then comes right before fn is called. */
+/* Change something on the server, as one of the neuromz program's commands (change.h); one after the other, in the
+ * order they are asked for. The status with what is so then comes right before fn is called. A project that is created
+ * went well when the server lists it, too; the project in use stays. The one that is used is used for as long as the
+ * profile is, and remembered for it. The texts are copied. */
+void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, void *user);
 
-/* `project create`: it went well when the server lists the project, too. The project in use stays. */
-void lab_backend_create_project(lab_backend *b, const char *name, lab_done_fn fn, void *user);
-/* `project use`: work in this project, or ("") in the user's default one, for as long as the profile is used here; and
- * remember that for it. */
-void lab_backend_use_project(lab_backend *b, const char *name, lab_done_fn fn, void *user);
-/* `project delete`; with_all: with its models and datasets (--force), else the server refuses when it has some. */
-void lab_backend_delete_project(lab_backend *b, const char *name, int with_all, lab_done_fn fn, void *user);
-/* `grant` a user this role in the project, or ("") `revoke` the one they have. */
-void lab_backend_set_member(lab_backend *b, const char *name, const char *member, const char *role, lab_done_fn fn,
-                            void *user);
+/* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
+ * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */
+typedef void (*lab_progress_fn)(long long done, long long size, void *user);
+void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
+                          lab_progress_fn progress, lab_done_fn fn, void *user);
+/* Neither is called any more. What came so far stays beside the file: the next download of it goes on from there. */
+void lab_backend_stop_download(lab_backend *b);
 
 /* Try what `now` would be once saved (lab_profile_save), and connect to its server, one at a time; fn gets how that
  * went, in words: works is 0 when it did not. It has nothing to do with the profile in use. */

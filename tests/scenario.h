@@ -30,6 +30,7 @@ typedef struct test_server {
     const char *mode;   /* [auth] mode */
     const char *user, *scope, *token, *project; /* (the second one: the first is `default`) */
     int max_epochs;
+    const char *others; /* more users, as the server's tokens file has them: "NAME SCOPE TOKEN\n"; NULL: none */
     int port; /* 0: none yet */
     SDL_Process *process;
 } test_server;
@@ -46,6 +47,9 @@ void start_server(test_server *v);
 void stop_server(test_server *v);
 /* how many logins it has refused since it was made, as its audit log says */
 int logins_refused(const test_server *v);
+/* Copy a model of the project `music` of `gpu`, in the server's folder: it must be stopped. (So a thousand models are
+ * there in a moment.) */
+void copy_stored(const char *from, const char *to);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */
@@ -82,10 +86,25 @@ typedef struct scenario {
     const char *name;
     void (*prepare)(void);
     int check_ms, job_ms; /* the backend's intervals */
-    step steps[14]; /* (the last one empty) */
+    step steps[32]; /* (the last one empty) */
 } scenario;
 
 extern Uint64 step_since; /* when the step before ended */
+
+/* The longest pass of the window's loop from now on, in ms; longest_pass_ms() says it. */
+void measure_passes(void);
+double longest_pass_ms(void);
+/* Ask the server a few times again, each when the answer before shows; then a step's `until` is so. refresh_ms: the
+ * longest pass of the best of them. (What the computer does besides makes a pass longer now and then.) */
+void start_refreshes(void);
+int are_refreshed(void);
+double refresh_ms(void);
+/* What a pass may take: only an optimized build is measured, without tools that slow it down. */
+#ifdef NDEBUG
+#define SMOOTH_MS 50
+#else
+#define SMOOTH_MS MAX_PASS_MS
+#endif
 
 /* Run the scenario that the arguments name: SCENARIO NEUROMZ-SERVER NEUROMZ DIR, with DIR a folder for its files.
  * Returns the test's exit code. */

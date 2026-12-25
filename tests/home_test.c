@@ -305,11 +305,11 @@ static void at_end(void) {
 
 /* ------------------------------------------------------- steps: a project */
 
-static lab_new_project *dialog(void) { return &app->new_project; }
-static int is_open(void) { return dialog()->dialog && nodis_node_rect(dialog()->create).w > 0; }
+static lab_form *dialog(void) { return &app->form; }
+static int is_open(void) { return dialog()->dialog && nodis_node_rect(dialog()->send).w > 0; }
 static int is_closed(void) { return !dialog()->dialog; }
-static int can_create(void) { return !(nodis_node_state(dialog()->create) & NODIS_STATE_DISABLED); }
-static int is_refused(void) { return dialog()->dialog && texts(dialog()->error)[0]; }
+static int can_create(void) { return !(nodis_node_state(dialog()->send) & NODIS_STATE_DISABLED); }
+static int is_refused(void) { return dialog()->dialog && texts(dialog()->note)[0]; }
 
 static void click_new(void) { click(app->home.new_project); }
 static void escape(void) { press(SDLK_ESCAPE); }
@@ -322,38 +322,38 @@ static void type_taken(void) {
     press(SDLK_RETURN);
 }
 static void at_taken(void) {
-    CHECK(!strcmp(texts(dialog()->error), "|a project named 'music' exists")); /* (without the error's name) */
-    CHECK(has(dialog()->create, "Create") && can_create());
+    CHECK(!strcmp(texts(dialog()->note), "|a project named 'music' exists")); /* (without the error's name) */
+    CHECK(has(dialog()->send, "Create") && can_create());
     type_text("-2");
-    click(dialog()->create);
+    click(dialog()->send);
 }
 
 /* the name's rule, while it is typed */
 static int shows_rule(const char *wrong) {
-    return is_open() && has(dialog()->dialog, "|" LAB_NAME_RULE) && !strcmp(texts(dialog()->error), wrong);
+    return is_open() && has(dialog()->dialog, "|" LAB_NAME_RULE) && !strcmp(texts(dialog()->note), wrong);
 }
 static void type_space(void) {
     CHECK(shows_rule("") && !can_create()); /* nothing is typed yet */
-    CHECK(has_focus(dialog()->name));
+    CHECK(has_focus(dialog()->fields[0]));
     type_text("Test project");
 }
 static void at_wrong(void) {
     CHECK(shows_rule("|A name cannot have a space in it") && !can_create());
     press(SDLK_RETURN); /* it does nothing */
-    click(dialog()->create);
+    click(dialog()->send);
     noted = SDL_GetTicks() + SOON_MS;
 }
 static void correct(void) {
     int i;
-    CHECK(shows_rule("|A name cannot have a space in it") && !dialog()->waiting);
-    click(dialog()->name);
+    CHECK(shows_rule("|A name cannot have a space in it") && !dialog()->is_waiting);
+    click(dialog()->fields[0]);
     press(SDLK_END);
     for (i = 0; i < 8; i++) press(SDLK_BACKSPACE);
     type_text("-project");
 }
 static void at_right(void) {
     CHECK(shows_rule(""));
-    click(dialog()->create);
+    click(dialog()->send);
 }
 static void at_test_project(void) {
     CHECK(app->status->project_count == 3 && !strcmp(app->status->role_project, "default")); /* (still) */
@@ -374,8 +374,8 @@ static void type_hidden(void) {
     press(SDLK_RETURN);
 }
 static void at_hidden(void) {
-    CHECK(has(dialog()->error, "|hidden is created, but the server does not show it to sam with this login. "));
-    CHECK(app->status->project_count == 1 && !dialog()->waiting);
+    CHECK(has(dialog()->note, "|hidden is created, but the server does not show it to sam with this login. "));
+    CHECK(app->status->project_count == 1 && !dialog()->is_waiting);
     cli("project", "list", NULL, NULL);
     CHECK(!cli_says("hidden")); /* the program does not show it either */
     click(dialog()->cancel);
@@ -393,12 +393,13 @@ static void on_made(const char *error, void *user) {
 }
 static int some_made(void) {
     char name[32];
+    const lab_change create = {LAB_CHANGE_CREATE, name, NULL, NULL, 0, 0};
     if (creating || created == SOME) return !creating;
     snprintf(name, sizeof name, "made-%d", created);
     creating = 1;
     lab_backend_follow_jobs(app->backend, 1); /* a look at the jobs, and its status */
     SDL_Delay(2 * SLOW_MS);
-    lab_backend_create_project(app->backend, name, on_made, NULL);
+    lab_backend_change(app->backend, &create, on_made, NULL);
     SDL_Delay(3 * SLOW_MS);
     return 0;
 }

@@ -14,6 +14,8 @@
 #define DOT_SIZE 12
 #define DOT_BORDER 2 /* in the bar's colour: it sets the dot off from the avatar */
 #define PILL_HEIGHT 28
+#define PILL_NAME 40     /* the characters of a model's name that fit in the least window, */
+#define PILL_NAME_END 14 /* and how many of them are its last ones: a version's label is there */
 /* until a user, a host and a profile are known */
 #define NO_LETTER "?"
 #define NO_ACCOUNT "Not connected"
@@ -147,14 +149,18 @@ static nodis_node *build_pill(lab_topbar *b, const nodis_theme *t) {
 
 void lab_topbar_set_model(lab_topbar *b, const nodis_theme *t, const char *name) {
     char text[256];
+    int length = name ? (int)strlen(name) : 0;
     if (!name) {
         nodis_node_free(b->model);
         b->model = NULL;
         return;
     }
     if (!b->model) b->model = build_pill(b, t);
-    snprintf(text, sizeof text, "Model: %s", name);
+    if (length > PILL_NAME)
+        snprintf(text, sizeof text, "Model: %.*s…%s", PILL_NAME - PILL_NAME_END, name, name + length - PILL_NAME_END);
+    else snprintf(text, sizeof text, "Model: %s", name);
     lab_str(b->model, "text", text);
+    lab_str(b->model, "tooltip", name);
 }
 
 void lab_topbar_set_connection(lab_topbar *b, const nodis_theme *t, lab_connection c) {

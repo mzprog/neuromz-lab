@@ -17,8 +17,8 @@ static const char *server_program, *dir;
 
 /* ------------------------------------------------------------ the servers */
 
-test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, 0, NULL};
-test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL};
+test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, NULL, 0, NULL};
+test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, NULL, 0, NULL};
 static test_server *const servers[] = {&gpu, &studio};
 
 void in_dir(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", dir, name); }
@@ -36,7 +36,7 @@ static void prepare_server(const test_server *v) {
     int code = -1;
     in_dir(own, sizeof own, v->folder);
     CHECK(SDL_CreateDirectory(own));
-    snprintf(text, sizeof text, "%s %s %s\n", v->user, v->scope, v->token);
+    snprintf(text, sizeof text, "%s %s %s\n%s", v->user, v->scope, v->token, v->others ? v->others : "");
     in_folder(v, path, sizeof path, "tokens");
     CHECK(write_private(path, text) == 0);
     snprintf(text, sizeof text,
@@ -110,6 +110,19 @@ void new_server(test_server *v) {
     prepare_server(v);
     start_server(v);
     as_admin(v, "projects.create", project, NULL, 0);
+}
+
+void copy_stored(const char *from, const char *to) {
+    static const char *const ends[] = {".nmz", ".meta.json"};
+    char a[1024], b[1024], name[300];
+    size_t i;
+    for (i = 0; i < COUNT(ends); i++) {
+        snprintf(name, sizeof name, "models/.projects/music/%s%s", from, ends[i]);
+        in_folder(&gpu, a, sizeof a, name);
+        snprintf(name, sizeof name, "models/.projects/music/%s%s", to, ends[i]);
+        in_folder(&gpu, b, sizeof b, name);
+        CHECK(SDL_CopyFile(a, b));
+    }
 }
 
 /* ---------------------------------------------------- servers that are not */
@@ -213,7 +226,8 @@ int connected(void) { return is(LAB_CONNECTION_CONNECTED); }
 int not_connected(void) { return is(LAB_CONNECTION_NONE); }
 
 static const step *next;
-static Uint64 last_pass, longest_pass;
+static Uint64 last_pass, longest_pass; /* ns */
+static Uint64 longest_measured;
 static int steps_done;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
 Uint64 step_since;
@@ -228,6 +242,11 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
+/* the user chooses a file here, or is told where it is */
+static int is_about_file(const nodis_node *n) {
+    return n == app->models.one.outcome || (app->form.dialog && app->form.browse && n == app->form.fields[0]);
+}
+
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or
  * the path of the client configuration, or what only its reader calls things. */
 static int shows_internals(const nodis_node *n) {
@@ -239,7 +258,7 @@ static int shows_internals(const nodis_node *n) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
         if (has_number(text, gpu.port) || has_number(text, studio.port) || has_number(text, silent_port) ||
-            strstr(text, dir) || strstr(text, "client.conf:") || strstr(text, "KEY")) {
+            (strstr(text, dir) && !is_about_file(n)) || strstr(text, "client.conf:") || strstr(text, "KEY")) {
             fprintf(stderr, "  this shows: \"%s\"\n", text);
             return 1;
         }
@@ -249,10 +268,33 @@ static int shows_internals(const nodis_node *n) {
     return 0;
 }
 
+void measure_passes(void) { longest_measured = 0; }
+double longest_pass_ms(void) { return (double)longest_measured / 1e6; }
+
+static int refreshes;
+static double best_ms;
+static unsigned long long refreshed; /* the check that was shown when the last one was asked for */
+
+void start_refreshes(void) {
+    best_ms = 1e9;
+    refreshes = 0;
+}
+int are_refreshed(void) {
+    if (refreshes && app->status->last_checked == refreshed) return 0;
+    if (refreshes && refreshes <= 5) best_ms = SDL_min(best_ms, longest_pass_ms());
+    if (refreshes++ >= 5) return 1;
+    refreshed = app->status->last_checked;
+    measure_passes();
+    lab_backend_refresh(app->backend);
+    return 0;
+}
+double refresh_ms(void) { return best_ms; }
+
 static void on_pass(void *user) {
-    Uint64 now = SDL_GetTicks();
+    Uint64 now = SDL_GetTicks(), pass = SDL_GetTicksNS() - last_pass;
     (void)user;
-    if (now - last_pass > longest_pass) longest_pass = now - last_pass;
+    if (pass > longest_pass) longest_pass = pass;
+    if (pass > longest_measured) longest_measured = pass;
     CHECK(!shows_internals(nodis_window_root(app->win)));
     if (next->until) {
         int so = next->until();
@@ -271,7 +313,7 @@ static void on_pass(void *user) {
         }
     }
     SDL_Delay(5);
-    last_pass = SDL_GetTicks(); /* (without what the step itself did: it starts and stops servers) */
+    last_pass = SDL_GetTicksNS(); /* (without what the step itself did: it starts and stops servers) */
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
 }
 
@@ -282,7 +324,8 @@ static void run(const scenario *s) {
     resize_window(1280, 800); /* (at first it is no larger than the display, and the dummy one is small) */
     theme = nodis_window_theme(app->win);
     next = s->steps;
-    step_since = last_pass = SDL_GetTicks();
+    step_since = SDL_GetTicks();
+    last_pass = SDL_GetTicksNS();
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
     CHECK(lab_app_connect(app, s->check_ms, s->job_ms) == NODIS_OK);
     CHECK(lab_app_run(app) == NODIS_OK);
@@ -291,8 +334,8 @@ static void run(const scenario *s) {
     closing = SDL_GetTicks();
     lab_app_free(app);
     closing = SDL_GetTicks() - closing;
-    printf("%s: the longest pass took %d ms, closing %d ms\n", s->name, (int)longest_pass, (int)closing);
-    CHECK(longest_pass < MAX_PASS_MS);
+    printf("%s: the longest pass took %d ms, closing %d ms\n", s->name, (int)(longest_pass / 1000000), (int)closing);
+    CHECK(longest_pass / 1000000 < MAX_PASS_MS);
     CHECK(closing < MAX_PASS_MS);
 }
 
@@ -308,6 +351,7 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
     in_dir(conf, sizeof conf, "client.conf");
     CHECK(SDL_CreateDirectory(dir));
     set_variable("NEUROMZ_CLIENT_CONFIG", conf);
+    set_variable("HOME", dir); /* (nothing goes to the user's own folders, as Downloads) */
     set_variable("NEUROMZ_PROJECT", NULL);
     set_variable("NEUROMZ_PASSWORD", NULL);
     for (i = 0; i < n && strcmp(all[i].name, argv[1]); i++) {

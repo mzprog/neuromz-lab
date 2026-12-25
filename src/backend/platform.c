@@ -41,6 +41,12 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
     return -1;
 }
 
+int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) { /* (the folder is the user's) */
+    snprintf(path, n, "%s\\neuromz-lab-%08x%08x.tmp", env_or("TEMP", "."), (unsigned)SDL_rand_bits(),
+             (unsigned)SDL_GetTicksNS());
+    return SDL_SaveFile(path, data, size) ? 0 : -1;
+}
+
 static FILE *open_command(const char *command) {
     /* cmd.exe drops the first and the last quote of a line with more than two: one more pair around it */
     size_t size = strlen(command) + 3;
@@ -73,14 +79,13 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
     return (st.st_mode & 077) != 0;
 }
 
-static int write_all(int fd, const char *text) {
-    size_t left = strlen(text);
+static int write_all(int fd, const char *data, size_t left) {
     while (left) {
-        ssize_t n = write(fd, text, left);
+        ssize_t n = write(fd, data, left);
         if (n < 0 && errno != EINTR) return -1;
-        if (n > 0) text += n, left -= (size_t)n;
+        if (n > 0) data += n, left -= (size_t)n;
     }
-    return fsync(fd);
+    return 0;
 }
 
 /* the owner and the mode of the file that it will replace */
@@ -101,7 +106,7 @@ static int replace_file(const char *path, const char *text, int is_private) {
     snprintf(beside, size, "%s.XXXXXX", path);
     fd = (there && access(path, W_OK)) ? -1 : mkstemp(beside); /* (it is the user's alone) */
     if (fd >= 0) {
-        failed = (there && look_as(fd, &st, is_private)) || write_all(fd, text);
+        failed = (there && look_as(fd, &st, is_private)) || write_all(fd, text, strlen(text)) || fsync(fd);
         error = errno;
         if (close(fd) && !failed) failed = 1, error = errno;
         if (!failed && rename(beside, path)) failed = 1, error = errno;
@@ -124,6 +129,17 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
     if (failed) SDL_SetError("%s", strerror(errno));
     free(file);
     return failed;
+}
+
+int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) {
+    int fd, failed;
+    snprintf(path, n, "%s/neuromz-lab-XXXXXX", env_or("TMPDIR", "/tmp"));
+    fd = mkstemp(path);
+    failed = fd < 0 || write_all(fd, data, size);
+    if (failed) SDL_SetError("%s", strerror(errno));
+    if (fd >= 0) close(fd);
+    if (failed && fd >= 0) unlink(path);
+    return failed ? -1 : 0;
 }
 
 static FILE *open_command(const char *command) { return popen(command, "r"); }

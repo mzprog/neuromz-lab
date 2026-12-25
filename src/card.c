@@ -1,7 +1,10 @@
 /* card.c — the cards of a page, and the lines in them. */
 #include "card.h"
 
+#include "format.h"
 #include "ui.h"
+
+#include <stdio.h>
 
 #define CARD_MIN_WIDTH 320
 
@@ -41,4 +44,16 @@ nodis_node *lab_mark(nodis_node *parent, const char *text, const nodis_theme *t)
     lab_num(n, "radius", t->radius_small);
     lab_color(n, "background", t->surface_alt);
     return n;
+}
+
+void lab_describe_stored(const lab_stored *x, lab_row_text *out) {
+    char when[32], expires[32], version[32] = "";
+    snprintf(out->name, sizeof out->name, "%s", x->name);
+    lab_format_bytes(x->size, out->value, sizeof out->value);
+    lab_format_time(x->changed, when, sizeof when);
+    lab_format_time(x->expires, expires, sizeof expires);
+    if (x->version) snprintf(version, sizeof version, "v%lld · ", x->version);
+    snprintf(out->more, sizeof out->more, "%s%s · %s · %s%s%s%s%s%s%s", version, x->kind, x->owner, when,
+             x->made_by[0] ? " · made by " : "", x->made_by, x->path[0] ? " · the server's file " : "", x->path,
+             x->expires ? " · deleted " : "", x->expires ? expires : "");
 }

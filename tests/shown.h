@@ -28,8 +28,14 @@ void check_account(const char *letter, const char *account, const char *role);
  * well. The output is valid until the next call. */
 const char *cli(const char *a, const char *b, const char *c, const char *d);
 const char *cli_run(const char *const *args);
+/* the same in the project `music` of the profile `gpu`, whatever is current */
+const char *cli_in_music(const char *a, const char *b, const char *c, const char *d);
+/* n is laid out, and a text of some words can be read in it */
+int is_wide_enough(const nodis_node *n);
 /* its last output has this text */
 int cli_says(const char *want);
+/* its last output, a job in JSON, has this number in its result */
+int cli_has_result(const char *key, double value);
 void cli_free(void);
 
 /* the cards of a connected Home, against the program */

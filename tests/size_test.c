@@ -16,6 +16,8 @@
 /* as long as a name can be */
 #define LONG_NAME "a-profile-with-a-name-that-is-as-long-as-a-name-of-one-can-be-1"
 
+#define LONG_MODEL "a-model-with-a-name-so-long-that-its-versions" /* (NAME@LABEL has 64 at most, too) */
+#define LONG_LABEL "have-the-longest-1"
 #define LONG_PROJECT "a-project-with-a-name-that-is-as-long-as-a-name-of-one-can-be-12"
 
 /* ----------------------------------------------------------------- checks */
@@ -196,19 +198,88 @@ static void at_narrow_list(void) {
     close_window();
 }
 
+/* the Models page with names that are as long as can be: the list, a model, a version of it, the dialogs and the
+ * question; beside the whole side menu, and beside the narrow one */
+static lab_model_view *model(void) { return &app->models.one; }
+static void show_models(void) { lab_app_show(app, LAB_PAGE_MODELS); }
+static int is_model_list(void) {
+    return is_laid_out(app->models.panel) && lab_rows_find(&app->models.rows, LONG_MODEL);
+}
+static void open_model(void) {
+    check_inside(app->models.page);
+    lab_models_page_open(&app->models, LONG_MODEL);
+}
+static int is_shown(const char *name) {
+    return !strcmp(model()->name, name) && is_laid_out(model()->cards[LAB_MODEL_ABOUT].panel);
+}
+static int is_model_open(void) { return is_shown(LONG_MODEL); }
+static void load_model(void) {
+    CHECK(in_window(model()->actions[LAB_MODEL_DELETE_LATEST]) && in_window(model()->settings.view));
+    check_inside(app->models.page);
+    lab_focus(model()->actions[LAB_MODEL_LOAD]);
+    press(SDLK_RETURN);
+}
+static int is_model_loaded(void) { return !strcmp(app->status->loaded, LONG_MODEL) && !model()->waiting; }
+static void see_loaded(void) {
+    CHECK(says(app->topbar.model, "text", "Model: a-model-with-a-name-so-lon…t-its-versions"));
+    CHECK(says(app->topbar.model, "tooltip", LONG_MODEL));
+    check_inside(nodis_window_root(app->win));
+    lab_sidemenu_collapse(&app->sidemenu, !app->sidemenu.collapsed);
+}
+static void look(void) { check_inside(nodis_window_root(app->win)); }
+static int asked; /* the dialogs in turn */
+static void next_dialog(void) {
+    static const lab_model_action all[] = {LAB_MODEL_COPY, LAB_MODEL_GROW, LAB_MODEL_RENAME, LAB_MODEL_REINIT,
+                                           LAB_MODEL_DOWNLOAD};
+    check_inside(nodis_window_root(app->win));
+    lab_model_form_open(model(), all[asked++]);
+}
+static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
+static void at_form_open(void) {
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(app->form.dialog), 0));
+    check_inside(app->form.dialog);
+    press(SDLK_ESCAPE);
+}
+static int all_asked(void) {
+    static int laid_out;
+    if (!app->form.dialog && asked < 5) next_dialog();
+    else if (is_form() && laid_out++ % 3 == 2) at_form_open();
+    return !app->form.dialog && asked == 5;
+}
+static void ask_about_model(void) {
+    lab_focus(model()->actions[LAB_MODEL_DELETE]);
+    press(SDLK_RETURN);
+}
+static int is_model_question(void) {
+    static int laid_out;
+    return model()->asked != LAB_MODEL_ACTION_COUNT && laid_out++ > 2;
+}
+static void at_model_question(void) {
+    CHECK(strstr(texts(question()), "Delete the model " LONG_MODEL "?") != NULL);
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(question()), 0));
+    check_inside(question());
+    press(SDLK_RETURN); /* (Cancel) */
+    lab_models_page_open(&app->models, LONG_MODEL "@" LONG_LABEL);
+}
+static int is_long_version(void) { return is_shown(LONG_MODEL "@" LONG_LABEL); }
+static void at_long_version(void) {
+    check_inside(app->models.page);
+    close_window();
+}
+
 /* the dialogs and the menu fit too */
 static void open_dialog(void) {
     lab_focus(app->home.new_project); /* (it is lower than the window now) */
     press(SDLK_RETURN);
 }
-static int is_dialog(void) { return app->new_project.dialog && nodis_node_rect(app->new_project.dialog).w > 0; }
+static int is_dialog(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
 static void at_dialog(void) {
     nodis_rect root = nodis_node_rect(nodis_window_root(app->win));
-    CHECK(is_in(root, nodis_node_rect(app->new_project.dialog), 0));
-    check_inside(app->new_project.dialog);
+    CHECK(is_in(root, nodis_node_rect(app->form.dialog), 0));
+    check_inside(app->form.dialog);
     press(SDLK_ESCAPE);
 }
-static int is_dialog_gone(void) { return !app->new_project.dialog; }
+static int is_dialog_gone(void) { return !app->form.dialog; }
 static void open_list(void) {
     click(app->topbar.avatar);
     press(SDLK_DOWN);
@@ -253,6 +324,20 @@ static void with_long_project(void) {
     with_long_name();
     as_admin(&gpu, "projects.create", project, NULL, 0);
 }
+static void with_long_model(void) {
+    char state[1024];
+    char table[1024];
+    const char *const create[] = {cli_program, "--project", "music", "new", "2", "3", "1", "--name", LONG_MODEL, NULL};
+    const char *const train[] = {cli_program, "--project", "music", "-m", LONG_MODEL, "train", table, "--inputs", "0-1",
+                                 "--targets", "2", "--epochs", "1", "--device", "cpu", "--label", LONG_LABEL, NULL};
+    with_long_name();
+    write_table("a-table.csv", 8, 0);
+    in_dir(table, sizeof table, "a-table.csv");
+    cli_run(create);
+    cli_run(train);
+    in_dir(state, sizeof state, "client.state");
+    CHECK(write_private(state, LONG_NAME " = music\n") == 0);
+}
 static void with_wrong_token(void) {
     with_server();
     write_profile(gpu.port, "token = no");
@@ -280,6 +365,10 @@ static const scenario scenarios[] = {
      {{connected, shrink}, {is_least, show_projects}, {is_project_list, open_long}, {is_long_open, use_long},
       {is_long_used, narrow_menu}, {is_narrow, ask_to_delete}, {is_question, at_question},
       {is_default_offered, at_narrow_list}}},
+    {"models", with_long_model, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, show_models}, {is_model_list, open_model}, {is_model_open, load_model},
+      {is_model_loaded, see_loaded}, {is_narrow, look}, {all_asked, ask_about_model},
+      {is_model_question, at_model_question}, {is_long_version, at_long_version}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

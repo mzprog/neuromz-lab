@@ -15,6 +15,9 @@ int lab_platform_open_to_others(const char *path, unsigned *mode);
 /* Give the file this text, whole or not at all; its owner and a link to it stay as they are, and so does who may read
  * it, unless it shall be private: then only the user may, as with a new file. 0 = ok; -1 = SDL_GetError says why. */
 int lab_platform_replace_file(const char *path, const char *text, int is_private);
+/* Write a new file that only the user may read, in the system's folder for temporary ones; its path into `path`.
+ * 0 = ok; -1 = SDL_GetError says why. */
+int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n);
 /* Run a command in the system's shell and take the first line it prints. 0 = it ended well. */
 int lab_platform_command_line(const char *command, char *out, size_t n);
 

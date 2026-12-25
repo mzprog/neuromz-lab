@@ -1,9 +1,11 @@
 /* project.c — all about one project: what the server tells of it, in cards, and what the neuromz program can change:
- * `project use`, `project delete`, `grant` and `revoke`. The server decides who may; what it refuses is said. */
+ * `project use`, `project delete`, `grant`, `revoke`, and `settings set`. What the user may not do is not offered; what
+ * the server refuses is said. */
 #include "project.h"
 
 #include "app.h"
 #include "backend/name.h"
+#include "backend/rights.h"
 #include "format.h"
 #include "ui.h"
 
@@ -33,13 +35,15 @@ static void allow_changes(lab_project_view *v) {
     lab_enable(v->use, allowed);
     lab_enable(v->remove, allowed);
     lab_enable(v->give, allowed);
+    lab_setform_enable(&v->limits, allowed);
 }
 
-/* The server is asked for a change; `what` says so. */
-static void wait_for(lab_project_view *v, const char *what) {
+/* Ask the server for a change; `what` says so, until fn(error, v). */
+static void change(lab_project_view *v, const char *what, const lab_change *c, lab_done_fn fn) {
     v->waiting = 1;
     allow_changes(v);
     say(v, what, theme_of(v)->text_muted);
+    lab_backend_change(v->app->backend, c, fn, v);
 }
 
 /* The change has ended; error NULL: it went well, and then `what` says so. */
@@ -77,9 +81,10 @@ static void on_used(const char *error, void *user) {
 
 static void on_use(nodis_event *ev, void *user) {
     lab_project_view *v = user;
+    lab_change c = {LAB_CHANGE_USE, NULL, NULL, NULL, 0, 0};
     (void)ev;
-    wait_for(v, "Asking the server…");
-    lab_backend_use_project(v->app->backend, v->name, on_used, v);
+    c.name = v->name;
+    change(v, "Asking the server…", &c, on_used);
 }
 
 static void on_deleted(const char *error, void *user) {
@@ -94,8 +99,10 @@ static void on_deleted(const char *error, void *user) {
 static int holds_something(const lab_details *d) { return d->usage > 0 || d->model_count || d->dataset_count; }
 
 static void delete_project(lab_project_view *v) {
-    wait_for(v, "Deleting…");
-    lab_backend_delete_project(v->app->backend, v->name, holds_something(details_of(v)), on_deleted, v);
+    lab_change c = {LAB_CHANGE_DELETE, NULL, NULL, NULL, 0, 0};
+    c.name = v->name;
+    c.flag = holds_something(details_of(v));
+    change(v, "Deleting…", &c, on_deleted);
 }
 
 /* "2 models, 1 dataset, 3 jobs, 1.5 MiB"; "": nothing is in it */
@@ -137,23 +144,25 @@ static void on_member_set(const char *error, void *user) {
 
 static void on_give(nodis_event *ev, void *user) {
     lab_project_view *v = user;
-    const char *member = "", *role = "";
+    lab_change c = {LAB_CHANGE_GRANT, NULL, "", "", 0, 0};
     char why[200];
     (void)ev;
     if (v->waiting || !details_of(v)) return; /* (Enter) */
-    nodis_node_get_string(v->user, "value", &member);
-    nodis_node_get_string(v->role, "value", &role);
-    if (lab_name_problem(member, why, sizeof why)) { /* (the names of users have the rule of those of projects) */
-        say(v, *member ? why : "Type the name of a user first", theme_of(v)->danger);
+    c.name = v->name;
+    nodis_node_get_string(v->user, "value", &c.other);
+    nodis_node_get_string(v->role, "value", &c.value);
+    if (lab_name_problem(c.other, why, sizeof why)) { /* (the names of users have the rule of those of projects) */
+        say(v, *c.other ? why : "Type the name of a user first", theme_of(v)->danger);
         return;
     }
-    wait_for(v, "Asking the server…");
-    lab_backend_set_member(v->app->backend, v->name, member, role, on_member_set, v);
+    change(v, "Asking the server…", &c, on_member_set);
 }
 
 static void revoke(lab_project_view *v) {
-    wait_for(v, "Asking the server…");
-    lab_backend_set_member(v->app->backend, v->name, v->member, "", on_member_set, v);
+    lab_change c = {LAB_CHANGE_REVOKE, NULL, NULL, NULL, 0, 0};
+    c.name = v->name;
+    c.other = v->member;
+    change(v, "Asking the server…", &c, on_member_set);
 }
 
 /* the user of a member's row */
@@ -171,6 +180,37 @@ static void on_revoke(nodis_event *ev, void *user) {
     snprintf(title, sizeof title, "Remove %s from %s?", v->member, v->name);
     snprintf(text, sizeof text, "%s has no role in the project then. Their jobs and models stay.", v->member);
     ask(v, title, text, "Remove", revoke);
+}
+
+static void on_limit_set(const char *error, void *user) {
+    lab_project_view *v = user;
+    end_wait(v, error, "The limit is changed");
+    if (!error) lab_setform_reset(&v->limits);
+}
+
+static void set_limit(void *user, const char *key, const char *value) {
+    lab_project_view *v = user;
+    lab_change c = {LAB_CHANGE_LIMIT, NULL, NULL, NULL, 0, 0};
+    if (!value[0]) {
+        say(v, "Type the new value first", theme_of(v)->danger);
+        return;
+    }
+    c.name = v->name;
+    c.other = key;
+    c.value = value;
+    change(v, "Asking the server…", &c, on_limit_set);
+}
+
+/* the limits that can be changed: all of them */
+static int limit_at(void *user, size_t i, lab_set_choice *out) {
+    const lab_details *d = details_of(user);
+    char value[80];
+    if (!d || i >= d->setting_count) return 0;
+    snprintf(out->key, sizeof out->key, "%s", d->settings[i].name);
+    snprintf(out->label, sizeof out->label, "%s", lab_format_setting(out->key, "", value, sizeof value));
+    snprintf(out->hint, sizeof out->hint, "%s", lab_setting_hint(out->key));
+    snprintf(out->value, sizeof out->value, "%s", d->settings[i].value);
+    return 1;
 }
 
 static void on_back(nodis_event *ev, void *user) {
@@ -192,13 +232,15 @@ static void fill_about(lab_project_view *v, nodis_node *body, const lab_details 
     lab_line(body, "Created", text, t);
 }
 
-static int same_members(nodis_node *body, const lab_details *d) {
+/* `may` change them: then each but the project's owner has a button */
+static int same_members(nodis_node *body, const lab_details *d, int may) {
     nodis_node *row = nodis_node_first_child(body);
     size_t i;
     for (i = 0; i < d->member_count && row; i++, row = nodis_node_next_sibling(row)) {
         const char *role = "";
         nodis_node_get_string(nodis_node_next_sibling(nodis_node_first_child(row)), "text", &role);
         if (strcmp(member_of(row), d->members[i].user) || strcmp(role, d->members[i].role)) return 0;
+        if ((nodis_node_child_count(row) == 3) != (may && strcmp(d->members[i].user, d->owner))) return 0;
     }
     return i == d->member_count && !row;
 }
@@ -206,8 +248,10 @@ static int same_members(nodis_node *body, const lab_details *d) {
 /* (they have buttons: so they stay while they are the same) */
 static void fill_members(lab_project_view *v, nodis_node *body, const lab_details *d) {
     const nodis_theme *t = theme_of(v);
+    int may = lab_may_manage_project(v->app->status, d->role);
     size_t i;
-    if (same_members(body, d)) return;
+    lab_place(v->cards[LAB_PROJECT_MEMBERS].panel, v->form, NULL, may);
+    if (same_members(body, d, may)) return;
     lab_clear(body);
     for (i = 0; i < d->member_count; i++) {
         const lab_member *m = &d->members[i];
@@ -215,7 +259,7 @@ static void fill_members(lab_project_view *v, nodis_node *body, const lab_detail
         lab_num(row, "gap", t->spacing[2]);
         lab_num(lab_paragraph(row, m->user, t->text), "grow", 1);
         lab_muted(row, m->role, t);
-        if (!strcmp(m->user, d->owner)) continue; /* (who stays a member) */
+        if (!may || !strcmp(m->user, d->owner)) continue; /* (the owner stays a member) */
         button = lab_quiet_button(row, "Remove", t);
         lab_num(button, "padding", t->spacing[0]);
         lab_num(button, "padding_left", t->spacing[2]);
@@ -224,7 +268,7 @@ static void fill_members(lab_project_view *v, nodis_node *body, const lab_detail
     }
 }
 
-/* a name and at the right a value, and under them what else there is to say */
+/* a job: a name and at the right a value, and under them what else there is to say */
 static void entry(nodis_node *body, const char *name, const char *value, const char *more, const nodis_theme *t) {
     nodis_node *n = lab_node(body, "entry"), *top = lab_row(n, "line");
     lab_num(top, "gap", t->spacing[2]);
@@ -233,31 +277,24 @@ static void entry(nodis_node *body, const char *name, const char *value, const c
     lab_wrap(lab_muted(n, more, t));
 }
 
-/* As the neuromz program lists them. */
-static void fill_stored(nodis_node *body, const lab_stored *all, size_t count, const nodis_theme *t) {
-    size_t i;
-    for (i = 0; i < count; i++) {
-        const lab_stored *x = &all[i];
-        char size[48], when[32], expires[32], version[32] = "", more[700];
-        lab_format_bytes(x->size, size, sizeof size);
-        lab_format_time(x->changed, when, sizeof when);
-        lab_format_time(x->expires, expires, sizeof expires);
-        if (x->version) snprintf(version, sizeof version, "v%lld · ", x->version);
-        snprintf(more, sizeof more, "%s%s · %s · %s%s%s%s%s%s%s", version, x->kind, x->owner, when,
-                 x->made_by[0] ? " · made by " : "", x->made_by, x->path[0] ? " · the server's file " : "", x->path,
-                 x->expires ? " · deleted " : "", x->expires ? expires : "");
-        entry(body, x->name, size, more, t);
-    }
+static int describe_model(void *user, size_t i, lab_row_text *out) {
+    lab_describe_stored(&details_of(user)->models[i], out);
+    return 1;
+}
+
+static int describe_dataset(void *user, size_t i, lab_row_text *out) {
+    lab_describe_stored(&details_of(user)->datasets[i], out);
+    return 1;
 }
 
 static void fill_models(lab_project_view *v, nodis_node *body, const lab_details *d) {
-    fill_stored(body, d->models, d->model_count, theme_of(v));
-    if (!d->model_count) lab_muted(body, "No models", theme_of(v));
+    lab_rows_show(&v->models, d->model_count);
+    lab_place(body, v->none[0], NULL, !d->model_count);
 }
 
 static void fill_datasets(lab_project_view *v, nodis_node *body, const lab_details *d) {
-    fill_stored(body, d->datasets, d->dataset_count, theme_of(v));
-    if (!d->dataset_count) lab_muted(body, "No datasets", theme_of(v));
+    lab_rows_show(&v->datasets, d->dataset_count);
+    lab_place(body, v->none[1], NULL, !d->dataset_count);
 }
 
 static void fill_jobs(lab_project_view *v, nodis_node *body, const lab_details *d) {
@@ -295,10 +332,11 @@ static void fill_settings(lab_project_view *v, nodis_node *body, const lab_detai
 static const struct {
     const char *title;
     void (*fill)(lab_project_view *v, nodis_node *body, const lab_details *d);
+    int stays; /* what is in it is not made anew each time */
 } cards[LAB_PROJECT_CARD_COUNT] = {
-    [LAB_PROJECT_ABOUT] = {"Project", fill_about},      [LAB_PROJECT_MEMBERS] = {"Members", fill_members},
-    [LAB_PROJECT_MODELS] = {"Models", fill_models},     [LAB_PROJECT_DATASETS] = {"Datasets", fill_datasets},
-    [LAB_PROJECT_JOBS] = {"Jobs", fill_jobs},           [LAB_PROJECT_SETTINGS] = {"Limits", fill_settings},
+    [LAB_PROJECT_ABOUT] = {"Project", fill_about, 0},    [LAB_PROJECT_MEMBERS] = {"Members", fill_members, 1},
+    [LAB_PROJECT_MODELS] = {"Models", fill_models, 1},   [LAB_PROJECT_DATASETS] = {"Datasets", fill_datasets, 1},
+    [LAB_PROJECT_JOBS] = {"Jobs", fill_jobs, 0},         [LAB_PROJECT_SETTINGS] = {"Limits", fill_settings, 0},
 };
 
 static void show_count(lab_project_view *v, lab_project_card c, long long count) {
@@ -309,9 +347,9 @@ static void show_count(lab_project_view *v, lab_project_card c, long long count)
 
 /* --------------------------------------------------------------- building */
 
-static void build_member_form(lab_project_view *v, nodis_node *parent, const nodis_theme *t) {
+static void build_member_form(lab_project_view *v, const nodis_theme *t) {
     static const char *const roles[] = {"reader", "trainer", "owner"};
-    nodis_node *form = lab_row(parent, "form");
+    nodis_node *form = v->form = lab_row(v->cards[LAB_PROJECT_MEMBERS].panel, "form");
     size_t i;
     lab_check(nodis_node_set_bool(form, "flex_wrap", 1));
     lab_num(form, "gap", t->spacing[2]);
@@ -362,12 +400,22 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
 
     v->rows = lab_cards(content, t);
     for (i = 0; i < LAB_PROJECT_CARD_COUNT; i++) lab_card_build(&v->cards[i], cards[i].title, t);
-    build_member_form(v, v->cards[LAB_PROJECT_MEMBERS].panel, t);
+    lab_rows_build(&v->models, app->win, v->cards[LAB_PROJECT_MODELS].body, describe_model, NULL, v);
+    lab_rows_build(&v->datasets, app->win, v->cards[LAB_PROJECT_DATASETS].body, describe_dataset, NULL, v);
+    v->none[0] = lab_muted(v->cards[LAB_PROJECT_MODELS].body, "No models", t);
+    v->none[1] = lab_muted(v->cards[LAB_PROJECT_DATASETS].body, "No datasets", t);
+    build_member_form(v, t);
+    lab_setform_build(&v->limits, v->cards[LAB_PROJECT_SETTINGS].panel, 1, limit_at, set_limit, v, t);
 }
 
 void lab_project_view_free(lab_project_view *v) {
     int i;
     nodis_node_free(v->use);
+    nodis_node_free(v->remove);
+    nodis_node_free(v->form);
+    nodis_node_free(v->none[0]);
+    nodis_node_free(v->none[1]);
+    lab_setform_free(&v->limits);
     for (i = 0; i < LAB_PROJECT_CARD_COUNT; i++) nodis_node_free(v->cards[i].panel);
     nodis_node_free(v->view);
 }
@@ -388,10 +436,11 @@ static void show_details(lab_project_view *v, const lab_details *d, int current)
     lab_clear(v->marks);
     if (current) lab_mark(v->marks, "current", theme_of(v));
     if (d->is_default) lab_mark(v->marks, "your default", theme_of(v));
-    if (current) lab_detach(v->use);
-    else if (!nodis_node_parent(v->use)) lab_attach(v->buttons, v->use);
+    lab_place(v->buttons, v->use, NULL, !current);
+    lab_place(v->buttons, v->remove, v->use, lab_may_delete_project(v->app->status, d->role, v->name));
+    lab_setform_show(&v->limits, lab_may_change_limits(d->role));
     for (i = 0; i < LAB_PROJECT_CARD_COUNT; i++) {
-        if (i != LAB_PROJECT_MEMBERS) lab_clear(v->cards[i].body);
+        if (!cards[i].stays) lab_clear(v->cards[i].body);
         cards[i].fill(v, v->cards[i].body, d);
     }
     show_count(v, LAB_PROJECT_MEMBERS, (long long)d->member_count);
@@ -403,10 +452,13 @@ static void show_details(lab_project_view *v, const lab_details *d, int current)
 void lab_project_view_show(lab_project_view *v, const lab_status *s) {
     const lab_details *d = details_of(v);
     int was_known = nodis_node_first_child(v->rows) != NULL;
+    lab_rows_hold(&v->models);
+    lab_rows_hold(&v->datasets);
     if (s->connection == LAB_CONNECTION_CONNECTING) v->waiting = 0; /* (what was asked before has no answer) */
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0]) return;
     place_cards(v, d != NULL);
     if (d) show_details(v, d, !strcmp(v->name, s->role_project));
+    if (d && !was_known) lab_setform_reset(&v->limits); /* (it had another project's) */
     if (d && !was_known && !v->waiting) say(v, "", theme_of(v)->text_muted);
     if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger);
     allow_changes(v);
@@ -420,7 +472,10 @@ void lab_project_view_open(lab_project_view *v, const char *name) {
     lab_str(v->user, "value", "");
     lab_clear(v->marks);
     lab_detach(v->use);
+    lab_detach(v->remove);
     lab_clear(v->cards[LAB_PROJECT_MEMBERS].body);
+    lab_rows_clear(&v->models);
+    lab_rows_clear(&v->datasets);
     place_cards(v, 0);
     say(v, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
     allow_changes(v);

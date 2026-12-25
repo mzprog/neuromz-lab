@@ -66,6 +66,7 @@ void click(const nodis_node *n) {
     nodis_rect r = nodis_node_rect(n);
     SDL_Event e;
     int down;
+    CHECK(r.w > 0 && r.h > 0); /* (else it is not laid out, and the click goes elsewhere) */
     mouse_to(n);
     for (down = 1; down >= 0; down--) {
         SDL_zero(e);
