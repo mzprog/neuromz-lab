@@ -53,6 +53,8 @@ lab_models *lab_models_copy(const lab_models *m);
  * is taken from it. */
 int lab_server_model(lab_server *v, const lab_models *all, const char *name, const lab_model *before, lab_model **out,
                      nmzp_error *e);
+/* All about a model that is a file of this computer; what is wrong with it is in its error. NULL: no memory. */
+lab_model *lab_model_of_file(const char *path, const char *name);
 void lab_model_free(lab_model *m);
 lab_model *lab_model_copy(const lab_model *m);
 
@@ -93,6 +95,8 @@ int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_wr
                          nmzp_error *e);
 /* The same for an upload: these bytes follow the request. What the server answers then is not told. */
 int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t size, nmzp_error *e);
+/* The same for so many bytes that read(user, ...) gives, a piece each time; it may give up. */
+int lab_request_stream(lab_server *v, lab_request *r, long long size, nmzp_read_fn read, void *user, nmzp_error *e);
 /* Connect, if it is not: from then on the server has said what it can do. */
 int lab_server_connect(lab_server *v, nmzp_error *e);
 /* The server can do this (a capability of the protocol). 0 = yes; -1 = *e says that it is too old, or not there. */

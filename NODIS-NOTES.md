@@ -289,8 +289,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   digit, all labels of the y axis are the same: "0.125022" five times.
 - **Steps:** a chart with the points (1, 0.1250222) and (2, 0.1250219).
 - **Blocking:** no. The table under the chart has the exact numbers, and hovering tells the values of a point.
-- **Fixed in Nodis:** a5f85bb, labels that never read the same; and 7419f22, "x_integer_ticks" and "y_integer_ticks",
-  which Lab does not use yet.
+- **Fixed in Nodis:** a5f85bb, labels that never read the same; and 7419f22, "x_integer_ticks" and "y_integer_ticks".
+  Resolved: the plan monitor's chart over the stages uses the first, and reads 1, 2, 3.
 
 ## 24. The wheel over a table that has nothing to scroll does nothing
 
@@ -365,3 +365,15 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** the button is always in the accent colour.
 - **Steps:** nodis_window_confirm with the button "Delete".
 - **Blocking:** no. Lab colours the node after the one that has the focus: it relies on the order of the two buttons.
+
+## 31. A window that closes while an input has the focus reads freed memory
+
+- **Kind:** bug
+- **Where:** nodis_window_free, seen with commit fff66c1; 34c2ab2 has the same code
+- **Tried:** closing the window with the focus in an input, and with a timer of the application that has not fired.
+- **Expected:** all is freed.
+- **Actual:** the nodes are freed first, with the timer of the caret still in the window's list. Then
+  nodis__user_timers_free stops the application's timer, which was set before that one, and goes through the freed one
+  to find it (AddressSanitizer: heap-use-after-free in nodis__timer_stop).
+- **Steps:** nodis_window_set_timer with a second; focus an input, also one in a modal; close the window in that second.
+- **Blocking:** no. Lab cancels its timers before it frees the window.

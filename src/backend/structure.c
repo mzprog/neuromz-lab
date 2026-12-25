@@ -2,6 +2,7 @@
  * library. */
 #include "structure.h"
 
+#include "library.h"
 #include "platform.h"
 
 #include <SDL3/SDL.h>
@@ -123,8 +124,11 @@ static lab_fact *add_setting(lab_model *m, const char *name) {
     return f;
 }
 
-static void add_settings(lab_model *m, const nmz_net *net) {
+/* 0 = ok; -1 = there is no memory */
+static int add_settings(lab_model *m, const nmz_net *net) {
     int i;
+    m->settings = calloc((size_t)nmz_train_setting_count() + MAX_MORE, sizeof *m->settings);
+    if (!m->settings) return -1;
     for (i = 0; i < nmz_train_setting_count(); i++) {
         lab_fact *f = add_setting(m, nmz_train_setting_name(i));
         nmz_net_train_setting(net, i, f->value, sizeof f->value);
@@ -132,8 +136,8 @@ static void add_settings(lab_model *m, const nmz_net *net) {
     if (!nmz_net_is_sequence(net))
         snprintf(add_setting(m, "normalize")->value, sizeof m->settings->value, "%s",
                  nmz_norm_name(nmz_net_normalization(net, NULL, NULL, NULL, NULL)));
-    if (!nmz_net_vocab(net) && !nmz_net_tokenizer(net)) return;
-    if (nmz_net_diffusion(net, NULL)) return;
+    if (!nmz_net_vocab(net) && !nmz_net_tokenizer(net)) return 0;
+    if (nmz_net_diffusion(net, NULL)) return 0;
     if (nmz_net_gen_length(net) > 0)
         snprintf(add_setting(m, "length")->value, sizeof m->settings->value, "%d", nmz_net_gen_length(net));
     else
@@ -145,6 +149,15 @@ static void add_settings(lab_model *m, const nmz_net *net) {
     escape(nmz_net_gen_end(net), add_setting(m, "end")->value, sizeof m->settings->value);
     escape(nmz_net_chat_user(net), add_setting(m, "chat-user")->value, sizeof m->settings->value);
     escape(nmz_net_chat_agent(net), add_setting(m, "chat-agent")->value, sizeof m->settings->value);
+    return 0;
+}
+
+int lab_structure_settings(const nmz_net *net, lab_fact **settings, size_t *count) {
+    lab_model m = {0};
+    int failed = add_settings(&m, net);
+    *settings = m.settings;
+    *count = m.setting_count;
+    return failed;
 }
 
 /* ---------------------------------------------------------- all of it */
@@ -153,8 +166,7 @@ static int read_net(nmz_net *net, lab_model *m) {
     int i, k, n = nmz_net_layer_count(net);
     m->facts = calloc(MAX_FACTS, sizeof *m->facts);
     m->layers = calloc((size_t)n + 1, sizeof *m->layers);
-    m->settings = calloc((size_t)nmz_train_setting_count() + MAX_MORE, sizeof *m->settings);
-    if (!m->facts || !m->layers || !m->settings) return -1;
+    if (!m->facts || !m->layers) return -1;
     if (n && nmz_net_is_sequence(net)) add_text(m, net);
     else if (n) add_input(m, net);
     add_normalization(m, net);
@@ -167,25 +179,32 @@ static int read_net(nmz_net *net, lab_model *m) {
             m->layers[i].params += (long long)nmz_layer_param_value(l, k)->size;
     }
     m->layer_count = (size_t)n;
-    add_settings(m, net);
-    return 0;
+    return add_settings(m, net);
 }
 
-int lab_structure_read(const void *file, size_t size, lab_model *m, char *err, size_t errn) {
-    char path[1100];
+int lab_structure_read_file(const char *path, lab_model *m, char *err, size_t errn) {
     nmz_net *net = NULL;
     int failed;
-    if (lab_platform_temporary_file(file, size, path, sizeof path)) { /* (the library reads files) */
-        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
-        return -1;
-    }
+    lab_library_lock();
     failed = nmz_net_load_structure(&net, path) != NMZ_OK;
     if (failed) snprintf(err, errn, "This Lab cannot read the model: %s", nmz_last_error());
-    SDL_RemovePath(path);
     if (!failed && read_net(net, m)) {
         snprintf(err, errn, "out of memory");
         failed = 1;
     }
     nmz_net_free(net);
+    lab_library_unlock();
     return failed ? -1 : 0;
+}
+
+int lab_structure_read(const void *file, size_t size, lab_model *m, char *err, size_t errn) {
+    char path[1100];
+    int failed;
+    if (lab_platform_temporary_file(file, size, path, sizeof path)) { /* (the library reads files) */
+        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
+        return -1;
+    }
+    failed = lab_structure_read_file(path, m, err, errn);
+    SDL_RemovePath(path);
+    return failed;
 }

@@ -9,12 +9,15 @@
  * for an answer: nobody waits for that. It is freed later, or when the backend stops first, by its own thread.
  *
  * The test of a profile is a session too, which tries once and ends; and so is a download, which has a connection of
- * its own: the checks go on beside it. A change of the configuration is one as well: a busy disk may take seconds. */
+ * its own: the checks go on beside it. The check of a new model is one, too, and the making of it. A change of the
+ * configuration is one as well: a busy disk may take seconds. */
 #include "backend.h"
 
 #include "config.h"
+#include "create.h"
 #include "devices.h"
 #include "download.h"
+#include "library.h"
 #include "platform.h"
 #include "refusals.h"
 #include "server.h"
@@ -48,7 +51,8 @@ typedef enum wake {
 typedef struct wanted {
     char project[65]; /* all about this one; "": about none */
     int models;       /* the models of the project in use, */
-    char model[130];  /* and all about this one of them; "": about none */
+    char model[130];  /* and all about this one of them; "": about none, */
+    char folder[1024]; /* which is on this computer a file in here */
     lab_jobs_wanted jobs;
 } wanted;
 
@@ -83,12 +87,23 @@ typedef struct writing {
     void *user;
 } writing;
 
+/* a new model: to check, or to make */
+typedef struct making {
+    lab_wish wish;
+    int is_check;
+    lab_known_text known; /* from the last check, and for the next */
+    lab_checked checked;  /* what that found; or */
+    char name[130];       /* the name of the model that was made, */
+    int part;             /* or what was wrong with it */
+} making;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
     lab_download *download; /* or download this, */
     lab_config *login;      /* with this login, */
-    writing *writing;       /* or write this */
+    writing *writing;       /* or write this, */
+    making *making;         /* or make this, with that login if it is for a server */
 } errand;
 
 typedef struct session {
@@ -115,7 +130,7 @@ typedef struct session {
     pending *made;           /* what has changed, not delivered yet: it came with `next` */
     int over, works;         /* the errand has ended, */
     char outcome[1200];      /* and what the test found, or why the others failed */
-    long long done, size;    /* how far the download is, */
+    long long done, size;    /* how far the download or the upload is, */
     unsigned long long reported; /* and when the UI was told last */
     lab_status *next;        /* the newest status, not delivered yet */
 
@@ -144,6 +159,9 @@ struct lab_backend {
     session *download; /* the same */
     session *writer;   /* what is written now; NULL: nothing */
     writing *writings; /* what is to be written after that */
+    session *check;    /* the check of a new model that runs, */
+    making *check_next; /* and what is to be checked after it; NULL: nothing */
+    session *maker;    /* the model that is made */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -155,6 +173,12 @@ struct lab_backend {
     lab_progress_fn progress_fn;
     lab_done_fn download_fn;
     void *download_user;
+    lab_known_text known;
+    lab_checked_fn checked_fn;
+    void *checked_user;
+    lab_progress_fn sent_fn;
+    lab_made_fn made_fn;
+    void *made_user;
 };
 
 unsigned long long lab_clock(void) { return SDL_GetTicks(); }
@@ -324,7 +348,7 @@ static wake wait_for_anything(session *n, unsigned long long check, const lab_st
         else if (n->asked) w = n->asked;
         else if (n->changes) w = WAKE_ASKED;
         else if (n->list) w = WAKE_LIST;
-        else if (n->opened && on_server) w = WAKE_OPEN;
+        else if (n->opened && s->connection == LAB_CONNECTION_CONNECTED) w = WAKE_OPEN;
         else if (now >= until) w = until == check ? WAKE_CHECK : WAKE_JOBS;
         else {
             SDL_WaitConditionTimeout(n->changed, n->mutex,
@@ -548,6 +572,19 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     return 0;
 }
 
+/* The same on this computer, where that is a model at most. */
+static void read_here(session *n, lab_status *s) {
+    wanted open;
+    char path[sizeof open.folder + sizeof open.model + 8];
+    SDL_LockMutex(n->mutex);
+    open = n->open;
+    n->opened = 0;
+    SDL_UnlockMutex(n->mutex);
+    lab_model_free(s->model);
+    snprintf(path, sizeof path, "%s/%s.nmz", open.folder, open.model);
+    s->model = open.models && open.model[0] ? lab_model_of_file(path, open.model) : NULL;
+}
+
 /* Look at the jobs that the UI shows. */
 static int look_at_jobs(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     int follow;
@@ -563,9 +600,9 @@ static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, w
     if (e->code == NMZP_E_UNAUTHORIZED) return -1;
     memset(e, 0, sizeof *e);
     if (why == WAKE_JOBS) return look_at_jobs(n, v, s, e);
-    if (why == WAKE_OPEN) return read_open(n, v, s, e);
-    if (!s->local) return lab_server_check(v, s, e) ? -1 : read_open(n, v, s, e);
-    lab_devices_read(c, s);
+    if (!s->local) return (why != WAKE_OPEN && lab_server_check(v, s, e)) || read_open(n, v, s, e) ? -1 : 0;
+    if (why != WAKE_OPEN) lab_devices_read(c, s);
+    read_here(n, s);
     return 0;
 }
 
@@ -743,6 +780,34 @@ static void run_download(session *n) {
     end_errand(n, works, why, deliver_download);
 }
 
+static void deliver_check(void *user);
+static void deliver_made(void *user);
+
+/* on the thread of an upload */
+static int report_sent(long long done, long long size, void *user) {
+    session *n = user;
+    int stop;
+    SDL_LockMutex(n->mutex);
+    n->done = done;
+    n->size = size;
+    stop = n->stop;
+    if (!stop && (!size || lab_clock() >= n->reported + PROGRESS_MS)) {
+        n->reported = lab_clock();
+        nodis_window_post(n->win, deliver_made, n->backend);
+    }
+    SDL_UnlockMutex(n->mutex);
+    return stop;
+}
+
+static void run_making(session *n) {
+    making *m = n->errand.making;
+    char why[sizeof n->outcome] = "";
+    int works = 1;
+    if (m->is_check) lab_check_run(&m->wish, &m->known, &m->checked);
+    else works = !lab_create_run(n->errand.login, &m->wish, report_sent, n, m->name, &m->part, why, sizeof why);
+    end_errand(n, works, why, m->is_check ? deliver_check : deliver_made);
+}
+
 /* 0 = ok; -1 = why says why not */
 static int save_password(const writing *w, char *why, size_t n) {
     lab_profile_values was, now;
@@ -804,7 +869,15 @@ static void free_all(pending *list) {
     while ((x = take(&list)) != NULL) free(x);
 }
 
+static void making_free(making *m) {
+    if (!m) return;
+    lab_command_free(&m->wish.command);
+    free(m->checked.settings);
+    free(m);
+}
+
 static void errand_free(const errand *e) {
+    making_free(e->making);
     free(e->test);
     free(e->download);
     free(e->login);
@@ -843,6 +916,7 @@ static int SDLCALL thread_main(void *user) {
     if (n->errand.test) run_test(n);
     else if (n->errand.download) run_download(n);
     else if (n->errand.writing) run_writing(n);
+    else if (n->errand.making) run_making(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -944,7 +1018,7 @@ lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_
     b->fn = fn;
     b->user = user;
     b->refusals = lab_refusals_create();
-    if (b->refusals && !lab_devices_init()) b->now = session_start(b, "", NULL);
+    if (b->refusals && !lab_devices_init() && !lab_library_init()) b->now = session_start(b, "", NULL);
     if (b->now) return b;
     lab_refusals_free(b->refusals);
     free(b);
@@ -974,6 +1048,9 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->now);
     leave(b, &b->test);
     leave(b, &b->download);
+    leave(b, &b->check);
+    leave(b, &b->maker);
+    making_free(b->check_next);
     finish_writing(b);
     while ((n = b->left) != NULL) {
         b->left = n->before;
@@ -991,6 +1068,7 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     session *n = session_start(b, profile, NULL);
     if (!n) return -1;
     leave(b, &b->now);
+    leave(b, &b->maker);
     b->now = n;
     return 0;
 }
@@ -1027,9 +1105,10 @@ void lab_backend_open_project(lab_backend *b, const char *name) {
     read_soon(b);
 }
 
-void lab_backend_open_models(lab_backend *b, int on, const char *model) {
-    if (b->open.models == on && !strcmp(b->open.model, model)) return;
+void lab_backend_open_models(lab_backend *b, int on, const char *model, const char *folder) {
+    if (b->open.models == on && !strcmp(b->open.model, model) && !strcmp(b->open.folder, folder)) return;
     b->open.models = on;
+    snprintf(b->open.folder, sizeof b->open.folder, "%s", folder);
     snprintf(b->open.model, sizeof b->open.model, "%s", model);
     read_soon(b);
 }
@@ -1107,21 +1186,27 @@ static void deliver_download(void *user) {
     b->download_fn(works ? NULL : why, b->download_user);
 }
 
+/* the login of the profile in use, for a connection beside its own, in the project in use; NULL: there is none */
+static lab_config *copy_login(lab_backend *b) {
+    lab_config *login;
+    SDL_LockMutex(b->now->mutex);
+    login = b->now->errand.login ? lab_copy_of(b->now->errand.login, sizeof *login) : NULL;
+    SDL_UnlockMutex(b->now->mutex);
+    if (login && b->shown) snprintf(login->project, sizeof login->project, "%s", b->shown->role_project);
+    return login;
+}
+
 /* Start the download of *what, in the place of one that runs. */
 static void start_download(lab_backend *b, const lab_download *what, lab_progress_fn progress, lab_done_fn fn,
                            void *user) {
     lab_download *d = lab_copy_of(what, sizeof *what);
-    lab_config *login;
+    lab_config *login = copy_login(b);
     errand e = {0};
-    SDL_LockMutex(b->now->mutex);
-    login = b->now->errand.login ? lab_copy_of(b->now->errand.login, sizeof *login) : NULL;
-    SDL_UnlockMutex(b->now->mutex);
     lab_backend_stop_download(b);
     b->progress_fn = progress;
     b->download_fn = fn;
     b->download_user = user;
     if (d && login) {
-        if (b->shown) snprintf(login->project, sizeof login->project, "%s", b->shown->role_project);
         e.download = d;
         e.login = login;
         b->download = session_start(b, "", &e);
@@ -1151,6 +1236,119 @@ void lab_backend_save_output(lab_backend *b, const char *job, const char *path, 
 }
 
 void lab_backend_stop_download(lab_backend *b) { leave(b, &b->download); }
+
+/* ------------------------------------------------------------ a new model */
+
+/* a copy of the wish; NULL: no memory */
+static making *new_making(const lab_wish *w, int is_check) {
+    making *m = calloc(1, sizeof *m);
+    if (!m) return NULL;
+    m->is_check = is_check;
+    lab_wish_copy(&m->wish, w);
+    lab_command_read_texts(&m->wish.command);
+    if (!m->wish.command.is_broken) return m;
+    making_free(m);
+    return NULL;
+}
+
+/* what a session was to make, with what came of it */
+static making *take_making(session *n) {
+    making *m;
+    SDL_LockMutex(n->mutex);
+    m = n->errand.making;
+    n->errand.making = NULL;
+    SDL_UnlockMutex(n->mutex);
+    return m;
+}
+
+static void refuse_check(lab_backend *b) {
+    lab_checked c = {0};
+    c.part = LAB_PART_NONE;
+    snprintf(c.error, sizeof c.error, "Out of memory");
+    b->checked_fn(&c, b->checked_user);
+}
+
+/* Start with what waits. */
+static void check_next(lab_backend *b) {
+    errand e = {0};
+    e.making = b->check_next;
+    b->check_next = NULL;
+    e.making->known = b->known;
+    b->check = session_start(b, "", &e);
+    if (!b->check) refuse_check(b);
+}
+
+/* on the window's loop */
+static void deliver_check(void *user) {
+    lab_backend *b = user;
+    session *n = b->check;
+    making *m;
+    int over;
+    if (!n) return;
+    SDL_LockMutex(n->mutex);
+    over = n->over;
+    SDL_UnlockMutex(n->mutex);
+    if (!over) return;
+    m = take_making(n);
+    leave(b, &b->check);
+    b->known = m->known;
+    if (b->check_next) check_next(b);
+    else b->checked_fn(&m->checked, b->checked_user);
+    making_free(m);
+}
+
+void lab_backend_check(lab_backend *b, const lab_wish *w, lab_checked_fn fn, void *user) {
+    b->checked_fn = fn;
+    b->checked_user = user;
+    making_free(b->check_next);
+    b->check_next = new_making(w, 1);
+    if (!b->check_next) refuse_check(b);
+    else if (!b->check) check_next(b);
+}
+
+/* on the window's loop */
+static void deliver_made(void *user) {
+    lab_backend *b = user;
+    session *n = b->maker;
+    char why[sizeof n->outcome];
+    long long done, size;
+    int over, works;
+    making *m;
+    if (!n) return; /* another profile is used now */
+    SDL_LockMutex(n->mutex);
+    done = n->done;
+    size = n->size;
+    over = n->over;
+    works = n->works;
+    memcpy(why, n->outcome, sizeof why);
+    SDL_UnlockMutex(n->mutex);
+    if (!over) {
+        b->sent_fn(done, size, b->made_user);
+        return;
+    }
+    m = take_making(n);
+    leave(b, &b->maker);
+    b->made_fn(works ? NULL : why, m->part, m->name, b->made_user);
+    making_free(m);
+}
+
+void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progress, lab_made_fn fn, void *user) {
+    lab_config *login = w->is_local ? calloc(1, sizeof *login) : copy_login(b);
+    errand e = {0};
+    leave(b, &b->maker);
+    b->sent_fn = progress;
+    b->made_fn = fn;
+    b->made_user = user;
+    if (!login) {
+        fn("There is no connection to a server", LAB_PART_NONE, "", user);
+        return;
+    }
+    e.login = login;
+    e.making = new_making(w, 0);
+    if (e.making) b->maker = session_start(b, "", &e);
+    else free(login);
+    if (!b->maker) fn("out of memory", LAB_PART_NONE, "", user);
+}
 
 /* the name of the profile in use; "" until it is known */
 static const char *in_use(const lab_backend *b) {

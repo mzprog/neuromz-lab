@@ -75,6 +75,13 @@ int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t s
     return end_send(v, r, nmzp_call_upload_mem(&v->client, &r->b, data, size, NULL, e), connected, e);
 }
 
+int lab_request_stream(lab_server *v, lab_request *r, long long size, nmzp_read_fn read, void *user, nmzp_error *e) {
+    int connected;
+    nmzp_mw_kint(&r->w, "size", size);
+    connected = begin_send(v, r);
+    return end_send(v, r, nmzp_call_upload(&v->client, &r->b, (uint64_t)size, read, user, NULL, e), connected, e);
+}
+
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {
     const char *s = nmzp_get_str(map, key);
     snprintf(out, n, "%s", s ? s : "");

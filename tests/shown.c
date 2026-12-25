@@ -442,6 +442,32 @@ const char *cli_in_music(const char *a, const char *b, const char *c, const char
     return cli_run(args);
 }
 
+void save_model(const char *model, const char *file) {
+    char path[1024];
+    const char *const args[] = {"-m", model, "save", path, NULL};
+    in_dir(path, sizeof path, file);
+    run_in_music(args);
+}
+int same_files(const char *a, const char *b) {
+    char path[1024];
+    size_t na = 0, nb = 0;
+    void *pa, *pb;
+    int same;
+    in_dir(path, sizeof path, a);
+    pa = SDL_LoadFile(path, &na);
+    in_dir(path, sizeof path, b);
+    pb = SDL_LoadFile(path, &nb);
+    same = pa && pb && na && na == nb && !memcmp(pa, pb, na);
+    SDL_free(pa);
+    SDL_free(pb);
+    return same;
+}
+int same_models(const char *a, const char *b) {
+    save_model(a, "a.nmz");
+    save_model(b, "b.nmz");
+    return same_files("a.nmz", "b.nmz");
+}
+
 int cli_has_result(const char *key, double value) {
     char want[64];
     double number = 0;

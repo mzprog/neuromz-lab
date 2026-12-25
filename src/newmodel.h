@@ -1,0 +1,50 @@
+/* newmodel.h — the New model page: a form for all that `new` of the neuromz program takes, the same command under it,
+ * and a button that makes the model (newmodel.c). */
+#ifndef LAB_NEWMODEL_H
+#define LAB_NEWMODEL_H
+
+#include "backend/check.h"
+#include "backend/presets.h"
+#include "backend/status.h"
+#include "entry.h"
+#include "layerform.h"
+#include "spec.h"
+
+struct lab_app;
+
+typedef struct lab_newmodel {
+    struct lab_app *app;
+    lab_spec spec;
+    nodis_node *back;
+    nodis_node *scroll;
+    lab_entry kind, preset, name, folder, size, image, first; /* the first card */
+    lab_entry overwrite;
+    lab_choice presets[33]; /* those there are, for their dropdown; the names are in all_presets */
+    lab_preset *all_presets;
+    lab_layerform layers;
+    lab_card vocabulary, writing;
+    nodis_node *training; /* a section that opens */
+    lab_entry options[LAB_OPTION_COUNT];
+
+    nodis_node *command_title, *command;
+    nodis_node *busy, *outcome; /* what the checks say, */
+    nodis_node *create;         /* and the button, while the user may make a model */
+
+    char profile[64];
+    int is_local;
+    int is_known;               /* it is known whether the model can be made: */
+    lab_checked checked;        /* so (its settings are not kept) */
+    uint64_t timer;             /* until the next check; 0: none waits */
+    int is_creating;
+    char created_in[1024];      /* the folder that it is made in */
+    int is_changed;             /* the form is another one since then */
+} lab_newmodel;
+
+void lab_newmodel_build(lab_newmodel *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);
+/* Free what is not in the tree now: before the window. */
+void lab_newmodel_free(lab_newmodel *p);
+void lab_newmodel_show(lab_newmodel *p, const lab_status *s);
+/* The page comes to the front. */
+void lab_newmodel_open(lab_newmodel *p);
+
+#endif /* LAB_NEWMODEL_H */

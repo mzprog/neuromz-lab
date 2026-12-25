@@ -176,6 +176,7 @@ static void build_chart(lab_plan_view *v, const nodis_theme *t) {
     v->chart = lab_node(v->losses.body, "chart");
     lab_num(v->chart, "height", CHART_HEIGHT);
     lab_str(v->chart, "x_label", "stage");
+    lab_check(nodis_node_set_bool(v->chart, "x_integer_ticks", 1)); /* 1, 2, 3 */
     lab_check(nodis_chart_add_series(v->chart, "Loss", t->accent, &v->loss));
     lab_check(nodis_chart_add_series(v->chart, "Validation loss", t->warning, &v->val));
 }

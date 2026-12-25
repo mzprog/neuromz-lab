@@ -148,6 +148,28 @@ static FILE *open_command(const char *command) { return popen(command, "r"); }
 
 #endif
 
+/* it says itself where it starts */
+static int is_absolute(const char *path) {
+#if defined(_WIN32)
+    return path[0] == '\\' || path[0] == '/' || (path[0] && path[1] == ':');
+#else
+    return path[0] == '/';
+#endif
+}
+
+void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n) {
+#if defined(_WIN32)
+    const char *home = env_or("USERPROFILE", "");
+    int is_home = path[0] == '~' && (path[1] == '/' || path[1] == '\\');
+#else
+    const char *home = env_or("HOME", "");
+    int is_home = path[0] == '~' && path[1] == '/';
+#endif
+    if (is_home && *home) snprintf(out, n, "%s%s", home, path + 1);
+    else if (!*folder || is_absolute(path)) snprintf(out, n, "%s", path);
+    else snprintf(out, n, "%s/%s", folder, path);
+}
+
 int lab_platform_command_line(const char *command, char *out, size_t n) {
     FILE *p = open_command(command);
     out[0] = '\0';

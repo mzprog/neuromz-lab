@@ -19,7 +19,8 @@ typedef struct lab_models_page {
     nodis_node *known;     /* the table */
     lab_items items;
     lab_blank message;     /* why there is no list */
-    lab_model_view one;
+    lab_model_view one;    /* on this computer, too: a model that was made here, */
+    char folder[1024];     /* whose file is in this folder */
     lab_changer changer;   /* of the list */
     lab_details list;      /* what that knows: the models of the project */
     char profile[64], project[65]; /* whose models it shows */

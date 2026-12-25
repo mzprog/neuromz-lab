@@ -116,6 +116,11 @@ const char *cli_run(const char *const *args);
 void run_in_music(const char *const *more);
 /* the same in the project `music` of the profile `gpu`, whatever is current */
 const char *cli_in_music(const char *a, const char *b, const char *c, const char *d);
+/* The program downloads a model of `music` into a file of the test's folder; two files there are the same, to the last
+ * bit; and two models are. */
+void save_model(const char *model, const char *file);
+int same_files(const char *a, const char *b);
+int same_models(const char *a, const char *b);
 /* n is laid out, and a text of some words can be read in it */
 int is_wide_enough(const nodis_node *n);
 /* its last output has this text */

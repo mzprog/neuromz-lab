@@ -364,6 +364,53 @@ static void check_job_columns(void) {
     press(SDLK_RETURN);
 }
 
+/* the New model page with each kind of model: the form of each of its layers, then what is wrong with one; beside the
+ * whole side menu, and beside the narrow one */
+static lab_newmodel *maker(void) { return &app->new_model; }
+static int model_kind = -1, model_layer;
+/* the i-th layer of all; NULL: there are fewer */
+static nodis_node *layer_row(int i) {
+    const lab_layerlist *l = maker()->layers.lists;
+    nodis_node *row;
+    for (; l < maker()->layers.lists + LAB_LAYERS_AT_COUNT; l++)
+        for (row = in_window(l->rows) ? nodis_node_first_child(l->rows) : NULL; row; row = nodis_node_next_sibling(row))
+            if (i-- == 0) return row;
+    return NULL;
+}
+static void choose_kind(int k) {
+    lab_focus(maker()->kind.control);
+    press(SDLK_RETURN);
+    press(SDLK_HOME);
+    while (k-- > 0) press(SDLK_DOWN);
+    press(SDLK_RETURN);
+}
+/* choose the i-th layer; or, after the last, make a mistake in that one */
+static void choose_layer(int i) {
+    lab_focus(layer_row(i) ? nodis_node_first_child(layer_row(i)) : maker()->layers.entries[0].control);
+    if (layer_row(i)) press(SDLK_RETURN);
+    else type_text("x");
+}
+static void show_maker(void) {
+    lab_app_show(app, LAB_PAGE_NEW_MODEL);
+    lab_check(nodis_node_set_state(maker()->training, NODIS_STATE_OPEN));
+}
+static int all_kinds_seen(void) {
+    static int laid_out;
+    if (model_kind == 2 * LAB_MODEL_KIND_COUNT) return 1;
+    if (!maker()->is_known || maker()->timer || laid_out++ < 4) return 0;
+    laid_out = 0;
+    if (model_kind >= 0) look();
+    if (model_kind >= 0 && (!model_layer || layer_row(model_layer - 1))) {
+        choose_layer(model_layer++);
+        return 0;
+    }
+    if (model_kind >= 0) CHECK(!maker()->checked.is_valid);
+    model_layer = 0;
+    if (++model_kind == LAB_MODEL_KIND_COUNT) lab_sidemenu_collapse(&app->sidemenu, 1);
+    if (model_kind < 2 * LAB_MODEL_KIND_COUNT) choose_kind(model_kind % LAB_MODEL_KIND_COUNT);
+    return 0;
+}
+
 /* the dialogs and the menu fit too */
 static void open_dialog(void) {
     lab_focus(app->home.new_project); /* (it is lower than the window now) */
@@ -491,6 +538,8 @@ static const scenario scenarios[] = {
     {"jobs", with_long_jobs, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, go_home}, {all_viewed, check_job_columns}, {is_form, at_form_open},
       {is_dialog_gone, close_window}}},
+    {"newmodel", with_long_name, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, show_maker}, {all_kinds_seen, close_window}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

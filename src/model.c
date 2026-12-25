@@ -24,6 +24,9 @@ static const nodis_theme *theme_of(const lab_model_view *v) { return nodis_windo
 
 static int is_version(const lab_model_view *v) { return strchr(v->name, '@') != NULL; }
 
+/* It is a file of this computer, to look at: its versions, its jobs and the changes to it are a server's. */
+static int is_file(const lab_model_view *v) { return v->app->status && v->app->status->local; }
+
 /* what is known of the open model; NULL: nothing yet, or the server does not show it */
 static const lab_model *known(const lab_model_view *v) {
     const lab_status *s = v->app->status;
@@ -58,14 +61,15 @@ static int may_change_all(const lab_model_view *v, const lab_model *m) {
 static int may_change(const lab_model_view *v) {
     const lab_model *m = known(v);
     const lab_status *s = v->app->status;
-    return m && !is_version(v) && lab_may_change(s, s->role, m->about.owner); /* (a version stays as it is) */
+    /* (a version stays as it is) */
+    return m && !is_file(v) && !is_version(v) && lab_may_change(s, s->role, m->about.owner);
 }
 
 static int may(const lab_model_view *v, lab_model_action a) {
     const lab_model *m = known(v);
     const lab_status *s = v->app->status;
     int is_loaded = m && !strcmp(s->loaded, v->name);
-    if (!m) return 0;
+    if (!m || is_file(v)) return 0;
     switch (a) {
     case LAB_MODEL_LOAD: return !is_loaded;
     case LAB_MODEL_UNLOAD: return is_loaded;
@@ -384,9 +388,11 @@ static void show_hero(lab_model_view *v, const lab_model *m) {
     if (m->version_count)
         snprintf(all, sizeof all, " (%s with its %d version%s)", total, (int)m->version_count,
                  m->version_count == 1 ? "" : "s");
-    snprintf(text, sizeof text, "%s parameter%s · %s%s%s%s · made by %s · owner %s · changed %s", params,
-             x->params == 1 ? "" : "s", size, all, losses[0] ? " · " : "", losses,
-             x->made_by[0] ? x->made_by : "no job", x->owner, when);
+    if (is_file(v))
+        snprintf(text, sizeof text, "%s parameter%s · %s · changed %s", params, x->params == 1 ? "" : "s", size, when);
+    else snprintf(text, sizeof text, "%s parameter%s · %s%s%s%s · made by %s · owner %s · changed %s", params,
+                  x->params == 1 ? "" : "s", size, all, losses[0] ? " · " : "", losses,
+                  x->made_by[0] ? x->made_by : "no job", x->owner, when);
     lab_str(v->hero.facts, "text", text);
 }
 
@@ -397,9 +403,11 @@ static void show_details(lab_model_view *v, const lab_model *m) {
     size_t i;
     lab_clear(v->lines);
     for (i = 0; i < m->fact_count; i++) lab_line(v->lines, m->facts[i].name, m->facts[i].value, t);
-    lab_line(v->lines, "Kept", !strcmp(x->kind, "client") ? "until it is downloaded" : "on the server", t);
-    snprintf(text, sizeof text, "%lld", x->version);
-    lab_line(v->lines, "Changes", text, t);
+    if (!is_file(v)) {
+        lab_line(v->lines, "Kept", !strcmp(x->kind, "client") ? "until it is downloaded" : "on the server", t);
+        snprintf(text, sizeof text, "%lld", x->version);
+        lab_line(v->lines, "Changes", text, t);
+    }
     lab_format_time(x->created, text, sizeof text);
     lab_line(v->lines, "Created", text, t);
     lab_format_time(x->expires, text, sizeof text);
@@ -523,6 +531,7 @@ void lab_model_view_free(lab_model_view *v) {
     lab_table_free(&v->settings);
     lab_items_free(&v->versions);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_JOBS])) nodis_node_free(v->tab[LAB_MODEL_JOBS]);
     nodis_node_free(v->known);
     nodis_node_free(v->loading);
     lab_changer_free(&v->changer);
@@ -599,7 +608,8 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_table_reset(&v->jobs);
     lab_table_reset(&v->settings);
     lab_table_reset(&v->versions.table);
-    lab_place(v->tabs, v->tab[LAB_MODEL_VERSIONS], v->tab[LAB_MODEL_JOBS], !is_version(v));
+    lab_place(v->tabs, v->tab[LAB_MODEL_JOBS], v->tab[LAB_MODEL_SETTINGS], !is_file(v));
+    lab_place(v->tabs, v->tab[LAB_MODEL_VERSIONS], v->tab[LAB_MODEL_JOBS], !is_file(v) && !is_version(v));
     lab_check(nodis_node_set_int(v->tabs, "selected", 0));
     lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
     lab_detach(v->known);

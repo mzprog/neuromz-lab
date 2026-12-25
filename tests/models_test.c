@@ -302,7 +302,6 @@ static void type_seven(void) {
     type_text("7");
     press(SDLK_RETURN);
 }
-static int same_models(const char *a, const char *b);
 static void at_old_reinit(void) {
     static const char *const same[] = {"-m", "cli-old", "reinit", "7", NULL};
     run_in_music(same);
@@ -313,8 +312,6 @@ static void at_old_reinit(void) {
 }
 static void download_old(void) { pick("Download…"); }
 static void fill_path(const char *file);
-static int same_files(const char *a, const char *b);
-static void save_model(const char *model, const char *file);
 static void type_old_path(void) {
     fill_path("old.nmz");
     press(SDLK_RETURN);
@@ -654,33 +651,6 @@ static void at_no_job(void) {
 
 /* ------------------------------------------------------ steps: the commands */
 
-/* the program downloads a model into a file of the test's */
-static void save_model(const char *model, const char *file) {
-    char path[1024];
-    const char *const args[] = {"-m", model, "save", path, NULL};
-    in_dir(path, sizeof path, file);
-    run_in_music(args);
-}
-static int same_files(const char *a, const char *b) {
-    char path[1024];
-    size_t na = 0, nb = 0;
-    void *pa, *pb;
-    int same;
-    in_dir(path, sizeof path, a);
-    pa = SDL_LoadFile(path, &na);
-    in_dir(path, sizeof path, b);
-    pb = SDL_LoadFile(path, &nb);
-    same = pa && pb && na && na == nb && !memcmp(pa, pb, na);
-    SDL_free(pa);
-    SDL_free(pb);
-    return same;
-}
-/* Lab's and the program's are the same, to the last bit */
-static int same_models(const char *a, const char *b) {
-    save_model(a, "a.nmz");
-    save_model(b, "b.nmz");
-    return same_files("a.nmz", "b.nmz");
-}
 static int exists(const char *model) {
     char want[100];
     snprintf(want, sizeof want, "  %-28s ", model);

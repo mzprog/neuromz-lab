@@ -2,7 +2,8 @@
  *
  *   the list    the models of the current project, as `neuromz models list`, and what can be done with them (items.c)
  *   a model     all about the one that was chosen in the list, or about one of its versions (model.c)
- *   a message   for this computer, where models are files, and while there is no connection
+ *   a message   for this computer, where models are files (one that was made here can be open, though), and while there
+ *               is no connection
  *
  * The list and the message scroll under the page's title, which has a line under it. */
 #include "models.h"
@@ -117,7 +118,8 @@ static void show_list(lab_models_page *p, const lab_status *s) {
 
 /* Put the view that is right now in the page. */
 static void choose_view(lab_models_page *p, const lab_status *s) {
-    nodis_node *view = lab_blank_is_needed(s) ? p->message.view : p->one.name[0] ? p->one.view : p->list_view;
+    int has_message = lab_blank_is_needed(s) && !(s->local && p->one.name[0]);
+    nodis_node *view = has_message ? p->message.view : p->one.name[0] ? p->one.view : p->list_view;
     if (nodis_node_parent(view)) return;
     lab_detach(p->list_view);
     lab_detach(p->one.view);

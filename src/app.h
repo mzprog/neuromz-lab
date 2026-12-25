@@ -17,6 +17,7 @@
 #include "home.h"
 #include "jobs.h"
 #include "models.h"
+#include "newmodel.h"
 #include "newproject.h"
 #include "pages.h"
 #include "password.h"
@@ -36,6 +37,7 @@ typedef struct lab_app {
     lab_home home;
     lab_projects projects;
     lab_models_page models;
+    lab_newmodel new_model;
     lab_jobs_page jobs;
     lab_settings settings;
     lab_password password;
@@ -70,6 +72,8 @@ void lab_app_show_top(lab_app *app, lab_page page);
 void lab_app_open_project(lab_app *app, const char *name);
 /* Go to the Models page, to all about this model of the project in use. */
 void lab_app_open_model(lab_app *app, const char *name);
+/* The same for one of this computer: the file NAME.nmz in this folder. */
+void lab_app_open_file(lab_app *app, const char *folder, const char *name);
 /* Go to the Jobs page, to all about this job, of any project. */
 void lab_app_open_job(lab_app *app, const char *id);
 /* The same, to watch the plan of a model (backend/status.h says which one). */

@@ -312,6 +312,11 @@ static int has_number(const char *text, int number) {
 
 /* the user chooses a file here, or is told where it is */
 static int is_about_file(const nodis_node *n) {
+    const lab_newmodel *p = &app->new_model;
+    const nodis_node *in = nodis_node_parent((nodis_node *)n);
+    if (n == p->folder.control || n == p->options[0].control || n == p->outcome || n == p->options[0].problem ||
+        n == p->name.problem || (in && nodis_node_parent((nodis_node *)in) == app->models.one.lines))
+        return 1;
     return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
            n == app->jobs.one.changer.outcome ||
            (app->form.dialog && app->form.browse && n == app->form.fields[0]);

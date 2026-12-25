@@ -4,6 +4,9 @@
 
 #include "structure.h"
 
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_timer.h>
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -247,4 +250,39 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
     if (failed) lab_model_free(m);
     else *out = m;
     return failed ? -1 : 0;
+}
+
+/* --------------------------------------------------- a file of this computer */
+
+/* where it is, after what it is; 0 = no memory */
+static int add_path(lab_model *m, const char *path) {
+    lab_fact *all = realloc(m->facts, (m->fact_count + 1) * sizeof *all);
+    if (!all) return 0;
+    m->facts = all;
+    all += m->fact_count++;
+    snprintf(all->name, sizeof all->name, "File");
+    snprintf(all->value, sizeof all->value, "%s", path);
+    return 1;
+}
+
+lab_model *lab_model_of_file(const char *path, const char *name) {
+    lab_model *m = calloc(1, sizeof *m);
+    SDL_PathInfo info;
+    size_t i;
+    if (!m) return NULL;
+    snprintf(m->name, sizeof m->name, "%s", name);
+    snprintf(m->about.name, sizeof m->about.name, "%s", name);
+    m->about.loss = m->about.val = NAN;
+    if (!SDL_GetPathInfo(path, &info)) {
+        snprintf(m->error, sizeof m->error, "There is no file %s", path);
+        return m;
+    }
+    if (lab_structure_read_file(path, m, m->error, sizeof m->error)) return m;
+    m->about.size = (long long)info.size;
+    m->about.changed = (long long)(info.modify_time / SDL_NS_PER_SECOND);
+    m->about.created = (long long)(info.create_time / SDL_NS_PER_SECOND);
+    for (i = 0; i < m->layer_count; i++) m->about.params += m->layers[i].params;
+    if (add_path(m, path)) return m;
+    lab_model_free(m);
+    return NULL;
 }

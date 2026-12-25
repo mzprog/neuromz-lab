@@ -179,6 +179,29 @@ The loaded model is Lab's until it closes, or another project or profile is used
 
 On this computer models are files: `neuromz` has no list of them there, and so the page has none.
 
+## New model
+
+"New model" on the Models page opens a form for all that `neuromz new` takes: the six kinds of model (numbers, image,
+time series, text, text about an image, image from a text), every kind of layer and every option, with what holds
+where nothing is written. The layers are a list: each can be added after another, edited, moved, deleted and repeated
+any number of times, also those in a residual group, `res( … )`. A model that reads an image and a text has a list for
+each of them, and one for the layers after they are joined.
+
+The command under the form is the one to give to `neuromz` for the same model; it can be selected and copied. A moment
+after each change NeuroMZ's own library reads it, without making the model: what is wrong shows beside the field or the
+layer that it is about, and "Create" waits until nothing is. The number of parameters, the size of the weights and the
+memory for training come from the library too. A very large model is counted from a smaller one, with the layers that
+repeat left out, and has no figure for its training; and when only the server knows the size of a vocabulary, the page
+says so.
+
+"Create" makes the model in the project in use. A text for the vocabulary goes to the server first, under the name that
+`neuromz` gives it, if the server does not have it. Without a name, the server's model gets one as with `neuromz`. On
+this computer the model is a file, `NAME.nmz` in the folder that the form names, and its page shows its layers and
+settings. "Start from a preset" is there when the folder `presets` beside your `client.conf` has some.
+
+Not on the page are `--explain`, `--device`, which is about the program's own work, and `-o`, for which there are the
+name and the folder.
+
 ## Jobs
 
 The jobs of the current project, as `neuromz jobs list` has them, the newest first: id, model, kind, state, stage,
@@ -240,19 +263,21 @@ port, stop it and start it again; they never read your configuration. The home t
 also over a slow connection. The projects tests do the same for the Projects page: they open, use, delete and share
 projects there, and compare the lists and `client.state` with those of `neuromz`; one goes through 80 projects with the
 keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of its tables, select
-rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies
-of them, also when one of several fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold
-the window for 50 ms (in an optimized build). The models tests do the same for the Models page and for each tab of a
-model, with 1,000 models and 100 versions of one. They give each command there and with `neuromz` to a copy of the
-model, and compare the two files to the last byte. The jobs tests do it for the Jobs page: the list and each state, the
-commands, a job while it runs and after it, its output, and a plan of three stages while `jobs wait` follows it too;
-and they measure the page with 1,200 jobs and a plan of 100 stages. All three do it as an admin or owner and as users
-with fewer rights. The switch tests go from one profile to another, between two servers and this computer, and to
-servers that are down or never answer. The settings tests edit, add, test and delete profiles in the Settings page, and
-give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that needs a
-second for each write, which the window must not feel. They count in the server's audit log how often a refused login
-is tried. The size tests look at every page in the window's least size, which Lab works out from its own parts
-(`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
+rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies of
+them, also when one of several fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the
+window for 50 ms (in an optimized build). The models tests do the same for the Models page and for each tab of a model,
+with 1,000 models and 100 versions of one. They give each command there and with `neuromz` to a copy of the model, and
+compare the two files to the last byte. The jobs tests do it for the Jobs page: the list and each state, the commands, a
+job while it runs and after it, its output, and a plan of three stages while `jobs wait` follows it too; and they
+measure the page with 1,200 jobs and a plan of 100 stages. The new model tests build models of every kind in the form
+with the mouse and the keyboard, give the command that it shows to `neuromz`, and compare the two models to the last
+byte and the parameters that both say; make every kind of mistake, and look at where it is said. All of these do it as
+an admin or owner and as users with fewer rights. The switch tests go from one profile to another, between two servers
+and this computer, and to servers that are down or never answer. The settings tests edit, add, test and delete profiles
+in the Settings page, and give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it
+with a disk that needs a second for each write, which the window must not feel. They count in the server's audit log how
+often a refused login is tried. The size tests look at every page in the window's least size, which Lab works out from
+its own parts (`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
 `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
@@ -276,6 +301,8 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/table.c`, `src/names.c` | what is around Nodis's table: sorting, search, pages and a selection; a set of names |
 | `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
+| `src/newmodel.c`, `src/layerform.c`, `src/entry.c` | the New model page; its lists of layers; one of its fields |
+| `src/spec.c` | what `neuromz new` takes: the kinds, the layers and the options, and how a model is written as its command |
 | `src/jobs.c`, `src/job.c`, `src/plan.c`, `src/jobforms.c` | the Jobs page; all about one job; the monitor of a plan; the dialogs |
 | `src/jobcells.c` | what is said about a job wherever it shows, the colour of its state, and how far one is that works |
 | `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the top of a page and its cards, and what shows without a connection |
@@ -295,6 +322,8 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/jobs.c`, `src/backend/job.c`, `src/backend/plan.c`, `src/backend/states.c` | the jobs of a project, and the one that runs; all about one; the plan of a model; what the states mean |
 | `src/backend/projects.c` | the projects of a server, and all about one |
 | `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
+| `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it |
+| `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |
 | `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
 | `src/backend/download.c` | downloads a model, or the output of a job, into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |

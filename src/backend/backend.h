@@ -5,6 +5,8 @@
 #define LAB_BACKEND_H
 
 #include "change.h"
+#include "check.h"
+#include "command.h"
 #include "profile.h"
 #include "status.h"
 
@@ -45,8 +47,9 @@ typedef void (*lab_done_fn)(const char *error, void *user);
 /* Read all about this project, now and with every check: lab_status's details. "": about none, as at first. */
 void lab_backend_open_project(lab_backend *b, const char *name);
 /* Read the models of the project in use, now and with every check: lab_status's models; and all about one of them, or
- * ("") about none: its model. on 0: no models, as at first. */
-void lab_backend_open_models(lab_backend *b, int on, const char *model);
+ * ("") about none: its model. on 0: no models, as at first. On this computer there is no list, and that model is the
+ * file MODEL.nmz in this folder. */
+void lab_backend_open_models(lab_backend *b, int on, const char *model, const char *folder);
 
 /* Read these jobs, now and with every check: lab_status's jobs, job and plan. While one of them has not ended they are
  * followed: the job, or else the plan, every second; the list as often as in lab_backend_follow_jobs. Nothing (0 and
@@ -62,9 +65,21 @@ void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, voi
  * their order, all of them after the one status with what is so then. */
 void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count, lab_done_fn fn, void *user);
 
+/* Whether this model can be made, how large it would be, and the settings that it would have: nothing is made. While
+ * one is checked only the last that was asked for since waits, and fn is called for that alone. *c is valid in the
+ * call. */
+typedef void (*lab_checked_fn)(const lab_checked *c, void *user);
+void lab_backend_check(lab_backend *b, const lab_wish *w, lab_checked_fn fn, void *user);
+/* Make it, in the project in use or on this computer, one at a time, as the neuromz program's `new`. error is NULL when
+ * it went well: then `name` is the new model's; else `part` is what in the wish is wrong (a LAB_PART_...). progress is
+ * called while a text for its vocabulary is uploaded; size 0: that is over. When another profile is used meanwhile,
+ * neither is called any more. */
+typedef void (*lab_made_fn)(const char *error, int part, const char *name, void *user);
+typedef void (*lab_progress_fn)(long long done, long long size, void *user);
+void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progress, lab_made_fn fn, void *user);
+
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */
-typedef void (*lab_progress_fn)(long long done, long long size, void *user);
 void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
                           lab_progress_fn progress, lab_done_fn fn, void *user);
 /* The same with the rows that a prediction's job has written (`jobs output ID --out FILE`). */
