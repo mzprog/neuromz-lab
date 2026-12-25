@@ -26,7 +26,13 @@ int same_text(const char *got, const char *want);
 /* to the middle of n (the dummy driver's display has the scale 1: a node's pixels are the mouse's) */
 void mouse_to(const nodis_node *n);
 void click(const nodis_node *n);
+/* the same at a place in the window, so many times, with keys held down (SDL_KMOD_CTRL...) until the next click */
+void click_at(float x, float y, int clicks, SDL_Keymod keys);
+void click_with(const nodis_node *n, SDL_Keymod keys);
+/* turn the mouse's wheel over it: so many steps up, or (< 0) down */
+void turn_wheel(const nodis_node *n, float steps);
 void press(SDL_Keycode key);
+void press_with(SDL_Keycode key, SDL_Keymod keys);
 /* type a text (the string stays the caller's until the loop has read it) */
 void type_text(const char *text);
 void resize_window(int width, int height);

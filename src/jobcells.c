@@ -2,7 +2,6 @@
 #include "jobcells.h"
 
 #include "backend/states.h"
-#include "card.h"
 #include "format.h"
 #include "ui.h"
 
@@ -40,7 +39,7 @@ void lab_job_cell(const lab_job *j, int column, char *out, size_t n) {
     case LAB_JOB_ID: snprintf(out, n, "%s", j->id); break;
     case LAB_JOB_MODEL: snprintf(out, n, "%s", j->model); break;
     case LAB_JOB_TYPE: snprintf(out, n, "%s", j->type); break;
-    case LAB_JOB_STATE: snprintf(out, n, "%s", j->is_paused ? "paused" : j->state); break;
+    case LAB_JOB_STATE: snprintf(out, n, "%s", lab_job_state(j)); break;
     case LAB_JOB_STAGE:
         if (j->stage) snprintf(out, n, "%lld/%lld", j->stage, j->stages);
         break;
@@ -76,6 +75,61 @@ int lab_job_number(const lab_job *j, int column, long long *out) {
     case LAB_JOB_CREATED: *out = j->created; return 1;
     default: return 0;
     }
+}
+
+/* ------------------------------------------------------ how a state looks */
+
+#define DOT_SIZE 6
+
+const char *lab_job_state(const lab_job *j) { return j->is_paused ? "paused" : j->state; }
+
+int lab_state_runs(const char *state) { return !strcmp(state, "running"); }
+
+/* `part` of the way from a to b */
+static nodis_color mix(nodis_color a, nodis_color b, double part) {
+    nodis_color c = a;
+    c.r = (unsigned char)(a.r + (b.r - a.r) * part);
+    c.g = (unsigned char)(a.g + (b.g - a.g) * part);
+    c.b = (unsigned char)(a.b + (b.b - a.b) * part);
+    return c;
+}
+
+nodis_color lab_state_color(const char *state, const nodis_theme *t) {
+    const nodis_color dark = mix(t->surface, t->text_muted, 0.6);
+    const struct {
+        const char *state;
+        nodis_color color;
+    } all[] = {
+        {"running", t->accent},   {"preparing", t->accent},    {"failed", t->danger},
+        {"interrupted", t->danger}, {"paused", t->warning},    {"queued", t->text_muted},
+        {"held", t->text_muted},  {"waiting", t->text_muted},  {"cancelled", dark},
+        {"cancelling", dark},
+    };
+    size_t i;
+    for (i = 0; i < sizeof all / sizeof all[0]; i++)
+        if (!strcmp(all[i].state, state)) return all[i].color;
+    return t->text;
+}
+
+nodis_color lab_state_behind(const nodis_theme *t) { return mix(t->surface, t->surface_alt, 0.7); }
+
+nodis_node *lab_state_dot(nodis_node *parent, const nodis_theme *t) {
+    nodis_node *n = lab_row(parent, "state");
+    lab_num(n, "width", LAB_STATE_DOT);
+    lab_color(lab_dot(n, DOT_SIZE), "background", t->accent);
+    return n;
+}
+
+void lab_state_mark(nodis_node *parent, const char *state, const nodis_theme *t) {
+    if (lab_state_runs(state)) lab_num(lab_state_dot(parent, t), "width", DOT_SIZE); /* (a gap follows) */
+    lab_color(lab_mark(parent, state, t), "color", lab_state_color(state, t));
+}
+
+void lab_live_build(lab_card *c, const nodis_theme *t) {
+    lab_card_build(c, "Running now", t);
+    lab_state_dot(c->head, t);
+    lab_attach(c->head, c->title); /* (after the dot) */
+    lab_color(c->title, "color", lab_state_color("running", t));
 }
 
 /* -------------------------------------------------------- one that works */

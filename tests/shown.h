@@ -35,7 +35,18 @@ int is_asked(void);
 void answer(int yes);
 /* what it says */
 const char *question(void);
+/* The button that says yes is red when it says "Delete", and only then. (`answer` checks it, too.) */
+void check_yes(void);
 int question_has(const char *want);
+
+/* ------------------------------------------------------ what a job is doing */
+
+/* n shows this state as it looks everywhere: the word has the state's color, what follows it has not, and one that runs
+ * has a small dot. For the row of a table: what is behind it is lighter while the job runs, and only then. */
+void check_state(const nodis_node *n, const char *state);
+void check_state_row(const lab_table *t, const char *name, const char *state);
+/* The view is loading: a spinner with this text is there, and what it shows is not. */
+int is_loading(const nodis_node *loading, const nodis_node *known, const char *text);
 
 /* ------------------------------------------------------------ the changes */
 
@@ -46,11 +57,22 @@ int outcome_is(const char *text);
 
 /* ------------------------------------------------------------- the tables */
 
-/* a row that is there, by the name of what it is about, and the i-th part of it */
+/* A row that is there, by the name of what it is about, and what is in it for a column of the kind (or for
+ * LAB_TABLE_CHECKBOX, LAB_TABLE_MENU): a button, a text or a checkbox, or NULL when that is empty. */
 nodis_node *row_in(const lab_table *t, const char *name);
-nodis_node *part_in(const lab_table *t, const char *name, size_t i);
-/* the names of its rows, each after a space; valid until the next call */
+nodis_node *part_in(const lab_table *t, const char *name, int column);
+/* the names of its rows, from the first on, each after a space, and how many there are; and of those that Nodis shows
+ * as selected; valid until the next call of these */
 const char *rows_in(const lab_table *t);
+size_t row_count(const lab_table *t);
+const char *selected_in(const lab_table *t);
+/* the rows are laid out, and are about what the page has now */
+int are_rows_shown(const lab_table *t);
+/* the current row is about this, and the table has the focus */
+int is_current(const lab_table *t, const char *name);
+/* Click the title of a column; it is sorted by it, and its title has the arrow for that. */
+void sort_by(const lab_table *t, size_t column);
+int is_sorted_by(const lab_table *t, size_t column, int is_descending);
 /* Give it the focus and press a key. (A row may be further down than the window shows.) */
 void activate(nodis_node *n, SDL_Keycode key);
 /* Select these (NULL: no more), one after the other; are_selected() is 1 when they are. The names must stay. */
@@ -60,9 +82,8 @@ int are_selected(void);
 void search_in(lab_table *t, const char *text);
 /* Choose this in a dropdown, with the keyboard. */
 void choose_in(nodis_node *dropdown, const char *text);
-/* the title of a column, with the arrow of the order */
-int is_title(const lab_table *t, size_t column, const char *title);
-int total_has(const lab_table *t, const char *text); /* as "|2 of 3 models" */
+/* its total is this, as "|2 of 3 models", and its rows show */
+int total_has(const lab_table *t, const char *text);
 int page_is(const lab_table *t, const char *text);   /* as "Page 1 of 20" */
 
 /* Open the menu of a row; it is open; what it offers; choose this. */

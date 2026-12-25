@@ -9,6 +9,7 @@
 
 #include <SDL3/SDL_keycode.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,7 +147,10 @@ static void with_trainer(void) { with_ann("trainer"); }
 
 /* ------------------------------------------------------------------ steps */
 
-static void open_music(void) { lab_app_open_project(app, "music"); }
+static void open_music(void) {
+    lab_app_open_project(app, "music");
+    CHECK(is_loading(one()->loading, one()->known, "Loading the project"));
+}
 static int is_open(void) { return is_laid_out(one()->known); }
 static void look(void) {}
 
@@ -165,12 +169,10 @@ static void to_jobs(void) {
 }
 
 static nodis_node *row(lab_item_kind kind, const char *name) { return row_in(table(kind), name); }
-static nodis_node *part(lab_item_kind kind, const char *name, size_t i) { return part_in(table(kind), name, i); }
-static nodis_node *checkbox(lab_item_kind kind, const char *name) { return part(kind, name, 0); }
-static nodis_node *link(lab_item_kind kind, const char *name) { return part(kind, name, 1); }
-static nodis_node *menu_button(lab_item_kind kind, const char *name) {
-    return nodis_node_last_child(row(kind, name));
-}
+static nodis_node *part(lab_item_kind kind, const char *name, int column) { return part_in(table(kind), name, column); }
+static nodis_node *checkbox(lab_item_kind kind, const char *name) { return part(kind, name, LAB_TABLE_CHECKBOX); }
+static nodis_node *link(lab_item_kind kind, const char *name) { return part(kind, name, 0); }
+static nodis_node *menu_button(lab_item_kind kind, const char *name) { return part(kind, name, LAB_TABLE_MENU); }
 static const char *const twins[] = {"lab-a", "lab-b", "lab-c", NULL};
 
 static const char *rows_of(lab_item_kind kind) { return rows_in(table(kind)); }
@@ -206,7 +208,7 @@ static void at_models(void) {
         if (!x->versions) snprintf(want, sizeof want, "|%s|%s|%s|%s", x->name, size, x->owner, when);
         CHECK(has(row(LAB_ITEMS_MODELS, x->name), want));
     }
-    activate(part(LAB_ITEMS_MODELS, "xor", 2), SDLK_RETURN); /* "2 versions" */
+    activate(part(LAB_ITEMS_MODELS, "xor", 1), SDLK_RETURN); /* "2 versions" */
 }
 static int are_versions(void) { return is_laid_out(lab_table_row(table(LAB_ITEMS_MODELS), "xor@second")); }
 static unsigned long long checked;
@@ -220,7 +222,7 @@ static void at_versions(void) {
 static int is_refreshed(void) { return app->status->last_checked != checked; }
 static void close_versions(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 xor xor@first xor@second"));
-    click(part(LAB_ITEMS_MODELS, "xor", 2));
+    click(part(LAB_ITEMS_MODELS, "xor", 1));
 }
 static int no_versions(void) { return !lab_table_row(table(LAB_ITEMS_MODELS), "xor@second"); }
 
@@ -278,16 +280,15 @@ static void at_job(void) {
 
 /* ------------------------------------------- steps: sorting and searching */
 
-static void sort_by(lab_item_kind kind, size_t column) { activate(table(kind)->titles[column], SDLK_RETURN); }
-static void by_name(void) { sort_by(LAB_ITEMS_MODELS, 0); }
-static int is_by_name(void) { return is_title(table(LAB_ITEMS_MODELS), 0, "Name ↓"); }
+static void by_name(void) { sort_by(table(LAB_ITEMS_MODELS), 0); }
+static int is_by_name(void) { return is_sorted_by(table(LAB_ITEMS_MODELS), 0, 1); }
 static void at_by_name(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor and-10 and-9"));
-    sort_by(LAB_ITEMS_MODELS, 1);
+    sort_by(table(LAB_ITEMS_MODELS), 1);
 }
-static int is_by_versions(void) { return is_title(table(LAB_ITEMS_MODELS), 1, "Versions ↑"); }
+static int is_by_versions(void) { return is_sorted_by(table(LAB_ITEMS_MODELS), 1, 0); }
 static void at_by_versions(void) {
-    CHECK(is_title(table(LAB_ITEMS_MODELS), 0, "Name") && !strcmp(rows_of(LAB_ITEMS_MODELS) + 14, "xor"));
+    CHECK(!strcmp(rows_of(LAB_ITEMS_MODELS) + 14, "xor"));
     search_in(table(LAB_ITEMS_MODELS), "AND");
 }
 static int are_ands(void) { return total_has(table(LAB_ITEMS_MODELS), "|2 of 3 models"); }
@@ -298,7 +299,7 @@ static void at_ands(void) {
 static int is_second(void) { return total_has(table(LAB_ITEMS_MODELS), "|1 of 3 models"); }
 static void at_second(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor"));
-    activate(part(LAB_ITEMS_MODELS, "xor", 2), SDLK_RETURN);
+    activate(part(LAB_ITEMS_MODELS, "xor", 1), SDLK_RETURN);
 }
 static void at_only_second(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor xor@second"));
@@ -310,8 +311,8 @@ static void at_nothing(void) {
     CHECK(total_has(table(LAB_ITEMS_MODELS), "|0 of 3 models") && !in_window(table(LAB_ITEMS_MODELS)->panel));
     next_tab();
 }
-static void by_size(void) { sort_by(LAB_ITEMS_DATASETS, 2); }
-static int is_by_size(void) { return is_title(table(LAB_ITEMS_DATASETS), 2, "Size ↑"); }
+static void by_size(void) { sort_by(table(LAB_ITEMS_DATASETS), 2); }
+static int is_by_size(void) { return is_sorted_by(table(LAB_ITEMS_DATASETS), 2, 0); }
 static void at_by_size(void) {
     CHECK(!strncmp(rows_of(LAB_ITEMS_DATASETS), " " SONGS " other", 27));
     search_in(table(LAB_ITEMS_DATASETS), "other");
@@ -321,8 +322,8 @@ static void at_other(void) {
     CHECK(!strstr(rows_of(LAB_ITEMS_DATASETS), SONGS));
     next_tab();
 }
-static void by_job(void) { sort_by(LAB_ITEMS_JOBS, 0); }
-static int is_by_job(void) { return is_title(table(LAB_ITEMS_JOBS), 0, "Job ↑"); }
+static void by_job(void) { sort_by(table(LAB_ITEMS_JOBS), 0); }
+static int is_by_job(void) { return is_sorted_by(table(LAB_ITEMS_JOBS), 0, 0); }
 static void at_by_job(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_JOBS), " j1 j2"));
     search_in(table(LAB_ITEMS_JOBS), "j2");
@@ -340,14 +341,13 @@ static double offset(void) {
     nodis_node_get_number(one()->scroll, "offset_y", &y);
     return y;
 }
-static size_t row_count(lab_item_kind kind) { return nodis_node_child_count(table(kind)->rows); }
 
 static void at_first_page(void) {
     CHECK(details()->model_count == MANY + VERSIONS);
     CHECK(details()->dataset_count == MANY && details()->job_count == JOBS);
     CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (1,000)"));
     CHECK(says(one()->tab[LAB_ITEMS_JOBS], "title", "Jobs (1,200)"));
-    CHECK(row_count(LAB_ITEMS_MODELS) == 50 && page_is(table(LAB_ITEMS_MODELS), "Page 1 of 20"));
+    CHECK(row_count(table(LAB_ITEMS_MODELS)) == 50 && page_is(table(LAB_ITEMS_MODELS), "Page 1 of 20"));
     CHECK(!strncmp(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 model-4 model-5 ", 30));
     CHECK(nodis_node_state(table(LAB_ITEMS_MODELS)->previous) & NODIS_STATE_DISABLED);
     activate(table(LAB_ITEMS_MODELS)->next, SDLK_RETURN);
@@ -355,15 +355,15 @@ static void at_first_page(void) {
 static int is_page_2(void) { return page_is(table(LAB_ITEMS_MODELS), "Page 2 of 20"); }
 /* it begins at the head, which is in view */
 static void at_page_2(void) {
-    nodis_rect head = nodis_node_rect(table(LAB_ITEMS_MODELS)->head), view = nodis_node_rect(one()->scroll);
+    nodis_rect head = nodis_node_rect(table(LAB_ITEMS_MODELS)->table), view = nodis_node_rect(one()->scroll);
     CHECK(offset() > 0 && head.y >= view.y - 1 && head.y < view.y + 100);
-    CHECK(row_count(LAB_ITEMS_MODELS) == 50 && !strncmp(rows_of(LAB_ITEMS_MODELS), " model-52 model-53 ", 19));
-    sort_by(LAB_ITEMS_MODELS, 0); /* the last first, from the first page on */
+    CHECK(row_count(table(LAB_ITEMS_MODELS)) == 50 && !strncmp(rows_of(LAB_ITEMS_MODELS), " model-52 model-53 ", 19));
+    sort_by(table(LAB_ITEMS_MODELS), 0); /* the last first, from the first page on */
 }
 static int is_xor_first(void) { return is_by_name() && page_is(table(LAB_ITEMS_MODELS), "Page 1 of 20"); }
 static void open_versions(void) {
     CHECK(has(row(LAB_ITEMS_MODELS, "xor"), "|xor|117 versions|"));
-    activate(part(LAB_ITEMS_MODELS, "xor", 2), SDLK_RETURN);
+    activate(part(LAB_ITEMS_MODELS, "xor", 1), SDLK_RETURN);
 }
 static int is_more(void) { return page_is(table(LAB_ITEMS_MODELS), "Page 1 of 23"); }
 static void at_more(void) {
@@ -410,6 +410,192 @@ static void open_again(void) {
 static void go_home(void) { click(app->sidemenu.entries[LAB_PAGE_HOME].button); }
 static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
 
+/* -------------------------------------------------- steps: the selection */
+
+static lab_table *models_table(void) { return table(LAB_ITEMS_MODELS); }
+/* a click on a row where nothing of its own is: on its size */
+static void click_row(const char *name, SDL_Keymod keys) { click_with(part_in(models_table(), name, 2), keys); }
+
+/* in a window that is as high as all of them */
+static void open_high(void) {
+    resize_window(1280, 1100);
+    open_music();
+}
+
+/* These are selected, each after a space, as the window shows it: on the page, in the checkboxes and in all. */
+static const char *wanted;
+static int is_wanted(void) {
+    const lab_table *t = models_table();
+    size_t k, count = 0;
+    for (k = 0; k < t->named; k++) {
+        const nodis_node *box = are_rows_shown(t) ? part_in(t, t->names[k], LAB_TABLE_CHECKBOX) : NULL;
+        int is_checked = 0;
+        if (!box) return 0;
+        nodis_node_get_bool(box, "checked", &is_checked);
+        if (is_checked != lab_names_has(&t->selected, t->names[k])) return 0;
+        count += is_checked != 0;
+    }
+    return count == t->selected.count && !strcmp(selected_in(t), wanted);
+}
+
+/* The checkbox is as large as its box, so the ring of the focus is right around it, and in the middle of its cell. */
+static void check_checkbox(void) {
+    const nodis_node *box = checkbox(LAB_ITEMS_MODELS, "and-9");
+    nodis_rect r = nodis_node_rect(box), cell = nodis_node_rect(nodis_node_parent((nodis_node *)box));
+    CHECK(fabs(r.w - r.h) < 1.5 && r.w <= 20);
+    CHECK(fabs((r.x - cell.x) - (cell.x + cell.w - r.x - r.w)) < 1.5);
+    CHECK(fabs((r.y - cell.y) - (cell.y + cell.h - r.y - r.h)) < 2.5);
+}
+static void click_one(void) {
+    check_checkbox();
+    CHECK(!strcmp(rows_of(LAB_ITEMS_MODELS),
+                  " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor"));
+    click_row("cli-a", SDL_KMOD_NONE);
+    wanted = " cli-a";
+}
+static void click_another(void) { /* only that one */
+    click_row("and-10", SDL_KMOD_NONE);
+    wanted = " and-10";
+}
+static void add_one(void) {
+    CHECK(has(models_table()->tools, "|1 selected|Clear|") && !in_window(app->models.one.view));
+    click_row("cli-b", SDL_KMOD_CTRL);
+    wanted = " and-10 cli-b";
+}
+static void to_a_range(void) { /* from the last one that was clicked */
+    click_row("cli-kept", SDL_KMOD_SHIFT);
+    wanted = " cli-b cli-c cli-kept";
+}
+static void take_one_away(void) {
+    click_row("cli-c", SDL_KMOD_CTRL);
+    wanted = " cli-b cli-kept";
+}
+static void check_one(void) {
+    click(checkbox(LAB_ITEMS_MODELS, "and-9"));
+    wanted = " and-9 cli-b cli-kept";
+}
+static void check_beside(void) { /* in its cell, but not on it */
+    nodis_rect r = nodis_node_rect(nodis_node_parent(checkbox(LAB_ITEMS_MODELS, "cli-old")));
+    click_at(r.x + 4, r.y + r.h / 2, 1, SDL_KMOD_NONE);
+    wanted = " and-9 cli-b cli-kept cli-old";
+}
+static void refresh_selected(void) { /* a status changes nothing about it */
+    checked = app->status->last_checked;
+    lab_backend_refresh(app->backend);
+}
+static int is_as_before(void) { return is_refreshed() && is_wanted(); }
+static void press_all(void) {
+    press_with(SDLK_A, SDL_KMOD_CTRL); /* (a checkbox had the focus last) */
+    wanted = " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+static void click_last(void) {
+    int is_all = 0;
+    nodis_node_get_bool(models_table()->all, "checked", &is_all);
+    CHECK(is_all && has_focus(models_table()->table));
+    click_row("xor", SDL_KMOD_NONE);
+    wanted = " xor";
+}
+static void press_space(void) { /* two rows up */
+    press(SDLK_UP);
+    press(SDLK_UP);
+    press(SDLK_SPACE);
+    wanted = " lab-kept xor";
+}
+static void press_space_again(void) {
+    CHECK(is_current(models_table(), "lab-kept"));
+    press(SDLK_SPACE);
+    wanted = " xor";
+}
+static void press_all_again(void) { /* with the table's own focus */
+    press_with(SDLK_A, SDL_KMOD_CTRL);
+    wanted = " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+/* what is under another is a row as any */
+static void open_group(void) {
+    click(part(LAB_ITEMS_MODELS, "xor", 1));
+    wanted = " and-9 and-10 cli-a cli-b cli-c cli-kept cli-old lab-a lab-b lab-c lab-kept lab-old xor";
+}
+static int is_group_open(void) {
+    return are_rows_shown(models_table()) && is_wanted() &&
+           strstr(rows_of(LAB_ITEMS_MODELS), " xor xor@first xor@second");
+}
+static void click_under(void) {
+    click_row("xor@first", SDL_KMOD_NONE);
+    wanted = " xor@first";
+}
+static void range_under(void) {
+    click_row("xor@second", SDL_KMOD_SHIFT);
+    wanted = " xor@first xor@second";
+}
+/* A closed group hides what is under it, which stays selected. */
+static void close_group(void) { click(part(LAB_ITEMS_MODELS, "xor", 1)); }
+static int is_group_closed(void) {
+    return !strstr(rows_of(LAB_ITEMS_MODELS), "xor@") && are_rows_shown(models_table());
+}
+static void range_of_three(void) {
+    CHECK(models_table()->selected.count == 2);
+    click_row("lab-a", SDL_KMOD_NONE);
+    wanted = " lab-a";
+}
+static void whole_range(void) {
+    click_row("lab-c", SDL_KMOD_SHIFT);
+    wanted = " lab-a lab-b lab-c";
+}
+/* what is done with a range is what the program does with the same */
+static void delete_range(void) {
+    activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+}
+static void agree_range(void) {
+    CHECK(question_has("|Delete 3 models?|") && question_has("\nlab-a\nlab-b\nlab-c  (with 1 saved version)|"));
+    answer(1);
+}
+static void check_twins(const char *kind);
+static void at_range_deleted(void) {
+    static const char *const args[] = {"models", "delete", "cli-a", "cli-b", "cli-c", NULL};
+    CHECK(has(one()->changer.outcome, "|3 models are deleted") && !models_table()->selected.count);
+    run_in_music(args);
+    check_twins("models");
+    close_window();
+}
+
+/* A page of many: what Ctrl+A and Shift take is on it, and what is added goes with what the others have. */
+static int is_page_all(void) { return models_table()->selected.count == 50 && row_count(models_table()) == 50; }
+static void press_page(void) {
+    lab_focus(models_table()->table);
+    press_with(SDLK_A, SDL_KMOD_CTRL);
+}
+static void turn_page(void) { activate(models_table()->next, SDLK_RETURN); }
+static void add_on_page_2(void) {
+    CHECK(!selected_in(models_table())[0] && models_table()->selected.count == 50);
+    click_row("model-54", SDL_KMOD_CTRL);
+}
+static int is_one_more(void) { return !strcmp(selected_in(models_table()), " model-54"); }
+static void range_on_page_2(void) {
+    CHECK(models_table()->selected.count == 51 && has(models_table()->tools, "|51 selected|"));
+    click_row("model-57", SDL_KMOD_SHIFT);
+}
+static int is_range_on_page_2(void) {
+    return !strcmp(selected_in(models_table()), " model-54 model-55 model-56 model-57");
+}
+/* the keys bring the current row into view, and the wheel turns the page */
+static void press_end(void) {
+    CHECK(models_table()->selected.count == 4);
+    press(SDLK_END);
+}
+static int is_in_view(const char *name) {
+    nodis_rect r = nodis_node_rect(row(LAB_ITEMS_MODELS, name)), view = nodis_node_rect(one()->scroll);
+    return is_current(models_table(), name) && r.y >= view.y - 1 && r.y + r.h <= view.y + view.h + 1;
+}
+static int is_at_end(void) { return is_in_view("model-101"); }
+static void press_home(void) { press(SDLK_HOME); }
+static int is_at_start(void) { return is_in_view("model-52"); }
+static double before_wheel;
+static void wheel_down(void) {
+    before_wheel = offset();
+    turn_wheel(row(LAB_ITEMS_MODELS, "model-54"), -3);
+}
+static int is_scrolled(void) { return offset() > before_wheel + 100; }
+
 /* ------------------------------------------------------------- steps: open */
 
 static void open_model(void) { click(link(LAB_ITEMS_MODELS, "xor")); }
@@ -426,7 +612,10 @@ static void at_model(void) {
     CHECK(strstr(cli("project", "show", NULL, NULL), "  music  "));
     click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
 }
-static void open_other(void) { click(row(LAB_ITEMS_MODELS, "and-9")); } /* anywhere on the row */
+static void open_other(void) { /* a double click, anywhere on the row */
+    nodis_rect r = nodis_node_rect(row(LAB_ITEMS_MODELS, "and-9"));
+    click_at(r.x + r.w / 2, r.y + r.h / 2, 2, SDL_KMOD_NONE);
+}
 static void at_model_again(void) {
     CHECK(says(app->models.one.hero.title, "text", "and-9"));
     close_window();
@@ -712,27 +901,26 @@ static void at_jobs_deleted(void) {
 
 /* ------------------------------------------------- steps: what one may do */
 
-static int is_empty(const nodis_node *n) { return !strcmp(nodis_node_tag(n), "none"); }
 /* neither her own things can be changed by a reader */
 static void at_reader(void) {
     CHECK(!strcmp(details()->role, "reader") && !in_window(table(LAB_ITEMS_MODELS)->all));
-    CHECK(is_empty(checkbox(LAB_ITEMS_MODELS, "anns")) && is_empty(menu_button(LAB_ITEMS_MODELS, "anns")));
-    CHECK(is_empty(checkbox(LAB_ITEMS_MODELS, "xor")) && is_empty(menu_button(LAB_ITEMS_MODELS, "xor")));
+    CHECK(!checkbox(LAB_ITEMS_MODELS, "anns") && !menu_button(LAB_ITEMS_MODELS, "anns"));
+    CHECK(!checkbox(LAB_ITEMS_MODELS, "xor") && !menu_button(LAB_ITEMS_MODELS, "xor"));
     CHECK(!in_window(one()->remove) && !in_window(one()->form));
     next_tab();
 }
 static void at_reader_datasets(void) {
-    CHECK(is_empty(checkbox(LAB_ITEMS_DATASETS, SONGS)) && is_empty(menu_button(LAB_ITEMS_DATASETS, SONGS)));
+    CHECK(!checkbox(LAB_ITEMS_DATASETS, SONGS) && !menu_button(LAB_ITEMS_DATASETS, SONGS));
     next_tab();
 }
 static void at_reader_jobs(void) {
-    CHECK(is_empty(checkbox(LAB_ITEMS_JOBS, "j1")) && is_empty(menu_button(LAB_ITEMS_JOBS, "j1")));
+    CHECK(!checkbox(LAB_ITEMS_JOBS, "j1") && !menu_button(LAB_ITEMS_JOBS, "j1"));
     close_window();
 }
 /* a trainer changes her own, and may make others from all */
 static void at_trainer(void) {
-    CHECK(!strcmp(details()->role, "trainer") && !is_empty(checkbox(LAB_ITEMS_MODELS, "anns")));
-    CHECK(is_empty(checkbox(LAB_ITEMS_MODELS, "xor")));
+    CHECK(!strcmp(details()->role, "trainer") && checkbox(LAB_ITEMS_MODELS, "anns"));
+    CHECK(!checkbox(LAB_ITEMS_MODELS, "xor"));
     open_menu(items(LAB_ITEMS_MODELS), "xor");
 }
 static void at_trainer_menu(void) {
@@ -749,7 +937,7 @@ static void at_own_selected(void) {
 
 /* --------------------------------- steps: how long a pass of the loop takes */
 
-static void sort_models(int i) { (void)i, sort_by(LAB_ITEMS_MODELS, 5); }
+static void sort_models(int i) { (void)i, sort_by(table(LAB_ITEMS_MODELS), 5); }
 static void turn_models(int i) {
     activate(i % 2 ? table(LAB_ITEMS_MODELS)->previous : table(LAB_ITEMS_MODELS)->next, SDLK_RETURN);
 }
@@ -800,6 +988,18 @@ static const scenario scenarios[] = {
       {is_page_selected, at_page_selected}, {are_all_selected, ask_for_all}, {is_asked, at_all_asked},
       {is_kept, at_kept}, {is_clear, to_projects}, {is_first_view, open_again}, {are_models, go_home},
       {is_home, to_projects}, {is_first_view, close_window}}},
+    {"select", with_twins, LONG_MS, LONG_MS,
+     {{connected, open_high}, {are_models, click_one}, {is_wanted, click_another}, {is_wanted, add_one},
+      {is_wanted, to_a_range}, {is_wanted, take_one_away}, {is_wanted, check_one}, {is_wanted, check_beside},
+      {is_wanted, refresh_selected}, {is_as_before, press_all}, {is_wanted, click_last}, {is_wanted, press_space},
+      {is_wanted, press_space_again}, {is_wanted, press_all_again}, {is_wanted, open_group},
+      {is_group_open, click_under}, {is_wanted, range_under}, {is_wanted, close_group},
+      {is_group_closed, range_of_three}, {is_wanted, whole_range}, {is_wanted, delete_range},
+      {is_asked, agree_range}, {is_done, at_range_deleted}}},
+    {"select-pages", with_thousands, LONG_MS, LONG_MS,
+     {{connected, open_music}, {are_models, press_page}, {is_page_all, turn_page}, {is_page_2, add_on_page_2},
+      {is_one_more, range_on_page_2}, {is_range_on_page_2, press_end}, {is_at_end, press_home},
+      {is_at_start, wheel_down}, {is_scrolled, close_window}}},
     {"open", with_music, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, open_model}, {is_asked, refuse_use}, {is_kept, open_model},
       {is_asked, agree}, {is_model, at_model}, {is_first_view, open_again}, {are_models, open_other},

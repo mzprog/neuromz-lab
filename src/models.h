@@ -15,7 +15,8 @@ typedef struct lab_models_page {
     nodis_node *new_model;
     nodis_node *list_view, *content;
     nodis_node *about;     /* "The models of the project music", or why there are none to see */
-    nodis_node *known;     /* the table, once the server told */
+    nodis_node *loading;   /* until the server told, in place of these two: */
+    nodis_node *known;     /* the table */
     lab_items items;
     lab_blank message;     /* why there is no list */
     lab_model_view one;

@@ -73,7 +73,7 @@ void lab_form_download(long long done, long long size, void *f) {
     lab_format_bytes(done, of, sizeof of);
     lab_format_bytes(size, all, sizeof all);
     if (size > 0) snprintf(text, sizeof text, "%d%% · %s of %s", (int)(100 * done / size), of, all);
-    else snprintf(text, sizeof text, "Asking the server…");
+    else snprintf(text, sizeof text, "Preparing the download…");
     lab_form_progress(f, text);
 }
 

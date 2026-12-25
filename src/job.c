@@ -123,13 +123,14 @@ static int rank_number(void *user, size_t i, int what, long long *out) {
 static const lab_table_kind ranks_kind = {
     "group", "groups",
     {{"Inputs", 120, 1, 0, 0, RANK_NAME},
-     {"Count", 80, 0, 1, 720, RANK_INPUTS},
+     {"Count", 80, 0, 1, 680, RANK_INPUTS},
      {"Loss rises by", 120, 0, 1, 0, RANK_DELTA},
-     {"95% interval", 180, 0, 0, 480, RANK_INTERVAL},
-     {"Weights", 100, 0, 1, 830, RANK_WEIGHT},
-     {"That is", 170, 0, 0, 650, RANK_VERDICT},
-     {"By target", 160, 1, 0, 990, RANK_TARGETS}},
-    7, 7, 0, NULL, -1, rank_name, NULL, rank_cell, rank_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+     {"95% interval", 180, 0, 0, 430, RANK_INTERVAL},
+     {"Weights", 100, 0, 1, 780, RANK_WEIGHT},
+     {"That is", 170, 0, 0, 600, RANK_VERDICT},
+     {"By target", 160, 1, 0, 940, RANK_TARGETS}},
+    7, 7, 0, NULL, -1, rank_name, NULL, rank_cell, rank_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+    NULL};
 
 /* ------------------------------------------------------------ what it says */
 
@@ -137,7 +138,7 @@ static void show_hero(lab_job_view *v, const lab_job_details *d) {
     const lab_job *j = &d->job;
     char created[48], started[60] = "", time[48], took[60] = "", text[700];
     lab_clear(v->hero.marks);
-    lab_mark(v->hero.marks, j->is_paused ? "paused" : j->state, theme_of(v));
+    lab_state_mark(v->hero.marks, lab_job_state(j), theme_of(v));
     lab_format_time(j->created, created, sizeof created);
     lab_format_time(j->started, time, sizeof time);
     if (j->started) snprintf(started, sizeof started, " · started %s", time);
@@ -267,7 +268,8 @@ static void build_parts(lab_job_view *v, const nodis_theme *t) {
     lab_num(v->known, "gap", t->spacing[4]);
     lab_check(nodis_node_create(&v->news, "label"));
     lab_wrap(v->news);
-    build_card(&v->live, "Running now", t);
+    lab_live_build(&v->live, t);
+    lab_num(v->live.panel, "grow", 0);
     build_text(&v->output, "Output", t);
     lab_check(nodis_node_set_bool(v->output.text, "wrap", 0));
     lab_spacer(v->output.card.head);
@@ -301,15 +303,14 @@ void lab_job_view_build(lab_job_view *v, struct lab_app *app, const nodis_theme 
     head = lab_page_head(v->view, t);
     v->way = lab_row(head, "way");
     lab_num(v->way, "gap", t->spacing[2]);
-    v->changer.outcome = lab_paragraph(head, "", t->text_muted);
-    lab_num(v->changer.outcome, "grow", 1);
-    lab_num(v->changer.outcome, "min_width", OUTCOME_MIN_WIDTH);
+    lab_changer_build(&v->changer, head, OUTCOME_MIN_WIDTH, t);
     v->scroll = lab_node(v->view, "scroll");
     lab_num(v->scroll, "grow", 1);
     v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
     build_actions(v, t);
     build_parts(v, t);
+    v->loading = lab_loading("Loading the job", t);
     lab_check(nodis_node_create(&v->aside, "aside"));
     lab_items_build(&v->items, LAB_ITEMS_JOB, &v->changer, v->aside, t);
     v->items.gone = on_gone;
@@ -328,6 +329,8 @@ void lab_job_view_free(lab_job_view *v) {
     nodis_node_free(v->ranking.panel);
     nodis_node_free(v->samples.card.panel);
     nodis_node_free(v->known);
+    nodis_node_free(v->loading);
+    lab_changer_free(&v->changer);
     nodis_node_free(v->view);
     free(v->output.shown);
     free(v->samples.shown);
@@ -343,10 +346,11 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->id[0] || !is_told) return;
     if (d) show_all(v, d);
     place_actions(v, d);
+    lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, d != NULL);
-    if (d && v->is_asking) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
+    if (d && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
     if (!d) lab_changer_say(&v->changer, s->job->error, theme_of(v)->danger);
-    v->is_asking = 0;
+    v->is_refused = !d;
     lab_changer_allow(&v->changer);
 }
 
@@ -364,7 +368,8 @@ void lab_job_view_open(lab_job_view *v, const char *id) {
     lab_table_reset(&v->ranks);
     lab_detach(v->known);
     place_actions(v, NULL);
-    v->is_asking = 1;
-    lab_changer_say(&v->changer, id[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
+    lab_place(v->content, v->loading, NULL, id[0] != '\0');
+    v->is_refused = 0;
+    lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
     lab_changer_allow(&v->changer);
 }

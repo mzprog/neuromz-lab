@@ -217,6 +217,7 @@ static void on_done(const char *error, void *user) {
 static void run(void *user) {
     lab_items *x = user;
     lab_change *all = calloc(x->task_count, sizeof *all);
+    char text[LAB_ITEM_NAME + 40], count[32];
     size_t i;
     if (!all) return;
     for (i = 0; i < x->task_count; i++) {
@@ -225,7 +226,10 @@ static void run(void *user) {
         all[i].project = x->project;
         all[i].flag = x->doing->change == LAB_CHANGE_DELETE_LATEST;
     }
-    lab_changer_start(x->changer, "Asking the server…", all, x->task_count, on_done, x);
+    lab_format_count((long long)x->task_count, count, sizeof count);
+    if (x->task_count == 1) snprintf(text, sizeof text, "Working on %s…", x->tasks[0].name);
+    else snprintf(text, sizeof text, "Working on %s %s…", count, word_for(x, x->task_count));
+    lab_changer_start(x->changer, text, all, x->task_count, on_done, x);
     free(all);
 }
 

@@ -2,6 +2,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static nodis_status failed = NODIS_OK;
 static char message[256];
@@ -99,6 +100,14 @@ nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t) {
     lab_num(n, "shadow", 3);
     lab_heading(n, title, t->font_large);
     return n;
+}
+
+/* Nodis's dialog has the button `no`, which has the focus when it opens, and after that the one of `yes`. */
+void lab_confirm(nodis_window *win, const char *title, const char *text, const char *yes, const char *no,
+                 nodis_dialog_fn fn, void *user) {
+    lab_check(nodis_window_confirm(win, title, text, yes, no, fn, user));
+    if (!strcmp(yes, "Delete"))
+        lab_color(nodis_node_next_sibling(nodis_window_focused(win)), "background", nodis_window_theme(win)->danger);
 }
 
 void lab_clear(nodis_node *n) {

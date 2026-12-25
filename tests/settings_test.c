@@ -91,6 +91,7 @@ static void choose(const char *name) {
 static int asks(void) { return form()->agreed != NULL; }
 static void escape(void) { press(SDLK_ESCAPE); }
 static void agree(void) {
+    check_yes();
     press(SDLK_TAB);
     press(SDLK_RETURN);
 }

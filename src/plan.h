@@ -13,10 +13,11 @@ typedef struct lab_plan_view {
     nodis_node *view;    /* in the page only while a plan is open */
     nodis_node *way;     /* the way back: "Jobs › j1460 › Plan of xor", with these two buttons */
     nodis_node *back, *to_job; /* (the second one when it was opened from a job) */
-    nodis_node *outcome; /* that the server is asked, or why it does not show it */
+    nodis_node *outcome; /* why the server does not show it */
     nodis_node *scroll, *content;
     lab_hero hero;
-    nodis_node *known;   /* all below the hero, once the server told */
+    nodis_node *loading; /* until the server told, in place of this: */
+    nodis_node *known;   /* all below the hero */
     lab_card live;       /* in it while a stage works */
     lab_card losses;     /* in it once two stages have ended with a loss */
     nodis_node *chart;

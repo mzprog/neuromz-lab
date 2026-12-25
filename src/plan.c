@@ -69,7 +69,7 @@ static void stage_cell(void *user, size_t i, int what, char *out, size_t n) {
     case STAGE_VERSION: snprintf(out, n, "%s", x->job.version); break;
     case STAGE_STATE:
         lab_job_cell(&x->job, LAB_JOB_STATE, out, n);
-        if (x->failure[0]) snprintf(out, n, "%s: %.200s", x->job.state, x->failure);
+        if (x->failure[0]) snprintf(out, n, "%s: %.200s", lab_job_state(&x->job), x->failure);
         break;
     case STAGE_LOSS: lab_format_loss(loss_of(p, x), out, n); break;
     case STAGE_VAL: lab_format_loss(val_of(p, x), out, n); break;
@@ -91,6 +91,10 @@ static int stage_number(void *user, size_t i, int what, long long *out) {
     }
 }
 
+static const char *stage_state(void *user, size_t i, int what) {
+    return what == STAGE_STATE ? lab_job_state(&known(user)->stages[i].job) : NULL;
+}
+
 static void open_stage(void *user, size_t i) {
     const lab_plan_view *v = user;
     lab_app_open_job(v->app, known(v)->stages[i].job.id);
@@ -99,14 +103,14 @@ static void open_stage(void *user, size_t i) {
 static const lab_table_kind stages_kind = {
     "stage", "stages",
     {{"Stage", 80, 0, 0, 0, STAGE_NUMBER},
-     {"Job", 64, 0, 0, 480, STAGE_JOB},
-     {"Saved version", 130, 0, 0, 860, STAGE_VERSION},
+     {"Job", 64, 0, 0, 430, STAGE_JOB},
+     {"Saved version", 130, 0, 0, 800, STAGE_VERSION},
      {"State", 110, 1, 0, 0, STAGE_STATE},
-     {"Loss", 110, 0, 1, 590, STAGE_LOSS},
-     {"Validation loss", 130, 0, 1, 720, STAGE_VAL},
+     {"Loss", 110, 0, 1, 540, STAGE_LOSS},
+     {"Validation loss", 130, 0, 1, 670, STAGE_VAL},
      {"Time", 170, 0, 0, 0, STAGE_TIME}},
     7, 0, 0, NULL, -1, stage_name, NULL, stage_cell, stage_number, NULL, NULL, open_stage, NULL, NULL, NULL, NULL,
-    STAGES_PAGE};
+    STAGES_PAGE, stage_state};
 
 /* ------------------------------------------------------------ what it says */
 
@@ -116,7 +120,8 @@ static void show_hero(lab_plan_view *v, const lab_plan *p) {
     int works = p->live.id[0] != '\0';
     for (i = 0; i < p->count; i++) ended += lab_job_has_ended(p->stages[i].job.state) != 0;
     lab_clear(v->hero.marks);
-    if (p->count) lab_mark(v->hero.marks, works ? "running" : ended == p->count ? "ended" : "waiting", theme_of(v));
+    if (p->count)
+        lab_state_mark(v->hero.marks, works ? "running" : ended == p->count ? "ended" : "waiting", theme_of(v));
     if (!p->count) snprintf(text, sizeof text, "No job of this model is running or waiting, and it has had no plan");
     else if (p->batch[0])
         snprintf(text, sizeof text, "%lld stage%s · %d ended · batch %s · project %s", p->total,
@@ -186,18 +191,18 @@ void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_them
     lab_num(v->way, "gap", t->spacing[2]);
     v->outcome = lab_paragraph(head, "", t->text_muted);
     lab_num(v->outcome, "grow", 1);
-    lab_num(v->outcome, "min_width", OUTCOME_MIN_WIDTH);
     v->scroll = lab_node(v->view, "scroll");
     lab_num(v->scroll, "grow", 1);
     v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
-    lab_card_build(&v->live, "", t);
+    lab_live_build(&v->live, t);
     lab_num(v->live.panel, "grow", 0);
     build_chart(v, t);
     lab_table_build(&v->stages, app->win, v->known, &stages_kind, v);
     lab_detach(v->known);
+    v->loading = lab_loading("Loading the plan", t);
 }
 
 void lab_plan_view_free(lab_plan_view *v) {
@@ -205,6 +210,7 @@ void lab_plan_view_free(lab_plan_view *v) {
     nodis_node_free(v->live.panel);
     nodis_node_free(v->losses.panel);
     nodis_node_free(v->known);
+    nodis_node_free(v->loading);
     nodis_node_free(v->view);
 }
 
@@ -213,12 +219,14 @@ void lab_plan_view_free(lab_plan_view *v) {
 static void say(lab_plan_view *v, const char *text, nodis_color color) {
     lab_str(v->outcome, "text", text);
     lab_color(v->outcome, "color", color);
+    lab_num(v->outcome, "min_width", *text ? OUTCOME_MIN_WIDTH : 0); /* (none: no line of its own) */
 }
 
 void lab_plan_view_show(lab_plan_view *v, const lab_status *s) {
     const lab_plan *p = known(v);
     lab_table_hold(&v->stages);
     if (!is_told(v, s)) return;
+    lab_detach(v->loading);
     if (p) show_all(v, p);
     say(v, p ? "" : s->plan->error, theme_of(v)->danger);
     lab_place(v->content, v->known, NULL, p && p->count);
@@ -246,5 +254,6 @@ void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *
     lab_clear(v->hero.marks);
     lab_table_reset(&v->stages);
     lab_detach(v->known);
-    say(v, "Asking the server…", theme_of(v)->text_muted);
+    lab_place(v->content, v->loading, NULL, v->wanted.model[0] != '\0');
+    say(v, "", theme_of(v)->text_muted);
 }

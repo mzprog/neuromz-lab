@@ -52,35 +52,58 @@ static SDL_WindowID window_id(void) {
     return id;
 }
 
-void mouse_to(const nodis_node *n) {
-    nodis_rect r = nodis_node_rect(n);
+static void move_to(float x, float y) {
     SDL_Event e;
     SDL_zero(e);
     e.type = SDL_EVENT_MOUSE_MOTION;
     e.motion.windowID = window_id();
-    e.motion.x = r.x + r.w / 2, e.motion.y = r.y + r.h / 2;
+    e.motion.x = x, e.motion.y = y;
     CHECK(SDL_PushEvent(&e));
 }
 
-void click(const nodis_node *n) {
+void mouse_to(const nodis_node *n) {
     nodis_rect r = nodis_node_rect(n);
+    move_to(r.x + r.w / 2, r.y + r.h / 2);
+}
+
+void click_at(float x, float y, int clicks, SDL_Keymod keys) {
     SDL_Event e;
-    int down;
-    CHECK(r.w > 0 && r.h > 0); /* (else it is not laid out, and the click goes elsewhere) */
-    mouse_to(n);
-    for (down = 1; down >= 0; down--) {
+    int i;
+    SDL_SetModState(keys);
+    move_to(x, y);
+    for (i = 0; i < 2 * clicks; i++) { /* down, and up */
         SDL_zero(e);
-        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.type = i % 2 ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN;
         e.button.windowID = window_id();
         e.button.button = SDL_BUTTON_LEFT;
-        e.button.down = down != 0;
-        e.button.clicks = 1;
-        e.button.x = r.x + r.w / 2, e.button.y = r.y + r.h / 2;
+        e.button.down = i % 2 == 0;
+        e.button.clicks = (Uint8)(i / 2 + 1);
+        e.button.x = x, e.button.y = y;
         CHECK(SDL_PushEvent(&e));
     }
 }
 
-void press(SDL_Keycode key) {
+void click_with(const nodis_node *n, SDL_Keymod keys) {
+    nodis_rect r = nodis_node_rect(n);
+    CHECK(r.w > 0 && r.h > 0); /* (else it is not laid out, and the click goes elsewhere) */
+    click_at(r.x + r.w / 2, r.y + r.h / 2, 1, keys);
+}
+
+void click(const nodis_node *n) { click_with(n, SDL_KMOD_NONE); }
+
+void turn_wheel(const nodis_node *n, float steps) {
+    nodis_rect r = nodis_node_rect(n);
+    SDL_Event e;
+    mouse_to(n);
+    SDL_zero(e);
+    e.type = SDL_EVENT_MOUSE_WHEEL;
+    e.wheel.windowID = window_id();
+    e.wheel.y = steps;
+    e.wheel.mouse_x = r.x + r.w / 2, e.wheel.mouse_y = r.y + r.h / 2;
+    CHECK(SDL_PushEvent(&e));
+}
+
+void press_with(SDL_Keycode key, SDL_Keymod keys) {
     SDL_Event e;
     int down;
     for (down = 1; down >= 0; down--) {
@@ -88,10 +111,13 @@ void press(SDL_Keycode key) {
         e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
         e.key.windowID = window_id();
         e.key.key = key;
+        e.key.mod = keys;
         e.key.down = down != 0;
         CHECK(SDL_PushEvent(&e));
     }
 }
+
+void press(SDL_Keycode key) { press_with(key, SDL_KMOD_NONE); }
 
 void type_text(const char *text) {
     SDL_Event e;

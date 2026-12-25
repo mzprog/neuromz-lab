@@ -37,6 +37,10 @@ nodis_node *lab_wrap(nodis_node *label);
 nodis_node *lab_paragraph(nodis_node *parent, const char *text, nodis_color color);
 /* a panel with a title, to fill and to open as a modal */
 nodis_node *lab_dialog(const char *title, double width, const nodis_theme *t);
+/* Ask the user something, and call fn with the answer. `yes` and `no` (NULL: "Cancel") are on the buttons; one that
+ * says "Delete" is red. */
+void lab_confirm(nodis_window *win, const char *title, const char *text, const char *yes, const char *no,
+                 nodis_dialog_fn fn, void *user);
 /* free what is in n */
 void lab_clear(nodis_node *n);
 /* Put n in parent as its last child, or take it out of where it is; it may be there already. */

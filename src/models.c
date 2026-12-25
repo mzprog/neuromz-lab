@@ -41,13 +41,18 @@ static void on_new_model(nodis_event *ev, void *user) {
     lab_app_show(user, LAB_PAGE_NEW_MODEL);
 }
 
+/* The server is asked for the list: that shows in its place. */
+static void show_loading(lab_models_page *p, int is_loading) {
+    lab_place(p->content, p->about, nodis_node_first_child(p->content), !is_loading);
+    lab_place(p->content, p->loading, NULL, is_loading);
+}
+
 /* --------------------------------------------------------------- building */
 
 static void build_head(lab_models_page *p, const nodis_theme *t) {
     p->head = lab_page_head(p->page, t);
     lab_heading(p->head, lab_page_title(LAB_PAGE_MODELS), t->font_title);
-    p->changer.outcome = lab_paragraph(p->head, "", t->text_muted);
-    lab_num(p->changer.outcome, "grow", 1);
+    lab_changer_build(&p->changer, p->head, 0, t);
     p->new_model = lab_node(p->head, "button");
     lab_str(p->new_model, "text", "New model");
     lab_on_click(p->new_model, on_new_model, p->app);
@@ -58,10 +63,12 @@ static void build_list(lab_models_page *p, const nodis_theme *t) {
     lab_num(p->list_view, "grow", 1);
     p->content = lab_page_content(p->list_view, t);
     lab_num(p->content, "gap", t->spacing[3]);
-    p->about = lab_paragraph(p->content, "Asking the server…", t->text_muted);
+    p->about = lab_paragraph(p->content, "", t->text_muted);
+    p->loading = lab_loading("Loading the models", t);
     p->known = lab_node(p->content, "known");
     lab_items_build(&p->items, LAB_ITEMS_CURRENT, &p->changer, p->known, t);
     lab_detach(p->known);
+    show_loading(p, 1);
 }
 
 void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
@@ -86,6 +93,9 @@ void lab_models_page_free(lab_models_page *p) {
     lab_items_free(&p->items);
     nodis_node_free(p->new_model);
     nodis_node_free(p->known);
+    nodis_node_free(p->about);
+    nodis_node_free(p->loading);
+    lab_changer_free(&p->changer);
     nodis_node_free(p->head);
     nodis_node_free(p->list_view);
     lab_blank_free(&p->message);
@@ -99,6 +109,7 @@ static void show_list(lab_models_page *p, const lab_status *s) {
     if (!s->models) return;
     if (s->models->error[0]) snprintf(text, sizeof text, "%s", s->models->error);
     else snprintf(text, sizeof text, "The models of the project %s", s->models->project);
+    show_loading(p, 0);
     lab_str(p->about, "text", text);
     lab_place(p->content, p->known, NULL, !s->models->error[0]);
     lab_items_show(&p->items);
@@ -121,7 +132,7 @@ static void start_anew(lab_models_page *p) {
     lab_app_follow(p->app);
     lab_table_reset(&p->items.table);
     lab_place(p->content, p->known, NULL, 0);
-    lab_str(p->about, "text", "Asking the server…");
+    show_loading(p, 1);
     say(p, "");
 }
 

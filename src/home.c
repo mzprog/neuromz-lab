@@ -159,7 +159,7 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     h->refresh = lab_quiet_button(h->header, "Refresh", t);
     lab_on_click(h->refresh, on_refresh, app);
 
-    lab_card_build(&h->running, "Running now", t);
+    lab_live_build(&h->running, t);
     lab_spacer(h->running.head);
     h->monitor = lab_quiet_button(h->running.head, "Open monitor", t);
     lab_on_click(h->monitor, on_monitor, app);

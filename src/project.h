@@ -19,7 +19,8 @@ typedef struct lab_project_view {
     nodis_node *scroll, *content;
     lab_hero hero;         /* with these, while they may be used: */
     nodis_node *use, *use_default, *remove;
-    nodis_node *known;     /* all below the hero, once the server told */
+    nodis_node *loading;   /* until the server told, in place of this: */
+    nodis_node *known;     /* all below the hero */
     nodis_node *members_title, *members;
     nodis_node *show_all;  /* there when there are many members */
     int shows_all;

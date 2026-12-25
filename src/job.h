@@ -27,7 +27,8 @@ typedef struct lab_job_view {
     lab_hero hero;
     nodis_node *monitor;                   /* its buttons: this one for a job of a plan, */
     nodis_node *actions[LAB_ITEM_ACTIONS]; /* and what can be done with it, by lab_item_actions */
-    nodis_node *known;  /* all below the hero, once the server told; in it, those that there are of: */
+    nodis_node *loading; /* until the server told, in place of this: */
+    nodis_node *known;  /* all below the hero; in it, those that there are of: */
     nodis_node *news;   /* what it waits for, or why it failed */
     lab_card live;      /* while it works */
     lab_text_card output; /* the first rows of a prediction */
@@ -39,7 +40,7 @@ typedef struct lab_job_view {
     lab_card details;
 
     char id[32];        /* the job; "": none is open */
-    int is_asking;      /* the outcome says that the server is asked about the job */
+    int is_refused;     /* the outcome says why the server does not show the job */
     lab_changer changer;
     lab_details list;   /* what that knows: the one job */
     nodis_node *aside;  /* it is not in the tree, and has these, for what can be done with the job: */

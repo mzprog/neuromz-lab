@@ -1,7 +1,8 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 04a127b. The notes that Nodis has answered since say so at their end; the rest is open.
+Seen with Nodis 0.1.0, commit 04a127b; from note 24 on, commit f1dd15f. The notes that Nodis has answered since say so
+at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
 what happened, the steps to see it, and whether it blocks Lab (and what Lab does meanwhile).
@@ -273,6 +274,9 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "table" whose first column shall be a checkbox.
 - **Blocking:** no. Lab shows 50 rows at a time, made of ordinary nodes (`src/table.c`), and works out the widths itself
   in a handler of NODIS_EVENT_TYPE_RESIZE.
+- **Fixed in Nodis:** 62dd580, nodis_table_set_rows: a cell is a node, and rows can come and go with
+  nodis_table_refresh; and 638c8f7, "selection", behind selected rows. Lab uses it for all its tables. The widths of
+  the columns Lab still works out itself (note 26).
 
 ## 23. A chart's ticks for whole numbers, and for values close together
 
@@ -285,3 +289,79 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   digit, all labels of the y axis are the same: "0.125022" five times.
 - **Steps:** a chart with the points (1, 0.1250222) and (2, 0.1250219).
 - **Blocking:** no. The table under the chart has the exact numbers, and hovering tells the values of a point.
+- **Fixed in Nodis:** a5f85bb, labels that never read the same; and 7419f22, "x_integer_ticks" and "y_integer_ticks",
+  which Lab does not use yet.
+
+## 24. The wheel over a table that has nothing to scroll does nothing
+
+- **Kind:** bug
+- **Where:** the "table" and "list" widgets in a "scroll"
+- **Tried:** a table as high as its 50 rows, on a page that scrolls.
+- **Expected:** a table that shows all its rows leaves the wheel to the scroll around it; and so does one at its end, as
+  nested scrolls do elsewhere.
+- **Actual:** the table takes the wheel and nothing moves: the page can be scrolled only beside the table.
+- **Steps:** a "scroll" 300 high with a "table" 1000 high in it; turn the wheel over the rows.
+- **Blocking:** no. Lab moves "offset_y" of the scroll in a handler of NODIS_EVENT_TYPE_SCROLL on the table, and stops
+  the event.
+
+## 25. The current row of a table does not come into view in the scroll around it
+
+- **Kind:** missing feature
+- **Where:** the "table" and "list" widgets in a "scroll"
+- **Tried:** End, Page Down and the arrow keys in a table that is higher than the window, on a page that scrolls.
+- **Expected:** the scroll follows the current row, as the table does by itself when it is lower than its rows.
+- **Actual:** the current row moves out of the window, and the page stays. When such a table gets the focus, the page
+  goes to its top, wherever the current row is.
+- **Steps:** as in note 24; click a row, then press End.
+- **Blocking:** no. Lab works out where the row is, and moves "offset_y" itself one pass later.
+
+## 26. A table's columns cannot be hidden, removed or share the width
+
+- **Kind:** missing feature
+- **Where:** the "table" widget
+- **Tried:** a table that shows fewer columns in a narrow window, and whose columns take all of its width.
+- **Expected:** a way to hide or remove a column, and a column that grows ("grow", as a node).
+- **Actual:** there is only nodis_table_add_column, with a fixed width.
+- **Steps:** make a window with a table of eight columns narrower.
+- **Blocking:** no. Lab makes a new table when other columns shall show, and sets each width when the table's changes.
+
+## 27. A table's header has only titles, and only for the mouse
+
+- **Kind:** missing feature
+- **Where:** the "table" widget
+- **Tried:** a checkbox in the header, for all rows; and to sort with the keyboard.
+- **Expected:** a header cell that can be a node, and a header that the Tab key reaches.
+- **Actual:** a header cell is a text, and only a click sorts by it.
+- **Steps:** a "table" with sorting; use it without a mouse.
+- **Blocking:** no. Lab has a checkbox "All on this page" above the table. It has no sorting with the keyboard now.
+
+## 28. A table is not as high as its rows
+
+- **Kind:** missing feature
+- **Where:** the "table" and "list" widgets
+- **Tried:** tables with 4 or 50 rows on a page that scrolls, each as high as what is in it.
+- **Expected:** a table without "height" fits its rows, as other nodes fit their content.
+- **Actual:** its height has to be told, and the application has to know the height of the header and of the bar at the
+  bottom, and how Nodis rounds a row's height at each scale.
+- **Steps:** a "table" with four rows and no "height" in a "scroll".
+- **Blocking:** no. Lab works the height out.
+
+## 29. A list's keys do nothing while a node in one of its rows has the focus
+
+- **Kind:** unclear API
+- **Where:** the "table" and "list" widgets with rows made of nodes
+- **Tried:** a click on a row's checkbox, then Ctrl+A.
+- **Expected:** all rows are selected: what a checkbox does not use itself goes to the list.
+- **Actual:** nothing happens until the list itself has the focus.
+- **Steps:** a "multi" list with a checkbox in each row; click one, then press Ctrl+A.
+- **Blocking:** no. Lab does it in a handler of NODIS_EVENT_TYPE_KEY_DOWN on the table.
+
+## 30. The button of a dangerous question looks as any other
+
+- **Kind:** missing feature
+- **Where:** nodis_window_confirm
+- **Tried:** "Delete the model xor?", with a red "Delete".
+- **Expected:** a way to say that the answer deletes something, for a button in the theme's "danger".
+- **Actual:** the button is always in the accent colour.
+- **Steps:** nodis_window_confirm with the button "Delete".
+- **Blocking:** no. Lab colours the node after the one that has the focus: it relies on the order of the two buttons.

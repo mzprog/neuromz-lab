@@ -7,6 +7,24 @@
 #include <stdio.h>
 #include <string.h>
 
+#define SPINNER_SIZE 16 /* beside a line of text */
+
+void lab_changer_build(lab_changer *c, nodis_node *head, double min_width, const nodis_theme *t) {
+    c->busy = lab_node(head, "spinner");
+    lab_num(c->busy, "size", SPINNER_SIZE);
+    lab_detach(c->busy);
+    c->outcome = lab_paragraph(head, "", t->text_muted);
+    lab_num(c->outcome, "grow", 1);
+    lab_num(c->outcome, "min_width", min_width);
+}
+
+void lab_changer_free(lab_changer *c) { nodis_node_free(c->busy); }
+
+static void set_waiting(lab_changer *c, int waiting) {
+    c->waiting = waiting;
+    lab_place(nodis_node_parent(c->outcome), c->busy, c->outcome, waiting);
+}
+
 void lab_changer_say(lab_changer *c, const char *text, nodis_color color) {
     lab_str(c->outcome, "text", text);
     lab_color(c->outcome, "color", color);
@@ -26,12 +44,12 @@ void lab_changer_ask(lab_changer *c, const char *title, const char *text, const 
                      void (*agreed)(void *user), void *user) {
     c->agreed = agreed;
     c->user = user;
-    lab_check(nodis_window_confirm(c->app->win, title, text, yes, no, on_answer, c));
+    lab_confirm(c->app->win, title, text, yes, no, on_answer, c);
 }
 
 void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, size_t count, lab_done_fn fn,
                        void *user) {
-    c->waiting = 1;
+    set_waiting(c, 1);
     snprintf(c->changed, sizeof c->changed, "%s", c->about);
     lab_changer_allow(c);
     lab_changer_say(c, what, nodis_window_theme(c->app->win)->text_muted);
@@ -41,7 +59,7 @@ void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, 
 int lab_changer_end(lab_changer *c, const char *error, const char *what) {
     const nodis_theme *t = nodis_window_theme(c->app->win);
     int is_there = !c->waiting || !strcmp(c->changed, c->about);
-    c->waiting = 0;
+    set_waiting(c, 0);
     lab_changer_allow(c);
     if (is_there) lab_changer_say(c, error ? error : what, error ? t->danger : t->success);
     else if (c->known(c->page)) lab_changer_say(c, "", t->text_muted);
@@ -49,5 +67,5 @@ int lab_changer_end(lab_changer *c, const char *error, const char *what) {
 }
 
 void lab_changer_show(lab_changer *c, const lab_status *s) {
-    if (s->connection == LAB_CONNECTION_CONNECTING) c->waiting = 0;
+    if (s->connection == LAB_CONNECTION_CONNECTING) set_waiting(c, 0);
 }

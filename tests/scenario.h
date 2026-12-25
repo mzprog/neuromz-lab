@@ -54,8 +54,8 @@ void copy_stored(const char *from, const char *to);
 /* The same with a dataset, and with the job j1: another one that ended as it, with this number. */
 void copy_dataset(const char *from, const char *to);
 void copy_first_job(int number);
-/* The same, as the k-th stage of n in the plan of this batch (n < 128). */
-void copy_first_job_as_stage(int number, const char *batch, int k, int n);
+/* The same, as the k-th stage of n in the plan of this batch (n < 128), which ended in this state. */
+void copy_first_job_as_stage(int number, const char *batch, int k, int n, const char *state);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */

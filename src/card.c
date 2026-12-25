@@ -26,6 +26,17 @@ nodis_node *lab_page_content(nodis_node *scroll, const nodis_theme *t) {
     return n;
 }
 
+nodis_node *lab_loading(const char *text, const nodis_theme *t) {
+    nodis_node *n = NULL, *spinner;
+    lab_check(nodis_node_create(&n, "loading"));
+    lab_str(n, "align", "center");
+    lab_num(n, "padding", t->spacing[6]);
+    spinner = lab_node(n, "spinner");
+    lab_str(spinner, "text", text);
+    lab_color(spinner, "color", t->accent);
+    return n;
+}
+
 nodis_node *lab_step(nodis_node *way, const char *text, const nodis_theme *t) {
     nodis_node *n = lab_quiet_button(way, text, t);
     lab_muted(way, "›", t);

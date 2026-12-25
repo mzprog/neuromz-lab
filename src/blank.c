@@ -26,7 +26,6 @@ void lab_blank_build(lab_blank *m, struct lab_app *app, const nodis_theme *t, co
     m->app = app;
     m->local_title = local_title;
     m->local_text = local_text;
-    m->coming = coming;
     lab_check(nodis_node_create(&m->view, "scroll")); /* (an error may be long, and the window low) */
     lab_num(m->view, "grow", 1);
     lab_num(m->view, "padding", t->spacing[5]);
@@ -39,6 +38,8 @@ void lab_blank_build(lab_blank *m, struct lab_app *app, const nodis_theme *t, co
     lab_num(panel, "gap", t->spacing[1]);
     m->title = lab_wrap(lab_heading(panel, "", t->font_large));
     m->text = lab_paragraph(panel, "", t->text);
+    m->waits = lab_node(panel, "spinner");
+    lab_str(m->waits, "text", coming);
     m->buttons = lab_row(middle, "buttons");
     lab_num(m->buttons, "gap", t->spacing[2]);
     lab_spacer(m->buttons);
@@ -52,6 +53,8 @@ void lab_blank_build(lab_blank *m, struct lab_app *app, const nodis_theme *t, co
 
 void lab_blank_free(lab_blank *m) {
     nodis_node_free(m->retry);
+    nodis_node_free(m->text);
+    nodis_node_free(m->waits);
     nodis_node_free(m->view);
 }
 
@@ -64,6 +67,8 @@ void lab_blank_show(lab_blank *m, const lab_status *s) {
     else if (s->local) snprintf(title, sizeof title, "%s", m->local_title);
     else snprintf(title, sizeof title, "Connecting to %s", s->host);
     lab_str(m->title, "text", title);
-    lab_str(m->text, "text", lost ? s->error : s->local ? m->local_text : m->coming);
+    lab_str(m->text, "text", lost ? s->error : m->local_text);
+    lab_place(nodis_node_parent(m->title), m->text, NULL, lost || s->local);
+    lab_place(nodis_node_parent(m->title), m->waits, NULL, !lost && !s->local);
     lab_place(m->buttons, m->retry, NULL, lost);
 }

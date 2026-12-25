@@ -69,7 +69,7 @@ static void prune(void *user) {
     lab_prune *x = user;
     lab_change c;
     put_change(x, &c, 0);
-    lab_changer_start(x->changer, "Asking the server…", &c, 1, on_pruned, x);
+    lab_changer_start(x->changer, "Deleting the jobs…", &c, 1, on_pruned, x);
 }
 
 /* what is asked for, in words: "Those of the project music that failed, more than 3d ago, on the model xor." */

@@ -13,8 +13,9 @@ typedef struct lab_blank {
     struct lab_app *app;
     nodis_node *view;
     nodis_node *title, *text;
+    nodis_node *waits;     /* in place of the text while it connects */
     nodis_node *buttons, *switch_profile, *retry; /* `retry` is there when the connection is lost */
-    const char *local_title, *local_text, *coming;
+    const char *local_title, *local_text;
 } lab_blank;
 
 /* It is not in the tree yet. For this computer it says the first two; while it connects, `coming`. */

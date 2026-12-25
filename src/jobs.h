@@ -16,7 +16,8 @@ typedef struct lab_jobs_page {
     nodis_node *prune;
     nodis_node *list_view, *content;
     nodis_node *about;     /* "The jobs of the project music", or why there are none to see */
-    nodis_node *known;     /* the table, once the server told */
+    nodis_node *loading;   /* until the server told, in place of these two: */
+    nodis_node *known;     /* the table */
     lab_items items;
     lab_blank message;     /* why there is no list */
     lab_job_view one;      /* a job; under its page the monitor, when that was opened from there */

@@ -1,9 +1,12 @@
 /* table.h — a table of things, a row for each: sorted by a click on a column's title, filtered by what is typed in its
- * search field and by a choice beside it, and in pages of LAB_TABLE_PAGE rows. A row can be opened, has a checkbox
- * and a menu when something can be done with it, and may have others under it, which it shows or hides (table.c).
+ * search field and by a choice beside it, and in pages of LAB_TABLE_PAGE rows (table.c).
  *
- * The things stay the owner's: the table asks for what it shows. A row stays for as long as what it is about is on
- * the page, so that it keeps the focus and a press on it when a status comes. */
+ * The rows are those of Nodis's "table": a click selects one, with Ctrl and Shift several, within the page. Its name,
+ * a double click or Enter opens it. It has a checkbox and a menu when something can be done with it, and may have
+ * others under it, which it shows or hides.
+ *
+ * The things stay the owner's: the table asks for what it shows. What is selected, open or current is remembered by
+ * its name, so it stays that when a status brings others. */
 #ifndef LAB_TABLE_H
 #define LAB_TABLE_H
 
@@ -14,7 +17,12 @@
 #include <stddef.h>
 
 #define LAB_TABLE_PAGE 50
+#define LAB_TABLE_MOST 100 /* the most rows that a page can have */
+#define LAB_TABLE_NAME 256 /* bytes of a name */
 #define LAB_TABLE_COLUMNS 11
+
+/* the parts of a row beside its columns */
+enum { LAB_TABLE_CHECKBOX = -1, LAB_TABLE_MENU = -2 };
 
 typedef struct lab_table_column {
     const char *title;
@@ -28,7 +36,7 @@ typedef struct lab_table_column {
 /* What the table is about. The functions are asked about the i-th thing, 0 <= i < the count of lab_table_show. */
 typedef struct lab_table_kind {
     const char *one, *many; /* "model", "models" */
-    lab_table_column columns[LAB_TABLE_COLUMNS]; /* the first is what a click opens */
+    lab_table_column columns[LAB_TABLE_COLUMNS]; /* the first is what opens it */
     size_t column_count;
     size_t sort;        /* the column that it is sorted by at first (column_count: none, it is as its owner has it), */
     int is_descending;  /* and how */
@@ -43,14 +51,18 @@ typedef struct lab_table_kind {
     int (*number)(void *user, size_t i, int what, long long *out);
     int (*may_select)(void *user, size_t i);                  /* NULL: nothing can be selected */
     int (*has_menu)(void *user, size_t i);                    /* it has the button at the end; NULL: none has */
-    void (*open)(void *user, size_t i);                       /* it was clicked; NULL: it opens nothing */
-    void (*menu)(void *user, size_t i, nodis_node *button);   /* the button was clicked: its menu shall open there */
+    void (*open)(void *user, size_t i);                       /* its name was clicked; NULL: nothing opens */
+    /* The button was clicked: its menu shall open there. (With a text for the button, Enter does the same as it, if
+     * nothing opens: there is no button then.) */
+    void (*menu)(void *user, size_t i, nodis_node *button);
     void (*selected)(void *user);                             /* others are selected now; NULL as may_select */
 
     /* what is chosen beside the search, ended by a NULL, the first of them for all things; NULL: there is no choice */
     const char *const *choices;
     int (*passes)(void *user, size_t i, size_t choice); /* it is there with this one (never asked about the first) */
     size_t page;                                        /* the rows of a page; 0: LAB_TABLE_PAGE */
+    /* The column begins with this state of a job, in its colour; NULL: it has none. (NULL for all: none has.) */
+    const char *(*state)(void *user, size_t i, int what);
 } lab_table_kind;
 
 typedef struct lab_table {
@@ -62,7 +74,8 @@ typedef struct lab_table {
     nodis_node *total;           /* "12 of 1,000 models" */
     nodis_node *tools;           /* what can be done with those that are selected; in the view only while some are, */
     nodis_node *selected_count, *select_all, *clear; /* with these before what the owner put there */
-    nodis_node *panel, *head, *all, *titles[LAB_TABLE_COLUMNS], *rows;
+    nodis_node *all;             /* the checkbox for the whole page; there while something on it can be selected */
+    nodis_node *panel, *table;   /* Nodis's, made anew when other columns show */
     nodis_node *none;            /* in place of the panel: that there is nothing */
     nodis_node *pager, *previous, *page_text, *next; /* there when there is more than one page */
 
@@ -75,6 +88,15 @@ typedef struct lab_table {
     size_t shown;       /* how many that are */
     size_t selectable;  /* and how many of them can be selected */
     double widths[LAB_TABLE_COLUMNS]; /* 0: the column does not show */
+    int parts[LAB_TABLE_COLUMNS + 2]; /* what the columns of Nodis's table are: these, the checkbox and the menu */
+    int part_count;
+    double width, scale;              /* of the panel, and how many pixels one is */
+
+    char names[LAB_TABLE_MOST][LAB_TABLE_NAME]; /* what the rows of the page are about */
+    size_t named;
+    char pressed[LAB_TABLE_NAME]; /* what the mouse was pressed on; "": a key does what is done */
+    int adds;                     /* what the user selects now is selected with the rest, on all pages */
+    int passes;                   /* until the current row is brought into view; 0: it is not to be */
 } lab_table;
 
 void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const lab_table_kind *kind, void *user);
@@ -86,14 +108,15 @@ void lab_table_reset(lab_table *t);
 void lab_table_show(lab_table *t, size_t count);
 /* Show all of it from its first page on: nothing is searched for, and nothing chosen. It stays sorted as it is. */
 void lab_table_show_all(lab_table *t);
-/* Show the page with this one, and give its name the focus. (It may be gone: then nothing happens.) */
+/* Show the page with this one, make it the current row, and give the table the focus. (It may be gone: then nothing
+ * happens.) */
 void lab_table_focus(lab_table *t, const char *name);
 /* The title of the tab that has a table: "Jobs (12)". */
 void lab_table_title(nodis_node *tab, const char *name, size_t count);
 /* Nothing is known of them now: the rows stay as they are, and do nothing. */
 void lab_table_hold(lab_table *t);
 
-/* its row, if it is on the page */
+/* its row, if it is on the page and was laid out: it has a cell for each of `parts` */
 nodis_node *lab_table_row(const lab_table *t, const char *name);
 /* which one has this name; `count`: none */
 size_t lab_table_find(const lab_table *t, const char *name);

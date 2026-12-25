@@ -106,10 +106,11 @@ static void on_changed(const char *error, void *user) {
 
 static void change(lab_model_view *v, lab_change_kind kind) {
     lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
+    const char *what = kind == LAB_CHANGE_LOAD ? "Loading…" : kind == LAB_CHANGE_UNLOAD ? "Unloading…" : "Deleting…";
     c.kind = v->doing = kind;
     c.name = v->name;
     c.flag = kind == LAB_CHANGE_DELETE_LATEST;
-    lab_changer_start(&v->changer, "Asking the server…", &c, 1, on_changed, v);
+    lab_changer_start(&v->changer, what, &c, 1, on_changed, v);
 }
 
 static void delete_model(void *user) { change(user, LAB_CHANGE_DELETE_MODEL); }
@@ -155,7 +156,6 @@ static void ask_to_delete(lab_model_view *v, lab_model_action a) {
 static void on_form_done(void *user, const char *text) {
     lab_model_view *v = user;
     if (v->target.action == LAB_MODEL_RENAME) lab_models_page_open(&v->app->models, v->target.other);
-    v->is_asking = 0;
     lab_changer_end(&v->changer, NULL, text);
 }
 
@@ -308,6 +308,10 @@ static int job_number(void *user, size_t i, int what, long long *out) {
     return lab_job_number(&known(user)->jobs[i], what, out);
 }
 
+static const char *job_state(void *user, size_t i, int what) {
+    return what == LAB_JOB_STATE ? lab_job_state(&known(user)->jobs[i]) : NULL;
+}
+
 static void open_job(void *user, size_t i) {
     const lab_model_view *v = user;
     lab_app_open_job(v->app, known(v)->jobs[i].id);
@@ -333,25 +337,26 @@ static int may_set(void *user, size_t i) {
 static const lab_table_kind layers_kind = {
     "layer", "layers",
     {{"#", 56, 0, 0, 0, LAYER_NUMBER}, {"Layer", 200, 1, 0, 0, LAYER_TEXT}, {"Parameters", 130, 0, 1, 0, LAYER_PARAMS}},
-    3, 0, 0, NULL, -1, layer_name, NULL, layer_cell, layer_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    3, 0, 0, NULL, -1, layer_name, NULL, layer_cell, layer_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL};
 
 static const lab_table_kind jobs_kind = {
     "job", "jobs",
     {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
-     {"Kind", 90, 0, 0, 560, LAB_JOB_TYPE},
+     {"Kind", 90, 0, 0, 500, LAB_JOB_TYPE},
      {"State", 100, 0, 0, 0, LAB_JOB_STATE},
      {"Progress", 130, 1, 0, 0, LAB_JOB_PROGRESS},
-     {"Stage", 70, 0, 0, 900, LAB_JOB_STAGE},
-     {"Data", 110, 1, 0, 460, LAB_JOB_DATASET},
-     {"Saved version", 130, 0, 0, 800, LAB_JOB_VERSION},
-     {"Created", 140, 0, 0, 660, LAB_JOB_CREATED}},
-    8, 8, 0, NULL, -1, job_name, NULL, job_cell, job_number, NULL, NULL, open_job, NULL, NULL, NULL, NULL, 0};
+     {"Stage", 76, 0, 0, 850, LAB_JOB_STAGE},
+     {"Data", 110, 1, 0, 410, LAB_JOB_DATASET},
+     {"Saved version", 130, 0, 0, 770, LAB_JOB_VERSION},
+     {"Created", 140, 0, 0, 640, LAB_JOB_CREATED}},
+    8, 8, 0, NULL, -1, job_name, NULL, job_cell, job_number, NULL, NULL, open_job, NULL, NULL, NULL, NULL, 0,
+    job_state};
 
 static const lab_table_kind settings_kind = {
     "setting", "settings",
     {{"Setting", 140, 0, 0, 0, SETTING_NAME}, {"Value", 160, 1, 0, 0, SETTING_VALUE}},
     2, 2, 0, "Edit", -1, setting_name, NULL, setting_cell, setting_number, NULL, may_set, NULL, open_setting,
-    NULL, NULL, NULL, 0};
+    NULL, NULL, NULL, 0, NULL};
 
 /* ------------------------------------------------------------ what it says */
 
@@ -439,9 +444,7 @@ static void build_bar(lab_model_view *v, const nodis_theme *t) {
     v->way = lab_row(head, "way");
     lab_check(nodis_node_set_bool(v->way, "flex_wrap", 1)); /* (names can be long) */
     lab_num(v->way, "gap", t->spacing[2]);
-    v->changer.outcome = lab_paragraph(head, "", t->text_muted);
-    lab_num(v->changer.outcome, "grow", 1);
-    lab_num(v->changer.outcome, "min_width", OUTCOME_MIN_WIDTH);
+    lab_changer_build(&v->changer, head, OUTCOME_MIN_WIDTH, t);
 }
 
 static void build_actions(lab_model_view *v, const nodis_theme *t) {
@@ -508,6 +511,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
     lab_num(v->lines, "max_width", DETAILS_WIDTH);
     lab_num(v->lines, "gap", t->spacing[2]);
     lab_detach(v->known);
+    v->loading = lab_loading("Loading the model", t);
 }
 
 void lab_model_view_free(lab_model_view *v) {
@@ -520,6 +524,8 @@ void lab_model_view_free(lab_model_view *v) {
     lab_items_free(&v->versions);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
     nodis_node_free(v->known);
+    nodis_node_free(v->loading);
+    lab_changer_free(&v->changer);
     nodis_node_free(v->view);
 }
 
@@ -550,15 +556,16 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
     lab_changer_show(&v->changer, s);
     show_tabs(v);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
+    lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, m != NULL);
     place_actions(v);
     if (m) {
         show_hero(v, m);
         show_details(v, m);
     }
-    if (m && v->is_asking) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
+    if (m && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
     if (!m) lab_changer_say(&v->changer, s->model->error, theme_of(v)->danger);
-    v->is_asking = 0;
+    v->is_refused = !m;
     lab_changer_allow(&v->changer);
 }
 
@@ -598,7 +605,8 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_detach(v->known);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) lab_detach(v->actions[i]);
     lab_detach(v->monitor);
-    v->is_asking = 1;
-    lab_changer_say(&v->changer, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
+    lab_place(v->content, v->loading, NULL, name[0] != '\0');
+    v->is_refused = 0;
+    lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
     lab_changer_allow(&v->changer);
 }

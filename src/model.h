@@ -29,14 +29,15 @@ typedef struct lab_model_view {
     lab_hero hero;
     nodis_node *actions[LAB_MODEL_ACTION_COUNT]; /* its buttons */
     nodis_node *monitor; /* before them, while there is a plan, or a job that has not ended */
-    nodis_node *known;  /* all below the hero, once the server told */
+    nodis_node *loading; /* until the server told, in place of this: */
+    nodis_node *known;  /* all below the hero */
     nodis_node *tabs, *tab[LAB_MODEL_TAB_COUNT];
     lab_table layers, jobs, settings; /* in their tabs, */
     lab_items versions;               /* as these */
     nodis_node *details, *lines;      /* what else is known, closed at first */
 
     char name[130];     /* the model; "": none is open */
-    int is_asking;      /* the outcome says that the server is asked about the model */
+    int is_refused;     /* the outcome says why the server does not show the model */
     lab_changer changer;
     lab_details list;   /* what that knows: the versions */
     lab_change_kind doing;   /* the last change */

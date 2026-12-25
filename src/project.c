@@ -69,7 +69,7 @@ static void on_use(nodis_event *ev, void *user) {
     lab_change c = {LAB_CHANGE_USE, NULL, NULL, NULL, 0, 0, NULL};
     (void)ev;
     c.name = v->name;
-    change(v, "Asking the server…", &c, on_used);
+    change(v, "Switching the project…", &c, on_used);
 }
 
 static void on_default_used(const char *error, void *user) {
@@ -79,7 +79,7 @@ static void on_default_used(const char *error, void *user) {
 static void on_use_default(nodis_event *ev, void *user) {
     static const lab_change c = {LAB_CHANGE_USE, NULL, NULL, NULL, 0, 0, NULL}; /* (the name "") */
     (void)ev;
-    change(user, "Asking the server…", &c, on_default_used);
+    change(user, "Switching the project…", &c, on_default_used);
 }
 
 static void on_deleted(const char *error, void *user) {
@@ -151,7 +151,7 @@ static void on_give(nodis_event *ev, void *user) {
         say(v, *c.other ? why : "Type the name of a user first", theme_of(v)->danger);
         return;
     }
-    change(v, "Asking the server…", &c, on_member_set);
+    change(v, "Changing the members…", &c, on_member_set);
 }
 
 static void revoke(void *user) {
@@ -159,7 +159,7 @@ static void revoke(void *user) {
     lab_change c = {LAB_CHANGE_REVOKE, NULL, NULL, NULL, 0, 0, NULL};
     c.name = v->name;
     c.other = v->member;
-    change(v, "Asking the server…", &c, on_member_set);
+    change(v, "Changing the members…", &c, on_member_set);
 }
 
 /* the user of a member */
@@ -194,7 +194,7 @@ static void set_limit(void *user, const char *key, const char *value) {
     c.name = v->name;
     c.other = key;
     c.value = value;
-    change(v, "Asking the server…", &c, on_limit_set);
+    change(v, "Changing the limit…", &c, on_limit_set);
 }
 
 /* the limits that can be changed: all of them */
@@ -358,8 +358,7 @@ static void build_bar(lab_project_view *v, const nodis_theme *t) {
     nodis_node *bar = lab_page_head(v->view, t);
     v->back = lab_quiet_button(bar, "All projects", t);
     lab_on_click(v->back, on_back, v);
-    v->changer.outcome = lab_paragraph(bar, "", t->text_muted);
-    lab_num(v->changer.outcome, "grow", 1);
+    lab_changer_build(&v->changer, bar, 0, t);
 }
 
 static void build_hero(lab_project_view *v, const nodis_theme *t) {
@@ -447,6 +446,7 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
     build_tabs(v, t);
     build_limits(v, t);
     lab_detach(v->known);
+    v->loading = lab_loading("Loading the project", t);
 }
 
 void lab_project_view_free(lab_project_view *v) {
@@ -456,6 +456,8 @@ void lab_project_view_free(lab_project_view *v) {
     nodis_node_free(v->form);
     nodis_node_free(v->show_all);
     nodis_node_free(v->known);
+    nodis_node_free(v->loading);
+    lab_changer_free(&v->changer);
     nodis_node_free(v->use);
     nodis_node_free(v->use_default);
     nodis_node_free(v->remove);
@@ -479,6 +481,7 @@ void lab_project_view_show(lab_project_view *v, const lab_status *s) {
     if (d && !was_known) lab_setform_reset(&v->limits); /* (it had another project's) */
     if (d && !was_known && !v->changer.waiting) say(v, "", theme_of(v)->text_muted);
     if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger);
+    if (s->details && !strcmp(s->details->name, v->name)) lab_detach(v->loading);
     lab_changer_allow(&v->changer);
 }
 
@@ -500,6 +503,7 @@ void lab_project_view_open(lab_project_view *v, const char *name) {
     lab_check(nodis_node_set_int(v->tabs, "selected", LAB_ITEMS_MODELS));
     lab_check(nodis_node_clear_state(v->limits_section, NODIS_STATE_OPEN));
     lab_detach(v->known);
-    say(v, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
+    lab_place(v->content, v->loading, NULL, name[0] != '\0');
+    say(v, "", theme_of(v)->text_muted);
     lab_changer_allow(&v->changer);
 }

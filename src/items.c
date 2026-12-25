@@ -138,6 +138,10 @@ static int job_number(void *user, size_t i, int what, long long *out) {
     return lab_job_number(&lab_items_known(user)->jobs[i], what, out);
 }
 
+static const char *job_state(void *user, size_t i, int what) {
+    return what == LAB_JOB_STATE ? lab_job_state(&lab_items_known(user)->jobs[i]) : NULL;
+}
+
 /* the states that `jobs list --state` knows, after what `jobs queue` lists */
 static const char *const job_choices[] = {"All states", "In the queue", "queued", "held", "preparing", "running",
                                           "succeeded", "failed", "cancelled", "interrupted", NULL};
@@ -160,7 +164,7 @@ static void use_and_open(void *user) {
     lab_items *x = user;
     lab_change c = {LAB_CHANGE_USE, NULL, NULL, NULL, 0, 0, NULL};
     c.name = x->project;
-    lab_changer_start(x->changer, "Asking the server…", &c, 1, on_used, x);
+    lab_changer_start(x->changer, "Switching the project…", &c, 1, on_used, x);
 }
 
 static void remember(lab_items *x, size_t i) {
@@ -250,69 +254,70 @@ static void show_bulk(void *user) {
 }
 
 /* the functions of a table of models */
-#define OF_MODELS model_cell, model_number, may_select, has_menu, open_model, open_menu, show_bulk, NULL, NULL, 0
+#define OF_MODELS model_cell, model_number, may_select, has_menu, open_model, open_menu, show_bulk, NULL, NULL, 0, NULL
 #define OF_JOBS job_cell, job_number, may_select, has_menu, open_job, open_menu, show_bulk
 
 static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
     [LAB_ITEMS_MODELS] = {"model", "models",
                           {{"Name", 130, 1, 0, 0, MODEL_NAME},
-                           {"Versions", 120, 0, 0, 0, MODEL_VERSIONS},
-                           {"Size", 100, 0, 1, 0, MODEL_SIZE},
+                           {"Versions", 114, 0, 0, 0, MODEL_VERSIONS},
+                           {"Size", 88, 0, 1, 0, MODEL_SIZE},
                            {"Owner", 100, 0, 0, 660, MODEL_OWNER},
-                           {"Made by", 80, 0, 0, 740, MODEL_JOB},
+                           {"Made by", 96, 0, 0, 760, MODEL_JOB},
                            {"Changed", 140, 0, 0, 560, MODEL_CHANGED}},
                           6, 0, 0, NULL, 1, name_at, is_version, OF_MODELS},
     [LAB_ITEMS_DATASETS] = {"dataset", "datasets",
                             {{"Name", 130, 1, 0, 0, DATASET_NAME},
                              {"Type", 70, 0, 0, 0, DATASET_FORMAT},
-                             {"Size", 100, 0, 1, 0, DATASET_SIZE},
+                             {"Size", 88, 0, 1, 0, DATASET_SIZE},
                              {"Uploaded by", 120, 0, 0, 640, DATASET_OWNER},
-                             {"Created", 140, 0, 0, 510, DATASET_CREATED}},
+                             {"Created", 140, 0, 0, 520, DATASET_CREATED}},
                             5, 0, 0, NULL, -1, name_at, NULL, dataset_cell, dataset_number, may_select, has_menu,
-                            open_dataset, open_menu, show_bulk, NULL, NULL, 0},
+                            open_dataset, open_menu, show_bulk, NULL, NULL, 0, NULL},
     [LAB_ITEMS_JOBS] = {"job", "jobs",
                         {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
                          {"Model", 110, 1, 0, 0, LAB_JOB_MODEL},
                          {"Kind", 100, 0, 0, 570, LAB_JOB_TYPE},
                          {"State", 100, 0, 0, 0, LAB_JOB_STATE},
-                         {"Data", 110, 1, 0, 460, LAB_JOB_DATASET},
-                         {"Owner", 100, 0, 0, 800, LAB_JOB_OWNER},
-                         {"Created", 140, 0, 0, 700, LAB_JOB_CREATED}},
-                        7, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, NULL, NULL, 0},
+                         {"Data", 110, 1, 0, 470, LAB_JOB_DATASET},
+                         {"Owner", 100, 0, 0, 810, LAB_JOB_OWNER},
+                         {"Created", 140, 0, 0, 710, LAB_JOB_CREATED}},
+                        7, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, NULL, NULL, 0, job_state},
     [LAB_ITEMS_CURRENT] = {"model", "models",
                            {{"Name", 130, 1, 0, 0, MODEL_NAME},
                             {"Parameters", 110, 0, 1, 800, MODEL_PARAMS},
-                            {"Versions", 120, 0, 0, 0, MODEL_VERSIONS},
-                            {"Size", 100, 0, 1, 0, MODEL_SIZE},
-                            {"With versions", 130, 0, 1, 560, MODEL_TOTAL},
-                            {"Owner", 100, 0, 0, 980, MODEL_OWNER},
-                            {"Made by", 80, 0, 0, 880, MODEL_JOB},
+                            {"Versions", 114, 0, 0, 0, MODEL_VERSIONS},
+                            {"Size", 88, 0, 1, 0, MODEL_SIZE},
+                            {"With versions", 130, 0, 1, 550, MODEL_TOTAL},
+                            {"Owner", 100, 0, 0, 1000, MODEL_OWNER},
+                            {"Made by", 96, 0, 0, 900, MODEL_JOB},
                             {"Changed", 140, 0, 0, 690, MODEL_CHANGED}},
                            8, 0, 0, NULL, 2, name_at, is_version, OF_MODELS},
     [LAB_ITEMS_VERSIONS] = {"saved version", "saved versions",
                             {{"Name", 130, 1, 0, 0, MODEL_NAME},
                              {"Loss", 110, 0, 1, 560, MODEL_LOSS},
-                             {"Validation loss", 130, 0, 1, 680, MODEL_VAL},
-                             {"Size", 100, 0, 1, 0, MODEL_SIZE},
-                             {"Owner", 100, 0, 0, 860, MODEL_OWNER},
-                             {"Made by", 80, 0, 0, 760, MODEL_JOB},
-                             {"Changed", 140, 0, 0, 440, MODEL_CHANGED}},
+                             {"Validation loss", 130, 0, 1, 690, MODEL_VAL},
+                             {"Size", 88, 0, 1, 0, MODEL_SIZE},
+                             {"Owner", 100, 0, 0, 880, MODEL_OWNER},
+                             {"Made by", 96, 0, 0, 780, MODEL_JOB},
+                             {"Changed", 140, 0, 0, 450, MODEL_CHANGED}},
                             7, 6, 1, NULL, -1, name_at, NULL, OF_MODELS},
     [LAB_ITEMS_QUEUE] = {"job", "jobs",
                          {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
                           {"Model", 110, 1, 0, 0, LAB_JOB_MODEL},
-                          {"Kind", 100, 0, 0, 880, LAB_JOB_TYPE},
+                          {"Kind", 100, 0, 0, 900, LAB_JOB_TYPE},
                           {"State", 100, 0, 0, 0, LAB_JOB_STATE},
-                          {"Stage", 70, 0, 0, 780, LAB_JOB_STAGE},
+                          {"Stage", 76, 0, 0, 800, LAB_JOB_STAGE},
                           {"Data", 110, 1, 0, 620, LAB_JOB_DATASET},
-                          {"Progress", 150, 0, 0, 500, LAB_JOB_HOW_FAR},
-                          {"Started", 140, 0, 0, 1020, LAB_JOB_STARTED},
+                          {"Progress", 150, 0, 0, 510, LAB_JOB_HOW_FAR},
+                          {"Started", 140, 0, 0, 1040, LAB_JOB_STARTED},
                           {"Duration", 100, 0, 0, 720, LAB_JOB_DURATION},
-                          {"Queue", 70, 0, 0, 1090, LAB_JOB_PLACE},
-                          {"Owner", 100, 0, 0, 1190, LAB_JOB_OWNER}},
-                         11, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, job_choices, job_passes, 0},
+                          {"Queue", 80, 0, 0, 1120, LAB_JOB_PLACE},
+                          {"Owner", 100, 0, 0, 1220, LAB_JOB_OWNER}},
+                         11, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, job_choices, job_passes, 0,
+                         job_state},
     [LAB_ITEMS_JOB] = {"job", "jobs", {{"Job", 64, 1, 0, 0, LAB_JOB_ID}}, 1, 0, 1, NULL, -1, name_at, NULL, OF_JOBS,
-                       NULL, NULL, 0},
+                       NULL, NULL, 0, NULL},
 };
 
 /* --------------------------------------------------------------- building */
@@ -327,7 +332,7 @@ void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nod
     for (k = 0; all[k].text; k++) {
         if (!all[k].is_bulk) continue;
         x->bulk[k] = lab_quiet_button(x->table.tools, all[k].text, t);
-        if (!strcmp(all[k].done, "deleted")) lab_color(x->bulk[k], "color", t->danger);
+        if (!strncmp(all[k].text, "Delete", 6)) lab_color(x->bulk[k], "color", t->danger);
         lab_on_click(x->bulk[k], on_bulk, x);
         lab_detach(x->bulk[k]);
     }

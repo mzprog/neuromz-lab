@@ -10,6 +10,9 @@
 nodis_node *lab_page_head(nodis_node *parent, const nodis_theme *t);
 /* the content of what scrolls under it */
 nodis_node *lab_page_content(nodis_node *scroll, const nodis_theme *t);
+/* What is in the place of something that the server is asked for, with a few words about that. It is not in the tree
+ * yet. */
+nodis_node *lab_loading(const char *text, const nodis_theme *t);
 /* add a step to the way back, "Models ›": returns its button */
 nodis_node *lab_step(nodis_node *way, const char *text, const nodis_theme *t);
 

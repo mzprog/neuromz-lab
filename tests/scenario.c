@@ -161,19 +161,35 @@ void copy_first_job(int number) {
     SDL_free(job);
 }
 
+/* job with this in it (it is there once) as that: to free with SDL_free; job is freed */
+static char *replaced(char *job, const char *old, const char *now) {
+    char *at = strstr(job, old), *copy;
+    size_t n = strlen(job) + strlen(now) + 1;
+    CHECK(at != NULL);
+    if (!at) return job;
+    *at = '\0';
+    copy = SDL_malloc(n);
+    snprintf(copy, n, "%s%s%s", job, now, at + strlen(old));
+    SDL_free(job);
+    return copy;
+}
+
 /* Its request has the stage: a map (in MessagePack, as hex digits), which gets one entry more. */
-void copy_first_job_as_stage(int number, const char *batch, int k, int n) {
-    static const char before[] = "\"batch\":\"\"", request[] = "\"request_mp\":\"8";
-    char *job = load_first_job(), *copy = NULL, *b = strstr(job, before), *r = strstr(job, request), *end;
+void copy_first_job_as_stage(int number, const char *batch, int k, int n, const char *state) {
+    static const char request[] = "\"request_mp\":\"8";
+    char *job = load_first_job(), old[40], now[100], *r = strstr(job, request);
     unsigned entries = 0;
-    CHECK(b && r && b < r && sscanf(r + strlen(request), "%1x", &entries) == 1 && entries < 15);
-    end = strchr(r + strlen(request), '"');
-    *b = *r = *end = '\0';
-    SDL_asprintf(&copy, "%s\"batch\":\"%s\"%s%s%x%sa5737461676582a16b%02xa16e%02x\"%s", after_number(job), batch,
-                 b + strlen(before), request, entries + 1, r + strlen(request) + 1, k, n, end + 1);
-    CHECK(copy != NULL);
-    if (copy) write_job(number, copy);
-    SDL_free(copy);
+    CHECK(r && sscanf(r + strlen(request), "%1x", &entries) == 1 && entries < 15);
+    snprintf(old, sizeof old, "%s%x", request, entries);
+    snprintf(now, sizeof now, "%s%x", request, entries + 1);
+    job = replaced(job, old, now);
+    snprintf(now, sizeof now, "a5737461676582a16b%02xa16e%02x\"}", k, n);
+    job = replaced(job, "\"}", now); /* (at the end) */
+    snprintf(now, sizeof now, "\"batch\":\"%s\"", batch);
+    job = replaced(job, "\"batch\":\"\"", now);
+    snprintf(now, sizeof now, "\"state\":\"%s\"", state);
+    job = replaced(job, "\"state\":\"succeeded\"", now);
+    write_job(number, after_number(job));
     SDL_free(job);
 }
 
@@ -344,12 +360,30 @@ int are_refreshed(void) {
 }
 double refresh_ms(void) { return best_ms; }
 
+/* What waits for the server shows that it does, and nothing else does; what is loading is not there yet. */
+static void check_spinners(void) {
+    const lab_changer *const changers[] = {&app->projects.one.changer, &app->models.changer, &app->models.one.changer,
+                                           &app->jobs.changer, &app->jobs.one.changer};
+    const nodis_node *const views[][2] = {{app->projects.one.loading, app->projects.one.known},
+                                          {app->models.loading, app->models.known},
+                                          {app->models.one.loading, app->models.one.known},
+                                          {app->jobs.loading, app->jobs.known},
+                                          {app->jobs.one.loading, app->jobs.one.known},
+                                          {app->jobs.plan.loading, app->jobs.plan.known}};
+    size_t i;
+    for (i = 0; i < COUNT(changers); i++)
+        CHECK((nodis_node_parent(changers[i]->busy) != NULL) == (changers[i]->waiting != 0));
+    for (i = 0; i < COUNT(views); i++)
+        CHECK(!nodis_node_parent((nodis_node *)views[i][0]) || !nodis_node_parent((nodis_node *)views[i][1]));
+}
+
 static void on_pass(void *user) {
     Uint64 now = SDL_GetTicks(), pass = SDL_GetTicksNS() - last_pass;
     (void)user;
     if (pass > longest_pass) longest_pass = pass;
     if (pass > longest_measured) longest_measured = pass;
     CHECK(!shows_internals(nodis_window_root(app->win)));
+    check_spinners();
     if (next->until) {
         int so = next->until();
         if (so && !was_so) {

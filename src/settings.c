@@ -155,7 +155,7 @@ static void on_answer(nodis_window *win, nodis_dialog_result result, void *user)
 /* Call agreed(s) if the user clicks the button `yes`. */
 static void ask(lab_settings *s, const char *title, const char *text, const char *yes, void (*agreed)(lab_settings *)) {
     s->agreed = agreed;
-    lab_check(nodis_window_confirm(s->app->win, title, text, yes, NULL, on_answer, s));
+    lab_confirm(s->app->win, title, text, yes, NULL, on_answer, s);
 }
 
 static void load_wanted(lab_settings *s) {

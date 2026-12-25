@@ -212,17 +212,22 @@ static void at_narrow_list(void) {
 /* the Models page with names that are as long as can be: the list, a model, a version of it, the dialogs and the
  * question; beside the whole side menu, and beside the narrow one */
 static lab_model_view *model(void) { return &app->models.one; }
-/* The columns fit in a table that is as wide as each of them asks for before it shows. */
+/* The columns fit in a table that is as wide as each of them asks for before it shows, and their titles fit in them,
+ * with the arrow of the order. */
 static void check_columns(const lab_table *t) {
     const lab_table_kind *k = t->kind;
-    double ends = (k->may_select ? 32 : 8) + (!k->has_menu ? 8 : k->button ? 72 : 36), width;
+    double ends = (k->may_select ? 40 : 0) + (!k->has_menu ? 0 : k->button ? 72 : 44), width, height;
     size_t i, j;
     for (i = 0; i < k->column_count; i++) {
+        nodis_window_measure_text(app->win, k->columns[i].title, 0, NULL, NULL, 0, &width, &height);
+        CHECK(k->columns[i].width >= width + 36);
+        if (k->columns[i].width < width + 36)
+            fprintf(stderr, "  %s, %s: %g, needs %g\n", k->many, k->columns[i].title, k->columns[i].width, width + 36);
         width = ends;
         for (j = 0; j < k->column_count; j++)
             if (k->columns[j].from <= k->columns[i].from) width += k->columns[j].width;
-        CHECK(width <= SDL_max(k->columns[i].from, 418)); /* (none is narrower) */
-        if (width > SDL_max(k->columns[i].from, 418))
+        CHECK(width <= SDL_max(k->columns[i].from, 416)); /* (none is narrower) */
+        if (width > SDL_max(k->columns[i].from, 416))
             fprintf(stderr, "  %s, %s: %g\n", k->many, k->columns[i].title, width);
     }
 }
@@ -281,8 +286,7 @@ static int tabs_seen(void) {
     return 0;
 }
 static void edit_setting(void) {
-    lab_focus(nodis_node_last_child(nodis_node_first_child(model()->settings.rows)));
-    press(SDLK_RETURN);
+    activate(part_in(&model()->settings, model()->settings.names[0], LAB_TABLE_MENU), SDLK_RETURN);
 }
 static int asked; /* the dialogs in turn */
 static void next_dialog(void) {

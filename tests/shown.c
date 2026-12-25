@@ -101,7 +101,18 @@ static nodis_node *dialog(void) {
 static int passes; /* since it was there: it is laid out after a few */
 int is_asked(void) { return dialog() && passes++ > 2; }
 
+void check_yes(void) {
+    const nodis_node *yes = nodis_node_next_sibling(nodis_window_focused(app->win));
+    const char *text = "";
+    nodis_color c = {0};
+    if (!yes) return; /* (it is a message, with one button) */
+    nodis_node_get_string(yes, "text", &text);
+    nodis_node_get_color(yes, "background", &c);
+    CHECK(text[0] && !strcmp(text, "Delete") == !memcmp(&c, &theme->danger, sizeof c));
+}
+
 void answer(int yes) { /* (Cancel has the focus) */
+    check_yes();
     passes = 0;
     if (yes) press(SDLK_TAB);
     press(SDLK_RETURN);
@@ -113,6 +124,63 @@ int question_has(const char *want) {
     if (strstr(question(), want)) return 1;
     fprintf(stderr, "  the question is \"%s\", expected \"%s\"\n", question(), want);
     return 0;
+}
+
+/* ------------------------------------------------------ what a job is doing */
+
+static nodis_color prop_color(const nodis_node *n, const char *key) {
+    nodis_color c = {0};
+    CHECK(nodis_node_get_color(n, key, &c) == NODIS_OK);
+    return c;
+}
+static int same_color(nodis_color a, nodis_color b) { return !memcmp(&a, &b, sizeof a); }
+/* between the two, and none of them */
+static int is_between(nodis_color c, nodis_color dark, nodis_color light) {
+    return c.r > dark.r && c.r < light.r && c.g > dark.g && c.g < light.g && c.b > dark.b && c.b < light.b;
+}
+
+static nodis_node *find_text(nodis_node *n, const char *want) {
+    const char *text = "";
+    nodis_node *k, *found = NULL;
+    if (nodis_node_get_string(n, "text", &text) == NODIS_OK && !strcmp(text, want)) return n;
+    for (k = nodis_node_first_child(n); k && !found; k = nodis_node_next_sibling(k)) found = find_text(k, want);
+    return found;
+}
+
+void check_state(const nodis_node *n, const char *state) {
+    nodis_node *word = find_text((nodis_node *)n, state), *dot, *rest;
+    int is_running = !strcmp(state, "running");
+    nodis_color c;
+    CHECK(word != NULL);
+    if (!word) return;
+    c = prop_color(word, "color");
+    if (is_running || !strcmp(state, "preparing")) CHECK(same_color(c, theme->accent));
+    else if (!strcmp(state, "failed") || !strcmp(state, "interrupted")) CHECK(same_color(c, theme->danger));
+    else if (!strcmp(state, "paused")) CHECK(same_color(c, theme->warning));
+    else if (!strcmp(state, "queued") || !strcmp(state, "waiting")) CHECK(same_color(c, theme->text_muted));
+    else if (!strcmp(state, "cancelled")) CHECK(is_between(c, theme->border, theme->text_muted));
+    else CHECK(same_color(c, theme->text));
+    rest = nodis_node_next_sibling(word);
+    if (rest && texts(rest)[0]) CHECK(same_color(prop_color(rest, "color"), theme->text_muted));
+    dot = nodis_node_prev_sibling(word);
+    CHECK((dot && !strcmp(nodis_node_tag(dot), "state")) == is_running);
+    if (!is_running) return;
+    dot = nodis_node_first_child(dot);
+    CHECK(has_color(dot, theme->accent) && nodis_node_rect(dot).w >= 4 && nodis_node_rect(dot).w <= 8);
+}
+
+void check_state_row(const lab_table *t, const char *name, const char *state) {
+    nodis_node *row = row_in(t, name);
+    nodis_color behind = prop_color(row, "background");
+    check_state(row, state);
+    if (strcmp(state, "running")) CHECK(same_color(behind, theme->surface));
+    else CHECK(is_between(behind, theme->surface, theme->border));
+}
+
+int is_loading(const nodis_node *loading, const nodis_node *known, const char *text) {
+    nodis_node *spinner = nodis_node_first_child((nodis_node *)loading);
+    return in_window(loading) && !in_window(known) && !strcmp(nodis_node_tag(spinner), "spinner") &&
+           says(spinner, "text", text);
 }
 
 /* ------------------------------------------------------------ the changes */
@@ -132,20 +200,86 @@ nodis_node *row_in(const lab_table *t, const char *name) {
     return n;
 }
 
-nodis_node *part_in(const lab_table *t, const char *name, size_t i) {
+nodis_node *part_in(const lab_table *t, const char *name, int column) {
     nodis_node *n = nodis_node_first_child(row_in(t, name));
-    while (i--) n = nodis_node_next_sibling(n);
-    return n;
+    int k;
+    for (k = 0; k < t->part_count && t->parts[k] != column; k++) n = nodis_node_next_sibling(n);
+    CHECK(k < t->part_count); /* (the column shows) */
+    return nodis_node_last_child(n);
 }
 
-const char *rows_in(const lab_table *t) {
+/* the k-th row, NULL after the last; it is the one that the page shows there */
+static nodis_node *row_at(const lab_table *t, size_t k) {
+    nodis_node *n = nodis_node_first_child(t->table);
+    size_t at;
+    for (; n; n = nodis_node_next_sibling(n))
+        if (nodis_list_row_index(t->table, n, &at) == NODIS_OK && at == k) return n;
+    return NULL;
+}
+
+size_t row_count(const lab_table *t) {
+    size_t k = 0;
+    while (row_at(t, k)) k++;
+    return k;
+}
+
+static const char *names_of(const lab_table *t, int only_selected) {
     static char all[8192];
-    nodis_node *n = nodis_node_first_child(t->rows);
-    size_t used = 0;
+    nodis_node *n;
+    size_t used = 0, k;
+    int is_selected;
     all[0] = '\0';
-    for (; n && used < sizeof all; n = nodis_node_next_sibling(n))
+    for (k = 0; (n = row_at(t, k)) != NULL && used < sizeof all; k++) {
+        CHECK(nodis_list_is_selected(t->table, k, &is_selected) == NODIS_OK);
+        if (only_selected && !is_selected) continue;
         used += (size_t)snprintf(all + used, sizeof all - used, " %s", lab_row_name(n));
+    }
     return all;
+}
+const char *rows_in(const lab_table *t) { return names_of(t, 0); }
+const char *selected_in(const lab_table *t) { return names_of(t, 1); }
+
+int are_rows_shown(const lab_table *t) {
+    size_t k;
+    for (k = 0; k < t->named; k++) {
+        nodis_node *n = row_at(t, k);
+        if (!n || strcmp(lab_row_name(n), t->names[k])) return 0;
+    }
+    return !row_at(t, k);
+}
+
+int is_current(const lab_table *t, const char *name) {
+    int64_t k = -1;
+    nodis_node *n;
+    nodis_node_get_int(t->table, "current_row", &k);
+    n = k < 0 ? NULL : row_at(t, (size_t)k);
+    return has_focus(t->table) && n && !strcmp(lab_row_name(n), name);
+}
+
+/* where the title of a column is among those that show */
+static int place_of(const lab_table *t, size_t column) {
+    int k = 0;
+    while (k < t->part_count && t->parts[k] != (int)column) k++;
+    CHECK(k < t->part_count);
+    return k;
+}
+void sort_by(const lab_table *t, size_t column) {
+    nodis_rect r = nodis_node_rect(t->table), all = nodis_node_rect(nodis_window_root(app->win));
+    float x = r.x + 1, width = 0;
+    int k, place = place_of(t, column);
+    for (k = 0; k <= place; k++) {
+        x += width;
+        CHECK(nodis_table_get_column_width(t->table, k, &width) == NODIS_OK);
+    }
+    CHECK(r.w > 0 && r.y > all.y && r.y + theme->row_height < all.y + all.h); /* (it can be clicked) */
+    click_at(x + width / 2, r.y + theme->row_height / 2, 1, SDL_KMOD_NONE);
+}
+int is_sorted_by(const lab_table *t, size_t column, int is_descending) {
+    int64_t k = -1;
+    int is_down = 0;
+    nodis_node_get_int(t->table, "sort_column", &k);
+    nodis_node_get_bool(t->table, "sort_descending", &is_down);
+    return k == place_of(t, column) && is_down == is_descending && are_rows_shown(t);
 }
 
 void activate(nodis_node *n, SDL_Keycode key) {
@@ -169,7 +303,7 @@ int are_selected(void) {
         to_select++;
         pressed = 0;
     } else if (!pressed) {
-        activate(part_in(select_in, *to_select, 0), SDLK_SPACE);
+        activate(part_in(select_in, *to_select, LAB_TABLE_CHECKBOX), SDLK_SPACE);
         pressed = 1;
     }
     return 0;
@@ -205,14 +339,15 @@ static int text_is(const nodis_node *n, const char *want) {
     nodis_node_get_string(n, "text", &text);
     return !strcmp(text, want);
 }
-int is_title(const lab_table *t, size_t column, const char *title) { return text_is(t->titles[column], title); }
-int total_has(const lab_table *t, const char *text) { return strstr(texts(t->total), text) != NULL; }
-int page_is(const lab_table *t, const char *text) { return in_window(t->pager) && text_is(t->page_text, text); }
+int total_has(const lab_table *t, const char *text) { return are_rows_shown(t) && strstr(texts(t->total), text); }
+int page_is(const lab_table *t, const char *text) {
+    return in_window(t->pager) && are_rows_shown(t) && text_is(t->page_text, text);
+}
 
 static lab_items *menu_of; /* the table with the open menu */
 void open_menu(lab_items *x, const char *name) {
     menu_of = x;
-    activate(nodis_node_last_child(row_in(&x->table, name)), SDLK_RETURN);
+    activate(part_in(&x->table, name, LAB_TABLE_MENU), SDLK_RETURN);
 }
 int is_menu(void) { return (nodis_node_state(menu_of->menu) & NODIS_STATE_OPEN) != 0; }
 const char *menu_texts(void) { return texts(menu_of->menu); }
