@@ -27,7 +27,7 @@ static void check_border(const nodis_node *n, const char *side);
  * highlighted (none for a page not in the menu) */
 static void check_page(lab_page page) {
     nodis_node *shown = nodis_node_first_child(app->pages.area), *title = shown; /* (what comes first in it) */
-    int i, has_way = page == LAB_PAGE_NEW_MODEL || page == LAB_PAGE_TRAIN;
+    int i, has_way = page == LAB_PAGE_NEW_MODEL || page == LAB_PAGE_TRAIN || page == LAB_PAGE_RUN;
     CHECK(shown == app->pages.pages[page] && nodis_node_child_count(app->pages.area) == 1);
     while (nodis_node_first_child(title)) title = nodis_node_first_child(title);
     CHECK(says(title, "text", lab_page_title(has_way ? LAB_PAGE_MODELS : page))); /* (the way back) */
@@ -171,7 +171,7 @@ static void at_start(void) {
     check_borders();
     check_entries(0);
     check_page(LAB_PAGE_HOME);
-    check_connection(lab_error_color(), "Not connected", "Never checked");
+    check_connection(theme->danger_text, "Not connected", "Never checked");
 }
 
 static int visited; /* the page of the side menu clicked last */
@@ -277,13 +277,13 @@ static void unload_model(void) {
     nodis_rect pill = nodis_node_rect(app->topbar.model);
     CHECK(says(app->topbar.model, "text", "Model: tiny"));
     CHECK(pill.w > 0 && pill.x + pill.w < nodis_node_rect(app->topbar.avatar).x);
-    check_connection(theme->warning, "Connecting…", "Checking now");
+    check_connection(theme->warning_text, "Connecting…", "Checking now");
     lab_app_set_model(app, "small"); /* (the pill there is) */
     CHECK(says(app->topbar.model, "text", "Model: small"));
     lab_app_set_model(app, NULL);
     CHECK(app->topbar.model == NULL);
     lab_app_set_connection(app, LAB_CONNECTION_CONNECTED, "Connected", "Checked now");
-    check_connection(theme->success, "Connected", "Checked now");
+    check_connection(theme->success_text, "Connected", "Checked now");
 }
 
 /* checked 5 s ago, with the mouse on it */

@@ -4,7 +4,7 @@
  * to the last bit. What is wrong is said beside the field, and the program refuses it, too.
  *
  *   train_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR        (see run_scenario) */
-#include "shown.h"
+#include "made.h"
 #include "ui.h"
 
 #include <SDL3/SDL_keycode.h>
@@ -42,7 +42,7 @@ static int at_deed, waited, is_typing;
 
 static lab_entry *field_of(const char *name) {
     lab_train *p = page();
-    lab_entry *const model[] = {&p->model, &p->version, &p->file};
+    lab_entry *const model[] = {&p->subject.model, &p->subject.version, &p->subject.file};
     size_t i;
     for (i = 0; i < COUNT(model); i++)
         if (in_window(model[i]->view) && !strcmp(model[i]->field->label, name)) return model[i];
@@ -50,7 +50,7 @@ static lab_entry *field_of(const char *name) {
         if (in_window(p->options[i].view) && !strcmp(lab_train_field(i)->label, name)) return &p->options[i];
     fprintf(stderr, "  there is no field \"%s\"\n", name);
     CHECK(!"the field is there");
-    return &p->model;
+    return &p->subject.model;
 }
 
 /* what a user types for it; valid until the next call */
@@ -119,33 +119,6 @@ static void clear_form(void) {
 }
 
 /* ------------------------------------------------------------ the program */
-
-/* text with `to` for each `from`; valid until the next call */
-static const char *with(const char *text, const char *from, const char *to) {
-    static char out[8192];
-    size_t n = 0;
-    while (*text && n + 200 < sizeof out) {
-        if (!strncmp(text, from, strlen(from))) {
-            n += (size_t)snprintf(out + n, sizeof out - n, "%s", to);
-            text += strlen(from);
-        } else out[n++] = *text++;
-    }
-    out[n] = '\0';
-    return out;
-}
-
-/* Give a shell the command that the page shows, but for this program and with "cli" for "lab". *code: how it ended.
- * What it says is valid until the next call. */
-static const char *in_shell(const char *command, int *code) {
-    static char *said;
-    char line[9000];
-    const char *const args[] = {"sh", "-c", line, NULL};
-    CHECK(!strncmp(command, "neuromz ", 8));
-    snprintf(line, sizeof line, "'%s' %s", cli_program, with(command + 8, "lab.", "cli."));
-    SDL_free(said);
-    said = run_program(args, "", code);
-    return said ? said : "";
-}
 
 /* the request that made a job, as the server keeps it; to free */
 static char *request_of(int number) {
@@ -271,12 +244,6 @@ static const example examples[] = {
 static const example *now; /* the scenario's */
 static const char *scenario_name;
 
-static void write_file(const char *name, const char *text) {
-    char path[1024];
-    in_dir(path, sizeof path, name);
-    CHECK(write_private(path, text) == 0);
-}
-
 static void write_files(void) {
     char path[1024], text[3000], *to = text;
     int i;
@@ -297,48 +264,6 @@ static void write_files(void) {
     write_file("rain.txt", text);
 }
 
-static void write_images(void) {
-    char path[1024], name[40], text[600] = "image,text\n";
-    int i;
-    for (i = 0; i < 12; i++) {
-        SDL_Surface *s = SDL_CreateSurface(6, 5, SDL_PIXELFORMAT_RGB24);
-        CHECK(s && SDL_FillSurfaceRect(s, NULL, SDL_MapSurfaceRGB(s, (Uint8)(20 * i), 90, (Uint8)(230 - 20 * i))));
-        snprintf(name, sizeof name, "picture-%d.png", i);
-        in_dir(path, sizeof path, name);
-        CHECK(SDL_SavePNG(s, path));
-        SDL_DestroySurface(s);
-        snprintf(text + strlen(text), sizeof text - strlen(text), "%s,%s\n", name, i & 1 ? "odd" : "even");
-    }
-    write_file("images.csv", text);
-}
-
-/* ten of 4 x 4, as the files of MNIST */
-static void write_digits(void) {
-    static const unsigned char images[16] = {0, 0, 8, 3, 0, 0, 0, 10, 0, 0, 0, 4, 0, 0, 0, 4};
-    static const unsigned char labels[8] = {0, 0, 8, 1, 0, 0, 0, 10};
-    unsigned char a[16 + 160], b[8 + 10];
-    char path[1024];
-    int i;
-    memcpy(a, images, sizeof images);
-    memcpy(b, labels, sizeof labels);
-    for (i = 0; i < 160; i++) a[16 + i] = (unsigned char)(i * 37);
-    for (i = 0; i < 10; i++) b[8 + i] = (unsigned char)i;
-    in_dir(path, sizeof path, "train-images-idx3-ubyte");
-    CHECK(SDL_SaveFile(path, a, sizeof a));
-    in_dir(path, sizeof path, "train-labels-idx1-ubyte");
-    CHECK(SDL_SaveFile(path, b, sizeof b));
-}
-
-/* `new` with these, in the project `music` */
-static void make_model(const char *name, const char *const *model) {
-    const char *args[20] = {"new"};
-    size_t i = 1;
-    while (*model) args[i++] = *model++;
-    args[i++] = "--name";
-    args[i++] = name;
-    args[i] = NULL;
-    run_in_music(args);
-}
 /* a dataset on the server, under this name: the server must be stopped for that */
 static void upload(const char *file) {
     char path[1024];
@@ -401,7 +326,7 @@ static int is_page(void) { return app->pages.current == LAB_PAGE_TRAIN && is_che
 
 static void do_example(void) {
     CHECK(!may_start() && has(page()->outcome, "Choose the data that the model trains on"));
-    CHECK(has(page()->way, "|Models|›|lab.a|›|Train"));
+    CHECK(has(page()->subject.way, "|Models|›|lab.a|›|Train"));
     start_deeds(now->deeds);
 }
 
@@ -460,7 +385,7 @@ static void at_monitor(void) {
         printf("%s\n", told);
     } else CHECK(!strcmp(app->jobs.one.id, "j1"));
     cli_in_music("jobs", "wait", name, NULL);
-    said = in_shell(from_lab, &code);
+    said = in_shell(with(from_lab, "lab.", "cli."), &code);
     if (code) fprintf(stderr, "  %s\n  the program says: %s\n", from_lab, said);
     CHECK(code == 0);
     if (now->jobs > 1) compare_plans(said);
@@ -487,12 +412,13 @@ static void with_two(void) {
 static void show_train(void) { click(app->sidemenu.entries[LAB_PAGE_TRAIN].button); }
 /* no model is loaded, and none is chosen */
 static void at_no_model(void) {
-    CHECK(!may_start() && has(page()->way, "|Models|›|Train") && !has(page()->way, "lab"));
-    CHECK(has(page()->outcome, "Model: Choose the model to train") && has(page()->model.control, "Choose a model"));
-    choose_in(page()->model.control, "lab.b");
+    CHECK(!may_start() && has(page()->subject.way, "|Models|›|Train") && !has(page()->subject.way, "lab"));
+    CHECK(has(page()->outcome, "Model: Choose the model to train") &&
+          has(page()->subject.model.control, "Choose a model"));
+    choose_in(page()->subject.model.control, "lab.b");
 }
 DEEDS(day_deeds, {DATA, "", "day1.csv"});
-static int is_b(void) { return !strcmp(page()->current, "lab.b") && is_checked(); }
+static int is_b(void) { return !strcmp(page()->subject.current, "lab.b") && is_checked(); }
 static void at_b(void) {
     CHECK(has(page()->outcome, "Choose the data"));
     start_deeds(day_deeds);
@@ -507,28 +433,28 @@ static void at_b_command(void) {
 }
 static void load_it(void) { activate(model_view()->actions[LAB_MODEL_LOAD], SDLK_RETURN); }
 static int is_loaded(void) { return !strcmp(app->status->loaded, "lab.a"); }
-static void choose_loaded(void) { choose_in(page()->model.control, "The loaded one: lab.a"); }
-static int is_a(void) { return !strcmp(page()->current, "lab.a") && is_checked(); }
+static void choose_loaded(void) { choose_in(page()->subject.model.control, "The loaded one: lab.a"); }
+static int is_a(void) { return !strcmp(page()->subject.current, "lab.a") && is_checked(); }
 static void at_a(void) {
     CHECK(may_start());
-    choose_in(page()->version.control, "v1");
+    choose_in(page()->subject.version.control, "v1");
 }
 /* a version stays as it is */
-static int is_v1(void) { return !strcmp(page()->current, "lab.a@v1") && is_checked(); }
+static int is_v1(void) { return !strcmp(page()->subject.current, "lab.a@v1") && is_checked(); }
 static void at_v1(void) {
-    CHECK(!may_start() && has(page()->model.problem, "A saved version stays as it is"));
-    CHECK(in_window(page()->model.problem));
-    choose_in(page()->version.control, "The latest state");
+    CHECK(!may_start() && has(page()->subject.model.problem, "A saved version stays as it is"));
+    CHECK(in_window(page()->subject.model.problem));
+    choose_in(page()->subject.version.control, "The latest state");
 }
 static void at_a_again(void) {
-    CHECK(may_start() && !in_window(page()->model.problem));
-    click(page()->back);
+    CHECK(may_start() && !in_window(page()->subject.model.problem));
+    click(page()->subject.back);
 }
 static int is_list(void) { return is_laid_out(app->models.known); }
 static void open_v1(void) { open_model("lab.a@v1"); }
 static void at_v1_page(void) {
-    CHECK(has(page()->way, "|Models|›|lab.a@v1|›|Train"));
-    click(page()->to_model);
+    CHECK(has(page()->subject.way, "|Models|›|lab.a@v1|›|Train"));
+    click(page()->subject.to_model);
 }
 static int is_v1_model(void) { return is_model() && !strcmp(model_view()->name, "lab.a@v1"); }
 
@@ -732,7 +658,7 @@ static int are_all_wrong(void) {
     default:
         if (!is_text_copied()) return 0;
         if (!m->is_only_here) {
-            const char *said = in_shell(copied, &code);
+            const char *said = in_shell(with(copied, "lab.", "cli."), &code);
             if (!code) fprintf(stderr, "  %s\n  the program says: %s\n", copied, said);
             CHECK(code != 0);
         }
@@ -841,7 +767,7 @@ static void at_reader_model(void) {
     CHECK(!strcmp(app->status->role, "reader") && !in_window(model_view()->actions[LAB_MODEL_TRAIN]));
     show_train();
 }
-static void choose_a(void) { choose_in(page()->model.control, "lab.a"); }
+static void choose_a(void) { choose_in(page()->subject.model.control, "lab.a"); }
 static void type_day(void) { start_deeds(day_deeds); }
 static void at_reader(void) {
     CHECK(!in_window(page()->start) && has(page()->outcome, "Your role in this project only reads: it cannot train"));
@@ -851,8 +777,8 @@ static void at_reader(void) {
 }
 DEEDS(own_copy, {TYPE, "Train a copy named", "anns"}, {TYPE, "Epochs", "1"});
 static void at_others(void) {
-    CHECK(!may_start() && has(page()->model.problem, "This model belongs to sam: train a copy of it, with a name of "
-                                                     "its own"));
+    CHECK(!may_start() && has(page()->subject.model.problem,
+                              "This model belongs to sam: train a copy of it, with a name of its own"));
     start_deeds(own_copy);
 }
 static void at_own_copy(void) {
@@ -907,7 +833,7 @@ static void open_file(void) {
 DEEDS(local_deeds, {DATA, "", "day1.csv"}, {CHECKS, "", "check1.csv"}, {TYPE, "Epochs", "3"},
       {TYPE, "Learning rate", "0.05"}, {TYPE, "Checkpoint every", "2"}, {CHOOSE, "Kernels of the CPU", "reference"});
 static void type_local(void) {
-    CHECK(!in_window(page()->model.view) && has(page()->way, "|Models|›|lab.nmz|›|Train"));
+    CHECK(!in_window(page()->subject.model.view) && has(page()->subject.way, "|Models|›|lab.nmz|›|Train"));
     CHECK(!in_window(page()->options[lab_train_find("--as")].view));
     start_deeds(local_deeds);
 }
@@ -933,7 +859,7 @@ static void at_trained(void) {
     printf("%s\n", texts(page()->here.panel));
     CHECK(has(page()->here.title, "Trained on this computer") && !in_window(page()->stop));
     CHECK(!same_files("lab.nmz", "cli.nmz"));
-    said = in_shell(from_lab, &code);
+    said = in_shell(with(from_lab, "lab.", "cli."), &code);
     if (code) fprintf(stderr, "  the program says: %s\n", said);
     CHECK(code == 0 && same_files("lab.nmz", "cli.nmz"));
     CHECK(may_start());

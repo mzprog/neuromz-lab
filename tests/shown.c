@@ -154,8 +154,8 @@ void check_state(const nodis_node *n, const char *state) {
     if (!word) return;
     c = prop_color(word, "color");
     if (is_running || !strcmp(state, "preparing")) CHECK(same_color(c, theme->accent));
-    else if (!strcmp(state, "failed") || !strcmp(state, "interrupted")) CHECK(same_color(c, lab_error_color()));
-    else if (!strcmp(state, "paused")) CHECK(same_color(c, theme->warning));
+    else if (!strcmp(state, "failed") || !strcmp(state, "interrupted")) CHECK(same_color(c, theme->danger_text));
+    else if (!strcmp(state, "paused")) CHECK(same_color(c, theme->warning_text));
     else if (!strcmp(state, "queued") || !strcmp(state, "waiting")) CHECK(same_color(c, theme->text_muted));
     else if (!strcmp(state, "cancelled")) CHECK(is_between(c, theme->border, theme->text_muted));
     else CHECK(same_color(c, theme->text));

@@ -1,0 +1,18 @@
+# For valgrind --tool=helgrind --suppressions=tests/helgrind.supp: the one thing that threads share without a mutex.
+# nmzp_client.interrupt is a volatile sig_atomic_t that only goes from 0 to 1. The library reads it between waits, as a
+# signal handler would set it, and Lab sets it to stop a run.
+{
+   it is set
+   Helgrind:Race
+   fun:session_interrupt
+}
+{
+   the library reads it
+   Helgrind:Race
+   fun:nmzp_client_recv
+}
+{
+   Lab reads it
+   Helgrind:Race
+   fun:is_interrupted
+}

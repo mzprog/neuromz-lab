@@ -59,7 +59,7 @@ static void open_dialog(lab_password *p, const lab_status *s) {
     p->save = lab_node(p->dialog, "checkbox");
     lab_str(p->save, "text", "Save password");
     lab_str(p->save, "tooltip", "In client.conf, as readable text");
-    p->error = lab_paragraph(p->dialog, "", lab_error_color());
+    p->error = lab_paragraph(p->dialog, "", t->danger_text);
     buttons = lab_row(p->dialog, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
     lab_spacer(buttons);

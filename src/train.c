@@ -7,7 +7,6 @@
 #include "app.h"
 #include "backend/platform.h"
 #include "backend/rights.h"
-#include "backend/sources.h"
 #include "format.h"
 #include "jobcells.h"
 #include "ui.h"
@@ -32,10 +31,6 @@
 
 static const nodis_theme *theme_of(const lab_train *p) { return nodis_window_theme(p->app->win); }
 
-static int is_connected(const lab_train *p) {
-    return p->app->status && p->app->status->connection == LAB_CONNECTION_CONNECTED;
-}
-
 static int may_train(const lab_train *p) {
     const lab_status *s = p->app->status;
     return s && (s->local || lab_may_add(s->role));
@@ -47,38 +42,6 @@ static const char *text_of(const lab_train *p, const char *key) {
 }
 
 /* -------------------------------------------------------------- the model */
-
-/* the one to train: NAME or NAME@LABEL, or the path of a file; "": none is chosen */
-static void model_name(const lab_train *p, char *out, size_t n) {
-    const lab_status *s = p->app->status;
-    const char *file = lab_entry_text(&p->file);
-    *out = '\0';
-    if (!p->is_local) SDL_strlcpy(out, p->chosen[0] || !s ? p->chosen : s->loaded, n);
-    else if (*file) lab_platform_resolve(file, "", out, n);
-}
-
-/* the name of a model, and the folder that it is in: "" for one on a server */
-static const char *split(const lab_train *p, const char *model, char *folder, size_t n) {
-    const char *name = p->is_local ? lab_source_file_name(model) : model;
-    int at = (int)(name - model);
-    snprintf(folder, n, "%.*s", at > 1 ? at - 1 : at, model);
-    return name;
-}
-
-void lab_train_wants(const lab_train *p, char *model, size_t n, char *folder, size_t folder_n) {
-    char path[1024];
-    model_name(p, path, sizeof path);
-    SDL_strlcpy(model, split(p, path, folder, folder_n), n);
-}
-
-/* the project's model of this name, as the server lists it; NULL: there is none, or it is not known */
-static const lab_stored *find_model(const lab_train *p, const char *name) {
-    const lab_models *m = p->app->status ? p->app->status->models : NULL;
-    size_t i;
-    for (i = 0; m && i < m->count; i++)
-        if (!strcmp(m->all[i].name, name)) return &m->all[i];
-    return NULL;
-}
 
 /* ------------------------------------------------------------ the command */
 
@@ -95,10 +58,10 @@ static void read_form(lab_train *p) {
         snprintf(v->text, sizeof v->text, "%s", lab_entry_text(&p->options[i]));
         snprintf(v->more, sizeof v->more, "%s", lab_entry_more(&p->options[i]));
     }
-    if (!p->is_local) return;
+    if (!p->subject.is_local) return;
     /* (the program saves the model only when it is told where) */
     i = lab_train_find("-o");
-    model_name(p, path, sizeof path);
+    lab_subject_name(&p->subject, path, sizeof path);
     if (p->form.options[i].text[0]) lab_platform_resolve(lab_entry_text(&p->options[i]), "", path, sizeof path);
     snprintf(p->form.options[i].text, sizeof p->form.options[i].text, "%.990s", path);
 }
@@ -106,43 +69,26 @@ static void read_form(lab_train *p) {
 /* the training as the form has it now, to free */
 static void read_training(const lab_train *p, lab_training *t) {
     memset(t, 0, sizeof *t);
-    lab_trainform_command(&p->form, p->is_local, &t->command);
-    lab_train_wants(p, t->model, sizeof t->model, t->folder, sizeof t->folder);
-    t->is_local = p->is_local;
-    t->traits = p->traits;
-    t->knows_model = p->knows_model;
-    t->knows_datasets = p->knows_datasets;
-    lab_command_copy(&t->datasets, &p->datasets, NULL, NULL);
-}
-
-/* a path that depends on the folder where the program runs */
-static int is_relative(const lab_train *p, const char *text) {
-    if (!*text || strchr("/\\~", *text) || text[1] == ':') return 0;
-    if (*text == '@') return is_relative(p, text + 1);
-    return lab_command_find(&p->datasets, text) == p->datasets.count;
+    lab_trainform_command(&p->form, p->subject.is_local, &t->command);
+    lab_subject_read(&p->subject, t);
 }
 
 static int has_relative(const lab_train *p) {
     size_t i;
     for (i = 0; i < p->form.data.count; i++)
-        if (is_relative(p, p->form.data.args[i])) return 1;
+        if (lab_subject_is_relative(&p->subject, p->form.data.args[i])) return 1;
     for (i = 0; i < p->form.validation.count; i++)
-        if (is_relative(p, p->form.validation.args[i])) return 1;
-    return is_relative(p, p->form.options[lab_train_find("--normalize-from")].text);
+        if (lab_subject_is_relative(&p->subject, p->form.validation.args[i])) return 1;
+    return lab_subject_is_relative(&p->subject, p->form.options[lab_train_find("--normalize-from")].text);
 }
 
 static void show_command(lab_train *p) {
-    const lab_status *s = p->app->status;
-    char model[1024], title[1200], *line, *here = SDL_GetCurrentDirectory();
+    char title[1200], *line;
     lab_command c = {0};
-    lab_trainform_command(&p->form, p->is_local, &c);
-    model_name(p, model, sizeof model);
-    line = lab_trainform_line(s && strcmp(s->profile, s->default_profile) ? s->profile : "", model, &c);
+    lab_trainform_command(&p->form, p->subject.is_local, &c);
+    line = lab_subject_command(&p->subject, "train", &c, has_relative(p), title, sizeof title);
     lab_check(line ? nodis_textview_set_text(p->command, line) : NODIS_ERR_NOMEM);
-    snprintf(title, sizeof title, "The same command%s%s", here && has_relative(p) ? ", in the folder " : "",
-             here && has_relative(p) ? here : "");
     lab_str(p->command_title, "text", title);
-    SDL_free(here);
     free(line);
     lab_command_free(&c);
 }
@@ -186,8 +132,8 @@ static void show_problem(lab_train *p, int part, const char *why) {
     int is_validation = part >= LAB_PART_VALIDATION && part < LAB_PART_OPTION;
     int is_data = part == LAB_PART_DATA || (part >= 0 && part < LAB_PART_VALIDATION);
     size_t i, option = option_of(part);
-    lab_entry_say(&p->model, part == LAB_PART_MODEL ? why : "");
-    lab_entry_say(&p->file, part == LAB_PART_MODEL ? why : "");
+    lab_entry_say(&p->subject.model, part == LAB_PART_MODEL ? why : "");
+    lab_entry_say(&p->subject.file, part == LAB_PART_MODEL ? why : "");
     lab_sourcelist_say(&p->data, part == LAB_PART_DATA ? LAB_SOURCES_NONE : part, is_data ? why : "");
     lab_sourcelist_say(&p->validation, part - LAB_PART_VALIDATION, is_validation ? why : "");
     for (i = 0; i < LAB_TRAIN_COUNT; i++) lab_entry_say(&p->options[i], i == option ? why : "");
@@ -198,7 +144,7 @@ static void show_problem(lab_train *p, int part, const char *why) {
 static const char *part_name(const lab_train *p, int part) {
     size_t option = option_of(part);
     if (option < LAB_TRAIN_COUNT) return lab_train_field(option)->label;
-    if (part == LAB_PART_MODEL) return p->is_local ? "Model file" : "Model";
+    if (part == LAB_PART_MODEL) return p->subject.is_local ? "Model file" : "Model";
     return part >= LAB_PART_VALIDATION ? "Validation" : part >= 0 ? "Data" : "";
 }
 
@@ -208,10 +154,10 @@ static int find_conflict(const lab_train *p, int *part, char *why, size_t n) {
     const char *copy = text_of(p, "--as");
     char name[130];
     const lab_stored *m;
-    if (p->is_local) return 0;
-    model_name(p, name, sizeof name);
-    m = find_model(p, name);
-    if (*copy && find_model(p, copy)) {
+    if (p->subject.is_local) return 0;
+    lab_subject_name(&p->subject, name, sizeof name);
+    m = lab_subject_find(&p->subject, name);
+    if (*copy && lab_subject_find(&p->subject, copy)) {
         *part = LAB_PART_OPTION + (int)lab_train_find("--as");
         snprintf(why, n, "There is a model of that name: choose another");
         return 1;
@@ -248,7 +194,7 @@ static void describe(const lab_train *p, char *out, size_t n) {
     used = add_count(out, n, used, c->validations, "of them validates", "of them validate");
     used = add_count(out, n, used, count, "epoch", "epochs");
     is_cut = !*text_of(p, "--no-split") && !*text_of(p, "--limit");
-    if (p->is_local || used >= n) return;
+    if (p->subject.is_local || used >= n) return;
     if (*text_of(p, "--stages")) used += (size_t)snprintf(out + used, n - used, " · a stage for each file");
     if (is_cut && used < n)
         snprintf(out + used, n - used, " · the server cuts what is too large into stages");
@@ -264,7 +210,7 @@ static void say_problem(lab_train *p) {
         snprintf(error + end, sizeof error - end, " …");
     }
     snprintf(text, sizeof text, "%s%s%s", where, *where ? ": " : "", error);
-    say(p, text, lab_error_color());
+    say(p, text, theme_of(p)->danger_text);
 }
 
 /* what is known of the training, and whether it can be started now */
@@ -278,7 +224,8 @@ static void show_outcome(lab_train *p) {
     lab_place(row, p->start, NULL, may_train(p) && !p->is_sending);
     lab_place(nodis_node_parent(row), p->bar, row, p->is_sending);
     lab_enable(p->cancel, !p->is_asked);
-    lab_enable(p->start, !is_busy && p->checked.is_valid && is_connected(p) && !(p->is_local && p->is_training));
+    lab_enable(p->start, !is_busy && p->checked.is_valid && lab_subject_is_connected(&p->subject) &&
+                             !(p->subject.is_local && p->is_training));
     if (p->is_sending || p->is_told) return; /* (that says how it goes, or went) */
     if (!may_train(p)) {
         say(p, "Your role in this project only reads: it cannot train", t->text);
@@ -293,7 +240,7 @@ static void show_outcome(lab_train *p) {
         return;
     }
     describe(p, text, sizeof text);
-    if (p->is_local && p->is_training) SDL_strlcat(text, " · Another training runs here now", sizeof text);
+    if (p->subject.is_local && p->is_training) SDL_strlcat(text, " · Another training runs here now", sizeof text);
     say(p, text, t->text);
 }
 
@@ -317,14 +264,15 @@ static void check(nodis_window *win, uint64_t id, void *user) {
     char model[1024];
     (void)win, (void)id;
     p->timer = 0;
-    model_name(p, model, sizeof model);
-    if (*model && p->refusal[0]) {
+    lab_subject_name(&p->subject, model, sizeof model);
+    if (*model && p->subject.refusal[0]) {
         refused.part = LAB_PART_MODEL;
-        snprintf(refused.error, sizeof refused.error, "%s", p->refusal);
+        snprintf(refused.error, sizeof refused.error, "%s", p->subject.refusal);
         on_checked(&refused, p);
         return;
     }
-    if (*model && !p->knows_model && is_connected(p)) return; /* (it is checked when the model is known) */
+    /* (it is checked when the model is known) */
+    if (*model && !p->subject.knows_model && lab_subject_is_connected(&p->subject)) return;
     read_training(p, &t);
     lab_backend_check_training(p->app->backend, &t, on_checked, p);
     lab_training_free(&t);
@@ -357,32 +305,9 @@ static void on_form(void *user) { change(user); }
 
 /* --------------------------------------------------- what the server tells */
 
-/* Offer the models of the project, and the versions of the one that is chosen. */
-static void offer_models(lab_train *p) {
-    const lab_status *s = p->app->status;
-    const lab_models *m = s->models;
-    lab_command names = {0}, versions = {0};
-    char model[1024], base[130], text[200];
-    size_t i;
-    model_name(p, model, sizeof model);
-    snprintf(base, sizeof base, "%.*s", (int)strcspn(model, "@"), model);
-    for (i = 0; m && i < m->count; i++) {
-        const char *name = m->all[i].name, *at = strchr(name, '@');
-        if (!at) lab_command_add(&names, name, 0);
-        else if ((size_t)(at - name) == strlen(base) && !strncmp(name, base, strlen(base)))
-            lab_command_add(&versions, at + 1, 0);
-    }
-    lab_chooser_offer(&p->models, &names);
-    lab_chooser_offer(&p->versions, &versions);
-    if (s->loaded[0]) snprintf(text, sizeof text, "The loaded one: %s", s->loaded);
-    else snprintf(text, sizeof text, "Choose a model");
-    lab_entry_set_default(&p->model, text);
-    lab_entry_set(&p->model, p->chosen[0] ? base : "", "");
-    lab_entry_set(&p->version, model[strlen(base)] ? model + strlen(base) + 1 : "", "");
-}
-
 /* what an empty field stands for: what the model keeps */
-static void show_defaults(lab_train *p, const lab_model *m) {
+static void show_defaults(const lab_model *m, void *user) {
+    lab_train *p = user;
     size_t i, k;
     p->epochs = 0;
     for (i = 0; i < LAB_TRAIN_COUNT; i++) {
@@ -399,78 +324,6 @@ static void show_defaults(lab_train *p, const lab_model *m) {
         lab_entry_set_default(&p->options[i], text);
     }
 }
-
-/* Learn what is known of the model. Returns 1 when that is something else than before. */
-static int learn_model(lab_train *p, const lab_status *s) {
-    static const lab_traits none;
-    const lab_model *m = s->connection == LAB_CONNECTION_CONNECTED ? s->model : NULL;
-    lab_traits before = p->traits;
-    char name[130], folder[1024], refusal[sizeof p->refusal];
-    int knew = p->knows_model;
-    snprintf(refusal, sizeof refusal, "%s", p->refusal);
-    lab_train_wants(p, name, sizeof name, folder, sizeof folder);
-    if (m && strcmp(m->name, name)) m = NULL;
-    if (!m && *name && s->connection != LAB_CONNECTION_CONNECTED) return 0; /* (it is as it was, once that is back) */
-    p->knows_model = m && !m->error[0];
-    p->traits = p->knows_model ? m->traits : none;
-    snprintf(p->refusal, sizeof p->refusal, "%s", m ? m->error : "");
-    show_defaults(p, p->knows_model ? m : NULL);
-    return knew != p->knows_model || memcmp(&before, &p->traits, sizeof before) || strcmp(refusal, p->refusal);
-}
-
-static int learn_datasets(lab_train *p, const lab_status *s) {
-    const lab_details *d = s->connection == LAB_CONNECTION_CONNECTED ? s->details : NULL;
-    size_t i, count = p->datasets.count;
-    int knew = p->knows_datasets, is_same;
-    if (!s->local && (!d || strcmp(d->name, s->role_project))) return 0;
-    is_same = knew == !s->local && count == (s->local ? 0 : d->dataset_count);
-    for (i = 0; is_same && i < count; i++) is_same = !strcmp(p->datasets.args[i], d->datasets[i].name);
-    if (is_same) return 0;
-    lab_command_free(&p->datasets);
-    for (i = 0; !s->local && i < d->dataset_count; i++) lab_command_add(&p->datasets, d->datasets[i].name, 0);
-    p->knows_datasets = !s->local && !d->error[0];
-    lab_sourcelist_offer(&p->data, &p->datasets);
-    lab_sourcelist_offer(&p->validation, &p->datasets);
-    return 1;
-}
-
-/* Forget the model that was chosen before, if it is another one now. Returns whether it is. */
-static int forget_model(lab_train *p) {
-    char now[sizeof p->current];
-    model_name(p, now, sizeof now);
-    if (!strcmp(now, p->current)) return 0;
-    snprintf(p->current, sizeof p->current, "%s", now);
-    p->knows_model = 0;
-    p->refusal[0] = '\0';
-    lab_app_follow(p->app);
-    return 1;
-}
-
-static void change_model(lab_train *p) {
-    forget_model(p);
-    if (p->app->status) {
-        offer_models(p);
-        learn_model(p, p->app->status);
-    }
-    change(p);
-}
-
-static void on_model(void *user) {
-    lab_train *p = user;
-    snprintf(p->chosen, sizeof p->chosen, "%s", lab_entry_text(&p->model));
-    change_model(p);
-}
-
-static void on_version(void *user) {
-    lab_train *p = user;
-    const char *label = lab_entry_text(&p->version);
-    char model[1024];
-    model_name(p, model, sizeof model);
-    snprintf(p->chosen, sizeof p->chosen, "%.*s%s%s", (int)strcspn(model, "@"), model, *label ? "@" : "", label);
-    change_model(p);
-}
-
-static void on_file(void *user) { change_model(user); }
 
 /* ------------------------------------------------------ on this computer */
 
@@ -492,7 +345,7 @@ static void on_trained(const char *error, int part, const lab_local_run *run, vo
     lab_train *p = user;
     p->is_training = 0;
     show_run(p, run);
-    show_result(p, error ? error : run->outcome, error ? lab_error_color() : theme_of(p)->text);
+    show_result(p, error ? error : run->outcome, error ? theme_of(p)->danger_text : theme_of(p)->text);
     lab_str(p->here.title, "text", error ? "The training on this computer failed" : "Trained on this computer");
     lab_color(p->here.title, "color", theme_of(p)->text);
     lab_detach(p->stop);
@@ -558,11 +411,11 @@ static void on_started(const char *error, int part, const lab_started *s, void *
     p->is_told = 1;
     if (error) {
         if (!p->is_changed) show_problem(p, part, error);
-        say(p, error, lab_error_color());
+        say(p, error, theme_of(p)->danger_text);
         show_outcome(p);
         return;
     }
-    say(p, s->plan, theme_of(p)->success);
+    say(p, s->plan, theme_of(p)->success_text);
     if (is_copy) {
         lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
         c.name = s->model;
@@ -570,7 +423,7 @@ static void on_started(const char *error, int part, const lab_started *s, void *
         lab_entry_set(entry_of(p, "--as"), "", ""); /* (the name is taken now) */
         change(p);
         p->is_told = 1;
-        say(p, s->plan, theme_of(p)->success);
+        say(p, s->plan, theme_of(p)->success_text);
     }
     show_outcome(p);
     if (only_queues || p->app->pages.current != LAB_PAGE_TRAIN) return; /* (or the user is at something else) */
@@ -603,7 +456,7 @@ static void on_start(nodis_event *ev, void *user) {
     read_training(p, &t);
     p->is_changed = 0;
     p->is_told = 0;
-    if (p->is_local) train_here(p, &t);
+    if (p->subject.is_local) train_here(p, &t);
     else {
         p->is_sending = 1;
         lab_num(p->bar, "value", 0);
@@ -615,33 +468,6 @@ static void on_start(nodis_event *ev, void *user) {
 }
 
 /* --------------------------------------------------------------- building */
-
-static void on_back(nodis_event *ev, void *user) {
-    lab_train *p = user;
-    (void)ev;
-    lab_app_show_top(p->app, LAB_PAGE_MODELS);
-}
-
-static void on_to_model(nodis_event *ev, void *user) {
-    lab_train *p = user;
-    char folder[sizeof p->from];
-    const char *name = split(p, p->from, folder, sizeof folder);
-    (void)ev;
-    if (p->is_local) lab_app_open_file(p->app, folder, name);
-    else lab_app_open_model(p->app, p->from);
-}
-
-/* "Models › Train", or from a model's page "Models › xor › Train" */
-static void show_way(lab_train *p) {
-    const nodis_theme *t = theme_of(p);
-    char folder[sizeof p->from];
-    lab_clear(p->way);
-    p->back = lab_step(p->way, lab_page_title(LAB_PAGE_MODELS), t);
-    lab_on_click(p->back, on_back, p);
-    p->to_model = p->from[0] ? lab_step(p->way, split(p, p->from, folder, sizeof folder), t) : NULL;
-    if (p->to_model) lab_on_click(p->to_model, on_to_model, p);
-    lab_label(p->way, lab_page_title(LAB_PAGE_TRAIN));
-}
 
 /* The cards are one under the other, each as high as it needs. */
 static void add_card(nodis_node *content, lab_card *c, const char *title, const nodis_theme *t) {
@@ -659,20 +485,15 @@ static nodis_node *build_options(lab_train *p, nodis_node *fields, const char *g
     return fields;
 }
 
-static void build_model(lab_train *p, const nodis_theme *t) {
-    static const lab_choice none[] = {{NULL, NULL, NULL, NULL}};
-    static const lab_field model = {LAB_FIELD_CHOICE, "", "Model", "Choose a model", none, NULL, NULL, 0},
-                           version = {LAB_FIELD_CHOICE, "", "Version", "The latest state", none, NULL, NULL, 0},
-                           file = {LAB_FIELD_FILE, "", "Model file", "A .nmz file", NULL, NULL, NULL, 0};
+static void build_model(lab_train *p, nodis_node *head, const nodis_theme *t) {
     lab_card card;
     nodis_node *fields;
     add_card(p->content, &card, "Model", t);
     fields = lab_entries(card.body, t);
-    lab_entry_build(&p->model, fields, &model, p->app->win, on_model, p);
-    lab_entry_build(&p->version, fields, &version, p->app->win, on_version, p);
-    lab_entry_build(&p->file, fields, &file, p->app->win, on_file, p);
-    p->models.dropdown = p->model.control;
-    p->versions.dropdown = p->version.control;
+    p->subject.changed = on_form;
+    p->subject.defaults = show_defaults;
+    p->subject.user = p;
+    lab_subject_build(&p->subject, p->app, LAB_PAGE_TRAIN, head, fields);
     build_options(p, fields, LAB_TRAIN_MODEL);
 }
 
@@ -753,14 +574,11 @@ static void build_foot(lab_train *p, nodis_node *page, const nodis_theme *t) {
     lab_on_click(p->start, on_start, p);
 }
 
-/* Show the fields that a server has, or this computer. */
+/* Show the options that there are on a server, or on this computer. */
 static void arrange(lab_train *p) {
-    nodis_node *fields = nodis_node_parent(p->is_local ? p->file.view : p->model.view);
+    const lab_subject *x = &p->subject;
+    nodis_node *fields = nodis_node_parent(x->is_local ? x->file.view : x->model.view);
     size_t i, k;
-    if (!fields) fields = nodis_node_parent(p->is_local ? p->model.view : p->file.view);
-    lab_place(fields, p->model.view, nodis_node_first_child(fields), !p->is_local);
-    lab_place(fields, p->file.view, nodis_node_first_child(fields), p->is_local);
-    lab_place(fields, p->version.view, nodis_node_next_sibling(nodis_node_first_child(fields)), !p->is_local);
     for (i = LAB_TRAIN_COUNT; i-- > 0;) { /* each before the next one of its group */
         const char *group = lab_train_field(i)->group;
         nodis_node *next = NULL, *parent = NULL;
@@ -770,26 +588,25 @@ static void arrange(lab_train *p) {
             parent = in;
             if (k > i) next = p->options[k].view;
         }
-        lab_place(parent ? parent : fields, p->options[i].view, next, lab_train_fits(i, p->is_local));
+        lab_place(parent ? parent : fields, p->options[i].view, next, lab_train_fits(i, p->subject.is_local));
     }
 }
 
 void lab_train_build(lab_train *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
+    nodis_node *head;
     size_t i;
     p->app = app;
     lab_clear(page); /* the title it had before */
-    p->way = lab_page_head(page, t);
-    lab_num(p->way, "gap", t->spacing[2]);
+    head = lab_page_head(page, t);
     p->scroll = lab_node(page, "scroll");
     lab_num(p->scroll, "grow", 1);
     p->content = lab_page_content(p->scroll, t);
-    build_model(p, t);
+    build_model(p, head, t);
     build_data(p, t);
     for (i = 0; i < LAB_TRAIN_SECTIONS; i++) build_section(p, i, t);
     lab_check(nodis_node_set_state(p->sections[0], NODIS_STATE_OPEN));
     build_here(p, t);
     build_foot(p, page, t);
-    show_way(p);
     arrange(p);
     change(p);
 }
@@ -806,14 +623,10 @@ static void free_entry(lab_entry *e) {
 void lab_train_free(lab_train *p) {
     size_t i;
     if (!p->app) return;
-    free_entry(&p->model);
-    free_entry(&p->version);
-    free_entry(&p->file);
+    lab_subject_free(&p->subject);
     for (i = 0; i < LAB_TRAIN_COUNT; i++) free_entry(&p->options[i]);
     lab_sourcelist_free(&p->data);
     lab_sourcelist_free(&p->validation);
-    lab_chooser_free(&p->models);
-    lab_chooser_free(&p->versions);
     free_unless_placed(p->log);
     free_unless_placed(p->stop);
     free_unless_placed(p->here.panel);
@@ -823,39 +636,31 @@ void lab_train_free(lab_train *p) {
     free_unless_placed(p->start);
     lab_command_free(&p->form.data);
     lab_command_free(&p->form.validation);
-    lab_command_free(&p->datasets);
 }
 
 /* ---------------------------------------------------------------- showing */
 
 /* Another profile or project is used: it has other models. */
 static void start_anew(lab_train *p, const lab_status *s) {
-    int was_local = p->is_local;
-    snprintf(p->profile, sizeof p->profile, "%s", s->profile);
-    snprintf(p->project, sizeof p->project, "%s", s->role_project);
-    p->is_local = s->local;
+    int was_local = p->subject.is_local;
+    lab_subject_forget(&p->subject, s);
     p->is_sending = p->is_asked = p->is_told = 0;
-    p->chosen[0] = p->from[0] = p->current[0] = '\0';
-    p->knows_model = p->knows_datasets = 0;
-    p->refusal[0] = '\0';
-    lab_command_free(&p->datasets);
-    lab_sourcelist_offer(&p->data, &p->datasets);
-    lab_sourcelist_offer(&p->validation, &p->datasets);
-    if (was_local != p->is_local) arrange(p);
-    show_way(p);
+    lab_sourcelist_offer(&p->data, &p->subject.datasets);
+    lab_sourcelist_offer(&p->validation, &p->subject.datasets);
+    if (was_local != p->subject.is_local) arrange(p);
     if (p->app->pages.current == LAB_PAGE_TRAIN) lab_app_follow(p->app);
 }
 
 void lab_train_show(lab_train *p, const lab_status *s) {
-    int is_new = strcmp(p->profile, s->profile) || p->is_local != s->local ||
-                 (s->connection == LAB_CONNECTION_CONNECTED && strcmp(p->project, s->role_project));
+    int is_new = lab_subject_is_other(&p->subject, s), learned;
     if (is_new) start_anew(p, s);
     if (p->app->pages.current != LAB_PAGE_TRAIN) return; /* (then nothing is read for it) */
-    is_new |= forget_model(p);
-    offer_models(p);
-    is_new |= learn_model(p, s);
-    is_new |= learn_datasets(p, s);
-    if (is_new) refresh(p);
+    learned = lab_subject_learn(&p->subject, s);
+    if (learned & LAB_SUBJECT_DATASETS) {
+        lab_sourcelist_offer(&p->data, &p->subject.datasets);
+        lab_sourcelist_offer(&p->validation, &p->subject.datasets);
+    }
+    if (is_new || learned) refresh(p);
     else show_outcome(p);
 }
 
@@ -865,10 +670,6 @@ void lab_train_open(lab_train *p) {
 }
 
 void lab_train_choose(lab_train *p, const char *model) {
-    snprintf(p->from, sizeof p->from, "%s", model);
-    show_way(p);
-    if (!*model) return;
-    p->is_told = 0;
-    if (p->is_local) lab_entry_set(&p->file, model, "");
-    else snprintf(p->chosen, sizeof p->chosen, "%s", model);
+    lab_subject_choose(&p->subject, model);
+    if (*model) p->is_told = 0;
 }

@@ -6,9 +6,9 @@
 #include "backend/status.h"
 #include "backend/training.h"
 #include "card.h"
-#include "chooser.h"
 #include "entry.h"
 #include "sourcelist.h"
+#include "subject.h"
 #include "trainform.h"
 
 struct lab_app;
@@ -17,16 +17,13 @@ struct lab_app;
 
 typedef struct lab_train {
     struct lab_app *app;
-    nodis_node *way;     /* the way back: "Models › xor › Train", with these two buttons */
-    nodis_node *back, *to_model; /* (the second one when it was opened from a model) */
+    lab_subject subject; /* the model */
     nodis_node *scroll, *content;
 
     lab_card here;       /* the training on this computer, from its start on: */
     nodis_node *live;    /* how far it is, */
     nodis_node *log, *result, *stop;
 
-    lab_entry model, version, file; /* the last one on this computer, in place of the other two */
-    lab_chooser models, versions;
     lab_sourcelist data, validation;
     nodis_node *sections[LAB_TRAIN_SECTIONS]; /* they open */
     lab_entry options[LAB_TRAIN_COUNT];
@@ -36,18 +33,8 @@ typedef struct lab_train {
     nodis_node *busy, *outcome, *cancel;
     nodis_node *start;   /* while the user may train */
 
-    char from[1024];     /* the model whose page it was opened from; "": from none */
-    char chosen[130];    /* NAME or NAME@LABEL; "": the loaded one */
-    char current[1024];  /* that one, or the path of the file: what is known is about it */
     lab_trainform form;
 
-    char profile[64], project[65];
-    int is_local;
-    lab_command datasets;    /* those of the project, */
-    int knows_datasets;      /* if they are known */
-    lab_traits traits;       /* the model's, */
-    int knows_model;         /* if they are known, */
-    char refusal[1200];      /* or why the server does not tell them */
     long long epochs;        /* that the model keeps */
 
     int is_checked;
@@ -68,7 +55,5 @@ void lab_train_open(lab_train *p);
 /* It is about this model now (NAME, NAME@LABEL, or the path of a file), whose page it was opened from; "": it was
  * opened from none, and the model stays. */
 void lab_train_choose(lab_train *p, const char *model);
-/* the model that it needs to know, and the folder of its file */
-void lab_train_wants(const lab_train *p, char *model, size_t n, char *folder, size_t folder_n);
 
 #endif /* LAB_TRAIN_H */

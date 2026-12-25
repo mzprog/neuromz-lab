@@ -1,0 +1,356 @@
+/* results.c — what came of the runs of a model. A text, numbers, images and figures show as such; all of a text can be
+ * selected and copied. */
+#include "results.h"
+
+#include "app.h"
+#include "format.h"
+#include "ui.h"
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MOST_RESULTS 40
+#define MOST_IMAGES 60    /* of one run, that show */
+#define MOST_FIGURES 40   /* the text has all */
+#define SMALL_IMAGE 160   /* one with fewer pixels is shown so large, each pixel a square */
+#define LARGE_IMAGE 320
+#define LINE_HEIGHT 20    /* of a text */
+#define MOST_WRITING 65536 /* bytes of a text that show while it is written */
+#define LEAST_LINES 1
+#define MOST_LINES 14
+#define LINE_LENGTH 80    /* of one that has to wrap, about */
+#define CELL 9            /* the most characters of a class in the table */
+
+static const nodis_theme *theme_of(const lab_results *r) { return nodis_window_theme(r->app->win); }
+
+char *lab_clean_text(const char *text) {
+    size_t left = strlen(text);
+    char *copy = malloc(3 * left + 1), *out = copy;
+    const char *p = text;
+    if (!copy) return NULL;
+    while (left) {
+        const char *before = p;
+        Uint32 c = SDL_StepUTF8(&p, &left);
+        if (c != SDL_INVALID_UNICODE_CODEPOINT || !strncmp(before, "\xef\xbf\xbd", 3)) {
+            memcpy(out, before, (size_t)(p - before));
+            out += p - before;
+        } else {
+            memcpy(out, "\xef\xbf\xbd", 3);
+            out += 3;
+        }
+        if (!c) break;
+    }
+    *out = '\0';
+    return copy;
+}
+
+/* ------------------------------------------------------------- one of them */
+
+static void outcome_free(lab_outcome *o) {
+    nodis_node_free(o->card.panel);
+    lab_text_free(&o->written);
+    free(o->images);
+    free(o->places);
+    free(o);
+}
+
+/* Without any, their title goes, too. */
+static void show_head(lab_results *r) {
+    size_t i;
+    int is_busy = 0;
+    for (i = 0; i < r->count; i++) is_busy |= r->all[i]->busy != NULL;
+    lab_place(r->view, r->head, r->list, r->count > 0);
+    lab_enable(nodis_node_last_child(r->head), r->count > (size_t)is_busy);
+}
+
+static void take_out(lab_results *r, lab_outcome *o) {
+    size_t i = 0;
+    while (r->all[i] != o) i++;
+    memmove(r->all + i, r->all + i + 1, (--r->count - i) * sizeof *r->all);
+    outcome_free(o);
+    show_head(r);
+}
+
+static void on_remove(nodis_event *ev, void *user) {
+    lab_outcome *o = user;
+    (void)ev;
+    take_out(o->list, o);
+}
+
+static void on_clear(nodis_event *ev, void *user) {
+    lab_results *r = user;
+    size_t i;
+    (void)ev;
+    for (i = r->count; i-- > 0;)
+        if (!r->all[i]->busy) take_out(r, r->all[i]);
+}
+
+/* so high that a text fits, or scrolls */
+static void fit_height(nodis_node *view, const char *text) {
+    const char *p = text;
+    size_t lines = 0;
+    while (*p && lines < MOST_LINES) {
+        size_t n = strcspn(p, "\n");
+        lines += 1 + n / LINE_LENGTH;
+        p += n + (p[n] == '\n');
+    }
+    if (lines < LEAST_LINES) lines = LEAST_LINES;
+    if (lines > MOST_LINES) lines = MOST_LINES;
+    lab_num(view, "height", (double)lines * LINE_HEIGHT + 18);
+}
+
+void lab_show_text(nodis_node *view, const char *text) {
+    char *clean = lab_clean_text(text);
+    lab_check(clean ? nodis_textview_set_text(view, clean) : NODIS_ERR_NOMEM);
+    if (clean) fit_height(view, clean);
+    free(clean);
+}
+
+static void on_touch(nodis_event *ev, void *user) {
+    lab_outcome *o = user;
+    (void)ev;
+    o->is_held = o->busy != NULL;
+}
+
+static void show_text(lab_outcome *o, const char *text) {
+    static const nodis_event_type touches[] = {NODIS_EVENT_TYPE_SCROLL, NODIS_EVENT_TYPE_MOUSE_DOWN,
+                                               NODIS_EVENT_TYPE_KEY_DOWN};
+    size_t i;
+    if (!o->text) {
+        o->text = lab_node(o->card.body, "textview");
+        for (i = 0; i < sizeof touches / sizeof *touches; i++)
+            lab_check(nodis_node_add_handler(o->text, touches[i], on_touch, o));
+    }
+    lab_show_text(o->text, text);
+}
+
+/* Show the end of what is written so far. Each time all that the view has is replaced, which would take a user who
+ * reads or selects in it away from there. */
+static void show_end(lab_outcome *o) {
+    const char *all = lab_text_of(&o->written), *p = all, *line;
+    if (o->is_held) return;
+    if (o->written.n > MOST_WRITING) {
+        p = all + o->written.n - MOST_WRITING;
+        line = strchr(p, '\n');
+        if (line) p = line + 1;
+        while ((*p & 0xc0) == 0x80) p++; /* (not from the middle of a character) */
+    }
+    show_text(o, p);
+}
+
+lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *command) {
+    const nodis_theme *t = theme_of(r);
+    lab_outcome *o = calloc(1, sizeof *o), **all = realloc(r->all, (r->count + 1) * sizeof *all);
+    if (all) r->all = all;
+    if (!o || !all) {
+        free(o);
+        return NULL;
+    }
+    memmove(all + 1, all, r->count++ * sizeof *all);
+    all[0] = o;
+    o->list = r;
+    o->since = SDL_GetTicks();
+    lab_card_build(&o->card, title, t);
+    lab_num(o->card.panel, "grow", 0);
+    lab_num(o->card.head, "gap", t->spacing[2]);
+    lab_num(lab_wrap(o->card.title), "grow", 1);
+    lab_num(o->card.title, "min_width", 0);
+    o->time = lab_muted(o->card.head, "", t);
+    lab_wrap(lab_muted(o->card.body, command, t));
+    o->busy = lab_node(o->card.body, "spinner");
+    lab_str(o->busy, "text", "Starting");
+    lab_place(r->list, o->card.panel, nodis_node_first_child(r->list), 1);
+    if (r->count > MOST_RESULTS && !r->all[r->count - 1]->busy) take_out(r, r->all[r->count - 1]);
+    show_head(r);
+    return o;
+}
+
+/* "writing" with a capital */
+static void show_phase(lab_outcome *o, const char *phase) {
+    char text[120];
+    snprintf(text, sizeof text, "%s", phase);
+    if (*text >= 'a' && *text <= 'z') *text = (char)(*text - 'a' + 'A');
+    if (*text) lab_str(o->busy, "text", text);
+}
+
+void lab_outcome_go_on(lab_outcome *o, const char *phase, const char *more) {
+    show_phase(o, phase);
+    if (!*more) return;
+    lab_text_add(&o->written, more, strlen(more));
+    show_end(o);
+}
+
+/* -------------------------------------------------------------- its images */
+
+/* the size of a PNG; 0: it is none */
+static int read_size(const char *path, int *width, int *height) {
+    unsigned char b[24];
+    SDL_IOStream *file = SDL_IOFromFile(path, "rb");
+    size_t n = file ? SDL_ReadIO(file, b, sizeof b) : 0;
+    if (file) SDL_CloseIO(file);
+    if (n < sizeof b || memcmp(b + 1, "PNG", 3)) return 0;
+    if (b[16] || b[20]) return 0; /* (the library reads none so large) */
+    *width = b[17] << 16 | b[18] << 8 | b[19];
+    *height = b[21] << 16 | b[22] << 8 | b[23];
+    return *width > 0 && *height > 0;
+}
+
+static void load_images(lab_outcome *o) {
+    size_t i;
+    for (i = 0; i < o->image_count; i++) lab_check(nodis_image_load(o->places[i], o->images[i].path, NULL, NULL));
+    o->image_count = 0;
+}
+
+/* A place for each, which gets its image once the page shows. */
+static void add_images(lab_outcome *o, const lab_result *x) {
+    const nodis_theme *t = theme_of(o->list);
+    size_t i, count = x->file_count < MOST_IMAGES ? x->file_count : MOST_IMAGES;
+    nodis_node *row = lab_node(o->card.body, "images");
+    lab_str(row, "direction", "row");
+    lab_check(nodis_node_set_bool(row, "flex_wrap", 1));
+    lab_num(row, "gap", t->spacing[3]);
+    o->images = calloc(count, sizeof *o->images);
+    o->places = calloc(count, sizeof *o->places);
+    if (!o->images || !o->places) return;
+    for (i = 0; i < count; i++) {
+        nodis_node *n = o->places[i] = lab_node(row, "image");
+        int width = SMALL_IMAGE, height = SMALL_IMAGE, longest;
+        double scale = 1;
+        o->images[i] = x->files[i];
+        read_size(x->files[i].path, &width, &height);
+        longest = width > height ? width : height;
+        if (longest < SMALL_IMAGE) scale = (double)(SMALL_IMAGE / longest);
+        if (longest > LARGE_IMAGE) scale = (double)LARGE_IMAGE / longest;
+        lab_num(n, "width", width * scale);
+        lab_num(n, "height", height * scale);
+        lab_check(nodis_node_set_bool(n, "smoothing", scale < 1));
+        lab_str(n, "tooltip", x->files[i].path);
+    }
+    o->image_count = count;
+    if (x->file_count > count) lab_muted(o->card.body, "The other images are only in their files", t);
+}
+
+/* ------------------------------------------------------------- its figures */
+
+static void add_numbers(lab_outcome *o, const lab_result *x) {
+    const nodis_theme *t = theme_of(o->list);
+    nodis_node *row = lab_node(o->card.body, "figures");
+    size_t i;
+    lab_str(row, "direction", "row");
+    lab_check(nodis_node_set_bool(row, "flex_wrap", 1));
+    lab_num(row, "gap", t->spacing[5]);
+    for (i = 0; i < x->number_count && i < MOST_FIGURES; i++)
+        lab_figure(row, x->numbers[i].name, x->numbers[i].value, t);
+}
+
+/* a class in a column of the table: its name, or its number */
+static void write_class(const lab_result *x, int k, char *out, size_t n) {
+    if (x->class_names) snprintf(out, n, "%.*s", CELL, x->class_names[k].name);
+    else snprintf(out, n, "%d", k + 1);
+}
+
+/* the table of the classes, as a text of columns */
+static void add_confusion(lab_outcome *o, const lab_result *x) {
+    const nodis_theme *t = theme_of(o->list);
+    lab_text table = {0};
+    nodis_node *view;
+    char name[40];
+    int r, c;
+    lab_muted(o->card.body, "How often a class (rows) was taken for a class (columns)", t);
+    lab_text_say(&table, "%*s", CELL, "");
+    for (c = 0; c < x->classes; c++) {
+        write_class(x, c, name, sizeof name);
+        lab_text_say(&table, " %*s", CELL, name);
+    }
+    for (r = 0; r < x->classes; r++) {
+        write_class(x, r, name, sizeof name);
+        lab_text_say(&table, "\n%-*s", CELL, name);
+        for (c = 0; c < x->classes; c++) lab_text_say(&table, " %*lld", CELL, x->confusion[r * x->classes + c]);
+    }
+    view = lab_node(o->card.body, "textview");
+    lab_check(nodis_node_set_bool(view, "wrap", 0));
+    lab_check(nodis_node_set_bool(view, "follow", 0));
+    lab_check(nodis_textview_set_text(view, lab_text_of(&table)));
+    lab_num(view, "height", (double)((x->classes < MOST_LINES ? x->classes : MOST_LINES) + 1) * LINE_HEIGHT + 26);
+    lab_text_free(&table);
+}
+
+/* ------------------------------------------------------------------ its end */
+
+static void on_job(nodis_event *ev, void *user) {
+    lab_outcome *o = user;
+    (void)ev;
+    lab_app_open_job(o->list->app, o->job);
+}
+
+/* lines of notes, without the last line break */
+static void add_notes(lab_outcome *o, const char *notes) {
+    char *clean = lab_clean_text(notes);
+    size_t n = clean ? strlen(clean) : 0;
+    if (n && clean[n - 1] == '\n') clean[n - 1] = '\0';
+    if (n) lab_paragraph(o->card.body, clean, theme_of(o->list)->text_muted);
+    free(clean);
+}
+
+void lab_outcome_end(lab_outcome *o, const char *error, const lab_result *x) {
+    const nodis_theme *t = theme_of(o->list);
+    char time[40], text[80];
+    nodis_node *n;
+    nodis_node_free(o->busy);
+    o->busy = NULL;
+    lab_format_duration((double)(SDL_GetTicks() - o->since) / 1000, time, sizeof time);
+    snprintf(text, sizeof text, "%s%s", x->is_stopped ? "Stopped after " : "", time);
+    lab_str(o->time, "text", text);
+    if (x->file_count && x->are_images) add_images(o, x);
+    if (x->number_count) add_numbers(o, x);
+    if (x->confusion) add_confusion(o, x);
+    if (x->text && *x->text) { /* (all of it, the last pieces too) */
+        lab_text_free(&o->written);
+        lab_text_add(&o->written, x->text, strlen(x->text));
+        show_text(o, x->text);
+    }
+    if (o->text) lab_check(nodis_node_set_bool(o->text, "follow", 0));
+    if (x->notes) add_notes(o, x->notes);
+    if (error) lab_paragraph(o->card.body, error, t->danger_text);
+    snprintf(o->job, sizeof o->job, "%s", x->job);
+    if (o->job[0]) lab_on_click(lab_quiet_button(o->card.head, "Open job"), on_job, o);
+    n = lab_quiet_button(o->card.head, "Remove");
+    lab_on_click(n, on_remove, o);
+    if (o->list->app->pages.current == LAB_PAGE_RUN) load_images(o);
+    show_head(o->list);
+}
+
+/* ----------------------------------------------------------------- the list */
+
+void lab_results_open(lab_results *r) {
+    size_t i;
+    for (i = 0; i < r->count; i++) load_images(r->all[i]);
+}
+
+void lab_results_build(lab_results *r, struct lab_app *app, const nodis_theme *t) {
+    memset(r, 0, sizeof *r);
+    r->app = app;
+    lab_check(nodis_node_create(&r->view, "results"));
+    lab_num(r->view, "gap", t->spacing[3]);
+    r->head = lab_row(r->view, "head");
+    lab_num(lab_heading(r->head, "Results", t->font_large), "grow", 1);
+    lab_on_click(lab_quiet_button(r->head, "Remove all"), on_clear, r);
+    r->list = lab_node(r->view, "runs");
+    lab_num(r->list, "gap", t->spacing[4]);
+    lab_detach(r->head);
+}
+
+void lab_results_free(lab_results *r) {
+    size_t i;
+    for (i = 0; i < r->count; i++) {
+        lab_text_free(&r->all[i]->written);
+        free(r->all[i]->images);
+        free(r->all[i]->places);
+        free(r->all[i]);
+    }
+    if (r->head && !nodis_node_parent(r->head)) nodis_node_free(r->head);
+    free(r->all);
+}

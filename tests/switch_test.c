@@ -154,7 +154,7 @@ static void check_as_cli(void) {
     const look *l = look_of(app->status->profile);
     char text[100];
     snprintf(text, sizeof text, "Connected · %s", l->host);
-    check_connection(theme->success, text);
+    check_connection(theme->success_text, text);
     check_menu();
     CHECK(says(app->home.title, "text", l->account));
     if (app->status->local) {
@@ -252,7 +252,7 @@ static void back_at_job(void) {
 
 static void at_silent(void) {
     const nodis_node *view = app->home.views[LAB_CONNECTION_CONNECTING];
-    check_connection(theme->warning, "Connecting · " HOST);
+    check_connection(theme->warning_text, "Connecting · " HOST);
     CHECK(says(app->statusbar.connection, "tooltip", "Never checked"));
     CHECK(nodis_node_first_child(app->home.page) == view);
     CHECK(has(view, "|Connecting to " HOST "|Profile silent · asking the server"));
@@ -307,7 +307,7 @@ static int has_tooltip(const char *error) {
 }
 
 static void at_down(void) {
-    check_connection(lab_error_color(), "Not connected · localhost");
+    check_connection(theme->danger_text, "Not connected · localhost");
     check_account("?", "localhost", "studio");
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
     CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(app->status->error, "cannot connect"));
@@ -332,7 +332,7 @@ static void at_up(void) {
 }
 
 static void at_mistake(void) {
-    check_connection(lab_error_color(), "Not connected");
+    check_connection(theme->danger_text, "Not connected");
     check_account("?", "Not connected", "odd");
     CHECK(has(app->home.problem, "|Your settings have a problem|The profile odd has a line for a setting"));
     CHECK(has_tooltip(app->status->error));
@@ -374,7 +374,7 @@ static void with_mistake(void) {
     write_conf("laptop", "[odd]\nhost = " HOST "\ncolour = red\n");
 }
 static void go_odd(void) {
-    check_connection(theme->success, "Connected · this computer");
+    check_connection(theme->success_text, "Connected · this computer");
     choose("odd");
 }
 

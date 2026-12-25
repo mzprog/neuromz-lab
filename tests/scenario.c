@@ -345,7 +345,9 @@ static int is_about_file(const nodis_node *n) {
     if (n == p->folder.control || n == p->options[0].control || n == p->outcome || n == p->options[0].problem ||
         n == p->name.problem || (in && nodis_node_parent((nodis_node *)in) == app->models.one.lines))
         return 1;
-    if (is_inside(n, app->pages.pages[LAB_PAGE_TRAIN]) || n == app->jobs.plan.told_text) return 1;
+    if (is_inside(n, app->pages.pages[LAB_PAGE_TRAIN]) || is_inside(n, app->pages.pages[LAB_PAGE_RUN]) ||
+        n == app->jobs.plan.told_text)
+        return 1;
     return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
            n == app->jobs.one.changer.outcome ||
            (app->form.dialog && app->form.browse && n == app->form.fields[0]);

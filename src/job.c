@@ -169,7 +169,7 @@ static void show_news(lab_job_view *v, const lab_job_details *d) {
     if (d->failure[0]) snprintf(text, sizeof text, "%s", d->failure);
     else snprintf(text, sizeof text, "It waits %s", d->waits_for);
     lab_str(v->news, "text", text);
-    lab_color(v->news, "color", d->failure[0] ? lab_error_color() : t->text_muted);
+    lab_color(v->news, "color", d->failure[0] ? t->danger_text : t->text_muted);
 }
 
 /* (a text that is the same stays as it is, with what is selected in it) */
@@ -347,7 +347,7 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, d != NULL);
     if (d && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!d) lab_changer_say(&v->changer, s->job->error, lab_error_color());
+    if (!d) lab_changer_say(&v->changer, s->job->error, theme_of(v)->danger_text);
     v->is_refused = !d;
     lab_changer_allow(&v->changer);
 }

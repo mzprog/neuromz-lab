@@ -775,7 +775,7 @@ static void at_first(void) {
     int code = -1;
     CHECK(same_text(copied, "new 4 8:relu 3:softmax --seed 7 --lr 0.01 --name first"));
     CHECK(has(v->hero.facts, "|67 parameters · ") && !strstr(texts(v->hero.facts), "owner"));
-    CHECK(!strcmp(texts(v->hero.buttons), "|Train") && !in_window(v->tab[LAB_MODEL_JOBS]) &&
+    CHECK(!strcmp(texts(v->hero.buttons), "|Run|Train") && !in_window(v->tab[LAB_MODEL_JOBS]) &&
           !in_window(v->tab[LAB_MODEL_VERSIONS]) && has(v->tab[LAB_MODEL_LAYERS], "relu"));
     in_dir(path, sizeof path, "models");
     snprintf(path + strlen(path), sizeof path - strlen(path), "/second.nmz");

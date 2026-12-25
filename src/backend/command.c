@@ -56,7 +56,7 @@ void lab_command_free(lab_command *c) {
 }
 
 /* In a text \n is a line break, and \\ a backslash; any other backslash is one. */
-static void unescape(char *text) {
+void lab_text_unescape(char *text) {
     char *to = text;
     for (; *text; text++) {
         int is_pair = text[0] == '\\' && (text[1] == 'n' || text[1] == '\\');
@@ -71,7 +71,7 @@ void lab_command_read_texts(lab_command *c) {
     size_t i, at;
     for (i = 0; i < sizeof options / sizeof options[0]; i++) {
         at = lab_command_find(c, options[i]) + 1;
-        if (at < c->count) unescape(c->args[at]);
+        if (at < c->count) lab_text_unescape(c->args[at]);
     }
 }
 

@@ -69,6 +69,7 @@ static int may(const lab_model_view *v, lab_model_action a) {
     const lab_model *m = known(v);
     const lab_status *s = v->app->status;
     int is_loaded = m && !strcmp(s->loaded, v->name);
+    if (m && a == LAB_MODEL_RUN) return 1; /* (who can see it) */
     if (m && a == LAB_MODEL_TRAIN) return is_file(v) || lab_may_add(s->role); /* (a copy, if it is another user's) */
     if (!m || is_file(v)) return 0;
     switch (a) {
@@ -175,12 +176,13 @@ static void open_form(lab_model_view *v, lab_model_action a) {
     lab_model_form_open(x, a);
 }
 
-/* Go to the Train page with it. */
-static void train(const lab_model_view *v) {
+/* Go to the page that runs or trains it. */
+static void use(const lab_model_view *v, lab_model_action a) {
     char path[1200];
     if (is_file(v)) snprintf(path, sizeof path, "%s/%s.nmz", v->app->models.folder, v->name);
     else snprintf(path, sizeof path, "%s", v->name);
-    lab_app_open_train(v->app, path);
+    if (a == LAB_MODEL_RUN) lab_app_open_run(v->app, path);
+    else lab_app_open_train(v->app, path);
 }
 
 static void on_action(nodis_event *ev, void *user) {
@@ -190,7 +192,7 @@ static void on_action(nodis_event *ev, void *user) {
     if (v->changer.waiting || a == LAB_MODEL_ACTION_COUNT || !known(v)) return;
     if (a == LAB_MODEL_LOAD) change(v, LAB_CHANGE_LOAD);
     else if (a == LAB_MODEL_UNLOAD) change(v, LAB_CHANGE_UNLOAD);
-    else if (a == LAB_MODEL_TRAIN) train(v);
+    else if (a == LAB_MODEL_RUN || a == LAB_MODEL_TRAIN) use(v, a);
     else if (a == LAB_MODEL_DELETE || a == LAB_MODEL_DELETE_LATEST) ask_to_delete(v, a);
     else open_form(v, a);
 }
@@ -468,7 +470,7 @@ static void build_bar(lab_model_view *v, const nodis_theme *t) {
 static void build_actions(lab_model_view *v, const nodis_theme *t) {
     static const char *const names[LAB_MODEL_ACTION_COUNT] = {
         [LAB_MODEL_LOAD] = "Load",           [LAB_MODEL_UNLOAD] = "Unload",
-        [LAB_MODEL_TRAIN] = "Train",
+        [LAB_MODEL_RUN] = "Run",             [LAB_MODEL_TRAIN] = "Train",
         [LAB_MODEL_COPY] = "Copy…",          [LAB_MODEL_GROW] = "Grow…",
         [LAB_MODEL_RENAME] = "Rename…",      [LAB_MODEL_REINIT] = "Reinitialize…",
         [LAB_MODEL_DOWNLOAD] = "Download…",  [LAB_MODEL_DELETE_LATEST] = "Delete latest…",
@@ -581,7 +583,7 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
         show_details(v, m);
     }
     if (m && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!m) lab_changer_say(&v->changer, s->model->error, lab_error_color());
+    if (!m) lab_changer_say(&v->changer, s->model->error, theme_of(v)->danger_text);
     v->is_refused = !m;
     lab_changer_allow(&v->changer);
 }

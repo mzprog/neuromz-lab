@@ -63,7 +63,7 @@ static int take(lab_settings *s, const nodis_node *input, const char *what, char
     char text[80];
     if (snprintf(out, n, "%s", text_of(input, "value")) < (int)n) return 0;
     snprintf(text, sizeof text, "the %s is longer than %d characters", what, (int)n - 1);
-    say(s, text, lab_error_color());
+    say(s, text, nodis_window_theme(s->app->win)->danger_text);
     return -1;
 }
 
@@ -138,7 +138,7 @@ static void load(lab_settings *s, const char *name) {
         fill(s, &v);
     }
     if (failed || (wrong && !s->fault.line))
-        say(s, failed ? err : s->fault.why, lab_error_color());
+        say(s, failed ? err : s->fault.why, nodis_window_theme(s->app->win)->danger_text);
     if (s->app->status) lab_settings_show(s, s->app->status);
 }
 
@@ -182,7 +182,7 @@ static void begin_saving(lab_settings *s, const char *what) {
 /* It is over; 1 = it went well, else why not is said. */
 static int end_saving(lab_settings *s, const char *error) {
     s->is_saving = 0;
-    if (error) say(s, error, lab_error_color());
+    if (error) say(s, error, nodis_window_theme(s->app->win)->danger_text);
     return !error;
 }
 
@@ -200,7 +200,7 @@ static void on_deleted(const char *error, void *user) {
     if (end_saving(s, error)) {
         lab_config_default(name, sizeof name);
         load(s, name);
-        say(s, text, nodis_window_theme(s->app->win)->success);
+        say(s, text, nodis_window_theme(s->app->win)->success_text);
     }
     go_on(s);
 }
@@ -252,7 +252,7 @@ static void on_tested(int works, const char *text, void *user) {
     lab_settings *s = user;
     const nodis_theme *t = nodis_window_theme(s->app->win);
     lab_enable(s->test, 1);
-    say(s, text, works ? t->success : lab_error_color());
+    say(s, text, works ? t->success_text : t->danger_text);
 }
 
 static void on_test(nodis_event *ev, void *user) {
@@ -275,7 +275,7 @@ static void on_saved(const char *error, void *user) {
         } else {
             load(s, s->saved.name);
         }
-        say(s, "Saved", nodis_window_theme(s->app->win)->success);
+        say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
     go_on(s);
 }
@@ -296,7 +296,7 @@ static void on_corrected(const char *error, void *user) {
     if (end_saving(s, error)) {
         if (!*name) lab_config_default(name, sizeof name); /* (it was the whole file that could not be read) */
         load(s, name);
-        if (!s->fault.why[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success);
+        if (!s->fault.why[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
     go_on(s);
 }

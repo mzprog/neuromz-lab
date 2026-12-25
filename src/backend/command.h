@@ -31,6 +31,8 @@ size_t lab_command_find(const lab_command *c, const char *text);
 /* Read the escapes in the texts that a model writes, as the neuromz program does with a command that is typed: until
  * then they are as the user wrote them. */
 void lab_command_read_texts(lab_command *c);
+/* the same with one text, in its place */
+void lab_text_unescape(char *text);
 /* It is empty then. */
 void lab_command_free(lab_command *c);
 

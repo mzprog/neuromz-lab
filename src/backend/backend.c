@@ -20,6 +20,7 @@
 #include "library.h"
 #include "platform.h"
 #include "refusals.h"
+#include "runner.h"
 #include "server.h"
 #include "state.h"
 #include "submit.h"
@@ -118,6 +119,33 @@ typedef struct attempt {
     lab_sent sent_now;     /* the session's mutex guards both of them */
 } attempt;
 
+/* a run of a model, or a chat with it */
+typedef enum trip_kind {
+    TRIP_CHECK = 0,
+    TRIP_RUN,
+    TRIP_TALK
+} trip_kind;
+
+/* something that happened in a chat, or (of one that is said) a line of the user */
+typedef struct talk_event {
+    struct talk_event *next;
+    lab_talk what;
+    lab_text text;
+} talk_event;
+
+typedef struct trip {
+    trip_kind kind;
+    lab_running *wish;
+    int part;              /* what was wrong with it */
+    lab_startable checked; /* what came of it: one of these */
+    lab_result *result;
+    /* the session's mutex guards: */
+    char phase[100];
+    lab_text more;       /* what was written since the UI was told */
+    talk_event *said;    /* the lines that are not answered yet, */
+    talk_event *happened; /* and what the UI was not told yet, in this order */
+} trip;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -125,7 +153,8 @@ typedef struct errand {
     lab_config *login;      /* with this login, */
     writing *writing;       /* or write this, */
     making *making;         /* or make this, with that login if it is for a server */
-    attempt *attempt;       /* the same for a training */
+    attempt *attempt;       /* the same for a training, */
+    trip *trip;             /* and for a run */
 } errand;
 
 typedef struct session {
@@ -150,7 +179,8 @@ typedef struct session {
     int opened;              /* that was not read yet */
     pending *changes;        /* what is to change, in this order */
     pending *made;           /* what has changed, not delivered yet: it came with `next` */
-    int halt;                /* the training shall end, and the model be saved */
+    int halt;                /* the training shall end, and the model be saved; or the run */
+    volatile sig_atomic_t interrupt; /* the same, or stop, for what waits for a server (it looks without the mutex) */
     int over, works;         /* the errand has ended, */
     char outcome[1200];      /* and what the test found, or why the others failed */
     long long done, size;    /* how far the download or the upload is, */
@@ -189,6 +219,10 @@ struct lab_backend {
     attempt *trial_next;   /* and what is to be checked after it; NULL: nothing */
     session *sender;       /* the training that a server gets, */
     session *trainer;      /* and the one that runs here */
+    session *glance;       /* the check of a run, */
+    trip *glance_next;     /* and what is to be checked after it; NULL: nothing */
+    session *runner;       /* the run, */
+    session *talker;       /* and the chat */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -214,6 +248,14 @@ struct lab_backend {
     lab_running_fn running_fn;
     lab_trained_fn trained_fn;
     void *trained_user;
+    lab_startable_fn runnable_fn;
+    void *runnable_user;
+    lab_phase_fn phase_fn;
+    lab_ran_fn ran_fn;
+    void *ran_user;
+    lab_talk_fn talk_fn;
+    lab_ended_fn ended_fn;
+    void *talk_user;
 };
 
 unsigned long long lab_clock(void) { return SDL_GetTicks(); }
@@ -899,6 +941,104 @@ static void run_attempt(session *n) {
     }
 }
 
+static void deliver_runnable(void *user);
+static void deliver_run(void *user);
+static void deliver_talk(void *user);
+
+/* on the thread of a run */
+static int report_run(const char *phase, const char *piece, size_t n, void *user) {
+    session *s = user;
+    trip *x = s->errand.trip;
+    int stop, is_other;
+    SDL_LockMutex(s->mutex);
+    is_other = phase && strcmp(phase, x->phase);
+    if (is_other) snprintf(x->phase, sizeof x->phase, "%s", phase);
+    if (n) lab_text_add(&x->more, piece, n);
+    stop = s->stop;
+    if (!stop && (is_other || n) && lab_clock() >= s->reported + PROGRESS_MS) {
+        s->reported = lab_clock();
+        nodis_window_post(s->win, deliver_run, s->backend);
+    }
+    stop = stop || s->halt;
+    SDL_UnlockMutex(s->mutex);
+    return stop;
+}
+
+static talk_event *new_event(lab_talk what, const char *text, size_t n) {
+    talk_event *v = calloc(1, sizeof *v);
+    if (!v) return NULL;
+    v->what = what;
+    lab_text_add(&v->text, text, n);
+    return v;
+}
+
+static void add_event(talk_event **list, talk_event *v) {
+    while (*list) list = &(*list)->next;
+    *list = v;
+}
+
+/* the first one, to free; NULL: there is none */
+static talk_event *take_event(talk_event **list) {
+    talk_event *v = *list;
+    if (v) *list = v->next;
+    return v;
+}
+
+static void event_free(talk_event *v) {
+    lab_text_free(&v->text);
+    free(v);
+}
+
+/* on the thread of a chat: wait for the user's next line */
+static char *next_line(void *user) {
+    session *n = user;
+    talk_event *v;
+    char *line = NULL;
+    SDL_LockMutex(n->mutex);
+    while (!n->stop && !n->errand.trip->said) SDL_WaitCondition(n->changed, n->mutex);
+    v = n->stop ? NULL : take_event(&n->errand.trip->said);
+    SDL_UnlockMutex(n->mutex);
+    if (!v) return NULL;
+    lab_copy_text(&line, lab_text_of(&v->text));
+    event_free(v);
+    return line;
+}
+
+static int report_talk(lab_talk what, const char *text, size_t size, void *user) {
+    session *n = user;
+    talk_event **last;
+    int stop;
+    SDL_LockMutex(n->mutex);
+    for (last = &n->errand.trip->happened; *last && (*last)->next;) last = &(*last)->next;
+    if (*last && what == LAB_TALK_PIECE && (*last)->what == what) lab_text_add(&(*last)->text, text, size);
+    else add_event(last, new_event(what, text, size));
+    stop = n->stop;
+    if (!stop) nodis_window_post(n->win, deliver_talk, n->backend);
+    SDL_UnlockMutex(n->mutex);
+    return stop;
+}
+
+static void run_trip(session *n) {
+    trip *x = n->errand.trip;
+    char why[sizeof n->outcome] = "";
+    lab_talker with;
+    int works = 1;
+    if (x->kind == TRIP_CHECK) {
+        lab_running_check(x->wish, &x->checked);
+        end_errand(n, 1, "", deliver_runnable);
+    } else if (x->kind == TRIP_RUN) {
+        works = !lab_runner_run(n->errand.login, x->wish, &n->interrupt, report_run, n, &x->result, &x->part, why,
+                                sizeof why);
+        end_errand(n, works, why, deliver_run);
+    } else {
+        with.next = next_line;
+        with.tell = report_talk;
+        with.user = n;
+        works = !lab_talk_run(n->errand.login, x->wish, &with, &x->part, why, sizeof why);
+        end_errand(n, works, why, deliver_talk);
+    }
+}
+
 /* 0 = ok; -1 = why says why not */
 static int save_password(const writing *w, char *why, size_t n) {
     lab_profile_values was, now;
@@ -974,7 +1114,20 @@ static void attempt_free(attempt *x) {
     free(x);
 }
 
+static void trip_free(trip *x) {
+    talk_event *v;
+    if (!x) return;
+    if (x->wish) lab_running_free(x->wish);
+    free(x->wish);
+    lab_result_free(x->result);
+    lab_text_free(&x->more);
+    while ((v = take_event(&x->said)) != NULL) event_free(v);
+    while ((v = take_event(&x->happened)) != NULL) event_free(v);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    trip_free(e->trip);
     making_free(e->making);
     attempt_free(e->attempt);
     free(e->test);
@@ -1017,6 +1170,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.writing) run_writing(n);
     else if (n->errand.making) run_making(n);
     else if (n->errand.attempt) run_attempt(n);
+    else if (n->errand.trip) run_trip(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1056,9 +1210,14 @@ static session *session_start(lab_backend *b, const char *profile, const errand 
 }
 
 /* From here on nothing of it reaches the UI. */
+/* What waits for a server sees it within 100 ms. (The protocol's library takes such a flag only, as Ctrl+C sets it, and
+ * reads it without a mutex: tests/helgrind.supp.) */
+static void session_interrupt(session *n) { n->interrupt = 1; }
+
 static void session_stop(session *n) {
     SDL_LockMutex(n->mutex);
     n->stop = 1;
+    session_interrupt(n);
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
 }
@@ -1170,8 +1329,12 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->maker);
     leave(b, &b->trial);
     leave(b, &b->sender);
+    leave(b, &b->glance);
+    leave(b, &b->runner);
+    leave(b, &b->talker);
     making_free(b->check_next);
     attempt_free(b->trial_next);
+    trip_free(b->glance_next);
     finish_writing(b);
     finish_training(b);
     while ((n = b->left) != NULL) {
@@ -1192,6 +1355,8 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     leave(b, &b->now);
     leave(b, &b->maker);
     leave(b, &b->sender);
+    leave(b, &b->runner);
+    leave(b, &b->talker);
     b->now = n;
     return 0;
 }
@@ -1640,6 +1805,176 @@ void lab_backend_end_training(lab_backend *b) {
     b->trainer->halt = 1;
     SDL_UnlockMutex(b->trainer->mutex);
 }
+
+/* ---------------------------------------------------- a run, and a chat */
+
+/* with a copy of the wish; NULL: no memory */
+static trip *new_trip(const lab_running *r, trip_kind kind) {
+    trip *x = calloc(1, sizeof *x);
+    if (!x) return NULL;
+    x->kind = kind;
+    x->wish = lab_running_copy(r);
+    if (x->wish) return x;
+    trip_free(x);
+    return NULL;
+}
+
+/* as take_attempt */
+static trip *take_trip(session *n) {
+    trip *x = NULL;
+    SDL_LockMutex(n->mutex);
+    if (n->over) {
+        x = n->errand.trip;
+        n->errand.trip = NULL;
+    }
+    SDL_UnlockMutex(n->mutex);
+    return x;
+}
+
+static void refuse_glance(lab_backend *b) {
+    lab_startable c = {0};
+    c.part = LAB_PART_NONE;
+    snprintf(c.error, sizeof c.error, "Out of memory");
+    b->runnable_fn(&c, b->runnable_user);
+}
+
+/* Start with what waits. */
+static void glance_next(lab_backend *b) {
+    errand e = {0};
+    e.trip = b->glance_next;
+    b->glance_next = NULL;
+    b->glance = session_start(b, "", &e);
+    if (!b->glance) refuse_glance(b);
+}
+
+/* on the window's loop */
+static void deliver_runnable(void *user) {
+    lab_backend *b = user;
+    trip *x = b->glance ? take_trip(b->glance) : NULL;
+    if (!x) return;
+    leave(b, &b->glance);
+    if (b->glance_next) glance_next(b);
+    else b->runnable_fn(&x->checked, b->runnable_user);
+    trip_free(x);
+}
+
+void lab_backend_check_run(lab_backend *b, const lab_running *r, lab_startable_fn fn, void *user) {
+    b->runnable_fn = fn;
+    b->runnable_user = user;
+    trip_free(b->glance_next);
+    b->glance_next = new_trip(r, TRIP_CHECK);
+    if (!b->glance_next) refuse_glance(b);
+    else if (!b->glance) glance_next(b);
+}
+
+/* Start one; NULL: *why says why not. */
+static session *start_trip(lab_backend *b, const lab_running *r, trip_kind kind, const char **why) {
+    lab_config *login = r->base.is_local ? copy_preferences() : copy_login(b);
+    errand e = {0};
+    *why = login || r->base.is_local ? "Out of memory" : "There is no connection to a server";
+    e.trip = new_trip(r, kind);
+    e.login = login;
+    if (e.trip && login) return session_start(b, "", &e);
+    errand_free(&e);
+    return NULL;
+}
+
+/* on the window's loop */
+static void deliver_run(void *user) {
+    lab_backend *b = user;
+    session *n = b->runner;
+    trip *x;
+    lab_text more = {0};
+    char phase[sizeof x->phase];
+    if (!n) return; /* another profile is used now */
+    x = take_trip(n);
+    if (x) {
+        char why[sizeof n->outcome];
+        int works = n->works;
+        memcpy(why, n->outcome, sizeof why);
+        leave(b, &b->runner);
+        b->ran_fn(works ? NULL : why, x->part, x->result, b->ran_user);
+        trip_free(x);
+        return;
+    }
+    SDL_LockMutex(n->mutex);
+    memcpy(phase, n->errand.trip->phase, sizeof phase);
+    more = n->errand.trip->more;
+    memset(&n->errand.trip->more, 0, sizeof more);
+    SDL_UnlockMutex(n->mutex);
+    b->phase_fn(phase, lab_text_of(&more), b->ran_user);
+    lab_text_free(&more);
+}
+
+void lab_backend_run(lab_backend *b, const lab_running *r, lab_phase_fn progress, lab_ran_fn fn, void *user) {
+    static const lab_result none;
+    const char *why;
+    leave(b, &b->runner);
+    b->phase_fn = progress;
+    b->ran_fn = fn;
+    b->ran_user = user;
+    b->runner = start_trip(b, r, TRIP_RUN, &why);
+    if (!b->runner) fn(why, LAB_PART_NONE, &none, user);
+}
+
+void lab_backend_end_run(lab_backend *b) {
+    if (!b->runner) return;
+    SDL_LockMutex(b->runner->mutex);
+    b->runner->halt = 1;
+    session_interrupt(b->runner);
+    SDL_UnlockMutex(b->runner->mutex);
+}
+
+/* on the window's loop */
+static void deliver_talk(void *user) {
+    lab_backend *b = user;
+    session *n = b->talker;
+    talk_event *v, *all;
+    trip *x;
+    if (!n) return;
+    SDL_LockMutex(n->mutex);
+    all = n->errand.trip->happened;
+    n->errand.trip->happened = NULL;
+    SDL_UnlockMutex(n->mutex);
+    while ((v = take_event(&all)) != NULL) {
+        if (b->talker == n) b->talk_fn(v->what, lab_text_of(&v->text), b->talk_user); /* (that may end it) */
+        event_free(v);
+    }
+    x = b->talker == n ? take_trip(n) : NULL;
+    if (x) {
+        char why[sizeof n->outcome];
+        int works = n->works;
+        memcpy(why, n->outcome, sizeof why);
+        leave(b, &b->talker);
+        b->ended_fn(works ? NULL : why, x->part, b->talk_user);
+        trip_free(x);
+    }
+}
+
+void lab_backend_open_chat(lab_backend *b, const lab_running *r, lab_talk_fn told, lab_ended_fn ended, void *user) {
+    const char *why;
+    leave(b, &b->talker);
+    b->talk_fn = told;
+    b->ended_fn = ended;
+    b->talk_user = user;
+    b->talker = start_trip(b, r, TRIP_TALK, &why);
+    if (!b->talker) ended(why, LAB_PART_NONE, user);
+}
+
+void lab_backend_say(lab_backend *b, const char *line) {
+    session *n = b->talker;
+    talk_event *v = n ? new_event(LAB_TALK_LINE, line, strlen(line)) : NULL;
+    if (!v) return;
+    SDL_LockMutex(n->mutex);
+    if (n->errand.trip) add_event(&n->errand.trip->said, v);
+    SDL_SignalCondition(n->changed);
+    SDL_UnlockMutex(n->mutex);
+}
+
+int lab_backend_is_running(const lab_backend *b) { return b->runner != NULL; }
+int lab_backend_is_chatting(const lab_backend *b) { return b->talker != NULL; }
+
+void lab_backend_end_chat(lab_backend *b) { leave(b, &b->talker); }
 
 /* the name of the profile in use; "" until it is known */
 static const char *in_use(const lab_backend *b) {

@@ -43,7 +43,8 @@ static void on_remove(nodis_event *ev, void *user) {
     memmove(l->all + i, l->all + i + 1, (--l->count - i) * sizeof *l->all);
     free_row(r);
     show_buttons(l);
-    lab_focus(l->count ? l->all[i < l->count ? i : l->count - 1]->input : l->add_files);
+    if (l->count) lab_focus(l->all[i < l->count ? i : l->count - 1]->input);
+    else lab_focus(nodis_node_parent(l->add_files) ? l->add_files : l->add_name);
     l->changed(l->user);
 }
 
@@ -82,7 +83,7 @@ static lab_sourcerow *add_row(lab_sourcelist *l, const char *text) {
     remove = lab_quiet_button(line, "Remove");
     lab_on_click(remove, on_remove, r);
     r->problem = lab_wrap(lab_muted(r->view, "", t));
-    lab_color(r->problem, "color", lab_error_color());
+    lab_color(r->problem, "color", t->danger_text);
     lab_detach(r->problem);
     l->all[l->count++] = r;
     show_buttons(l);
@@ -171,6 +172,7 @@ void lab_sourcelist_free(lab_sourcelist *l) {
     }
     if (!nodis_node_parent(l->datasets.dropdown)) nodis_node_free(l->datasets.dropdown);
     if (!nodis_node_parent(l->empty)) nodis_node_free(l->empty);
+    if (!nodis_node_parent(l->add_files)) nodis_node_free(l->add_files);
     free(l->all);
     lab_chooser_free(&l->datasets);
 }
@@ -195,14 +197,18 @@ void lab_sourcelist_offer(lab_sourcelist *l, const lab_command *names) {
     lab_command copy = {0};
     lab_command_copy(&copy, names, NULL, NULL);
     lab_chooser_offer(&l->datasets, &copy);
-    lab_place(nodis_node_parent(l->add_files), l->datasets.dropdown, NULL, names->count > 0);
+    lab_place(nodis_node_parent(l->add_name), l->datasets.dropdown, NULL, names->count > 0);
+}
+
+void lab_sourcelist_allow_files(lab_sourcelist *l, int allowed) {
+    lab_place(nodis_node_parent(l->add_name), l->add_files, l->add_name, allowed);
 }
 
 void lab_sourcelist_say(lab_sourcelist *l, int i, const char *problem) {
     int is_none = i == LAB_SOURCES_NONE && *problem;
     size_t k;
     lab_str(l->empty, "text", is_none ? problem : l->nothing);
-    lab_color(l->empty, "color", is_none ? lab_error_color() : theme_of(l)->text_muted);
+    lab_color(l->empty, "color", is_none ? theme_of(l)->danger_text : theme_of(l)->text_muted);
     for (k = 0; k < l->count; k++) {
         int is_it = (int)k == i && *problem;
         lab_str(l->all[k]->problem, "text", is_it ? problem : "");

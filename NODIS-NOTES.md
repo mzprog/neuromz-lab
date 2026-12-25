@@ -402,5 +402,30 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** "danger" is as dark as white text on it needs: as a text itself it has 4.1:1, 3.8:1, 3.4:1 and 2.9:1.
 - **Steps:** a "label" with the "color" of the theme's danger, on a "panel".
 - **Blocking:** no. Lab has a red of its own, #F87171, for texts and dots.
-- **Fixed in Nodis:** 3a14b20, the theme has "danger_text", "warning_text" and "success_text" for that. Lab does not use
-  them yet.
+- **Fixed in Nodis:** 3a14b20, the theme has "danger_text", "warning_text" and "success_text" for that. Resolved:
+  Lab has no red of its own; its texts and the dots beside them have these, its backgrounds and lines the others.
+
+## 33. A node cannot be scrolled into view without the focus
+
+- **Kind:** missing feature
+- **Where:** nodis_node and the "scroll" node, seen with commit 3a14b20
+- **Tried:** when a run starts, scroll its page to the results under a long form, while the focus stays on "Run".
+- **Expected:** a function that scrolls the scrolls around a node until it shows, as nodis_list_scroll_to does for a
+  row; or else the window's display scale, to work out "offset_y" from two nodes' rectangles.
+- **Actual:** only what gets the focus comes into view. nodis_node_rect is in window pixels and "offset_y" in logical
+  ones, and no function tells the scale between them.
+- **Steps:** a scroll with a column higher than it; show its last child from a click on a button outside of it.
+- **Blocking:** no. Lab takes the scale from a node whose "height" it has set, by that node's rectangle.
+
+## 34. The last line of a textview cannot go on
+
+- **Kind:** missing feature
+- **Where:** nodis_textview_append, seen with commit 3a14b20
+- **Tried:** a text that a model writes, a few characters at a time.
+- **Expected:** a function that adds to the last line, with the scroll position and the selection staying as with
+  nodis_textview_append.
+- **Actual:** nodis_textview_append always begins a line. nodis_textview_set_text shows it right, but copies and wraps
+  the whole text for every piece, clears the selection, and goes to the bottom also when the user has scrolled up.
+- **Steps:** set the text "a" and scroll up, then set "a" with more after it.
+- **Blocking:** no. Lab replaces the last 64 KiB for each piece, until the user scrolls, clicks or presses a key in the
+  text: then it stays as it is until the model is done.

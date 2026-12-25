@@ -2,6 +2,7 @@
 #include "submit.h"
 
 #include "order.h"
+#include "sending.h"
 #include "server.h"
 
 #include <stdarg.h>
@@ -28,10 +29,6 @@ typedef struct submission {
 
 static int is_curriculum(const lab_order *o) { return o->shuffle_files_from > 0; }
 
-static int is_new_window(const lab_order *o) {
-    return o->windowed && (o->window.has_range || o->window.scale_only || o->window.target_modes || o->window.rows);
-}
-
 /* An older server does not know all of this. 0 = this one does. */
 static int check_server(const submission *s, nmzp_error *e) {
     const lab_order *o = s->o;
@@ -48,67 +45,14 @@ static int check_server(const submission *s, nmzp_error *e) {
         {o->data.count > 1 || o->shuffle_files || o->normalize_from || o->normalize_groups, "train-datasets"},
         {is_curriculum(o), "train-curriculum"},
         {o->validation.count > 1, "train-validations"},
-        {o->inputs || o->targets, "data-columns"},
-        {o->windowed, "data-windows"},
-        {is_new_window(o), "data-windows-2"},
-        {o->val_rows != NULL, "val-window-rows"},
-        {o->resize, "image-text"},
-        {o->noise > 0, "image-output"},
-        {s->t->traits.is_diffusion, "diffusion"},
-        {o->batch != NULL, "batches"},
-        {o->tag_count > 0, "job-tags"},
     };
     size_t i;
     for (i = 0; i < sizeof needs / sizeof needs[0]; i++)
         if (needs[i].needed && lab_server_can(s->v, needs[i].capability, e)) return -1;
-    return 0;
+    return lab_check_order(s->v, o, &s->t->traits, e);
 }
 
 /* --------------------------------------------------------------- the data */
-
-/* What the program sends for one: a file, two of them, or a name that the server knows. */
-static int bring(submission *s, const char *spec, char *name, size_t n, nmzp_error *e) {
-    const lab_traits *t = &s->t->traits;
-    int is_csv = lab_source_is_csv(spec), version;
-    if (lab_source_kind_of(spec) == LAB_SOURCE_IDX) {
-        char images[1024], labels[1024], with[200];
-        if (lab_source_idx(spec, 0, images, labels, sizeof images, e->message, sizeof e->message)) {
-            e->code = 0;
-            return -1;
-        }
-        return lab_upload_file(s->u, labels, "idx-labels", NULL, with, sizeof with, e) ||
-                       lab_upload_file(s->u, images, "idx-images", with, name, n, e)
-                   ? -1
-                   : 0;
-    }
-    if (!lab_source_is_file(spec)) {
-        lab_request r;
-        nmzp_val *a;
-        lab_request_begin(&r, "datasets.describe", s->v->project);
-        nmzp_mw_kstr(&r.w, "name", spec);
-        snprintf(name, n, "%s", spec);
-        if (!lab_request_send(s->v, &r, &a, e)) {
-            nmzp_val_free(a);
-            return 0;
-        }
-        return s->v->client.connected
-                   ? lab_refuse(e, "There is no such file here, and no dataset of that name on the server")
-                   : -1;
-    }
-    if (t->reads_images && is_csv) return lab_upload_images(s->u, spec, name, n, e);
-    version = lab_source_nmzd(spec);
-    if (version > 1 && lab_server_can(s->v, "nmzd-f64", e)) return -1;
-    return lab_upload_file(s->u, spec, t->is_sequence && !is_csv ? "text" : version ? "nmzd" : "csv", NULL, name, n, e);
-}
-
-static void expect(lab_upload *u, const char *spec) {
-    char images[1024], labels[1024], ignored[64];
-    if (lab_source_kind_of(spec) == LAB_SOURCE_IDX) {
-        if (lab_source_idx(spec, 0, images, labels, sizeof images, ignored, sizeof ignored)) return;
-        lab_upload_expect(u, labels);
-        lab_upload_expect(u, images);
-    } else if (lab_source_is_file(spec)) lab_upload_expect(u, spec);
-}
 
 /* the i-th of all that the training reads; NULL: that were all */
 static const char *source_at(const lab_order *o, size_t i, int *part) {
@@ -130,9 +74,9 @@ static int bring_all(submission *s, int *part, nmzp_error *e) {
     size_t i;
     s->data.all = calloc(s->o->data.count + s->o->validation.count + 1, sizeof *s->data.all);
     if (!s->data.all) return lab_no_memory(e);
-    for (i = 0; (spec = source_at(s->o, i, part)) != NULL; i++) expect(s->u, spec);
+    for (i = 0; (spec = source_at(s->o, i, part)) != NULL; i++) lab_expect_data(s->u, spec, 0);
     for (i = 0; (spec = source_at(s->o, i, part)) != NULL; i++) {
-        if (bring(s, spec, s->data.all[i], sizeof *s->data.all, e)) return -1;
+        if (lab_send_data(s->u, &s->t->traits, spec, 0, s->data.all[i], sizeof *s->data.all, e)) return -1;
         s->data.count++;
     }
     *part = LAB_PART_NONE;
@@ -167,57 +111,15 @@ static void put_labels(nmzp_mw *w, const char *label) {
     nmzp_mw_end_arr(w);
 }
 
-static void put_window(nmzp_mw *w, const lab_order *o) {
-    static const char *const modes[] = {"none", "same", "diff"};
-    const nmz_window_opts *x = &o->window;
-    nmzp_mw_key(w, "window");
-    nmzp_mw_map(w);
-    nmzp_mw_kint(w, "size", x->window);
-    nmzp_mw_kint(w, "stride", x->stride);
-    nmzp_mw_kint(w, "horizon", x->horizon);
-    nmzp_mw_kstr(w, "scale", nmz_wscale_name(x->scale));
-    if (x->scale_columns) nmzp_mw_kstr(w, "scale_columns", x->scale_columns);
-    if (x->scale_ref) nmzp_mw_kstr(w, "scale_ref", x->scale_ref);
-    nmzp_mw_kstr(w, "scale_targets", x->target_modes ? x->target_modes : modes[x->scale_targets]);
-    if (x->series) nmzp_mw_kstr(w, "series", x->series);
-    if (x->has_range) {
-        nmzp_mw_key(w, "scale_range");
-        nmzp_mw_arr(w);
-        nmzp_mw_float(w, x->range_lo);
-        nmzp_mw_float(w, x->range_hi);
-        nmzp_mw_end_arr(w);
-    }
-    if (x->scale_only) nmzp_mw_kstr(w, "scale_only", x->scale_only);
-    if (x->rows) nmzp_mw_kstr(w, "rows", x->rows);
-    if (o->val_rows) nmzp_mw_kstr(w, "val_rows", o->val_rows);
-    nmzp_mw_end_map(w);
-}
-
-static void put_selection(nmzp_mw *w, const lab_order *o, int is_diffusion) {
-    if (o->inputs) nmzp_mw_kstr(w, "inputs", o->inputs);
-    if (o->targets) nmzp_mw_kstr(w, "targets", o->targets);
-    if (o->resize) nmzp_mw_kbool(w, "resize", 1);
-    if (o->noise > 0) nmzp_mw_kfloat(w, "noise", o->noise);
-    if (o->noise > 0 || is_diffusion) nmzp_mw_kint(w, "noise_seed", o->has_seed ? (long long)o->seed : 1);
-    if (o->windowed) put_window(w, o);
-}
-
 /* the options of the program that are not its `train`'s alone */
 static void put_extras(nmzp_mw *w, const submission *s) {
     const lab_order *o = s->o;
-    const char *driver = o->gpu_driver ? o->gpu_driver : s->c->gpu_driver;
-    int i;
     if (o->device) nmzp_mw_kstr(w, "device", o->device);
     if (s->c->save[0]) nmzp_mw_kstr(w, "save", s->c->save);
     if (o->limit > 0) nmzp_mw_kint(w, "limit", o->limit);
     if (o->header >= 0) nmzp_mw_kbool(w, "header", o->header);
-    if (driver[0] && nmzp_client_has(&s->v->client, "gpu-driver")) nmzp_mw_kstr(w, "gpu_driver", driver);
-    if (o->batch) nmzp_mw_kstr(w, "batch", o->batch);
-    if (!o->tag_count) return;
-    nmzp_mw_key(w, "tags");
-    nmzp_mw_arr(w);
-    for (i = 0; i < o->tag_count; i++) nmzp_mw_str(w, o->tags[i]);
-    nmzp_mw_end_arr(w);
+    lab_put_driver(w, s->v, s->c, o);
+    lab_put_queue(w, o);
 }
 
 static int request(const submission *s, nmzp_val **answer, nmzp_error *e) {
@@ -247,7 +149,7 @@ static int request(const submission *s, nmzp_val **answer, nmzp_error *e) {
     if (o->has_seed) nmzp_mw_kint(&r.w, "seed", (long long)o->seed);
     if (o->normalize_from) nmzp_mw_kstr(&r.w, "normalize_from", s->data.all[n + checks]);
     if (o->normalize_groups) nmzp_mw_kstr(&r.w, "normalize_groups", o->normalize_groups);
-    put_selection(&r.w, o, s->t->traits.is_diffusion);
+    lab_put_selection(&r.w, o, s->t->traits.is_diffusion);
     if (o->keep_alive) nmzp_mw_kstr(&r.w, "keep_alive", o->keep_alive);
     if (checks == 1) nmzp_mw_kstr(&r.w, "validation", s->data.all[n]);
     if (checks > 1) put_texts(&r.w, "validations", s->data.all + n, checks);

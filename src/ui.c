@@ -69,11 +69,6 @@ static nodis_node *add_button(nodis_node *parent, const char *text, const char *
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text) { return add_button(parent, text, "secondary"); }
 nodis_node *lab_danger_button(nodis_node *parent, const char *text) { return add_button(parent, text, "danger"); }
 
-nodis_color lab_error_color(void) {
-    static const nodis_color red = {0xF8, 0x71, 0x71, 0xFF};
-    return red;
-}
-
 nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t) {
     nodis_node *n = lab_label(parent, text);
     lab_num(n, "font_size", t->font_small);

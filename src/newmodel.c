@@ -186,11 +186,11 @@ static void show_outcome(lab_newmodel *p) {
     }
     if (!p->checked.is_valid) {
         say_where(p, text, sizeof text);
-        say(p, text, lab_error_color());
+        say(p, text, t->danger_text);
         return;
     }
     if (p->checked.error[0]) { /* it can be made, but was not */
-        say(p, p->checked.error, lab_error_color());
+        say(p, p->checked.error, t->danger_text);
         return;
     }
     describe(&p->checked, text, sizeof text);

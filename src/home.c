@@ -56,7 +56,7 @@ static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
         if (!strcmp(d->name, s->default_device)) lab_mark(top, "default", t);
         lab_spacer(top);
         state = lab_label(top, d->ready ? "ready" : "not usable");
-        lab_color(state, "color", d->ready ? t->success : t->text_muted);
+        lab_color(state, "color", d->ready ? t->success_text : t->text_muted);
         lab_paragraph(device, d->ready ? d->description : d->reason, t->text_muted);
         if (!d->ready || d->total_mb <= 0) continue;
         if (d->free_mb >= 0) snprintf(text, sizeof text, "%.0f MiB, %.0f MiB free", d->total_mb, d->free_mb);
@@ -270,7 +270,7 @@ static nodis_node *build_not_connected(lab_home *h, struct lab_app *app) {
     lab_num(middle, "max_width", ALERT_WIDTH);
     lab_num(middle, "gap", t->spacing[4]);
     alert = lab_node(middle, "panel");
-    lab_color(alert, "border_color", lab_error_color());
+    lab_color(alert, "border_color", t->danger);
     h->problem = lab_node(alert, "problem");
     lab_num(h->problem, "gap", t->spacing[1]);
     line = lab_row(middle, "line"); /* the buttons go under the text when there is no room beside it */

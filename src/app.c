@@ -31,6 +31,7 @@ static void show_status(const lab_status *s, void *user) {
     lab_models_page_show(&app->models, s);
     lab_newmodel_show(&app->new_model, s);
     lab_train_show(&app->train, s);
+    lab_run_show(&app->run, s);
     lab_jobs_page_show(&app->jobs, s);
     lab_app_set_model(app, s->loaded[0] ? s->loaded : NULL);
     lab_settings_show(&app->settings, s);
@@ -69,7 +70,13 @@ void lab_app_follow(lab_app *app) {
     lab_backend_open_jobs(app->backend, &w);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
     if (app->pages.current == LAB_PAGE_TRAIN) {
-        lab_train_wants(&app->train, model, sizeof model, folder, sizeof folder);
+        lab_subject_wants(&app->train.subject, model, sizeof model, folder, sizeof folder);
+        lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
+        lab_backend_open_models(app->backend, 1, model, folder);
+        return;
+    }
+    if (app->pages.current == LAB_PAGE_RUN) {
+        lab_subject_wants(&app->run.subject, model, sizeof model, folder, sizeof folder);
         lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
         lab_backend_open_models(app->backend, 1, model, folder);
         return;
@@ -117,6 +124,7 @@ static void build(lab_app *app) {
     lab_models_page_build(&app->models, app, app->pages.pages[LAB_PAGE_MODELS], t);
     lab_newmodel_build(&app->new_model, app, app->pages.pages[LAB_PAGE_NEW_MODEL], t);
     lab_train_build(&app->train, app, app->pages.pages[LAB_PAGE_TRAIN], t);
+    lab_run_build(&app->run, app, app->pages.pages[LAB_PAGE_RUN], t);
     lab_jobs_page_build(&app->jobs, app, app->pages.pages[LAB_PAGE_JOBS], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_statusbar_build(&app->statusbar, root, t);
@@ -162,6 +170,7 @@ void lab_app_free(lab_app *app) {
     lab_models_page_free(&app->models);
     lab_newmodel_free(&app->new_model);
     lab_train_free(&app->train);
+    lab_run_free(&app->run);
     lab_jobs_page_free(&app->jobs);
     lab_settings_free(&app->settings);
     lab_pages_free(&app->pages);
@@ -175,12 +184,14 @@ void lab_app_show(lab_app *app, lab_page page) {
     lab_app_follow(app);
     if (page == LAB_PAGE_NEW_MODEL) lab_newmodel_open(&app->new_model);
     if (page == LAB_PAGE_TRAIN) lab_train_open(&app->train);
+    if (page == LAB_PAGE_RUN) lab_run_open(&app->run);
 }
 
 void lab_app_show_top(lab_app *app, lab_page page) {
     if (page == LAB_PAGE_PROJECTS) lab_projects_leave(&app->projects);
     if (page == LAB_PAGE_MODELS) lab_models_page_leave(&app->models);
     if (page == LAB_PAGE_TRAIN) lab_train_choose(&app->train, "");
+    if (page == LAB_PAGE_RUN) lab_run_choose(&app->run, "");
     if (page == LAB_PAGE_JOBS) lab_jobs_page_leave(&app->jobs);
     lab_app_show(app, page);
     lab_scroll_to_top(app->pages.pages[page]);
@@ -200,6 +211,12 @@ void lab_app_open_train(lab_app *app, const char *model) {
     lab_train_choose(&app->train, model);
     lab_app_show(app, LAB_PAGE_TRAIN);
     lab_scroll_to_top(app->pages.pages[LAB_PAGE_TRAIN]);
+}
+
+void lab_app_open_run(lab_app *app, const char *model) {
+    lab_run_choose(&app->run, model);
+    lab_app_show(app, LAB_PAGE_RUN);
+    lab_scroll_to_top(app->pages.pages[LAB_PAGE_RUN]);
 }
 
 void lab_app_open_job(lab_app *app, const char *id) {

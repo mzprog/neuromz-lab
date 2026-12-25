@@ -113,7 +113,7 @@ size_t lab_train_find(const char *key) {
 /* ----------------------------------------------------------- the command */
 
 /* "a, b": an option for each */
-static void add_tags(lab_command *c, const char *text, int part) {
+void lab_add_tags(lab_command *c, const char *text, int part) {
     char one[200];
     while (*text) {
         size_t n = strcspn(text, ","), length = n;
@@ -134,7 +134,7 @@ static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
     lab_option_write(f, v, value, sizeof value);
     if (!value[0]) return;
     if (!strcmp(f->key, "--tag")) {
-        add_tags(c, value, part);
+        lab_add_tags(c, value, part);
         return;
     }
     if (f->key[0]) lab_command_add(c, f->key, part);
@@ -155,8 +155,8 @@ void lab_trainform_command(const lab_trainform *f, int is_local, lab_command *c)
     c->is_broken |= f->data.is_broken || f->validation.is_broken;
 }
 
-char *lab_trainform_line(const char *profile, const char *model, const lab_command *c) {
-    size_t i, size = 100 + 5 * strlen(profile) + 5 * strlen(model);
+char *lab_command_line(const char *profile, const char *model, const char *word, const lab_command *c) {
+    size_t i, size = 100 + strlen(word) + 5 * strlen(profile) + 5 * strlen(model);
     char *line, *out;
     for (i = 0; i < c->count; i++) size += 5 * strlen(c->args[i]) + 4;
     line = malloc(size);
@@ -167,7 +167,7 @@ char *lab_trainform_line(const char *profile, const char *model, const lab_comma
     out = line + sprintf(line, "neuromz");
     if (*profile) out = lab_write_word(out + sprintf(out, " --profile"), profile);
     if (*model) out = lab_write_word(out + sprintf(out, " -m"), model);
-    out += sprintf(out, " train");
+    out += sprintf(out, " %s", word);
     for (i = 0; i < c->count; i++) out = lab_write_word(out, c->args[i]);
     *out = '\0';
     return line;

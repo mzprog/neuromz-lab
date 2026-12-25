@@ -1,5 +1,5 @@
 /* training.h — a training as the user asks for it, and whether it can be started: by the rules of the neuromz program's
- * `train` (order.c). */
+ * `train` (order.c). What a run of a model reads its data by is the same (running.h). */
 #ifndef LAB_TRAINING_H
 #define LAB_TRAINING_H
 
@@ -11,9 +11,19 @@
 #define LAB_PART_MODEL (-5)
 #define LAB_PART_DATA (-6)  /* all of the data */
 #define LAB_PART_NOISE (-7) /* the noise, which is not given */
+#define LAB_PART_MISSING (-9) /* another option that is not given: its name is in lab_startable */
+
+/* what the data is for */
+typedef enum lab_use {
+    LAB_USE_TRAIN = 0,
+    LAB_USE_TEST,   /* one source, */
+    LAB_USE_PREDICT, /* and of this one only the inputs */
+    LAB_USE_OTHER    /* one at most, for something else */
+} lab_use;
 
 /* `train ...` */
 typedef struct lab_training {
+    lab_use use;
     lab_command command; /* what follows it: the data, and the options, those of the whole program among them */
     char model[130];     /* NAME or NAME@LABEL; on this computer a file in this folder, its .nmz may be left out */
     char folder[1024];
@@ -33,6 +43,7 @@ typedef struct lab_startable {
     int is_valid;
     int part;         /* what is wrong, a LAB_PART_..., */
     char error[1200]; /* and why */
+    char missing[24]; /* the option of LAB_PART_MISSING: "--out" */
     /* Of a valid one: */
     int files, datasets;  /* the data on this computer, the patterns and folders among them read; and those on the
                              server, */

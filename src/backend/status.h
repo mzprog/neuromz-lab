@@ -139,12 +139,17 @@ typedef struct lab_layer {
     long long params;
 } lab_layer;
 
-/* what a training asks of a model, for what it may be given */
+/* what a training or a run asks of a model, for what it may be given */
 typedef struct lab_traits {
     int is_sequence, is_diffusion;
     int reads_images, draws_images; /* (a diffusion model does both) */
     int can_denoise;                /* the image that it makes has the shape of the one that it reads */
     int writes_text, has_normalization;
+    int inputs, outputs;            /* the numbers of a sample; 0: as many as a text has */
+    int writes_items, has_tokens;   /* a text model: names, one in each line; it reads tokens, not characters */
+    int can_chat;                   /* it keeps how a chat's turns begin */
+    int tells_classes;              /* its outputs are how likely each class is */
+    int length, context;            /* that it writes by itself, and that it sees at once; 0: none is set */
 } lab_traits;
 
 /* all that a server tells about one model, or one version of it, in the project in use */

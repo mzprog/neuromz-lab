@@ -175,6 +175,14 @@ static lab_traits traits_of(nmz_net *net) {
     t.writes_text = t.is_sequence && (nmz_net_vocab(net) || nmz_net_tokenizer(net)) &&
                     nmz_net_generate_check(net) == NMZ_OK;
     t.has_normalization = nmz_net_normalization(net, NULL, NULL, NULL, NULL) != NMZ_NORM_NONE;
+    t.inputs = t.is_sequence || !first ? 0 : nmz_net_input_size(net);
+    t.outputs = first ? nmz_net_output_size(net) : 0;
+    t.writes_items = nmz_net_vocab(net) && nmz_net_vocab(net)->items;
+    t.has_tokens = nmz_net_tokenizer(net) != NULL;
+    t.can_chat = t.writes_text && nmz_net_chat_user(net) && nmz_net_chat_agent(net);
+    t.tells_classes = !t.is_sequence && t.outputs > 1 && nmz_net_loss_kind(net) == NMZ_LOSS_CROSS_ENTROPY;
+    t.length = t.writes_text ? nmz_net_gen_length(net) : 0;
+    t.context = t.is_sequence ? nmz_net_context_length(net) : 0;
     return t;
 }
 
@@ -224,4 +232,18 @@ int lab_structure_read(const void *file, size_t size, lab_model *m, char *err, s
     failed = lab_structure_read_file(path, m, err, errn);
     SDL_RemovePath(path);
     return failed;
+}
+
+int lab_structure_open(const void *file, size_t size, struct nmz_net **net, char *err, size_t errn) {
+    char path[1100];
+    int failed;
+    *net = NULL;
+    if (lab_platform_temporary_file(file, size, path, sizeof path)) {
+        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
+        return -1;
+    }
+    failed = nmz_net_load_structure(net, path) != NMZ_OK;
+    if (failed) snprintf(err, errn, "%s", nmz_last_error());
+    SDL_RemovePath(path);
+    return failed ? -1 : 0;
 }

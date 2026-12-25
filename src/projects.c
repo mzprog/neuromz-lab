@@ -32,7 +32,7 @@ static void on_default_used(const char *error, void *user) {
     lab_projects *p = user;
     const nodis_theme *t = nodis_window_theme(p->app->win);
     lab_enable(p->use_default, 1);
-    say(p, error ? error : "Your default project is the current one now", error ? lab_error_color() : t->success);
+    say(p, error ? error : "Your default project is the current one now", error ? t->danger_text : t->success_text);
 }
 
 static void on_use_default(nodis_event *ev, void *user) {
@@ -67,7 +67,7 @@ static void build_list(lab_projects *p, const nodis_theme *t) {
     p->content = lab_page_content(p->list_view, t);
     p->panel = lab_node(p->content, "panel");
     lab_project_list_build(&p->list, p->app, p->panel);
-    p->missing = lab_paragraph(p->content, "", t->warning);
+    p->missing = lab_paragraph(p->content, "", t->warning_text);
     lab_detach(p->missing);
     p->notice = lab_paragraph(p->content, "", t->text_muted);
     lab_detach(p->notice);
@@ -172,7 +172,7 @@ void lab_projects_leave(lab_projects *p) {
 void lab_projects_close(lab_projects *p, const char *notice) {
     char name[sizeof p->one.name];
     snprintf(name, sizeof name, "%s", p->one.name);
-    say(p, notice, nodis_window_theme(p->app->win)->success);
+    say(p, notice, nodis_window_theme(p->app->win)->success_text);
     open_or_close(p, "");
     choose_view(p, p->app->status);
     lab_rows_focus(&p->list.rows, name);

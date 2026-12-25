@@ -8,6 +8,7 @@
 
 #define NOTHING "default" /* the value in a dropdown of its first option: that nothing is chosen */
 #define INPUT_HEIGHT 32   /* a checkbox is as high as the fields beside it */
+#define LINES 3           /* of a field for several texts */
 
 nodis_node *lab_entries(nodis_node *parent, const nodis_theme *t) {
     nodis_node *n = lab_node(parent, "entries");
@@ -53,6 +54,8 @@ static void on_browse(nodis_event *ev, void *user) {
     (void)ev;
     if (e->field->hint && !strcmp(e->field->hint, LAB_ENTRY_FOLDER))
         lab_check(nodis_window_open_folder(e->win, lab_entry_text(e), on_path, e));
+    else if (e->field->type == LAB_FIELD_SAVE)
+        lab_check(nodis_window_save_file(e->win, NULL, 0, *lab_entry_text(e) ? lab_entry_text(e) : NULL, on_path, e));
     else lab_check(nodis_window_open_file(e->win, NULL, 0, NULL, 0, on_path, e));
 }
 
@@ -92,6 +95,10 @@ static void build_path(lab_entry *e, const nodis_theme *t) {
     lab_on_click(button, on_browse, e);
 }
 
+static int is_wide(const lab_field *f) {
+    return f->type == LAB_FIELD_FILE || f->type == LAB_FIELD_SAVE || f->type == LAB_FIELD_LINES;
+}
+
 void lab_entry_build(lab_entry *e, nodis_node *parent, const lab_field *field, nodis_window *win, lab_entry_fn changed,
                      void *user) {
     const nodis_theme *t = nodis_window_theme(win);
@@ -102,18 +109,20 @@ void lab_entry_build(lab_entry *e, nodis_node *parent, const lab_field *field, n
     e->user = user;
     e->view = lab_node(parent, "entry");
     lab_num(e->view, "gap", t->spacing[1]);
-    lab_num(e->view, "width", field->type == LAB_FIELD_FILE ? 2 * LAB_ENTRY_WIDTH + (double)t->spacing[3]
-                                                            : LAB_ENTRY_WIDTH);
+    lab_num(e->view, "width", is_wide(field) ? 2 * LAB_ENTRY_WIDTH + (double)t->spacing[3] : LAB_ENTRY_WIDTH);
     lab_muted(e->view, field->type == LAB_FIELD_FLAG ? " " : field->label, t);
     if (field->type == LAB_FIELD_FLAG) {
         e->control = build_control(e, e->view, "checkbox");
         lab_str(e->control, "text", field->label);
         lab_num(e->control, "min_height", INPUT_HEIGHT);
     } else if (field->type == LAB_FIELD_CHOICE) build_choice(e, t);
-    else if (field->type == LAB_FIELD_FILE) build_path(e, t);
-    else e->control = build_control(e, e->view, "input");
+    else if (field->type == LAB_FIELD_FILE || field->type == LAB_FIELD_SAVE) build_path(e, t);
+    else if (field->type == LAB_FIELD_LINES) {
+        e->control = build_control(e, e->view, "textarea");
+        lab_check(nodis_node_set_int(e->control, "rows", LINES));
+    } else e->control = build_control(e, e->view, "input");
     e->problem = lab_wrap(lab_muted(e->view, "", t));
-    lab_color(e->problem, "color", lab_error_color());
+    lab_color(e->problem, "color", t->danger_text);
     lab_detach(e->problem);
     lab_entry_set(e, "", "");
     lab_entry_set_default(e, field->hint ? field->hint : "");

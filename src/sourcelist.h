@@ -39,6 +39,8 @@ void lab_sourcelist_add(lab_sourcelist *l, const char *text);
 void lab_sourcelist_clear(lab_sourcelist *l);
 /* Offer the datasets of the server, by these names (they are copied). */
 void lab_sourcelist_offer(lab_sourcelist *l, const lab_command *names);
+/* Whether files of this computer can be chosen: a user who only reads cannot send any. */
+void lab_sourcelist_allow_files(lab_sourcelist *l, int allowed);
 /* Say what is wrong with the i-th, or (LAB_SOURCES_NONE) that there is none; every other one is right. */
 #define LAB_SOURCES_NONE (-1)
 void lab_sourcelist_say(lab_sourcelist *l, int i, const char *problem);

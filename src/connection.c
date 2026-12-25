@@ -7,9 +7,9 @@
 
 nodis_color lab_connection_color(const nodis_theme *t, lab_connection c) {
     const nodis_color colors[LAB_CONNECTION_COUNT] = {
-        [LAB_CONNECTION_NONE] = lab_error_color(),
-        [LAB_CONNECTION_CONNECTING] = t->warning,
-        [LAB_CONNECTION_CONNECTED] = t->success,
+        [LAB_CONNECTION_NONE] = t->danger_text,
+        [LAB_CONNECTION_CONNECTING] = t->warning_text,
+        [LAB_CONNECTION_CONNECTED] = t->success_text,
     };
     return colors[c];
 }

@@ -61,7 +61,7 @@ int lab_changer_end(lab_changer *c, const char *error, const char *what) {
     int is_there = !c->waiting || !strcmp(c->changed, c->about);
     set_waiting(c, 0);
     lab_changer_allow(c);
-    if (is_there) lab_changer_say(c, error ? error : what, error ? lab_error_color() : t->success);
+    if (is_there) lab_changer_say(c, error ? error : what, error ? t->danger_text : t->success_text);
     else if (c->known(c->page)) lab_changer_say(c, "", t->text_muted);
     return is_there;
 }

@@ -3,9 +3,8 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models, Train, Jobs
-and Settings pages; each other page only shows its title. The top of a page, with its title and buttons, stays while the
-part under its line scrolls.
+This is 2.0.0 in development (branch `2.0.0-dev`). It has its Home, Projects, Models, Train, Jobs, Run and Settings
+pages. The top of a page, with its title and buttons, stays while the part under its line scrolls.
 
 A button or a field shows only when your role lets you do what it is for, by the server's own rules. What a server does
 not tell beforehand, as whether a login of its tokens file may create a project, it decides when it is asked, and Lab
@@ -267,6 +266,43 @@ ended, in turn. To leave the page ends only the watching.
 Batches of jobs (`batch`), the losses of each epoch (`jobs show --json`) and the jobs of all projects at once
 (`--all-projects`) are not on the pages.
 
+## Run
+
+"Run" in the side menu, and on a model's page, runs a trained model in the ways that `neuromz` does. The model is the
+loaded one or another of the project, also one of its saved versions, or a file on this computer. What it can do depends
+on what it is:
+
+| On the page | `neuromz` | For |
+|---|---|---|
+| "Write text" | `generate [TEXT]` | a text model, also about an image |
+| "Chat" | `chat` | a text model that was trained on turns |
+| "Draw from a text" | `generate TEXT --out FILE.png` | a diffusion model |
+| "Make an image from an image" | `generate --image FILE --out FILE.png` | a model whose output is an image |
+| "Predict from numbers", "Predict rows of numbers" | `predict N...`, `predict --rows FILE` | a model that reads numbers |
+| "Predict one row of data" | `predict --sample N` | the same, but for one whose output is an image |
+| "Predict all rows of data" | `predict --data FILE` | a model that reads numbers |
+| "Test it on data" | `test DATA` | every model |
+
+Every option is a field, with the value that holds when it stays empty: the one saved with the model, as its length or
+its temperature, or what `neuromz` does without the option. The command under the form is the one to give to `neuromz`
+for the same run. A moment after each change it is checked by the rules of `neuromz`: what is wrong shows beside its
+field, and "Run" waits until nothing is. What only the server can refuse, it says when it runs.
+
+One thing runs at a time. What comes of it shows under the form, the newest first, and stays there until Lab closes
+(the last 40), to compare runs: a text as it is written, numbers, the images, the figures of a test and how often it
+took one class for another, and the files that were written. Without a seed `neuromz` takes another one each time; Lab
+says which it was. "Stop" is there where Ctrl+C keeps what there is: while a text is written, and while Lab waits for a
+job of the server that writes rows into a file, which goes on there. Everything else ends by itself. A text that is
+being written stays where the user scrolls in it, until it is done.
+
+A chat goes on until "End chat". Its options hold for all of it, "New conversation" is `/reset`, and the command shows
+what was said as `--say`. It is one of the results when it has ended.
+
+A role that only reads can run all of these, but cannot send files to a server: it has the server's datasets.
+
+Not on the page are the commands that look into a model rather than run it, `trace`, `step`, `gradcheck`, `compare` and
+most of `show`, and the options `--json`, `--quiet` and `--verbose`, which are about what the program prints.
+
 ## Build and run
 
 It needs CMake 3.24, a C11 compiler and these checkouts. Nodis finds SDL3, SDL3_ttf and SDL3_image, or fetches them.
@@ -305,7 +341,9 @@ that it shows to `neuromz`, and compare the two models to the last byte and the 
 kind of mistake, and look at where it is said. The train tests start a training of each kind on the Train page, give the
 command that it shows to `neuromz` for a model that is the same, and compare what both ask the server for, what they say
 of the plan and the two trained models, on this computer too; they cancel an upload over a slow connection and go on
-with it, and make every kind of mistake, which `neuromz` has to refuse as well. All of these do it as an admin or owner
+with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run tests run a model in each way on the Run page, give the
+command that it shows to `neuromz` with the same server, and compare the texts, the numbers and the files to the last
+byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. All of these do it as an admin or owner
 and as users with fewer rights. The switch tests go from one profile to another, between two servers and this computer,
 and to servers that are down or never answer. The settings tests edit, add, test and delete profiles in the Settings
 page, and give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that
@@ -318,6 +356,8 @@ login is tried. The size tests look at every page in the window's least size, wh
 ctest --test-dir build --output-on-failure -j4
 cmake --build build --target sanitize   # the same under AddressSanitizer and UBSan, in build-san/
 ```
+
+Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that stops a request.
 
 ## Files
 
@@ -337,6 +377,9 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
 | `src/newmodel.c`, `src/layerform.c`, `src/entry.c` | the New model page; its lists of layers; one of its fields |
 | `src/train.c`, `src/trainform.c` | the Train page; what `neuromz train` takes, and how the form is written as its command |
+| `src/run.c`, `src/runform.c` | the Run page; what `generate`, `chat`, `predict` and `test` take, and how the form is written as their command |
+| `src/results.c`, `src/talkview.c` | what came of the runs; a chat |
+| `src/subject.c` | the model that the Train or the Run page is about: how it is chosen, and what is known of it |
 | `src/sourcelist.c`, `src/chooser.c` | a list of files and datasets; a dropdown with names from the server |
 | `src/spec.c` | what `neuromz new` takes: the kinds, the layers and the options, and how a model is written as its command |
 | `src/jobs.c`, `src/job.c`, `src/plan.c`, `src/jobforms.c` | the Jobs page; all about one job; the monitor of a plan; the dialogs |
@@ -361,7 +404,12 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it |
 | `src/backend/order.c`, `src/backend/sources.c` | the command of a training, by the rules of `neuromz`; the files and names that it takes as data |
 | `src/backend/submit.c`, `src/backend/upload.c` | a training on a server: its jobs or its plan; files as datasets of a server |
-| `src/backend/trainer.c` | a training on this computer |
+| `src/backend/sending.c` | what a request has of the data: its files, sent before it, and how they are read |
+| `src/backend/trainer.c`, `src/backend/loader.c` | a training on this computer; data of this computer, read for a model |
+| `src/backend/asking.c`, `src/backend/runner.c` | the command of a run, by the rules of `neuromz`; a run |
+| `src/backend/runhere.c`, `src/backend/runthere.c` | a run on this computer; by a server |
+| `src/backend/talk.c` | a chat, here or by a server |
+| `src/backend/result.c`, `src/backend/text.c` | what came of a run; a text that grows |
 | `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |
 | `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
 | `src/backend/download.c` | downloads a model, or the output of a job, into a file |
@@ -370,7 +418,7 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/platform.c` | what differs between systems |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
 | `icons/` | the icons that Lab uses, from Lucide, copied next to the program too |
-| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares it with `neuromz` |
+| `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares it with `neuromz`, `tests/made.c` makes models and data |
 | `NODIS-NOTES.md` | what Lab needs from Nodis |
 
 ## Licence

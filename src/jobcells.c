@@ -100,9 +100,9 @@ nodis_color lab_state_color(const char *state, const nodis_theme *t) {
         const char *state;
         nodis_color color;
     } all[] = {
-        {"running", t->accent},   {"preparing", t->accent},    {"paused", t->warning},   {"queued", t->text_muted},
+        {"running", t->accent},   {"preparing", t->accent},    {"paused", t->warning_text}, {"queued", t->text_muted},
         {"held", t->text_muted},  {"waiting", t->text_muted},  {"cancelled", dark},
-        {"cancelling", dark},     {"failed", lab_error_color()}, {"interrupted", lab_error_color()},
+        {"cancelling", dark},     {"failed", t->danger_text},  {"interrupted", t->danger_text},
     };
     size_t i;
     for (i = 0; i < sizeof all / sizeof all[0]; i++)

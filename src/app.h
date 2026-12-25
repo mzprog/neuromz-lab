@@ -22,6 +22,7 @@
 #include "pages.h"
 #include "password.h"
 #include "projects.h"
+#include "run.h"
 #include "settings.h"
 #include "sidemenu.h"
 #include "statusbar.h"
@@ -40,6 +41,7 @@ typedef struct lab_app {
     lab_models_page models;
     lab_newmodel new_model;
     lab_train train;
+    lab_run_page run;
     lab_jobs_page jobs;
     lab_settings settings;
     lab_password password;
@@ -78,6 +80,8 @@ void lab_app_open_model(lab_app *app, const char *name);
 void lab_app_open_file(lab_app *app, const char *folder, const char *name);
 /* Go to the Train page with this model, or with the file at this path on this computer. */
 void lab_app_open_train(lab_app *app, const char *model);
+/* The same with the Run page. */
+void lab_app_open_run(lab_app *app, const char *model);
 /* Go to the Jobs page, to all about this job, of any project. */
 void lab_app_open_job(lab_app *app, const char *id);
 /* The same, to watch the plan of a model (backend/status.h says which one). */

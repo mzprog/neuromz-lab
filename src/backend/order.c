@@ -334,7 +334,7 @@ static int check_together(reading *r) {
         return wrong(r->out, r->val_rows_part, "It is about the validation file, and there is none");
     if (o->sample_length && !o->sample)
         return wrong(r->out, r->length_part, "It goes with a text to continue, and there is none");
-    return r->t->is_local ? 0 : check_server(r);
+    return r->t->is_local || r->t->use ? 0 : check_server(r);
 }
 
 /* ------------------------------------------------ the data and the model */
@@ -374,9 +374,10 @@ static int check_kind(reading *r) {
         if (refuse_options(r, targets, "This model's targets are its images")) return -1;
         if (o->noise > 0 && !t->can_denoise)
             return wrong(r->out, option_part(r, "--noise"), "It needs a model whose image has the shape of its input");
-        return o->noise > 0 ? 0
-                            : wrong(r->out, LAB_PART_NOISE,
-                                    "This model trains on noisy copies of its images: give the noise's sigma, as 25");
+        return o->noise > 0 || r->t->use == LAB_USE_PREDICT
+                   ? 0
+                   : wrong(r->out, LAB_PART_NOISE, "This model %s on noisy copies of its images: give the noise's "
+                                                   "sigma, as 25", r->t->use ? "is tested" : "trains");
     }
     if (refuse_options(r, noise, "It is for a model that makes an image")) return -1;
     if (!t->reads_images && refuse_options(r, resize, "It is for a model that reads images")) return -1;
@@ -417,7 +418,8 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
     lab_startable *out = r->out;
     lab_source_kind kind = lab_source_kind_of(spec);
     SDL_PathInfo info;
-    if (!r->t->is_local) validates = 0; /* (there "mnist" is the training set wherever it is named) */
+    if (r->t->use) validates = 1;            /* ("mnist" is its test set) */
+    else if (!r->t->is_local) validates = 0; /* (there it is the training set wherever it is named) */
     if (kind == LAB_SOURCE_CIFAR && r->t->is_local) {
         if (!lab_source_cifar(spec, validates, paths, out->error, sizeof out->error)) {
             out->part = part;
@@ -449,7 +451,11 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
 static int check_sources(reading *r) {
     lab_order *o = r->o;
     size_t i;
-    if (!o->data.count) return wrong(r->out, LAB_PART_DATA, "Choose the data that the model trains on");
+    static const char *const needed[] = {"Choose the data that the model trains on",
+                                         "Choose the data that the model is tested on",
+                                         "Choose the data that the model predicts for"};
+    if (!o->data.count && r->t->use == LAB_USE_OTHER) return 0;
+    if (!o->data.count) return wrong(r->out, LAB_PART_DATA, "%s", needed[r->t->use]);
     for (i = 0; i < o->data.count; i++)
         if (check_source(r, o->data.all[i], o->data.parts[i], 0)) return -1;
     for (i = 0; i < o->validation.count; i++)
@@ -480,18 +486,20 @@ int lab_order_read(lab_order *o, const lab_training *t, const nmz_train_opts *tr
     r.o = o;
     r.t = t;
     r.out = out;
-    if (!t->model[0]) return wrong(out, LAB_PART_MODEL, "Choose the model to train");
+    if (!t->model[0]) return wrong(out, LAB_PART_MODEL, "Choose the model to %s", t->use ? "run" : "train");
     for (; r.i < (int)c->count; r.i++) {
         const char *a = c->args[r.i];
         int part = c->parts[r.i];
-        int failed = part >= LAB_PART_VALIDATION ? read_option(&r, a)
-                                                 : lab_sources_add(&o->data, a, part, out->error, sizeof out->error);
+        int failed;
+        if (part >= LAB_PART_VALIDATION) failed = read_option(&r, a);
+        else if (t->use) failed = lab_sources_name(&o->data, a, part, out->error, sizeof out->error);
+        else failed = lab_sources_add(&o->data, a, part, out->error, sizeof out->error);
         if (failed && out->part == LAB_PART_NONE) out->part = part;
         if (failed) return -1;
     }
     if (o->options.is_broken) return wrong(out, LAB_PART_NONE, "Out of memory");
     if (!t->knows_model) return wrong(out, LAB_PART_MODEL, "This model is not known yet");
-    if (check_together(&r) || check_kind(&r) || check_sources(&r)) return -1;
+    if (check_together(&r) || (t->use != LAB_USE_OTHER && check_kind(&r)) || check_sources(&r)) return -1;
     out->is_valid = 1;
     return 0;
 }

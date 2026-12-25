@@ -2,8 +2,8 @@
  * -o FILE train ...`. */
 #include "trainer.h"
 
-#include "devices.h"
 #include "library.h"
+#include "loader.h"
 #include "order.h"
 #include "platform.h"
 
@@ -87,93 +87,6 @@ static int tell_phase(trainer *x, const char *phase) {
 
 /* ----------------------------------------------------------------- the data */
 
-/* The numbers of a sample are the model's. */
-static int fits(trainer *x, const char *spec, int learns, nmz_dataset *d) {
-    int in = nmz_net_input_size(x->net), out = nmz_net_target_size(x->net);
-    if (nmz_dataset_match_classes(d, x->net, learns) != NMZ_OK) {
-        snprintf(x->err, x->errn, "%s: %s", spec, nmz_last_error());
-        return 0;
-    }
-    if (d->n_inputs == in && d->n_outputs == out) return 1;
-    snprintf(x->err, x->errn, "%s has %d inputs and %d target values in a sample%s, but the model has %d inputs and "
-                              "reads %d targets", spec, d->n_inputs, d->n_outputs,
-             d->n_classes ? " (one for each class)" : "", in, out);
-    return 0;
-}
-
-static nmz_status load_text(trainer *x, const char *spec, nmz_dataset **d) {
-    const nmz_net *net = x->net;
-    const nmz_vocab *v = nmz_net_vocab(net);
-    nmz_text_opts to = nmz_text_defaults();
-    to.bpe = nmz_net_tokenizer(net);
-    to.vocab = v;
-    to.items = v ? v->items : 0;
-    to.seq_len = x->o.train.seq_len > 0 ? x->o.train.seq_len : 64;
-    to.max_len = nmz_net_context_length(net) > 0 ? nmz_net_context_length(net) : 0;
-    to.input_column = x->o.inputs;
-    to.output_column = x->o.targets;
-    nmz_net_image_input(net, &to.image[0], &to.image[1], &to.image[2], &to.image_steps);
-    to.image_resize = x->o.resize;
-    return lab_source_is_csv(spec) ? nmz_dataset_load_text_csv(d, spec, &to) : nmz_dataset_load_text(d, spec, &to);
-}
-
-/* pairs of images, or of a text and an image */
-static nmz_status load_images(trainer *x, const char *spec, unsigned long long seed, nmz_dataset **d) {
-    const nmz_layer *first = nmz_net_layer(x->net, 0);
-    nmz_text_opts to = nmz_text_defaults();
-    nmz_status s;
-    int i;
-    to.image_resize = x->o.resize;
-    if (x->t->traits.is_diffusion) return nmz_dataset_load_diffusion(d, spec, x->net, &to, seed);
-    for (i = 0; i < 3 && first->in_rank == 3; i++) to.image[i] = first->in_shape[i];
-    to.input_column = x->o.inputs;
-    s = nmz_dataset_load_images(d, spec, &to);
-    return s == NMZ_OK && x->o.noise > 0 ? nmz_dataset_set_noise(*d, x->o.noise, seed) : s;
-}
-
-/* a set of images with labels that has a name, or files of its kind */
-static nmz_status load_set(trainer *x, const char *spec, int validates, int limit, nmz_dataset **d) {
-    char images[1024], labels[1024], paths[5][1024], why[64];
-    const char *all[5];
-    int i, count;
-    (void)x;
-    if (lab_source_kind_of(spec) == LAB_SOURCE_IDX) {
-        lab_source_idx(spec, validates, images, labels, sizeof images, why, sizeof why); /* (it was checked) */
-        return nmz_dataset_load_idx(d, images, labels, limit);
-    }
-    count = lab_source_cifar(spec, validates, paths, why, sizeof why);
-    for (i = 0; i < count; i++) all[i] = paths[i];
-    return nmz_dataset_load_cifar10(d, all, count, limit);
-}
-
-static nmz_status load_rows(trainer *x, const char *spec, int validates, nmz_dataset **d) {
-    const lab_order *o = &x->o;
-    int inputs = nmz_net_input_size(x->net), has_columns = o->inputs || o->targets || o->windowed;
-    nmz_table_opts to = nmz_table_defaults();
-    nmz_select select = nmz_select_defaults();
-    nmz_window_opts w = o->window;
-    nmz_table *table = NULL;
-    nmz_status s;
-    if (!has_columns && !lab_source_nmzd(spec)) {
-        nmz_csv_opts csv = nmz_csv_defaults();
-        csv.n_inputs = inputs;
-        csv.header = o->header;
-        return nmz_dataset_load_csv(d, spec, &csv);
-    }
-    s = nmz_table_load(&table, spec, &to);
-    if (s != NMZ_OK) return s;
-    select.inputs = o->inputs;
-    select.targets = o->targets;
-    select.header = o->header;
-    select.name = spec;
-    if (!o->inputs && !o->targets) select.n_inputs = inputs;
-    w.lazy = 1; /* (a window is cut when its batch needs it) */
-    if (validates && o->val_rows) w.rows = o->val_rows;
-    s = o->windowed ? nmz_table_windows(table, &select, &w, d) : nmz_table_dataset(table, &select, d);
-    nmz_table_free(table);
-    return s;
-}
-
 /* what a file is read for */
 typedef enum use {
     USE_TRAINING = 0,
@@ -182,26 +95,21 @@ typedef enum use {
 } use;
 
 static int load(trainer *x, const char *spec, int part, use why, nmz_dataset **d) {
-    const lab_traits *t = &x->t->traits;
-    unsigned long long seed = x->o.has_seed ? x->o.seed : 1;
-    int limit = why == USE_TRAINING ? x->o.limit : 0;
-    int is_set = lab_source_kind_of(spec) != LAB_SOURCE_FILE;
+    lab_loading how = {0};
     char text[sizeof x->run->live.phase];
-    nmz_status s;
     snprintf(text, sizeof text, "reading %.55s", lab_source_file_name(spec));
     if (tell_phase(x, text)) return -1;
     lab_library_yield();
-    if (why == USE_VALIDATION) seed ^= 0x76616cULL; /* (another noise than the training's) */
-    if (t->draws_images) s = load_images(x, spec, seed, d);
-    else if (t->is_sequence) s = load_text(x, spec, d);
-    else if (is_set) s = load_set(x, spec, why != USE_TRAINING, limit, d);
-    else s = load_rows(x, spec, why == USE_VALIDATION, d);
-    if (s != NMZ_OK) return fail(x, part, nmz_last_error());
+    how.validates = why != USE_TRAINING;
+    how.learns = why == USE_TRAINING;
+    how.limit = why == USE_TRAINING ? x->o.limit : 0;
+    how.seed = x->o.has_seed ? x->o.seed : 1;
+    if (why == USE_VALIDATION) how.seed ^= 0x76616cULL; /* (another noise than the training's) */
+    *x->part = part;
+    if (lab_load(x->net, &x->o, &x->t->traits, spec, &how, d, x->err, x->errn)) return -1;
     if ((*d)->invalid_utf8)
         note(x, "%s: %zu bytes that are no UTF-8 were read as U+FFFD", spec, (*d)->invalid_utf8);
-    if (limit && !is_set) nmz_dataset_truncate(*d, limit);
-    *x->part = part;
-    return t->draws_images || t->is_sequence || fits(x, spec, why == USE_TRAINING, *d) ? 0 : -1;
+    return 0;
 }
 
 static int load_validation(trainer *x) {
@@ -560,20 +468,9 @@ static int train(trainer *x) {
     return finish(x, &r, nmz_net_step(x->net) - before);
 }
 
-/* the device and how it computes, for this thread; "": as the profile says */
 static int choose_device(trainer *x) {
-    const char *device = x->o.device ? x->o.device : "auto";
-    const char *kernels = x->o.cpu_kernels ? x->o.cpu_kernels : x->c->cpu_kernels;
-    const char *driver = x->o.gpu_driver ? x->o.gpu_driver : x->c->gpu_driver;
-    nmz_cpu_kernels k = NMZ_CPU_FAST;
-    nmz_gpu_driver d = NMZ_GPU_NATIVE;
     size_t at = lab_command_find(&x->t->command, "--device");
-    lab_devices_prepare(x->c);
-    if (kernels[0]) nmz_cpu_kernels_parse(kernels, &k);
-    if (driver[0]) nmz_gpu_driver_parse(driver, &d);
-    if (nmz_cpu_kernels_set_thread((int)k) == NMZ_OK && nmz_gpu_driver_set_thread((int)d) == NMZ_OK &&
-        nmz_backend_select_thread(device) == NMZ_OK)
-        return 0;
+    if (!lab_choose_device(x->c, x->o.device, x->o.gpu_driver, x->o.cpu_kernels)) return 0;
     return fail(x, at < x->t->command.count ? x->t->command.parts[at] : LAB_PART_NONE, nmz_last_error());
 }
 

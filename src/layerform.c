@@ -255,7 +255,7 @@ static void build_form(lab_layerform *f, nodis_node *row) {
 
 /* what is wrong with the layer, under its button */
 static void add_problem(const lab_layerform *f, nodis_node *row) {
-    nodis_node *n = lab_paragraph(row, f->why, lab_error_color());
+    nodis_node *n = lab_paragraph(row, f->why, theme_of(f)->danger_text);
     lab_num(n, "padding", theme_of(f)->spacing[1]);
     lab_detach(n);
     lab_place(row, n, nodis_node_next_sibling(nodis_node_first_child(row)), 1);

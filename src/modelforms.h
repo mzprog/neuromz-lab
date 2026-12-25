@@ -8,6 +8,7 @@ struct lab_app;
 typedef enum lab_model_action {
     LAB_MODEL_LOAD = 0,
     LAB_MODEL_UNLOAD,
+    LAB_MODEL_RUN,
     LAB_MODEL_TRAIN,
     LAB_MODEL_COPY,
     LAB_MODEL_GROW,

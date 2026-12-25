@@ -34,7 +34,9 @@ typedef enum lab_field_type {
     LAB_FIELD_TEXT,
     LAB_FIELD_CHOICE,
     LAB_FIELD_FLAG,
-    LAB_FIELD_FILE     /* the path of a file */
+    LAB_FIELD_FILE,    /* the path of a file, */
+    LAB_FIELD_SAVE,    /* and of one that is written */
+    LAB_FIELD_LINES    /* several texts, one in each line */
 } lab_field_type;
 
 /* one of a choice. (With value NULL there are no more.) */

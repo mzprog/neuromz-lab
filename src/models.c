@@ -187,7 +187,7 @@ void lab_models_page_leave(lab_models_page *p) {
 void lab_models_page_close(lab_models_page *p, const char *notice) {
     char name[sizeof p->one.name];
     snprintf(name, sizeof name, "%.*s", (int)strcspn(p->one.name, "@"), p->one.name);
-    lab_changer_say(&p->changer, notice, nodis_window_theme(p->app->win)->success);
+    lab_changer_say(&p->changer, notice, nodis_window_theme(p->app->win)->success_text);
     go_back(p);
     lab_table_focus(&p->items.table, name);
 }

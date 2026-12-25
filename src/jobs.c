@@ -230,7 +230,7 @@ void lab_jobs_page_leave(lab_jobs_page *p) {
 void lab_jobs_page_close(lab_jobs_page *p, const char *notice) {
     char id[sizeof p->one.id];
     snprintf(id, sizeof id, "%s", p->one.id);
-    lab_changer_say(&p->changer, notice, nodis_window_theme(p->app->win)->success);
+    lab_changer_say(&p->changer, notice, nodis_window_theme(p->app->win)->success_text);
     go_back(p);
     lab_table_focus(&p->items.table, id);
 }

@@ -166,7 +166,7 @@ static void change_host(void) {
 static int is_reconnected(void) { return connected() && !strcmp(app->status->host, "localhost"); }
 static void at_reconnected(void) {
     CHECK(same_text(app->status->role_project, "music"));
-    check_connection(theme->success, "Connected · localhost");
+    check_connection(theme->success_text, "Connected · localhost");
     CHECK(shows_outcome("Saved") && says(form()->host, "value", "localhost"));
     CHECK(file_has("default = gpu\n[gpu]\nhost = localhost\nport = ") && file_has("\n# later\n[other]\nhost = far"));
     CHECK(has(form()->list, "|other|far.example") && has(app->topbar.profiles, "|other|"));
@@ -189,7 +189,7 @@ static void at_renamed(void) {
 }
 static int is_refused(void) { return shows_outcome("port is 1..65535"); }
 static void at_refused(void) {
-    CHECK(file_is_as_before() && has_color(app->topbar.dot, theme->success));
+    CHECK(file_is_as_before() && has_color(app->topbar.dot, theme->success_text));
     /* what was typed is there still after another page */
     lab_app_show(app, LAB_PAGE_JOBS);
     from_menu(0);

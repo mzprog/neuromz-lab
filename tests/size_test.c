@@ -484,6 +484,50 @@ static int is_trainer_wide(void) {
     return ++laid_out > 4;
 }
 
+/* The Run page the same way: numbers with their result under all the options, then the options of data, which are the
+ * most, with a long name in the list. */
+static lab_run_page *runner(void) { return &app->run; }
+static void show_runner(void) { lab_app_open_run(app, LONG_MODEL); }
+static void open_all(void) {
+    size_t i;
+    for (i = 0; i < COUNT(runner()->sections); i++)
+        lab_check(nodis_node_set_state(runner()->sections[i], NODIS_STATE_OPEN));
+}
+static int is_runner(void) {
+    static int is_given;
+    if (app->pages.current != LAB_PAGE_RUN || !runner()->subject.knows_model || !runner()->is_checked) return 0;
+    if (is_given) return !(nodis_node_state(runner()->start) & NODIS_STATE_DISABLED);
+    open_all();
+    write_in(runner()->given, "0.5 1");
+    is_given = 1;
+    return 0;
+}
+static void run_it(void) { activate(runner()->start, SDLK_RETURN); }
+static int is_run(void) {
+    return !runner()->running && runner()->results.count == 1 && in_window(runner()->results.all[0]->card.title);
+}
+static void at_result(void) {
+    look();
+    CHECK(has(runner()->results.all[0]->card.title, LONG_MODEL));
+    lab_focus(runner()->ways); /* (around the end is the last one, the test) */
+    press(SDLK_LEFT);
+}
+static int is_about_data(void) {
+    static int is_added;
+    if (runner()->way != LAB_WAY_TEST || !nodis_node_parent(runner()->data_box)) return 0;
+    if (!is_added) lab_sourcelist_add(&runner()->data, "/a/folder/that/is/not/there/with-a-name-that-does-not-fit.csv");
+    is_added = 1;
+    return runner()->is_checked && nodis_node_rect(runner()->data.all[0]->problem).h > 0;
+}
+static void at_data(void) {
+    look();
+    lab_sidemenu_collapse(&app->sidemenu, 1);
+}
+static int is_runner_wide(void) {
+    static int laid_out;
+    return ++laid_out > 4;
+}
+
 static void with_long_name(void) {
     with_server();
     write_long(gpu.port, "");
@@ -568,6 +612,9 @@ static const scenario scenarios[] = {
     {"train", with_long_model, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, show_models}, {is_model_list, show_trainer}, {is_trainer, at_trainer},
       {is_trainer_wide, look}, {is_trainer, close_window}}},
+    {"run", with_long_model, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, show_models}, {is_model_list, show_runner}, {is_runner, run_it},
+      {is_run, at_result}, {is_about_data, at_data}, {is_runner_wide, look}, {is_about_data, close_window}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

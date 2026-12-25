@@ -37,7 +37,10 @@ typedef struct lab_trainform {
 
 /* Write what follows `train`; the parts say where each comes from (backend/training.h). */
 void lab_trainform_command(const lab_trainform *f, int is_local, lab_command *c);
-/* "neuromz --profile lab -m mzb train day*.csv --epochs 3", to free; NULL: no memory. profile "": the default one. */
-char *lab_trainform_line(const char *profile, const char *model, const lab_command *c);
+/* the options --tag of a field "a, b": one for each */
+void lab_add_tags(lab_command *c, const char *text, int part);
+/* "neuromz --profile lab -m mzb train day*.csv --epochs 3", to free; NULL: no memory. word: the program's command.
+ * profile "": the default one. */
+char *lab_command_line(const char *profile, const char *model, const char *word, const lab_command *c);
 
 #endif /* LAB_TRAINFORM_H */

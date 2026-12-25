@@ -29,8 +29,6 @@ void lab_border(nodis_node *n, const char *side, const nodis_theme *t);
 /* a button that is not the main thing to do; one that deletes something */
 nodis_node *lab_quiet_button(nodis_node *parent, const char *text);
 nodis_node *lab_danger_button(nodis_node *parent, const char *text);
-/* the colour of what went wrong: a text or a dot (the theme's "danger" is that of buttons, too dark to read) */
-nodis_color lab_error_color(void);
 /* a small label to read; a title */
 nodis_node *lab_muted(nodis_node *parent, const char *text, const nodis_theme *t);
 nodis_node *lab_heading(nodis_node *parent, const char *text, double size);

@@ -8,6 +8,7 @@
 #include "check.h"
 #include "command.h"
 #include "profile.h"
+#include "running.h"
 #include "status.h"
 #include "training.h"
 
@@ -101,6 +102,31 @@ void lab_backend_train_here(lab_backend *b, const lab_training *t, lab_running_f
                             void *user);
 /* End it after its batch, and save the model as it is then. */
 void lab_backend_end_training(lab_backend *b);
+
+/* Whether this run of a model can be done, as lab_backend_check. */
+void lab_backend_check_run(lab_backend *b, const lab_running *r, lab_startable_fn fn, void *user);
+/* Do it, by the server in use or on this computer, as the neuromz program's `generate`, `predict` and `test`, one at a
+ * time. progress is told what it is at, and what the model has written since the last time. error is NULL when it went
+ * well, then also when it was stopped; else `part` is what in the request is wrong (a LAB_PART_...). *result has what
+ * came of it, also of one that failed; it is valid in the call. When another profile is used meanwhile, neither is
+ * called any more. */
+typedef void (*lab_phase_fn)(const char *phase, const char *more, void *user);
+typedef void (*lab_ran_fn)(const char *error, int part, const lab_result *result, void *user);
+void lab_backend_run(lab_backend *b, const lab_running *r, lab_phase_fn progress, lab_ran_fn fn, void *user);
+/* End it, if it is one that can be stopped (lab_way_can_stop): fn gets what there is by then. */
+void lab_backend_end_run(lab_backend *b);
+/* It goes on. (After a change of the profile it does not, and nothing was told.) */
+int lab_backend_is_running(const lab_backend *b);
+/* Hold a chat with a model, as the program's `chat`, one at a time: told is called for all that happens in it, and
+ * ended when it is over: error is NULL when it was ended by the user. The same holds for another profile. */
+typedef void (*lab_talk_fn)(lab_talk what, const char *text, void *user);
+typedef void (*lab_ended_fn)(const char *error, int part, void *user);
+void lab_backend_open_chat(lab_backend *b, const lab_running *r, lab_talk_fn told, lab_ended_fn ended, void *user);
+/* The next line of the user; /reset begins a new conversation, /quit ends the chat. */
+void lab_backend_say(lab_backend *b, const char *line);
+int lab_backend_is_chatting(const lab_backend *b);
+/* Neither is called any more. */
+void lab_backend_end_chat(lab_backend *b);
 
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */

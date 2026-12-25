@@ -148,7 +148,7 @@ static void on_give(nodis_event *ev, void *user) {
     nodis_node_get_string(v->user, "value", &c.other);
     nodis_node_get_string(v->role, "value", &c.value);
     if (lab_name_problem(c.other, why, sizeof why)) { /* (the names of users have the rule of those of projects) */
-        say(v, *c.other ? why : "Type the name of a user first", lab_error_color());
+        say(v, *c.other ? why : "Type the name of a user first", theme_of(v)->danger_text);
         return;
     }
     change(v, "Changing the members…", &c, on_member_set);
@@ -188,7 +188,7 @@ static void set_limit(void *user, const char *key, const char *value) {
     lab_project_view *v = user;
     lab_change c = {LAB_CHANGE_LIMIT, NULL, NULL, NULL, 0, 0, NULL};
     if (!value[0]) {
-        say(v, "Type the new value first", lab_error_color());
+        say(v, "Type the new value first", theme_of(v)->danger_text);
         return;
     }
     c.name = v->name;
@@ -479,7 +479,7 @@ void lab_project_view_show(lab_project_view *v, const lab_status *s) {
     }
     if (d && !was_known) lab_setform_reset(&v->limits); /* (it had another project's) */
     if (d && !was_known && !v->changer.waiting) say(v, "", theme_of(v)->text_muted);
-    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, lab_error_color());
+    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger_text);
     if (s->details && !strcmp(s->details->name, v->name)) lab_detach(v->loading);
     lab_changer_allow(&v->changer);
 }
