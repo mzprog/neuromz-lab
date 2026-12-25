@@ -8,10 +8,11 @@
 
 typedef struct lab_projects {
     struct lab_app *app;
-    nodis_node *page;     /* it has one of these, or none before the first status: */
+    nodis_node *page;     /* it has either the head and under it the list or the message, or the open project's view */
+    nodis_node *head;
     nodis_node *list_view;
     lab_project_view one; /* its view */
-    lab_blank message;  /* the same: why there are none */
+    lab_blank message;    /* why there is no list */
 
     nodis_node *content, *buttons;
     nodis_node *use_default, *new_project; /* there when it is not in use; when the user may create one */
@@ -22,7 +23,6 @@ typedef struct lab_projects {
     char profile[64]; /* the one that the page is about */
 } lab_projects;
 
-/* Build it in its page, which shows what it had until the first status. */
 void lab_projects_build(lab_projects *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);
 /* Free what is not in the tree now: before the window. */
 void lab_projects_free(lab_projects *p);

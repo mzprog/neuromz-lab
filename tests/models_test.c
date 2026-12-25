@@ -571,7 +571,7 @@ static void at_model_jobs(void) {
     cli_in_music("status", "xor", NULL, NULL);
     CHECK(m->job_count == 2 && same_text(rows_in(&one()->jobs), " j2 j1"));
     for (i = 0; i < m->job_count; i++) {
-        const lab_model_job *j = &m->jobs[i];
+        const lab_job *j = &m->jobs[i];
         lab_format_time(j->created, when, sizeof when);
         CHECK(cli_says(j->id) && cli_says(j->version) && cli_says(j->dataset));
         snprintf(want, sizeof want, "|%s|train|succeeded|done in ", j->id);
@@ -979,6 +979,24 @@ static void check_rights(int make, int change, int is_open_xor) {
     CHECK(in_window(action(LAB_MODEL_DELETE)) == change);
     CHECK(in_window(action(LAB_MODEL_DELETE_LATEST)) == (change && is_open_xor));
 }
+/* The side menu opens the list again: sorted as it was, and nothing is searched for. */
+static int is_xor_only(void) { return total_has(list(), "|1 of 2 models"); }
+static void sort_by_name(void) { activate(list()->titles[0], SDLK_RETURN); }
+static int is_sorted(void) { return is_title(list(), 0, "Name ↓"); }
+static void look_for_xor(void) { search_in(list(), "xor"); }
+static void leave_list(void) {
+    CHECK(is_title(list(), 0, "Name ↓"));
+    click(app->sidemenu.entries[LAB_PAGE_HOME].button);
+}
+static int is_left(void) { return app->pages.current == LAB_PAGE_HOME; }
+static void enter_list(void) { click(app->sidemenu.entries[LAB_PAGE_MODELS].button); }
+static int is_whole_list(void) { return is_list() && total_has(list(), "|2 models"); }
+static void at_whole_list(void) {
+    CHECK(says(list()->search, "value", "") && is_title(list(), 0, "Name ↓"));
+    CHECK(same_text(rows_in(list()), " xor names"));
+    close_window();
+}
+
 static void at_reader_list(void) {
     CHECK(says(app->topbar.role, "text", "reader · gpu") && !in_window(page()->new_model));
     CHECK(!in_window(list()->all) && !strcmp(nodis_node_tag(part_in(list(), "xor", 0)), "none"));
@@ -1128,6 +1146,9 @@ static const scenario scenarios[] = {
       {is_downloaded, at_downloaded}, {is_form, type_half}, {is_downloaded, at_half}, {is_form, type_there},
       {is_there, replace}, {is_downloaded, at_replaced}, {is_form, type_stopped}, {is_typed, stop},
       {is_form_gone, at_stopped}, {is_form, type_nowhere}, {is_not_written, close_window}}},
+    {"again", with_music, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, sort_by_name}, {is_sorted, look_for_xor}, {is_xor_only, leave_list},
+      {is_left, enter_list}, {is_whole_list, at_whole_list}}},
     {"reader", with_reader, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_reader_list}, {is_menu, at_reader_menu}, {is_xor, at_reader},
       {is_loaded, at_reader_loaded}, {are_settings, at_reader_settings}}},

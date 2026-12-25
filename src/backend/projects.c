@@ -59,16 +59,6 @@ lab_details *lab_details_copy(const lab_details *d) {
     return NULL;
 }
 
-static int read_role(lab_server *v, lab_details *d, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    lab_request_begin(&r, "server.info", d->name);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    lab_get_text(nmzp_get(a, "user"), "role", d->role, sizeof d->role);
-    nmzp_val_free(a);
-    return 0;
-}
-
 static int read_project(lab_server *v, lab_details *d, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
@@ -138,42 +128,6 @@ int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored
     return 0;
 }
 
-static void read_job(const nmzp_val *item, lab_project_job *j) {
-    memset(j, 0, sizeof *j);
-    lab_get_text(item, "id", j->id, sizeof j->id);
-    lab_get_text(item, "type", j->type, sizeof j->type);
-    lab_get_text(item, "state", j->state, sizeof j->state);
-    lab_get_text(item, "owner", j->owner, sizeof j->owner);
-    lab_get_text(item, "model", j->model, sizeof j->model);
-    lab_get_text(item, "dataset", j->dataset, sizeof j->dataset);
-    nmzp_get_bool(item, "paused", &j->is_paused);
-    j->created = lab_get_int(item, "created", 0);
-}
-
-static int read_jobs(lab_server *v, lab_details *d, nmzp_error *e) {
-    char cursor[200] = "";
-    do {
-        lab_request r;
-        nmzp_val *a;
-        const nmzp_val *items;
-        lab_project_job *more;
-        size_t i, n;
-        lab_request_begin(&r, "jobs.list", d->name);
-        nmzp_mw_kint(&r.w, "limit", PAGE);
-        if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
-        if (lab_request_send(v, &r, &a, e)) return -1;
-        items = nmzp_get(a, "items");
-        n = items ? items->n : 0;
-        more = realloc(d->jobs, (d->job_count + n + 1) * sizeof *more);
-        if (more) d->jobs = more;
-        for (i = 0; more && i < n; i++) read_job(items->items[i], &more[d->job_count++]);
-        lab_get_text(a, "next", cursor, sizeof cursor);
-        nmzp_val_free(a);
-        if (!more) return lab_no_memory(e);
-    } while (cursor[0]);
-    return 0;
-}
-
 /* a number or a text at key, as a text; "" for neither */
 static void read_value(const nmzp_val *map, const char *key, char *out, size_t n) {
     long long number;
@@ -206,10 +160,10 @@ int lab_server_details(lab_server *v, const char *name, lab_details **out, nmzp_
     *out = NULL;
     if (!d) return lab_no_memory(e);
     snprintf(d->name, sizeof d->name, "%s", name);
-    failed = read_project(v, d, e) || read_role(v, d, e) ||
+    failed = read_project(v, d, e) || lab_server_role(v, name, d->role, sizeof d->role, e) ||
              lab_server_list(v, name, 1, &d->models, &d->model_count, e) ||
-             lab_server_list(v, name, 0, &d->datasets, &d->dataset_count, e) || read_jobs(v, d, e) ||
-             read_settings(v, d, e);
+             lab_server_list(v, name, 0, &d->datasets, &d->dataset_count, e) ||
+             lab_server_list_jobs(v, name, &d->jobs, &d->job_count, e) || read_settings(v, d, e);
     if (failed && e->code > 0 && v->client.connected) { /* the server is there, and says no */
         lab_error_text(e, d->error, sizeof d->error);
         failed = 0;

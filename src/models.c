@@ -44,14 +44,7 @@ static void on_new_model(nodis_event *ev, void *user) {
 /* --------------------------------------------------------------- building */
 
 static void build_head(lab_models_page *p, const nodis_theme *t) {
-    lab_check(nodis_node_create(&p->head, "head"));
-    lab_str(p->head, "direction", "row");
-    lab_str(p->head, "align", "center");
-    lab_num(p->head, "gap", t->spacing[4]);
-    lab_num(p->head, "padding", t->spacing[5]);
-    lab_num(p->head, "padding_top", t->spacing[4]);
-    lab_num(p->head, "padding_bottom", t->spacing[4] + LAB_LINE);
-    lab_border(p->head, "border_bottom", t);
+    p->head = lab_page_head(p->page, t);
     lab_heading(p->head, lab_page_title(LAB_PAGE_MODELS), t->font_title);
     p->changer.outcome = lab_paragraph(p->head, "", t->text_muted);
     lab_num(p->changer.outcome, "grow", 1);
@@ -63,9 +56,7 @@ static void build_head(lab_models_page *p, const nodis_theme *t) {
 static void build_list(lab_models_page *p, const nodis_theme *t) {
     lab_check(nodis_node_create(&p->list_view, "scroll"));
     lab_num(p->list_view, "grow", 1);
-    p->content = lab_node(p->list_view, "content");
-    lab_num(p->content, "padding", t->spacing[5]);
-    lab_num(p->content, "padding_top", t->spacing[4]);
+    p->content = lab_page_content(p->list_view, t);
     lab_num(p->content, "gap", t->spacing[3]);
     p->about = lab_paragraph(p->content, "Asking the server…", t->text_muted);
     p->known = lab_node(p->content, "known");
@@ -82,8 +73,6 @@ void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *
     p->changer.known = known;
     p->changer.allow = allow_changes;
     lab_clear(page); /* the title it had before */
-    lab_num(page, "padding", 0);
-    lab_num(page, "gap", 0);
     build_head(p, t);
     build_list(p, t);
     lab_blank_build(&p->message, app, t, "Models on this computer are files",
@@ -91,7 +80,6 @@ void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *
                       "path. To see a server's models, switch to a profile that has one.",
                       "The models come with its answer.");
     lab_model_view_build(&p->one, app, t);
-    lab_attach(page, p->head);
 }
 
 void lab_models_page_free(lab_models_page *p) {
@@ -180,7 +168,7 @@ void lab_models_page_leave(lab_models_page *p) {
         say(p, "");
         go_back(p);
     }
-    lab_table_first_page(&p->items.table);
+    lab_table_show_all(&p->items.table);
 }
 
 void lab_models_page_close(lab_models_page *p, const char *notice) {

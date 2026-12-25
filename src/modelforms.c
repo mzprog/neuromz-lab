@@ -4,7 +4,6 @@
 
 #include "app.h"
 #include "backend/name.h"
-#include "format.h"
 
 #include <SDL3/SDL.h>
 
@@ -17,7 +16,7 @@
 /* the fields */
 enum { COPY_NAME = 0, COPY_REPLACE };
 enum { GROW_BLOCKS = 0, GROW_NAME };
-enum { SAVE_PATH = 0, SAVE_WITHOUT_OPTIMIZER, SAVE_REPLACE };
+enum { SAVE_WITHOUT_OPTIMIZER = 1, SAVE_REPLACE }; /* (after the path) */
 
 /* a whole number from `least` on */
 static int read_number(const char *text, long long least, long long *out) {
@@ -171,25 +170,7 @@ static void fill_reinit(lab_form *f) {
 
 /* -------------------------------------------------------------- download */
 
-static int check_download(lab_form *f, char *why, size_t n) {
-    const char *path = lab_form_value(f, SAVE_PATH);
-    SDL_PathInfo info;
-    if (!*path) return -1;
-    if (!SDL_GetPathInfo(path, &info)) return 0;
-    if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "This is a folder: add the name of a file");
-    else if (!lab_form_is_checked(f, SAVE_REPLACE)) snprintf(why, n, "This file is there already");
-    else return 0;
-    return -1;
-}
-
-static void on_progress(long long done, long long size, void *user) {
-    char text[120], of[48], all[48];
-    lab_format_bytes(done, of, sizeof of);
-    lab_format_bytes(size, all, sizeof all);
-    if (size > 0) snprintf(text, sizeof text, "%d%% · %s of %s", (int)(100 * done / size), of, all);
-    else snprintf(text, sizeof text, "Asking the server…");
-    lab_form_progress(user, text);
-}
+static int check_download(lab_form *f, char *why, size_t n) { return lab_form_check_path(f, SAVE_REPLACE, why, n); }
 
 static void on_downloaded(const char *error, void *user) {
     lab_form *f = user;
@@ -201,10 +182,10 @@ static void on_downloaded(const char *error, void *user) {
 
 static void download(lab_form *f) {
     lab_model_target *x = f->user;
-    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, SAVE_PATH));
-    on_progress(0, 0, f);
+    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, 0));
+    lab_form_download(0, 0, f);
     lab_backend_download(f->app->backend, x->name, x->path, lab_form_is_checked(f, SAVE_WITHOUT_OPTIMIZER),
-                         on_progress, on_downloaded, f);
+                         lab_form_download, on_downloaded, f);
 }
 
 static void stop_download(lab_form *f) { lab_backend_stop_download(f->app->backend); }

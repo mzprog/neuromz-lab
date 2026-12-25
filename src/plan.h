@@ -1,0 +1,36 @@
+/* plan.h — the plan of a model, on the Jobs page: its stages, while they run and after (plan.c). */
+#ifndef LAB_PLAN_H
+#define LAB_PLAN_H
+
+#include "backend/status.h"
+#include "card.h"
+#include "table.h"
+
+struct lab_app;
+
+typedef struct lab_plan_view {
+    struct lab_app *app;
+    nodis_node *view;    /* in the page only while a plan is open */
+    nodis_node *way;     /* the way back: "Jobs › j1460 › Plan of xor", with these two buttons */
+    nodis_node *back, *to_job; /* (the second one when it was opened from a job) */
+    nodis_node *outcome; /* that the server is asked, or why it does not show it */
+    nodis_node *scroll, *content;
+    lab_hero hero;
+    nodis_node *known;   /* all below the hero, once the server told */
+    lab_card live;       /* in it while a stage works */
+    lab_card losses;     /* in it once two stages have ended with a loss */
+    nodis_node *chart;
+    int loss, val;       /* its lines */
+    lab_table stages;
+
+    lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
+} lab_plan_view;
+
+void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_theme *t);
+/* Free what is not in the tree now: before the window. */
+void lab_plan_view_free(lab_plan_view *v);
+/* Show another plan, or (NULL) none. `job` is the one that it is opened from; "": from no job. */
+void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *job);
+void lab_plan_view_show(lab_plan_view *v, const lab_status *s);
+
+#endif /* LAB_PLAN_H */

@@ -30,7 +30,7 @@ void lab_models_page_free(lab_models_page *p);
 void lab_models_page_show(lab_models_page *p, const lab_status *s);
 /* Show all about this model, or about a version of it. */
 void lab_models_page_open(lab_models_page *p, const char *name);
-/* Go back to the list, if a model is open, and to its first page. (The focus stays where it is.) */
+/* Go back to the list, if a model is open, and show all of it from its first page on. (The focus stays where it is.) */
 void lab_models_page_leave(lab_models_page *p);
 /* Go back to the list, to the model that was open, and say this there (""): nothing. */
 void lab_models_page_close(lab_models_page *p, const char *notice);

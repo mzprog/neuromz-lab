@@ -17,6 +17,7 @@
 #include <string.h>
 
 #define SEARCH_WIDTH 220
+#define CHOICE_WIDTH 140
 #define CHECK_WIDTH 32
 #define MENU_WIDTH 36
 #define BUTTON_WIDTH 64
@@ -116,10 +117,25 @@ static int in_order(const void *pa, const void *pb) {
     return compare_entries(a, b);
 }
 
-/* a cell of it has this text in it */
-static int matches(const lab_table *t, size_t i, const char *text) {
+static const char *value_of(const nodis_node *n) {
+    const char *text = "";
+    nodis_node_get_string(n, "value", &text);
+    return text;
+}
+
+/* which of the choices is chosen; 0: all things */
+static size_t chosen(const lab_table *t) {
+    size_t i = 0;
+    if (!t->kind->choices) return 0;
+    while (t->kind->choices[i] && strcmp(t->kind->choices[i], value_of(t->choice))) i++;
+    return t->kind->choices[i] ? i : 0;
+}
+
+/* it is one that is chosen, and a cell of it has this text in it */
+static int matches(const lab_table *t, size_t i, const char *text, size_t choice) {
     char cell[TEXT];
     size_t column;
+    if (choice && !t->kind->passes(t->user, i, choice)) return 0;
     if (!*text) return 1;
     for (column = 0; column < t->kind->column_count; column++) {
         read_cell(t, i, column, cell);
@@ -142,37 +158,33 @@ static void add_entry(const lab_table *t, entry *x, size_t i, const entry *top) 
 /* Those that the search finds, into `all`; returns how many. What is under a thing is there when that is open, and
  * found by itself or with it. *things: how many are under nothing; *found: of those, how many are there. */
 static size_t collect(const lab_table *t, const char *text, entry *all, size_t *things, size_t *found) {
-    size_t i, k, end, n = 0;
+    size_t i, k, end, n = 0, choice = chosen(t);
     *things = *found = 0;
     for (i = 0; i < t->count; i = end) {
-        int is_found = matches(t, i, text), any = is_found;
+        int is_found = matches(t, i, text, choice), any = is_found;
         const entry *top = &all[n];
-        for (end = i + 1; end < t->count && is_under(t, end); end++) any = any || matches(t, end, text);
+        for (end = i + 1; end < t->count && is_under(t, end); end++) any = any || matches(t, end, text, choice);
         ++*things;
         if (!any) continue;
         ++*found;
         add_entry(t, &all[n++], i, top);
         if (end == i + 1 || !lab_names_has(&t->opened, name_of(t, i))) continue;
         for (k = i + 1; k < end; k++)
-            if (is_found || matches(t, k, text)) add_entry(t, &all[n++], k, top);
+            if (is_found || matches(t, k, text, choice)) add_entry(t, &all[n++], k, top);
     }
     return n;
 }
 
-static const char *searched_for(const lab_table *t) {
-    const char *text = "";
-    nodis_node_get_string(t->search, "value", &text);
-    return text;
-}
-
 static void say_total(lab_table *t, size_t things, size_t found) {
     char all[32], some[32], text[120];
+    int is_searched = *value_of(t->search) != '\0', is_part = is_searched || chosen(t);
     lab_format_count((long long)things, all, sizeof all);
     lab_format_count((long long)found, some, sizeof some);
-    snprintf(text, sizeof text, "%s%s%s %s", *searched_for(t) ? some : "", *searched_for(t) ? " of " : "", all,
+    snprintf(text, sizeof text, "%s%s%s %s", is_part ? some : "", is_part ? " of " : "", all,
              things == 1 ? t->kind->one : t->kind->many);
     lab_str(t->total, "text", text);
-    snprintf(text, sizeof text, things ? "Nothing here has this in it" : "No %s", t->kind->many);
+    if (things && is_searched) snprintf(text, sizeof text, "Nothing here has this in it");
+    else snprintf(text, sizeof text, "No %s%s", t->kind->many, things ? " like this" : "");
     lab_str(t->none, "text", text);
 }
 
@@ -182,7 +194,7 @@ static void arrange(lab_table *t) {
     size_t *order = malloc((t->count + 1) * sizeof *order), i, things = 0, found = 0;
     t->shown = t->selectable = 0;
     if (all && sorted && order) {
-        t->shown = collect(t, searched_for(t), all, &things, &found);
+        t->shown = collect(t, value_of(t->search), all, &things, &found);
         for (i = 0; i < t->shown; i++) sorted[i] = &all[i];
         qsort(sorted, t->shown, sizeof *sorted, in_order);
         for (i = 0; i < t->shown; i++) {
@@ -361,12 +373,13 @@ static int shape_in(const nodis_node *row) {
     return (int)shape;
 }
 
-static size_t page_count(const lab_table *t) { return (t->shown + LAB_TABLE_PAGE - 1) / LAB_TABLE_PAGE; }
+static size_t page_size(const lab_table *t) { return t->kind->page ? t->kind->page : LAB_TABLE_PAGE; }
+static size_t page_count(const lab_table *t) { return (t->shown + page_size(t) - 1) / page_size(t); }
 
 /* the first of the page that shows, and the one after its last */
-static size_t page_start(const lab_table *t) { return t->page * LAB_TABLE_PAGE; }
+static size_t page_start(const lab_table *t) { return t->page * page_size(t); }
 static size_t page_end(const lab_table *t) {
-    return page_start(t) + LAB_TABLE_PAGE < t->shown ? page_start(t) + LAB_TABLE_PAGE : t->shown;
+    return page_start(t) + page_size(t) < t->shown ? page_start(t) + page_size(t) : t->shown;
 }
 
 static void show_pager(lab_table *t) {
@@ -546,6 +559,15 @@ static nodis_node *add_small_button(nodis_node *parent, const char *text, nodis_
     return n;
 }
 
+static void build_choice(lab_table *t, nodis_node *bar) {
+    size_t i;
+    t->choice = lab_node(bar, "dropdown");
+    lab_num(t->choice, "width", CHOICE_WIDTH);
+    for (i = 0; t->kind->choices[i]; i++) lab_str(lab_node(t->choice, "option"), "text", t->kind->choices[i]);
+    lab_str(t->choice, "value", t->kind->choices[0]);
+    lab_check(nodis_node_add_handler(t->choice, NODIS_EVENT_TYPE_CHANGE, on_search, t));
+}
+
 static void build_bar(lab_table *t, const nodis_theme *theme) {
     nodis_node *bar = lab_row(t->view, "bar");
     char hint[64];
@@ -557,6 +579,7 @@ static void build_bar(lab_table *t, const nodis_theme *theme) {
     snprintf(hint, sizeof hint, "Search the %s", t->kind->many);
     lab_str(t->search, "placeholder", hint);
     lab_check(nodis_node_add_handler(t->search, NODIS_EVENT_TYPE_CHANGE, on_search, t));
+    if (t->kind->choices) build_choice(t, bar);
     t->total = lab_muted(bar, "", theme);
     lab_spacer(bar);
     t->tools = lab_row(bar, "tools");
@@ -634,11 +657,16 @@ void lab_table_free(lab_table *t) {
 
 /* ---------------------------------------------------------------- showing */
 
+static void empty_search(lab_table *t) {
+    lab_str(t->search, "value", "");
+    if (t->choice) lab_str(t->choice, "value", t->kind->choices[0]);
+}
+
 void lab_table_reset(lab_table *t) {
     lab_table_hold(t);
     lab_names_clear(&t->selected);
     lab_names_clear(&t->opened);
-    lab_str(t->search, "value", "");
+    empty_search(t);
     t->sort = t->kind->sort;
     t->is_descending = t->kind->is_descending;
     t->page = 0;
@@ -656,16 +684,17 @@ void lab_table_show(lab_table *t, size_t count) {
     show_page(t);
 }
 
-void lab_table_first_page(lab_table *t) {
+void lab_table_show_all(lab_table *t) {
+    empty_search(t);
     t->page = 0;
-    if (t->count) show_page(t);
+    start_over(t);
 }
 
 void lab_table_focus(lab_table *t, const char *name) {
     size_t i = lab_table_find(t, name), k = 0;
     while (k < t->shown && t->order[k] != i) k++;
     if (i == t->count || k == t->shown) return;
-    t->page = k / LAB_TABLE_PAGE;
+    t->page = k / page_size(t);
     show_page(t);
     /* its name; (not while a dialog is in front: that is no failure) */
     nodis_node_focus(nodis_node_next_sibling(nodis_node_first_child(lab_table_row(t, name))));

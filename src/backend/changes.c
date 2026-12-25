@@ -107,6 +107,7 @@ static const struct {
     [LAB_CHANGE_PAUSE] = {"jobs.pause", NULL, NULL, NULL, "job-queue", 0},
     [LAB_CHANGE_RESUME] = {"jobs.resume", NULL, NULL, NULL, "job-queue", 0},
     [LAB_CHANGE_MOVE] = {"jobs.move", "before", NULL, NULL, "job-queue", 0},
+    [LAB_CHANGE_PRUNE] = {"jobs.prune", "model", "state", "dry_run", "jobs-prune", 0},
 };
 
 /* the arguments of c, after its name */
@@ -157,15 +158,30 @@ static int derive(lab_server *v, const lab_change *c, nmzp_error *e) {
     return failed;
 }
 
+/* `jobs prune`: what it did is kept for the status. */
+static int prune(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    const nmzp_val *deleted, *batches;
+    lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
+    if (c->name[0]) nmzp_mw_kstr(&r.w, "tag", c->name);
+    if (c->number > 0) nmzp_mw_kint(&r.w, "older_than", c->number);
+    if (put_arguments(v, &r.w, c, e) || lab_request_send(v, &r, &a, e)) return -1;
+    deleted = nmzp_get(a, "deleted");
+    batches = nmzp_get(a, "batches");
+    v->pruned.jobs = deleted ? deleted->n : 0;
+    v->pruned.batches = batches ? batches->n : 0;
+    v->pruned.followed = lab_get_int(a, "followed", 0);
+    nmzp_val_free(a);
+    return 0;
+}
+
 /* The job was cancelled before, as by the cancelling of one that it waited for: that is what is wanted. */
 static int is_cancelled(lab_server *v, const char *id) {
-    lab_request r;
     nmzp_val *a;
     nmzp_error ignored;
     char state[24];
-    lab_request_begin(&r, "jobs.status", "");
-    nmzp_mw_kstr(&r.w, "id", id);
-    if (lab_request_send(v, &r, &a, &ignored)) return 0;
+    if (lab_server_ask_job(v, id, &a, &ignored)) return 0;
     lab_get_text(a, "state", state, sizeof state);
     nmzp_val_free(a);
     return !strcmp(state, "cancelled");
@@ -175,6 +191,7 @@ int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e) {
     int failed = 0;
     if (asks[c->kind].capability && lab_server_can(v, asks[c->kind].capability, e)) return -1;
     if (c->kind == LAB_CHANGE_DERIVE) failed = derive(v, c, e);
+    else if (c->kind == LAB_CHANGE_PRUNE) failed = prune(v, c, e);
     else if (c->name[0]) failed = request_change(v, c, e); /* (the user's default project is always there) */
     if (failed && c->kind == LAB_CHANGE_CANCEL && e->code == NMZP_E_CONFLICT) failed = !is_cancelled(v, c->name);
     if (failed) return -1;

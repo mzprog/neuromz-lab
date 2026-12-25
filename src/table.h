@@ -1,6 +1,6 @@
 /* table.h — a table of things, a row for each: sorted by a click on a column's title, filtered by what is typed in its
- * search field, and in pages of LAB_TABLE_PAGE rows. A row can be opened, has a checkbox and a menu when something can
- * be done with it, and may have others under it, which it shows or hides (table.c).
+ * search field and by a choice beside it, and in pages of LAB_TABLE_PAGE rows. A row can be opened, has a checkbox
+ * and a menu when something can be done with it, and may have others under it, which it shows or hides (table.c).
  *
  * The things stay the owner's: the table asks for what it shows. A row stays for as long as what it is about is on
  * the page, so that it keeps the focus and a press on it when a status comes. */
@@ -14,7 +14,7 @@
 #include <stddef.h>
 
 #define LAB_TABLE_PAGE 50
-#define LAB_TABLE_COLUMNS 8
+#define LAB_TABLE_COLUMNS 11
 
 typedef struct lab_table_column {
     const char *title;
@@ -46,6 +46,11 @@ typedef struct lab_table_kind {
     void (*open)(void *user, size_t i);                       /* it was clicked; NULL: it opens nothing */
     void (*menu)(void *user, size_t i, nodis_node *button);   /* the button was clicked: its menu shall open there */
     void (*selected)(void *user);                             /* others are selected now; NULL as may_select */
+
+    /* what is chosen beside the search, ended by a NULL, the first of them for all things; NULL: there is no choice */
+    const char *const *choices;
+    int (*passes)(void *user, size_t i, size_t choice); /* it is there with this one (never asked about the first) */
+    size_t page;                                        /* the rows of a page; 0: LAB_TABLE_PAGE */
 } lab_table_kind;
 
 typedef struct lab_table {
@@ -53,7 +58,8 @@ typedef struct lab_table {
     const lab_table_kind *kind;
     void *user;
     nodis_node *view;
-    nodis_node *search, *total;  /* "12 of 1,000 models" */
+    nodis_node *search, *choice; /* (this one only when the kind has choices) */
+    nodis_node *total;           /* "12 of 1,000 models" */
     nodis_node *tools;           /* what can be done with those that are selected; in the view only while some are, */
     nodis_node *selected_count, *select_all, *clear; /* with these before what the owner put there */
     nodis_node *panel, *head, *all, *titles[LAB_TABLE_COLUMNS], *rows;
@@ -78,8 +84,8 @@ void lab_table_free(lab_table *t);
 void lab_table_reset(lab_table *t);
 /* There are `count` things now: show them. */
 void lab_table_show(lab_table *t, size_t count);
-/* Show its first page. */
-void lab_table_first_page(lab_table *t);
+/* Show all of it from its first page on: nothing is searched for, and nothing chosen. It stays sorted as it is. */
+void lab_table_show_all(lab_table *t);
 /* Show the page with this one, and give its name the focus. (It may be gone: then nothing happens.) */
 void lab_table_focus(lab_table *t, const char *name);
 /* The title of the tab that has a table: "Jobs (12)". */

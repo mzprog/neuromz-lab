@@ -1,0 +1,351 @@
+/* job.c — all that a server tells about one job, as the neuromz program's `jobs show`, `jobs wait` and `jobs output`
+ * print it. */
+#include "server.h"
+
+#include "states.h"
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_FACTS 32
+#define MAX_NOTES 16
+#define OUTPUT_START (256 << 10) /* so many bytes of a prediction's rows are shown: all of them can be saved */
+
+void lab_job_details_free(lab_job_details *d) {
+    if (!d) return;
+    free(d->facts);
+    free(d->notes);
+    free(d->ranks);
+    free(d->samples);
+    free(d->output);
+    free(d);
+}
+
+lab_job_details *lab_job_details_copy(const lab_job_details *d) {
+    lab_job_details *c = lab_copy_of(d, sizeof *d);
+    int texts;
+    if (!c) return NULL;
+    c->facts = lab_copy_of(d->facts, d->fact_count * sizeof *d->facts);
+    c->notes = lab_copy_of(d->notes, d->note_count * sizeof *d->notes);
+    c->ranks = lab_copy_of(d->ranks, d->rank_count * sizeof *d->ranks);
+    texts = lab_copy_text(&c->samples, d->samples);
+    texts = lab_copy_text(&c->output, d->output) && texts;
+    if (c->facts && c->notes && c->ranks && texts) return c;
+    lab_job_details_free(c);
+    return NULL;
+}
+
+/* ------------------------------------------------------------- the facts */
+
+/* the next of the facts, or of the notes */
+static void add(lab_fact *list, size_t *count, const char *name, const char *format, ...) {
+    lab_fact *f = &list[(*count)++];
+    va_list args;
+    va_start(args, format);
+    snprintf(f->name, sizeof f->name, "%s", name);
+    vsnprintf(f->value, sizeof f->value, format, args);
+    va_end(args);
+}
+
+#define FACT(name, ...) add(d->facts, &d->fact_count, name, __VA_ARGS__)
+#define NOTE(name, ...) add(d->notes, &d->note_count, name, __VA_ARGS__)
+
+static const char *plural(long long count) { return count == 1 ? "" : "s"; }
+
+/* the texts of a list, or its numbers, with a comma between them */
+static void join(const nmzp_val *list, char *out, size_t n) {
+    size_t i, used = 0;
+    double number;
+    *out = '\0';
+    for (i = 0; list && list->type == NMZP_ARRAY && i < list->n && used < n; i++) {
+        const char *text = nmzp_str(list->items[i]), *comma = i ? ", " : "";
+        if (text) used += (size_t)snprintf(out + used, n - used, "%s%s", comma, text);
+        else if (nmzp_num(list->items[i], &number))
+            used += (size_t)snprintf(out + used, n - used, "%s%.4g", comma, number);
+    }
+}
+
+static void add_number(lab_job_details *d, const nmzp_val *result, const char *key, const char *name, double times,
+                       const char *format) {
+    double number = lab_get_number(result, key);
+    if (!isnan(number)) FACT(name, format, number * times);
+}
+
+/* how a training ended, and with what */
+static void add_training(lab_job_details *d, const nmzp_val *result) {
+    long long epochs = lab_get_int(result, "epochs", 0), best = lab_get_int(result, "best_epoch", 0);
+    long long batch = lab_get_int(result, "batch_size", 0), accumulate = lab_get_int(result, "accumulate", 1);
+    double target = lab_get_number(result, "target_loss");
+    int converged = 0, early = 0;
+    char kept[80] = "", how[80];
+    nmzp_get_bool(result, "converged", &converged);
+    nmzp_get_bool(result, "early_stopped", &early);
+    if (best > 0) snprintf(kept, sizeof kept, "; the model has the weights of epoch %lld, its best", best);
+    if (!strcmp(d->job.state, "cancelled")) snprintf(how, sizeof how, "cancelled after");
+    else if (converged) snprintf(how, sizeof how, "converged after");
+    else if (early) snprintf(how, sizeof how, "no better any more: stopped after");
+    else snprintf(how, sizeof how, "trained");
+    FACT("Result", "%s %lld epoch%s%s", how, epochs, plural(epochs), kept);
+    add_number(d, result, "loss", "Loss", 1, "%.6g");
+    if (target > 0) FACT("Target loss", "%g%s", target, converged ? "" : " (not reached)");
+    add_number(d, result, "val_loss", "Validation loss", 1, "%.6g");
+    add_number(d, result, "accuracy", "Accuracy", 100, "%.1f%%");
+    add_number(d, result, "val_accuracy", "Validation accuracy", 100, "%.1f%%");
+    add_number(d, result, "psnr", "PSNR", 1, "%.2f dB");
+    add_number(d, result, "val_psnr", "Validation PSNR", 1, "%.2f dB");
+    if (batch > 0 && accumulate > 1)
+        FACT("Batch", "%lld × %lld = %lld for an update", batch, accumulate, batch * accumulate);
+}
+
+static void add_prediction(lab_job_details *d, const nmzp_val *result) {
+    long long rows = lab_get_int(result, "rows", 0);
+    FACT("Result", "%lld row%s predicted", rows, plural(rows));
+    add_number(d, result, "loss", "Loss", 1, "%.6g");
+    add_number(d, result, "accuracy", "Accuracy", 100, "%.1f%%");
+}
+
+static void add_model(lab_job_details *d, const nmzp_val *item) {
+    const nmzp_val *checkpoint = nmzp_get(item, "checkpoint");
+    char text[300];
+    lab_get_text(item, "output_model", text, sizeof text);
+    if (text[0]) FACT("Trained model", "%s", text);
+    lab_get_text(item, "version_saved", text, sizeof text);
+    if (text[0]) FACT("Saved version", "%s", text);
+    lab_get_text(item, "from_model", text, sizeof text);
+    if (text[0]) FACT("Copied from", "%s", text);
+    if (d->job.is_gone)
+        FACT("Its model", "%s is deleted or replaced: it is not the model of that name now", d->job.model);
+    lab_get_text(checkpoint, "model", text, sizeof text);
+    if (text[0]) FACT("Checkpoint", "%s (epoch %lld)", text, lab_get_int(checkpoint, "epoch", 0));
+}
+
+static void add_plan(lab_job_details *d, const nmzp_val *item) {
+    const nmzp_val *resumed = nmzp_get(item, "resumed");
+    long long batch = lab_get_int(resumed, "batch", 0), times = lab_get_int(resumed, "times", 1);
+    char after[60], how_often[60] = "", tags[600];
+    if (d->job.stage) FACT("Stage", "%lld of %lld of its plan", d->job.stage, d->job.stages);
+    if (d->job.batch[0]) FACT("Batch of jobs", "%s", d->job.batch);
+    join(nmzp_get(item, "tags"), tags, sizeof tags);
+    if (tags[0]) FACT("Tags", "%s", tags);
+    if (lab_get_int(resumed, "epoch", -1) < 0) return;
+    if (batch > 0) snprintf(after, sizeof after, "after batch %lld", batch);
+    else snprintf(after, sizeof after, "from its start");
+    if (times > 1) snprintf(how_often, sizeof how_often, " (%lld times by now)", times);
+    FACT("Resumed", "after a restart of the server, from its checkpoint: epoch %lld %s%s",
+         lab_get_int(resumed, "epoch", 0), after, how_often);
+}
+
+static void add_facts(lab_job_details *d, const nmzp_val *item) {
+    const nmzp_val *result = nmzp_get(item, "result");
+    if (!nmzp_is_nil(result) && !strcmp(d->job.type, "train")) add_training(d, result);
+    if (!nmzp_is_nil(result) && !strcmp(d->job.type, "predict")) add_prediction(d, result);
+    add_model(d, item);
+    add_plan(d, item);
+    FACT("Attempt", "%lld", lab_get_int(item, "attempt", 1));
+}
+
+/* ---------------------------------------------------- a ranking of inputs */
+
+/* What the change of the loss says. With several repeats there is an interval: it is above 0 (then nothing needs to be
+ * said), reaches 0, or is below it. With one there is only the change. */
+static const struct {
+    const char *text, *meaning;
+} verdicts[] = {
+    {"", NULL},
+    {"no measurable effect", "the interval reaches 0"},
+    {"below zero", "shuffling it lowered the loss: the whole interval is under 0"},
+    {"no effect", "shuffling it once did not change the loss"},
+    {"lowered the loss", "when it was shuffled once: only two repeats or more give an interval"},
+    {"not a number", "the loss was none"},
+};
+
+static size_t judge(double delta, double ci, double base) {
+    if (isnan(delta)) return 5;
+    if (!isnan(ci)) return delta - ci > 0 ? 0 : delta + ci < 0 ? 2 : 1;
+    if (fabs(delta) <= 1e-12 * (1 + fabs(base))) return 3;
+    return delta > 0 ? 0 : 4;
+}
+
+static int by_delta(const void *pa, const void *pb) {
+    const lab_rank *a = pa, *b = pb;
+    double x = isnan(a->delta) ? -HUGE_VAL : a->delta, y = isnan(b->delta) ? -HUGE_VAL : b->delta;
+    return (x < y) - (x > y);
+}
+
+/* the groups that are measured, and what is known besides */
+static int read_ranking(lab_job_details *d, const nmzp_val *from) {
+    const nmzp_val *groups = nmzp_get(from, "groups"), *base = nmzp_get(from, "target_base");
+    int is_met[sizeof verdicts / sizeof verdicts[0]] = {0}, has_targets = base && base->n > 1;
+    size_t count = groups && groups->type == NMZP_ARRAY ? groups->n : 0, i;
+    double loss = lab_get_number(from, "base_loss"), scales = lab_get_number(from, "scale_ratio");
+    long long repeats = lab_get_int(from, "repeats", 0), total = lab_get_int(from, "groups_total", (long long)count);
+    char text[900];
+    d->ranks = calloc(count + 1, sizeof *d->ranks);
+    if (!d->ranks) return -1;
+    for (i = 0; i < count; i++) {
+        lab_rank *x = &d->ranks[i];
+        size_t verdict;
+        lab_get_text(groups->items[i], "name", x->name, sizeof x->name);
+        x->inputs = lab_get_int(groups->items[i], "inputs", 0);
+        x->delta = lab_get_number(groups->items[i], "delta");
+        x->ci95 = lab_get_number(groups->items[i], "ci95");
+        x->weight = lab_get_number(groups->items[i], "weight_rms");
+        verdict = judge(x->delta, x->ci95, isnan(loss) ? 0 : loss);
+        x->verdict = verdicts[verdict].text;
+        is_met[verdict] = 1;
+        if (has_targets) join(nmzp_get(groups->items[i], "targets"), x->targets, sizeof x->targets);
+    }
+    d->rank_count = count;
+    qsort(d->ranks, count, sizeof *d->ranks, by_delta);
+    if (nmzp_is_nil(from)) return 0;
+    NOTE("Groups", total > (long long)count ? "%lld of %lld measured" : "%lld", (long long)count, total);
+    if (lab_get_int(from, "samples", 0)) NOTE("Samples", "%lld", lab_get_int(from, "samples", 0));
+    if (repeats) NOTE("Shuffled", "%lld time%s each", repeats, plural(repeats));
+    if (!isnan(loss)) NOTE("Loss, nothing shuffled", "%.6g", loss);
+    join(base, text, sizeof text);
+    if (has_targets) NOTE("The same by target", "%s", text);
+    join(nmzp_get(from, "seeds"), text, sizeof text);
+    if (text[0]) NOTE("Seeds", "%s", text);
+    if (scales > 10)
+        NOTE("Scales", "those of the inputs differ %.0f times: go by the change of the loss, not by the weights",
+             scales);
+    for (i = 1; i < sizeof verdicts / sizeof verdicts[0]; i++)
+        if (is_met[i]) NOTE(verdicts[i].text, "%s", verdicts[i].meaning);
+    return 0;
+}
+
+/* ------------------------------------------------- what a job has written */
+
+/* every sample that it kept, each after its epoch */
+static int read_samples(lab_job_details *d, const nmzp_val *sample) {
+    const nmzp_val *texts = nmzp_get(sample, "texts");
+    const char *prime = nmzp_get_str(sample, "prime"), *text;
+    size_t i, room = 1, used = 0;
+    if (!texts || texts->type != NMZP_ARRAY || !texts->n) return 0;
+    if (!prime) prime = "";
+    for (i = 0; i < texts->n; i++) {
+        text = nmzp_get_str(texts->items[i], "text");
+        room += strlen(prime) + (text ? strlen(text) : 0) + 60;
+    }
+    d->samples = malloc(room);
+    if (!d->samples) return -1;
+    for (i = 0; i < texts->n; i++) {
+        text = nmzp_get_str(texts->items[i], "text");
+        used += (size_t)snprintf(d->samples + used, room - used, "%sAfter epoch %lld:\n%s%s", i ? "\n\n" : "",
+                                 lab_get_int(texts->items[i], "epoch", 0), prime, text ? text : "");
+    }
+    return 0;
+}
+
+typedef struct output_start {
+    char *text;
+    size_t length;
+    nmzp_val *head; /* the answer's: how many bytes there are (it is gone after a download that was stopped) */
+    long long size;
+} output_start;
+
+/* not 0: that is enough */
+static int keep_start(void *user, const void *p, size_t n) {
+    output_start *o = user;
+    size_t left = OUTPUT_START - o->length;
+    o->size = lab_get_int(o->head, "size", 0);
+    memcpy(o->text + o->length, p, n < left ? n : left);
+    o->length += n < left ? n : left;
+    return n > left;
+}
+
+/* the first rows of a prediction, whole ones */
+static int read_output(lab_server *v, lab_job_details *d, nmzp_error *e) {
+    lab_request r;
+    output_start o = {malloc(OUTPUT_START + 1), 0, NULL, 0};
+    int failed;
+    if (!o.text) return lab_no_memory(e);
+    lab_request_begin(&r, "jobs.output", "");
+    nmzp_mw_kstr(&r.w, "id", d->job.id);
+    failed = lab_request_download(v, &r, &o.head, keep_start, &o, e);
+    d->output_size = o.size;
+    nmzp_val_free(o.head);
+    if (failed && o.length < OUTPUT_START) {
+        free(o.text);
+        return -1;
+    }
+    if (failed) {
+        memset(e, 0, sizeof *e);
+        while (o.length && o.text[o.length - 1] != '\n') o.length--;
+    }
+    o.text[o.length] = '\0';
+    d->output = o.text;
+    return 0;
+}
+
+/* The rows never change: they are read once. */
+static int find_output(lab_server *v, lab_job_details *d, const lab_job_details *before, nmzp_error *e) {
+    if (strcmp(d->job.type, "predict") || strcmp(d->job.state, "succeeded")) return 0;
+    if (!before || !before->output || before->job.finished != d->job.finished) return read_output(v, d, e);
+    d->output_size = before->output_size;
+    return lab_copy_text(&d->output, before->output) ? 0 : lab_no_memory(e);
+}
+
+/* ------------------------------------------------------------------ all of it */
+
+static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_details *before) {
+    nmzp_error failure;
+    int is_ranking;
+    lab_read_job(item, &d->job);
+    lab_get_text(item, "project", d->project, sizeof d->project);
+    if (d->job.is_paused) snprintf(d->waits_for, sizeof d->waits_for, "until it is resumed");
+    else lab_get_text(item, "waiting", d->waits_for, sizeof d->waits_for);
+    memset(&failure, 0, sizeof failure);
+    lab_get_text(nmzp_get(item, "error"), "message", failure.message, sizeof failure.message);
+    if (failure.message[0]) lab_error_text(&failure, d->failure, sizeof d->failure);
+    if (before) d->live = before->live;
+    if (lab_job_works(d->job.state)) lab_read_live(item, NULL, &d->live);
+    else memset(&d->live, 0, sizeof d->live);
+    d->facts = calloc(MAX_FACTS, sizeof *d->facts);
+    d->notes = calloc(MAX_NOTES, sizeof *d->notes);
+    if (!d->facts || !d->notes) return -1;
+    add_facts(d, item);
+    is_ranking = !strcmp(d->job.type, "importance");
+    return read_ranking(d, !is_ranking ? NULL
+                           : nmzp_is_nil(nmzp_get(item, "result")) ? nmzp_get(item, "partial")
+                                                                   : nmzp_get(item, "result")) ||
+           read_samples(d, nmzp_get(item, "sample"));
+}
+
+/* with_role: the user's role in the job's project is asked for, too, and not only what it was */
+static int read_details(lab_server *v, const char *id, const lab_job_details *before, int with_role,
+                        lab_job_details **out, nmzp_error *e) {
+    lab_job_details *d = calloc(1, sizeof *d);
+    nmzp_val *item = NULL;
+    int failed;
+    *out = NULL;
+    if (!d) return lab_no_memory(e);
+    if (before && strcmp(before->job.id, id)) before = NULL;
+    failed = lab_server_ask_job(v, id, &item, e);
+    if (!failed && read_item(d, item, before)) failed = lab_no_memory(e);
+    nmzp_val_free(item);
+    if (!failed && before) snprintf(d->role, sizeof d->role, "%s", before->role);
+    if (!failed && with_role) failed = lab_server_role(v, d->project, d->role, sizeof d->role, e);
+    if (!failed) failed = find_output(v, d, before, e);
+    if (failed) failed = lab_note_refusal(v, e, d->error, sizeof d->error);
+    snprintf(d->job.id, sizeof d->job.id, "%s", id);
+    if (failed) lab_job_details_free(d);
+    else *out = d;
+    return failed ? -1 : 0;
+}
+
+int lab_server_job(lab_server *v, const char *id, const lab_job_details *before, lab_job_details **out, nmzp_error *e) {
+    return read_details(v, id, before, 1, out, e);
+}
+
+int lab_server_follow_job(lab_server *v, lab_job_details **job, nmzp_error *e) {
+    lab_job_details *now;
+    if (lab_job_has_ended((*job)->job.state)) return 0;
+    if (read_details(v, (*job)->job.id, *job, 0, &now, e)) return -1;
+    lab_job_details_free(*job);
+    *job = now;
+    return 0;
+}

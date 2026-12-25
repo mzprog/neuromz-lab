@@ -2,7 +2,10 @@
 #include "form.h"
 
 #include "app.h"
+#include "format.h"
 #include "ui.h"
+
+#include <SDL3/SDL_filesystem.h>
 
 #include <stdio.h>
 
@@ -18,6 +21,17 @@ int lab_form_is_checked(const lab_form *f, size_t i) {
     int checked = 0;
     nodis_node_get_bool(f->fields[i], "checked", &checked);
     return checked;
+}
+
+int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n) {
+    const char *path = lab_form_value(f, 0);
+    SDL_PathInfo info;
+    if (!*path) return -1;
+    if (!SDL_GetPathInfo(path, &info)) return 0;
+    if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "This is a folder: add the name of a file");
+    else if (!lab_form_is_checked(f, replace)) snprintf(why, n, "This file is there already");
+    else return 0;
+    return -1;
 }
 
 /* ---------------------------------------------------------------- states */
@@ -52,6 +66,15 @@ static void close_dialog(lab_form *f) {
 
 void lab_form_progress(lab_form *f, const char *text) {
     note(f, text, nodis_window_theme(f->app->win)->text_muted);
+}
+
+void lab_form_download(long long done, long long size, void *f) {
+    char text[120], of[48], all[48];
+    lab_format_bytes(done, of, sizeof of);
+    lab_format_bytes(size, all, sizeof all);
+    if (size > 0) snprintf(text, sizeof text, "%d%% · %s of %s", (int)(100 * done / size), of, all);
+    else snprintf(text, sizeof text, "Asking the server…");
+    lab_form_progress(f, text);
 }
 
 void lab_form_end(lab_form *f, const char *error) {
@@ -153,6 +176,14 @@ void lab_form_file(lab_form *f, const char *hint, const char *value, int reads) 
 void lab_form_checkbox(lab_form *f, const char *text) {
     nodis_node *n = f->fields[f->count++] = lab_node(f->dialog, "checkbox");
     lab_str(n, "text", text);
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_change, f));
+}
+
+void lab_form_choice(lab_form *f, const char *const *choices) {
+    nodis_node *n = f->fields[f->count++] = lab_node(f->dialog, "dropdown");
+    size_t i;
+    for (i = 0; choices[i]; i++) lab_str(lab_node(n, "option"), "text", choices[i]);
+    lab_str(n, "value", choices[0]);
     lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_change, f));
 }
 

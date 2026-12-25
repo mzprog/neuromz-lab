@@ -78,12 +78,22 @@ typedef struct lab_stored {
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
 } lab_stored;
 
-/* a job of a project, whoever's it is */
-typedef struct lab_project_job {
+/* a job, whoever's it is, as the lists of jobs tell it */
+typedef struct lab_job {
     char id[32], type[16], state[16], owner[65], model[128], dataset[128];
-    int is_paused;     /* it waits, and does not start */
-    long long created; /* seconds since 1970 */
-} lab_project_job;
+    char batch[32];            /* what it was asked for in, together with others: the stages of a plan; "" */
+    char version[80];          /* the label of the version it saved, "@stage101"; "" */
+    char after[32];            /* the job that it waits for; "" */
+    long long created, started, finished; /* seconds since 1970; 0: not yet */
+    long long stage, stages;   /* its place in a plan, from 1; 0: it is in none */
+    double done;               /* the part of it that is done, 0 to 1 */
+    double elapsed_s, setup_s; /* the time it has run, and that before, for reading the model and the data */
+    double loss, val;          /* that it ended with; NAN: not known */
+    long long place;           /* in the project's queue while it waits, from 1; 0: it does not, or it is not known */
+    int is_paused;             /* it waits, and does not start */
+    int is_waiting;            /* it waits for something else than its turn */
+    int is_gone;               /* the model it was on is deleted: it is not the one that has this name now */
+} lab_job;
 
 /* a setting in force in a project */
 typedef struct lab_setting {
@@ -105,7 +115,7 @@ typedef struct lab_details {
     lab_member *members;
     lab_stored *models; /* by name; the versions of a model right after it */
     lab_stored *datasets;
-    lab_project_job *jobs; /* the newest first */
+    lab_job *jobs;         /* the newest first */
     size_t member_count, model_count, dataset_count, job_count;
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
@@ -129,18 +139,6 @@ typedef struct lab_layer {
     long long params;
 } lab_layer;
 
-/* a job on a model, as `neuromz status MODEL` lists it */
-typedef struct lab_model_job {
-    char id[32], type[16], state[16], dataset[128];
-    long long created; /* seconds since 1970 */
-    char version[80];  /* the label of the version it saved, "@stage101"; "" */
-    char stage[24];    /* its place in a plan, "2/5"; "" */
-    double done;       /* the part of it that is done, 0 to 1 */
-    double elapsed_s;  /* the time it has run */
-    int is_paused;
-    char after[32];    /* the job that it waits for; "" */
-} lab_model_job;
-
 /* all that a server tells about one model, or one version of it, in the project in use */
 typedef struct lab_model {
     char name[130];
@@ -151,13 +149,14 @@ typedef struct lab_model {
     lab_layer *layers;
     lab_fact *settings;    /* every one that `neuromz set` changes, by the name it has there */
     lab_stored *versions;  /* the newest first; none for a version */
-    lab_model_job *jobs;   /* the newest first */
+    lab_job *jobs;         /* the newest first */
     size_t fact_count, layer_count, setting_count, version_count, job_count;
 } lab_model;
 
-/* a job of the user's that runs: the figures that the neuromz program's `jobs wait` shows */
-typedef struct lab_job {
-    char id[32], model[128];
+/* a job that works: the figures that the neuromz program's `jobs wait` shows */
+typedef struct lab_live {
+    char id[32], model[128];    /* id "": none works */
+    long long attempt;          /* a job that is retried begins anew */
     char phase[64];             /* what it is at: "training 45%", "saving", "rows 30/100 30%"; "" between two */
     double done;                /* the part of it that is done, 0 to 1 */
     long long epoch, epochs;    /* the epoch that runs, from 1; 0 for a job that does not train */
@@ -165,7 +164,75 @@ typedef struct lab_job {
     double loss, val;           /* of its last epoch; NAN: not known */
     double last_val;            /* the validation loss that the plan's stage before it ended with; NAN: not known */
     double left_s, plan_left_s; /* the time left for it, and for its plan; -1: not known */
-} lab_job;
+} lab_live;
+
+/* the jobs of the project in use */
+typedef struct lab_jobs {
+    char project[65];
+    char error[1200]; /* why the server does not list them; "": it does */
+    lab_job *all;     /* the newest first */
+    size_t count;
+} lab_jobs;
+
+/* a group of inputs that an importance job has measured */
+typedef struct lab_rank {
+    char name[128];
+    long long inputs;    /* how many are in it */
+    double delta, ci95;  /* how much the loss rises without it, and half the width of the interval; NAN: none */
+    double weight;       /* the root mean square of its weights; NAN: not known */
+    const char *verdict; /* what that says, when it is not that the loss rises: "no measurable effect" */
+    char targets[200];   /* the rise of each target's own loss, when there are several: "0.12, 0.034" */
+} lab_rank;
+
+/* all that a server tells about one job, as `jobs show` and `jobs output` print it */
+typedef struct lab_job_details {
+    char error[1200]; /* why the server does not show it, and then only its id is known; "": it does */
+    lab_job job;
+    char project[65], role[32]; /* where it is, and the user's role there */
+    char waits_for[300];        /* what it waits for, in words; "" */
+    char failure[800];          /* why it failed; "" */
+    lab_live live;              /* while it works */
+    lab_fact *facts;
+    lab_fact *notes;  /* about the ranking of an importance job: how many samples, ... */
+    lab_rank *ranks;  /* the largest rise first; of a job that works, the groups that it has measured so far */
+    size_t fact_count, note_count, rank_count;
+    char *samples;    /* what a training job wrote after its epochs, the newest last; NULL: nothing */
+    char *output;     /* the start of a prediction's rows, as CSV; NULL: none */
+    long long output_size; /* the bytes of all of them */
+} lab_job_details;
+
+/* a job of a plan */
+typedef struct lab_stage {
+    lab_job job;
+    long long k;       /* its place, from 1 */
+    char failure[800]; /* why it failed; "" */
+} lab_stage;
+
+/* the plan of a model as `jobs wait MODEL` shows it: the jobs of the batch of its oldest job that has not ended, or of
+ * its newest plan. When that job is in no plan, the model's jobs that have not ended, in turn. */
+typedef struct lab_plan {
+    char error[1200];  /* why the server does not show it; "": it does */
+    char project[65], model[130];
+    char batch[32];    /* "": it is no plan */
+    lab_stage *stages; /* in their order; none: no job of the model runs or waits, and it has no plan */
+    size_t count;
+    long long total;   /* the stages that the plan has */
+    lab_live live;     /* of the stage that works */
+} lab_plan;
+
+/* what the UI shows of the jobs, and the backend reads for it */
+typedef struct lab_jobs_wanted {
+    int list;        /* the jobs of the project in use */
+    char job[32];    /* all about this one; "": about none */
+    char model[130]; /* the plan of this model; "": none */
+    char project[65], batch[32]; /* where that is ("": in the project in use), and which ("": as lab_plan says) */
+} lab_jobs_wanted;
+
+/* what a `jobs prune` deleted, or would delete */
+typedef struct lab_pruned {
+    size_t jobs, batches;
+    long long followed; /* those that stay because somebody follows them */
+} lab_pruned;
 
 #define LAB_MAX_DEVICES 4
 #define LAB_MAX_LIMITS 8
@@ -202,10 +269,14 @@ typedef struct lab_status {
     lab_project *projects; /* those the user can see */
     size_t project_count;
     size_t running; /* how many jobs of the user's run in the project */
-    lab_job job;    /* the first of them, if any */
+    lab_live live;  /* the first of them, if any */
     lab_details *details; /* of the project that lab_backend_open_project named; NULL: none, or not known yet */
     lab_models *models;   /* while lab_backend_open_models wants them; NULL: not known yet */
     lab_model *model;     /* the one that it named; NULL: none, or not known yet */
+    lab_jobs *jobs;       /* these three while lab_backend_open_jobs wants them; NULL: not, or not known yet */
+    lab_job_details *job;
+    lab_plan *plan;
+    lab_pruned pruned;    /* by the last LAB_CHANGE_PRUNE */
     char loaded[130];     /* the model that is loaded: the one to work with; "": none */
 } lab_status;
 

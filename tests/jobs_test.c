@@ -1,0 +1,716 @@
+/* jobs_test.c — the Jobs page: the list, one job and the monitor of a plan show what the neuromz program shows for the
+ * same server and user, and what is done there leaves the jobs as the program's commands do. One scenario of those at
+ * the end, as connect_test.
+ *
+ *   jobs_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#include "format.h"
+#include "jobcells.h"
+#include "shown.h"
+#include "ui.h"
+#include "waited.h"
+
+#include <SDL3/SDL_keycode.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
+#define JOB_MS 100
+#define SOON_MS 300
+#define JOBS 1200
+#define STAGES 100
+#define ANN_TOKEN "ann-" TOKEN
+#define SONGS "songs-csv-0448ef7644" /* what the program calls the dataset of songs.csv */
+
+static lab_jobs_page *page(void) { return &app->jobs; }
+static lab_items *items(void) { return &app->jobs.items; }
+static lab_table *list(void) { return &app->jobs.items.table; }
+static lab_job_view *one(void) { return &app->jobs.one; }
+static lab_plan_view *plan(void) { return &app->jobs.plan; }
+
+/* ----------------------------------------------------------- the server */
+
+static void new_model(const char *name) {
+    const char *const args[] = {"new", "2", "3", "1", "--name", name, NULL};
+    run_in_music(args);
+}
+
+/* a job on a table in the test's folder: these words (NULL: no more) before its path, and these after it */
+static void submit(const char *const *before, const char *file, const char *const *after) {
+    const char *args[20];
+    char path[1024];
+    size_t n = 0;
+    while (*before) args[n++] = *before++;
+    in_dir(path, sizeof path, file);
+    args[n++] = path;
+    while (*after) args[n++] = *after++;
+    args[n] = NULL;
+    run_in_music(args);
+}
+
+static void train(const char *model, const char *label) {
+    const char *const before[] = {"-m", model, "train", NULL};
+    const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "2", "--device", "cpu", "--label",
+                                 label, NULL};
+    submit(before, "songs.csv", after);
+}
+
+static void work_in_music(const char *login) {
+    char state[1024];
+    write_profile(gpu.port, login);
+    in_dir(state, sizeof state, "client.state");
+    CHECK(write_private(state, "gpu = music\n") == 0);
+}
+
+/* xor with two versions and two jobs, and two other models. (ann is there too, in no project but the default one.) */
+static void with_music(void) {
+    gpu.others = "ann train " ANN_TOKEN "\n";
+    with_server();
+    write_table("songs.csv", 40, 0);
+    new_model("xor");
+    train("xor", "first");
+    train("xor", "second");
+    new_model("and-9");
+    new_model("and-10");
+    work_in_music("token = " TOKEN);
+}
+
+/* a job that runs for long, j3, and five that wait for it */
+static void with_queue(void) {
+    static const char *const slow[] = {"new", "2", "1600", "1600", "1", "--seed", "1", "--name", "slow", NULL};
+    static const char *const models[] = {"slow", "xor", "and-9", "and-10", "xor", "and-9"};
+    static const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "70", "--batch", "4000",
+                                        "--target-loss", "0", "--device", "cpu", "--detach", NULL};
+    size_t i;
+    gpu.max_running = 1;
+    with_music();
+    write_table("long.csv", 8000, 0);
+    run_in_music(slow);
+    for (i = 0; i < COUNT(models); i++) {
+        const char *const before[] = {"-m", models[i], "train", NULL};
+        submit(before, i ? "songs.csv" : "long.csv", after);
+    }
+}
+
+/* the same, but j3 ends soon and nothing waits for it */
+static void with_short(void) {
+    static const char *const slow[] = {"new", "2", "1600", "1600", "1", "--seed", "1", "--name", "slow", NULL};
+    static const char *const before[] = {"-m", "slow", "train", NULL};
+    static const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "3", "--batch", "4000",
+                                        "--target-loss", "0", "--device", "cpu", "--detach", NULL};
+    with_music();
+    write_table("long.csv", 8000, 0);
+    run_in_music(slow);
+    submit(before, "long.csv", after);
+}
+
+/* a small prediction, j3; one that is too long to show whole, j4; and a ranking of the inputs, j5 */
+static void with_outputs(void) {
+    static const char *const predict[] = {"-m", "xor", "predict", "--data", NULL};
+    static const char *const rank[] = {"-m", "xor", "show", "importance", "--data", NULL};
+    static const char *const columns[] = {"--inputs", "0-1", "--targets", "2", "--detach", NULL};
+    static const char *const repeats[] = {"--inputs", "0-1", "--targets", "2", "--repeats", "3", "--detach", NULL};
+    with_music();
+    write_table("many.csv", 60000, 0);
+    submit(predict, "songs.csv", columns);
+    submit(predict, "many.csv", columns);
+    submit(rank, "songs.csv", repeats);
+}
+
+/* 1,200 jobs, the newest hundred of them the stages of one plan */
+static void with_many(void) {
+    int i;
+    with_music();
+    stop_server(&gpu);
+    for (i = 3; i <= JOBS - STAGES; i++) copy_first_job(i);
+    for (i = 1; i <= STAGES; i++) copy_first_job_as_stage(JOBS - STAGES + i, "b7", i, STAGES);
+    start_server(&gpu);
+    work_in_music("token = " TOKEN);
+}
+
+static void with_ann(const char *role) {
+    const char *const grant[] = {"name", "music", "user", "ann", "role", role, NULL};
+    static const char *const before[] = {"-m", "anns", "train", NULL};
+    static const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "1", "--device", "cpu", NULL};
+    const char *const trainer[] = {"name", "music", "user", "ann", "role", "trainer", NULL};
+    with_music();
+    as_admin(&gpu, "projects.grant", trainer, NULL, 0);
+    work_in_music("token = " ANN_TOKEN);
+    new_model("anns");
+    submit(before, "songs.csv", after); /* j3 */
+    as_admin(&gpu, "projects.grant", grant, NULL, 0);
+}
+static void with_reader(void) { with_ann("reader"); }
+static void with_trainer(void) { with_ann("trainer"); }
+
+/* ------------------------------------------------------------------ steps */
+
+static void look(void) {}
+static void go_to_page(void) { click(app->sidemenu.entries[LAB_PAGE_JOBS].button); }
+static int is_list(void) { return is_laid_out(list()->view); }
+static int is_job(void) { return is_laid_out(one()->known); }
+static int is_plan(void) { return is_laid_out(plan()->known); }
+static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
+static int is_told(void) { return !is_asked(); }
+static int is_done(void) { return !app->form.dialog && outcome_of(&page()->changer, ""); }
+static int is_one_done(void) { return !app->form.dialog && outcome_of(&one()->changer, ""); }
+static void forget_outcome(void) { lab_str(page()->changer.outcome, "text", ""); }
+/* the state in the hero of the job that is open */
+static int marked(const char *state) { return strstr(texts(one()->hero.marks), state) != NULL; }
+static void open_job(const char *id) { activate(part_in(list(), id, 1), SDLK_RETURN); }
+
+static const lab_job *job(const char *id) {
+    const lab_jobs *all = app->status->jobs;
+    size_t i;
+    for (i = 0; all && i < all->count; i++)
+        if (!strcmp(all->all[i].id, id)) return &all->all[i];
+    return NULL;
+}
+static int state_is(const char *id, const char *state) {
+    const lab_job *j = job(id);
+    return !strcmp(j ? j->is_paused ? "paused" : j->state : "", state);
+}
+/* the program lists it in this state, too */
+static int same_state(const char *id, const char *state) {
+    char want[100];
+    snprintf(want, sizeof want, "  %-7s %-10s %-11s", id, "train", state);
+    return state_is(id, state) && strstr(cli_in_music("jobs", "list", NULL, NULL), want);
+}
+
+/* ------------------------------------------------------- steps: the list */
+
+/* what `jobs list` and `jobs queue` print of each: "  j3      train ...", "  1  j4      train ..." */
+static void ids_of(const char *text, char *out, size_t n) {
+    const char *line;
+    size_t used = 0;
+    *out = '\0';
+    for (line = text; line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
+        int place, number = 0;
+        if (sscanf(line, "  j%d ", &number) == 1 || sscanf(line, " %d j%d ", &place, &number) == 2)
+            used += (size_t)snprintf(out + used, n - used, " j%d", number);
+    }
+}
+
+static const char *const states[] = {"queued", "held", "preparing", "running", "succeeded", "failed", "cancelled",
+                                     "interrupted"};
+static size_t state; /* that is chosen, + 1 */
+
+static void at_list(void) {
+    char ids[400], place[8];
+    int i;
+    CHECK(says(page()->about, "text", "The jobs of the project music") && says(list()->search, "value", ""));
+    ids_of(cli_in_music("jobs", "list", NULL, NULL), ids, sizeof ids);
+    CHECK(same_text(rows_in(list()), ids) && !strcmp(ids, " j8 j7 j6 j5 j4 j3 j2 j1")); /* the newest first */
+    CHECK(has(row_in(list(), "j1"), "|j1|xor|train|succeeded|" SONGS "|done|"));
+    CHECK(has(row_in(list(), "j3"), "|j3|slow|train|"));
+    ids_of(cli_in_music("jobs", "queue", NULL, NULL), ids, sizeof ids);
+    CHECK(!strcmp(ids, " j4 j5 j6 j7 j8"));
+    for (i = 4; i <= 8; i++) { /* their places in it */
+        snprintf(ids, sizeof ids, "j%d", i);
+        lab_job_cell(job(ids), LAB_JOB_PLACE, place, sizeof place);
+        CHECK(atoi(place) == i - 3);
+    }
+    CHECK(!job("j3")->place && !job("j1")->place);
+    CHECK(job("j7")->after[0] && !strcmp(job("j7")->after, "j4") && has(row_in(list(), "j7"), "|after j4"));
+    choose_in(list()->choice, states[state++]);
+}
+/* each state that the program can choose, and then the queue */
+static int is_state(void) { return says(list()->choice, "value", states[state - 1]); }
+static void at_state(void) {
+    char ids[400];
+    ids_of(cli_in_music("jobs", "list", "--state", states[state - 1]), ids, sizeof ids);
+    CHECK(same_text(rows_in(list()), ids));
+    if (!ids[0]) CHECK(has(list()->none, "|No jobs like this"));
+    choose_in(list()->choice, state < COUNT(states) ? states[state] : "In the queue");
+    state++;
+}
+static int are_all_states(void) {
+    if (state > COUNT(states)) return says(list()->choice, "value", "In the queue");
+    if (is_state()) at_state();
+    return 0;
+}
+static void at_queue(void) {
+    CHECK(same_text(rows_in(list()), " j8 j7 j6 j5 j4") && total_has(list(), "|5 of 8 jobs"));
+    search_in(list(), "and-9");
+}
+static int is_and_9(void) { return total_has(list(), "|2 of 8 jobs"); }
+static void at_and_9(void) {
+    CHECK(same_text(rows_in(list()), " j8 j5"));
+    activate(list()->titles[0], SDLK_RETURN);
+}
+static int is_by_job(void) { return is_title(list(), 0, "Job ↑"); }
+static void at_by_job(void) {
+    CHECK(same_text(rows_in(list()), " j5 j8"));
+    open_job("j5");
+}
+static int is_j5(void) { return is_job() && !strcmp(one()->id, "j5"); }
+static void at_j5(void) {
+    CHECK(has(one()->hero.facts, "train · model and-9 · data " SONGS " · owner sam · project music · created "));
+    CHECK(has(one()->hero.marks, "|queued") && has(one()->way, "|Jobs|›|j5") && has_focus(one()->back));
+    CHECK(says(one()->hero.title, "text", "j5") && !in_window(one()->live.panel) && !in_window(one()->monitor));
+    activate(one()->back, SDLK_RETURN);
+}
+static void at_same_list(void) { /* as it was left */
+    CHECK(same_text(rows_in(list()), " j5 j8") && says(list()->search, "value", "and-9"));
+    CHECK(has_focus(part_in(list(), "j5", 1)));
+    click(app->sidemenu.entries[LAB_PAGE_HOME].button);
+}
+static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
+/* The side menu opens it: sorted as it was, and nothing is searched for or chosen. */
+static int is_all(void) { return is_list() && total_has(list(), "|8 jobs"); }
+static void at_all_again(void) {
+    CHECK(says(list()->search, "value", "") && says(list()->choice, "value", "All states"));
+    CHECK(is_title(list(), 0, "Job ↑") && same_text(rows_in(list()), " j1 j2 j3 j4 j5 j6 j7 j8"));
+    cli_in_music("jobs", "cancel", "j3", NULL);
+    close_window();
+}
+
+/* ------------------------------------- steps: with one and with several */
+
+static void pause_two(void) {
+    static const char *const names[] = {"j4", "j5", NULL};
+    CHECK(state_is("j3", "running") || state_is("j3", "preparing"));
+    select_these(list(), names);
+}
+static void press_pause(void) {
+    CHECK(same_text(bulk_texts(items()), "|Cancel…|Pause"));
+    activate(bulk_button(items(), LAB_CHANGE_PAUSE), SDLK_RETURN);
+}
+static void agree(void) { answer(1); }
+static void at_paused(void) {
+    CHECK(has(page()->changer.outcome, "|2 jobs are paused"));
+    cli_in_music("jobs", "pause", "j6", NULL);
+    /* the program's own one differs from these in nothing that it lists */
+    CHECK(same_state("j4", "queued") || state_is("j4", "paused"));
+    cli_in_music("jobs", "show", "j4", NULL);
+    CHECK(cli_says("paused: `jobs resume j4` lets it start"));
+    cli_in_music("jobs", "show", "j6", NULL);
+    CHECK(cli_says("paused: `jobs resume j6` lets it start"));
+    forget_outcome();
+    open_menu(items(), "j4");
+}
+static void resume_j4(void) {
+    CHECK(same_text(menu_texts(), "|Cancel…|Resume|Start first|Start before…"));
+    pick("Resume");
+}
+static void at_resumed(void) {
+    CHECK(has(page()->changer.outcome, "|j4 is resumed") && same_state("j4", "queued"));
+    forget_outcome();
+    open_menu(items(), "j8");
+}
+static void move_j8(void) { pick("Start first"); }
+static void at_moved(void) {
+    char ids[400];
+    ids_of(cli_in_music("jobs", "queue", NULL, NULL), ids, sizeof ids);
+    CHECK(!strncmp(ids, " j8", 3) && job("j8")->place == 1 && job("j4")->place == 2);
+    open_job("j7");
+}
+static int is_j7(void) { return is_job() && !strcmp(one()->id, "j7"); }
+/* the same can be done on its own page */
+static nodis_node *action(const char *text) {
+    const lab_item_action *all = lab_item_actions(LAB_ITEMS_JOB);
+    size_t i = 0;
+    while (strcmp(all[i].text, text)) i++;
+    return one()->actions[i];
+}
+static void cancel_j7(void) {
+    CHECK(in_window(action("Cancel…")) && in_window(action("Pause")) && in_window(action("Start first")));
+    CHECK(!in_window(action("Retry")) && !in_window(action("Resume")) && !in_window(action("Delete…")));
+    CHECK(has(one()->news, "|It waits "));
+    activate(action("Cancel…"), SDLK_RETURN);
+}
+static int is_j7_cancelled(void) { return is_one_done() && marked("|cancelled"); }
+static void retry_j7(void) {
+    cli_in_music("jobs", "show", "j7", NULL);
+    CHECK(cli_says("  j7      train      cancelled") && has(one()->changer.outcome, "|j7 is cancelled"));
+    CHECK(in_window(action("Retry")) && in_window(action("Delete…")) && !in_window(action("Cancel…")));
+    activate(action("Retry"), SDLK_RETURN);
+}
+static int is_j7_queued(void) { return is_one_done() && marked("|queued"); }
+static void cancel_again(void) { activate(action("Cancel…"), SDLK_RETURN); }
+static void delete_j7(void) { activate(action("Delete…"), SDLK_RETURN); }
+static void agree_delete(void) {
+    CHECK(question_has("|Delete the job j7?|"));
+    answer(1);
+}
+/* its page is gone with it */
+static int is_j7_gone(void) { return is_list() && outcome_of(&page()->changer, "j7 is deleted"); }
+static void at_j7_gone(void) {
+    CHECK(!job("j7") && !strstr(cli_in_music("jobs", "list", NULL, NULL), "  j7 ") && !one()->id[0]);
+    cli_in_music("jobs", "cancel", "j3", NULL);
+    close_window();
+}
+
+/* ----------------------------------------------------------- steps: prune */
+
+static void open_prune(void) {
+    CHECK(in_window(page()->prune));
+    cli_in_music("jobs", "cancel", "j7", NULL);
+    activate(page()->prune, SDLK_RETURN);
+}
+static void prune_wrong(void) {
+    lab_str(app->form.fields[1], "value", "3 days");
+    lab_focus(app->form.fields[2]);
+    type_text("x");
+}
+static int is_age_wrong(void) {
+    return strstr(texts(app->form.dialog), "|The time is a number with its unit: ") != NULL;
+}
+static void prune_failed(void) { /* there is none */
+    lab_str(app->form.fields[1], "value", "");
+    lab_str(app->form.fields[2], "value", "");
+    lab_str(app->form.fields[0], "value", "failed");
+    lab_focus(app->form.fields[2]);
+    type_text("xor");
+    press(SDLK_RETURN);
+}
+static void at_none(void) {
+    CHECK(has(page()->changer.outcome, "|No finished job fits this: there is nothing to delete"));
+    forget_outcome();
+    activate(page()->prune, SDLK_RETURN);
+}
+static void prune_xor(void) {
+    lab_focus(app->form.fields[2]);
+    type_text("xor");
+    press(SDLK_RETURN);
+}
+static int is_counted(void) { return is_asked() && strstr(question(), "|Delete 3 jobs?|") != NULL; }
+static void at_count(void) {
+    const char *const args[] = {"jobs", "prune", "--model", "xor", "--dry-run", NULL};
+    run_in_music(args);
+    CHECK(cli_says("Would delete 3 finished jobs"));
+    CHECK(question_has("|Delete 3 jobs?|Those of the project music that finished, on the model xor"));
+    answer(1);
+}
+static void at_pruned(void) {
+    char ids[400];
+    CHECK(has(page()->changer.outcome, "|3 jobs deleted"));
+    ids_of(cli_in_music("jobs", "list", NULL, NULL), ids, sizeof ids);
+    CHECK(same_text(rows_in(list()), ids) && !strcmp(ids, " j8 j6 j5 j4 j3"));
+    cli_in_music("jobs", "cancel", "j3", NULL);
+    close_window();
+}
+
+/* ------------------------------------------------- steps: a job that runs */
+
+static Uint64 noted;
+static int soon(void) { return SDL_GetTicks() >= noted; }
+
+/* what `jobs output` prints, after the line that names the server */
+static const char *output_of(const char *id) {
+    const char *all = cli_in_music("jobs", "output", id, NULL);
+    CHECK(!strncmp(all, "=> server ", 10) && strchr(all, '\n'));
+    return strchr(all, '\n') ? strchr(all, '\n') + 1 : "";
+}
+static void open_j3(void) { open_job("j3"); }
+static int is_live(void) { return is_job() && in_window(one()->live.panel) && one()->app->status->job->live.done > 0; }
+static double seen_done;
+static void at_live(void) {
+    const lab_live *j = &app->status->job->live;
+    char text[100];
+    seen_done = j->done;
+    CHECK(has(one()->hero.marks, "|running") && in_window(action("Cancel…")));
+    snprintf(text, sizeof text, "|%d%%|epoch %lld/3", (int)(100 * j->done), j->epoch);
+    CHECK(has(one()->live.body, text) && has(one()->live.body, "|Time left|"));
+    CHECK(strstr(texts(one()->live.body), "plan") == NULL);
+}
+/* it goes on by itself, and to its end */
+static int is_further(void) { return is_live() && app->status->job->live.done > seen_done; }
+static int is_over(void) { return is_job() && marked("|succeeded"); }
+static void at_over(void) {
+    const lab_job_details *d = app->status->job;
+    char want[100];
+    CHECK(!in_window(one()->live.panel) && has(one()->hero.facts, " · took ") && !d->live.id[0]);
+    CHECK(same_text(d->job.state, "succeeded") && !in_window(action("Cancel…")) && in_window(action("Delete…")));
+    cli_in_music("--json", "jobs", "show", "j3");
+    CHECK(cli_has_result("loss", d->job.loss) && cli_has_result("epochs", 3));
+    snprintf(want, sizeof want, "|Loss|%.6g", d->job.loss);
+    CHECK(has(one()->details.body, "|Result|trained 3 epochs") && has(one()->details.body, want));
+    activate(one()->back, SDLK_RETURN);
+}
+/* the list knows it, too */
+static int is_listed_over(void) { return is_list() && state_is("j3", "succeeded"); }
+
+/* ------------------------------------------------- steps: what a job wrote */
+
+static void wait_for_outputs(void) {
+    const char *const args[] = {"jobs", "wait", "j3", "j4", "j5", NULL};
+    run_in_music(args);
+    click(app->sidemenu.entries[LAB_PAGE_JOBS].button);
+}
+static int is_open(const char *id) { return is_job() && !strcmp(one()->id, id) && app->status->job; }
+static int is_j3(void) { return is_open("j3"); }
+static void at_rows(void) {
+    const char *shown = one()->output.shown;
+    CHECK(in_window(one()->output.card.panel) && !in_window(one()->ranking.panel) && shown);
+    CHECK(same_text(shown ? shown : "", output_of("j3")) && strlen(shown) > 100);
+    CHECK(has(one()->output_about, "|All of it: ") && has(one()->details.body, "|Result|40 rows predicted"));
+    activate(one()->back, SDLK_RETURN);
+}
+static void open_j4(void) { open_job("j4"); }
+static int is_j4(void) { return is_open("j4"); }
+static void at_long(void) {
+    const char *shown = one()->output.shown;
+    size_t n = shown ? strlen(shown) : 0;
+    const char *all = output_of("j4");
+    CHECK(n > 200 << 10 && n <= 256 << 10 && !strncmp(all, shown, n) && strlen(all) > n && shown[n - 1] == '\n');
+    CHECK((long long)strlen(all) == app->status->job->output_size && has(one()->output_about, "|The first "));
+    activate(one()->save, SDLK_RETURN);
+}
+static char *load(const char *file, size_t *size) {
+    char path[1024], *text;
+    in_dir(path, sizeof path, file);
+    text = SDL_LoadFile(path, size);
+    CHECK(text != NULL);
+    return text;
+}
+static void save_rows(void) {
+    static char path[1024];
+    in_dir(path, sizeof path, "lab-j4.csv");
+    lab_str(app->form.fields[0], "value", "");
+    lab_focus(app->form.fields[0]);
+    type_text(path);
+    press(SDLK_RETURN);
+}
+static void at_saved(void) {
+    const char *const before[] = {"jobs", "output", "j4", "--out", NULL}, *const nothing[] = {NULL};
+    size_t n = 0, m = 0;
+    char *a, *b;
+    submit(before, "cli-j4.csv", nothing);
+    a = load("lab-j4.csv", &n);
+    b = load("cli-j4.csv", &m);
+    CHECK(has(one()->changer.outcome, "|The output of j4 is saved in ") && n == m && a && b && !memcmp(a, b, n));
+    SDL_free(a);
+    SDL_free(b);
+    activate(one()->back, SDLK_RETURN);
+}
+static void open_j5(void) { open_job("j5"); }
+static int is_ranking(void) { return is_open("j5") && is_laid_out(one()->ranks.view); }
+static void at_ranking(void) {
+    const lab_job_details *d = app->status->job;
+    size_t i;
+    CHECK(d->rank_count == 2 && !in_window(one()->output.card.panel));
+    cli_in_music("jobs", "output", "j5", NULL);
+    for (i = 0; i < d->rank_count; i++) {
+        const lab_rank *x = &d->ranks[i];
+        char interval[80], weight[40], want[300];
+        snprintf(interval, sizeof interval, "%.4g [%.4g, %.4g]", x->delta, x->delta - x->ci95, x->delta + x->ci95);
+        snprintf(weight, sizeof weight, "%.4g", x->weight);
+        snprintf(want, sizeof want, "  %4d  %-24.24s %6d  %-26s %-12s%s%s\n", (int)i + 1, x->name, (int)x->inputs,
+                 interval, weight, x->verdict[0] ? "  " : "", x->verdict);
+        CHECK(cli_says(want));
+        snprintf(want, sizeof want, "|%.4g|%.4g to %.4g|%s%s%s", x->delta, x->delta - x->ci95, x->delta + x->ci95,
+                 weight, x->verdict[0] ? "|" : "", x->verdict);
+        CHECK(has(row_in(&one()->ranks, x->name), want));
+    }
+    CHECK(has(one()->notes, "|Samples|40") && has(one()->notes, "|Shuffled|3 times each"));
+    close_window();
+}
+
+/* ------------------------------------------------------- steps: the plan */
+
+static int runs_on_home(void) {
+    if (in_window(app->home.running.panel)) return app->status->live.stage == 1;
+    lab_backend_refresh(app->backend); /* it may wait still */
+    return 0;
+}
+static void open_monitor(void) {
+    click(app->home.monitor);
+    start_waiting();
+}
+static int leaves;
+static int plan_ended(void) {
+    const lab_plan *p = app->status->plan;
+    if (is_plan() && in_window(plan()->live.panel)) note_live(plan()->live.body);
+    if (is_plan() && !leaves && p && p->live.stage == 2) {
+        /* Away for a moment, and back from a job of it: the jobs do not know. */
+        leaves = 1;
+        CHECK(app->pages.current == LAB_PAGE_JOBS && has(plan()->way, "|Jobs|›|Plan of slow"));
+        activate(part_in(&plan()->stages, p->live.id, 1), SDLK_RETURN);
+    } else if (leaves == 1 && is_job() && in_window(one()->monitor)) {
+        leaves = 2;
+        CHECK(app->status->job->job.stage == 2 && in_window(one()->live.panel));
+        activate(one()->monitor, SDLK_RETURN);
+    } else if (leaves == 2 && is_plan()) {
+        leaves = 3;
+        CHECK(plan()->to_job && plan()->wanted.batch[0] && has(plan()->way, "|›|Plan of slow"));
+    }
+    return has_waited();
+}
+static void at_plan_ended(void) {
+    CHECK(leaves == 3);
+    compare_with_wait();
+    lab_backend_refresh(app->backend);
+    noted = SDL_GetTicks() + SOON_MS;
+}
+/* each stage as the program's last line about it */
+static void at_stages(void) {
+    const lab_plan *p = app->status->plan;
+    const char *said = waited_text();
+    char want[300], loss[40], val[40], time[40];
+    size_t i;
+    CHECK(p && p->count == 3 && p->total == 3 && !p->live.id[0] && !in_window(plan()->live.panel));
+    snprintf(want, sizeof want, ": 3 stages (batch %s), ", p->batch);
+    CHECK(strstr(said, want) != NULL);
+    snprintf(want, sizeof want, "|3 stages · 3 ended · batch %s · project default", p->batch);
+    CHECK(has(plan()->hero.facts, want) && has(plan()->hero.marks, "|ended") && in_window(plan()->losses.panel));
+    for (i = 0; i < p->count; i++) {
+        const lab_job *j = &p->stages[i].job;
+        lab_format_duration(j->elapsed_s, time, sizeof time);
+        snprintf(want, sizeof want, "  stage %d/3  %-7s %-10s succeeded  loss %.6g  val %.6g  %s", (int)i + 1, j->id,
+                 j->version, j->loss, j->val, time);
+        CHECK(strstr(said, want) != NULL);
+        lab_format_loss(j->loss, loss, sizeof loss);
+        lab_format_loss(j->val, val, sizeof val);
+        snprintf(want, sizeof want, "|%d/3|%s|%s|succeeded|%s|%s|%s", (int)i + 1, j->id, j->version, loss, val, time);
+        CHECK(has(row_in(&plan()->stages, j->id), want));
+    }
+    activate(plan()->back, SDLK_RETURN);
+}
+static void open_model_slow(void) { lab_app_open_model(app, "slow"); }
+static int has_monitor(void) { return in_window(app->models.one.monitor) && is_laid_out(app->models.one.monitor); }
+static void from_model(void) { activate(app->models.one.monitor, SDLK_RETURN); }
+static void at_from_model(void) {
+    CHECK(app->pages.current == LAB_PAGE_JOBS && !plan()->to_job && has(plan()->hero.facts, "|3 stages · 3 ended"));
+    cli("jobs", "list", "--state", "succeeded");
+    CHECK(cli_says("(3 with state succeeded"));
+    close_window();
+}
+
+/* jobs that wait and are in no plan: in turn, as the program does */
+static void open_model_xor(void) { lab_app_open_model(app, "xor"); }
+static void at_turns(void) {
+    const lab_plan *p = app->status->plan;
+    CHECK(p->count == 2 && !p->batch[0] && !strcmp(p->stages[0].job.id, "j4") && !strcmp(p->stages[1].job.id, "j7"));
+    CHECK(has(plan()->hero.facts, "|2 jobs, one after the other, and no plan · 0 ended · project music"));
+    CHECK(has(plan()->hero.marks, "|waiting") && has(row_in(&plan()->stages, "j7"), "|2/2|j7|queued|after j4"));
+    cli_in_music("jobs", "cancel", "j3", NULL);
+    close_window();
+}
+
+/* --------------------------------- steps: how long a pass of the loop takes */
+
+static void at_many(void) {
+    CHECK(total_has(list(), "|1,200 jobs") && page_is(list(), "Page 1 of 24"));
+    CHECK(!strncmp(rows_in(list()), " j1200 j1199", 12));
+}
+static void sort_jobs(int i) { (void)i, activate(list()->titles[3], SDLK_RETURN); }
+static void turn_page(int i) { activate(i % 2 ? list()->previous : list()->next, SDLK_RETURN); }
+static void search_jobs(int i) { search_in(list(), i % 2 ? "xor" : "9"); }
+static void choose_state(int i) {
+    lab_str(list()->search, "value", "");
+    choose_in(list()->choice, i % 2 ? "All states" : "failed");
+}
+static void select_all(int i) {
+    if (i % 2) activate(list()->clear, SDLK_RETURN);
+    else activate(list()->all, SDLK_SPACE);
+}
+static void refresh(int i) { (void)i, lab_backend_refresh(app->backend); }
+static void go_away(int i) { lab_app_show_top(app, i % 2 ? LAB_PAGE_JOBS : LAB_PAGE_HOME); }
+static void open_and_back(int i) {
+    if (i % 2) activate(one()->back, SDLK_RETURN);
+    else open_job("j1200");
+}
+static void plan_and_back(int i) {
+    static const lab_jobs_wanted w = {.model = "xor"};
+    if (i % 2) activate(plan()->back, SDLK_RETURN);
+    else lab_app_open_plan(app, &w);
+}
+static const act acts[] = {{"sorting", sort_jobs},     {"another page", turn_page},     {"searching", search_jobs},
+                           {"a state", choose_state},  {"selecting a page", select_all}, {"a status", refresh},
+                           {"another page of Lab", go_away}, {"a job", open_and_back}, {"a plan", plan_and_back}};
+static int all_acted(void) { return all_done(acts, COUNT(acts)); }
+static void open_plan(void) { plan_and_back(0); }
+static int is_big_plan(void) { return is_plan() && app->status->plan && app->status->plan->count == STAGES; }
+static void at_big_plan(void) {
+    CHECK(has(plan()->hero.facts, "|100 stages · 100 ended · batch b7") && !in_window(plan()->stages.pager));
+    CHECK(row_in(&plan()->stages, "j1101") && row_in(&plan()->stages, "j1200"));
+}
+static void scroll(int i) { lab_num(plan()->scroll, "offset_y", i % 2 ? 0 : 900); }
+static void sort_stages(int i) { (void)i, activate(plan()->stages.titles[4], SDLK_RETURN); }
+static const act plan_acts[] = {{"a plan's status", refresh}, {"scrolling it", scroll}, {"sorting it", sort_stages}};
+static int plan_acted(void) { return all_done(plan_acts, COUNT(plan_acts)); }
+
+/* ------------------------------------------------- steps: what one may do */
+
+static int is_empty(const nodis_node *n) { return !strcmp(nodis_node_tag(n), "none"); }
+static nodis_node *menu_button(const char *id) { return nodis_node_last_child(row_in(list(), id)); }
+static int has_no_action(void) {
+    int i;
+    for (i = 0; i < LAB_ITEM_ACTIONS; i++)
+        if (one()->actions[i] && in_window(one()->actions[i])) return 0;
+    return 1;
+}
+static void at_reader(void) {
+    CHECK(!strcmp(app->status->role, "reader") && !in_window(page()->prune) && !in_window(list()->all));
+    CHECK(is_empty(menu_button("j3")) && is_empty(menu_button("j1")) && is_empty(part_in(list(), "j3", 0)));
+    open_j3();
+}
+static void at_reader_job(void) {
+    CHECK(!strcmp(app->status->job->role, "reader") && has_no_action());
+    CHECK(has(one()->details.body, "|Result|trained 1 epoch"));
+    close_window();
+}
+static void at_trainer(void) { /* a trainer may change those of their own */
+    CHECK(in_window(page()->prune) && !is_empty(menu_button("j3")) && is_empty(menu_button("j1")));
+    open_job("j1");
+}
+static int is_j1(void) { return is_open("j1"); }
+static void at_trainer_job(void) {
+    CHECK(has_no_action());
+    activate(one()->back, SDLK_RETURN);
+}
+static void at_own_job(void) {
+    CHECK(in_window(action("Delete…")));
+    close_window();
+}
+
+static int is_blank(void) { return is_laid_out(page()->message.view); }
+static void at_local(void) {
+    CHECK(has(page()->message.view, "|This computer has no jobs|") && in_window(page()->head));
+    close_window();
+}
+
+/* -------------------------------------------------------------- scenarios */
+
+static const scenario scenarios[] = {
+    {"list", with_queue, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, at_list}, {are_all_states, at_queue}, {is_and_9, at_and_9},
+      {is_by_job, at_by_job}, {is_j5, at_j5}, {is_list, at_same_list}, {is_home, go_to_page},
+      {is_all, at_all_again}}},
+    {"actions", with_queue, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, pause_two}, {are_selected, press_pause}, {is_asked, agree},
+      {is_done, at_paused}, {is_menu, resume_j4}, {is_done, at_resumed}, {is_menu, move_j8}, {is_done, at_moved},
+      {is_j7, cancel_j7}, {is_asked, agree}, {is_j7_cancelled, retry_j7}, {is_j7_queued, cancel_again},
+      {is_asked, agree}, {is_j7_cancelled, delete_j7}, {is_asked, agree_delete}, {is_j7_gone, at_j7_gone}}},
+    {"prune", with_queue, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_prune}, {is_form, prune_wrong}, {is_age_wrong, prune_failed},
+      {is_done, at_none}, {is_form, prune_xor}, {is_counted, at_count}, {is_told, look}, {is_done, at_pruned}}},
+    {"running", with_short, LONG_MS, JOB_MS,
+     {{connected, go_to_page}, {is_list, open_j3}, {is_live, at_live}, {is_further, look}, {is_over, at_over},
+      {is_listed_over, close_window}}},
+    {"output", with_outputs, LONG_MS, LONG_MS,
+     {{connected, wait_for_outputs}, {is_list, open_j3}, {is_j3, at_rows}, {is_list, open_j4}, {is_j4, at_long},
+      {is_form, save_rows}, {is_one_done, at_saved}, {is_list, open_j5}, {is_ranking, at_ranking}}},
+    {"plan", with_server, LONG_MS, JOB_MS,
+     {{connected, start_plan}, {runs_on_home, open_monitor}, {plan_ended, at_plan_ended}, {soon, at_stages},
+      {is_list, open_model_slow}, {has_monitor, from_model}, {is_plan, at_from_model}}},
+    {"steps", with_queue, LONG_MS, LONG_MS,
+     {{connected, open_model_xor}, {has_monitor, from_model}, {is_plan, at_turns}}},
+    {"many", with_many, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, at_many}, {all_acted, open_plan}, {is_big_plan, at_big_plan},
+      {plan_acted, close_window}}},
+    {"reader", with_reader, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, at_reader}, {is_j3, at_reader_job}}},
+    {"trainer", with_trainer, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, at_trainer}, {is_j1, at_trainer_job}, {is_list, open_j3},
+      {is_j3, at_own_job}}},
+    {"local", with_local, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_blank, at_local}}},
+};
+
+int main(int argc, char **argv) {
+    int code = run_scenario(argc, argv, scenarios, COUNT(scenarios));
+    cli_free();
+    return code;
+}

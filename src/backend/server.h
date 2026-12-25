@@ -1,5 +1,5 @@
-/* server.h — a NeuroMZ server, over the NeuroMZ protocol (server.c; jobs.c for its jobs, projects.c for its
- * projects, models.c for its models, changes.c for what is changed there). */
+/* server.h — a NeuroMZ server, over the NeuroMZ protocol (server.c; jobs.c for its jobs, job.c for one of them, plan.c
+ * for a model's plan, projects.c for its projects, models.c for its models, changes.c for what is changed there). */
 #ifndef LAB_SERVER_H
 #define LAB_SERVER_H
 
@@ -9,14 +9,20 @@
 
 #include <nmzp.h>
 
+/* the stages of a plan that are done: the time that they took, and how many they are */
+typedef struct lab_pace {
+    double s;
+    int stages;
+} lab_pace;
+
 typedef struct lab_server {
     nmzp_client client;
-    char project[65]; /* the profile's ("": the user's default) */
-    int answered;     /* the last request that failed: the server was there, and said no or was refused itself */
-    int needs_login;  /* ... and no login was sent: the server takes none that the profile has */
-    lab_job job;      /* the job that ran at the last look (id "": none) */
-    double stage_s;   /* its plan's stages before it: the time of those that succeeded, */
-    int stages_done;  /* and how many */
+    char project[65];  /* the profile's ("": the user's default) */
+    int answered;      /* the last request that failed: the server was there, and said no or was refused itself */
+    int needs_login;   /* ... and no login was sent: the server takes none that the profile has */
+    lab_live live;     /* the user's job that ran at the last look (id "": none), */
+    lab_pace pace;     /* and its plan's stages before it */
+    lab_pruned pruned; /* what the last LAB_CHANGE_PRUNE did */
 } lab_server;
 
 /* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. */
@@ -50,6 +56,24 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
 void lab_model_free(lab_model *m);
 lab_model *lab_model_copy(const lab_model *m);
 
+/* Ask for the jobs of a project: *out, to free, as the next ones; an error of the server is in it, as above. */
+int lab_server_jobs(lab_server *v, const char *project, lab_jobs **out, nmzp_error *e);
+void lab_jobs_free(lab_jobs *j);
+lab_jobs *lab_jobs_copy(const lab_jobs *j);
+/* Ask for all about one job, of any project. `before` (or NULL) is what was known of it. */
+int lab_server_job(lab_server *v, const char *id, const lab_job_details *before, lab_job_details **out, nmzp_error *e);
+void lab_job_details_free(lab_job_details *d);
+lab_job_details *lab_job_details_copy(const lab_job_details *d);
+/* Ask for the plan of a model. `before` (or NULL) is what was known of it: it stays about the same jobs. */
+int lab_server_plan(lab_server *v, const lab_jobs_wanted *w, const lab_plan *before, lab_plan **out, nmzp_error *e);
+void lab_plan_free(lab_plan *p);
+lab_plan *lab_plan_copy(const lab_plan *p);
+/* Bring what the status has of these three up to date: the job, else the plan, else the list. It asks only about the
+ * jobs that work, and about all when others work than before. */
+int lab_server_follow_jobs(lab_server *v, lab_status *s, nmzp_error *e);
+/* That can change by itself: a job in it has not ended. */
+int lab_jobs_are_busy(const lab_status *s);
+
 /* Do what one of the program's commands does (change.h; not LAB_CHANGE_UNLOAD, which is no server's). */
 int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e);
 
@@ -73,6 +97,22 @@ int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t s
 int lab_server_connect(lab_server *v, nmzp_error *e);
 /* The server can do this (a capability of the protocol). 0 = yes; -1 = *e says that it is too old, or not there. */
 int lab_server_can(lab_server *v, const char *capability, nmzp_error *e);
+/* the user's role in this project */
+int lab_server_role(lab_server *v, const char *project, char *role, size_t n, nmzp_error *e);
+/* Something has failed: 0 = the server is there, and `error` says what is wrong; -1 = the connection failed. */
+int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n);
+/* all the jobs of a project into *out, the newest first, to free (also after a failure) */
+int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size_t *count, nmzp_error *e);
+/* the job object of one, to free */
+int lab_server_ask_job(lab_server *v, const char *id, nmzp_val **out, nmzp_error *e);
+void lab_read_job(const nmzp_val *item, lab_job *j);
+/* How far a job is that works. *live has what was known at the last look, or nothing: it does not go back. With `pace`
+ * (or NULL) the time that is left for its plan is told, too. */
+void lab_read_live(const nmzp_val *job, const lab_pace *pace, lab_live *live);
+/* Ask again about a job, if it has not ended. */
+int lab_server_follow_job(lab_server *v, lab_job_details **job, nmzp_error *e);
+/* Ask about the job of the plan that works, or waits next; and about all when that has ended. */
+int lab_server_follow_plan(lab_server *v, lab_plan **plan, nmzp_error *e);
 /* all the models, or the datasets, of a project into *out, to free (also after a failure); the models are sorted */
 int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored **out, size_t *count, nmzp_error *e);
 /* by name, the versions of a model right after it, and each knows what it is */
@@ -80,6 +120,8 @@ void lab_sort_models(lab_stored *all, size_t count);
 /* the string at key, or ""; the number, or `none` */
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n);
 long long lab_get_int(const nmzp_val *map, const char *key, long long none);
+/* the number at key; NAN: there is none */
+double lab_get_number(const nmzp_val *map, const char *key);
 /* What went wrong, in words: a server's message without the error's name, and without what it says in parentheses about
  * the protocol: " (PROTOCOL §1)" or " ("force": true ...)". */
 void lab_error_text(const nmzp_error *e, char *out, size_t n);
@@ -88,5 +130,7 @@ int lab_refuse(nmzp_error *e, const char *text);
 int lab_no_memory(nmzp_error *e);
 /* a copy of an array; NULL when there is no memory */
 void *lab_copy_of(const void *p, size_t bytes);
+/* the same of a text; 0 = no memory for it (one that is NULL is copied well) */
+int lab_copy_text(char **out, const char *text);
 
 #endif /* LAB_SERVER_H */

@@ -1,0 +1,169 @@
+/* jobforms.c — the dialogs about jobs, as `jobs prune` and `jobs output ID --out FILE` of the neuromz program. */
+#include "jobforms.h"
+
+#include "app.h"
+#include "format.h"
+
+#include <SDL3/SDL_filesystem.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ----------------------------------------------------------------- prune */
+
+enum { PRUNE_STATE = 0, PRUNE_AGE, PRUNE_MODEL, PRUNE_TAG };
+
+/* the first one: any of them */
+static const char *const ends[] = {"Any that finished", "succeeded", "failed", "cancelled", NULL};
+
+/* "90m", "72h", "3d" in seconds; -1: it is none */
+static long long read_age(const char *text) {
+    static const struct {
+        char unit;
+        double seconds;
+    } units[] = {{'s', 1}, {'m', 60}, {'h', 3600}, {'d', 86400}};
+    char *end;
+    double number = strtod(text, &end);
+    size_t i;
+    if (end == text || !isfinite(number) || number < 0 || number > 1e6) return -1;
+    for (i = 0; i < sizeof units / sizeof units[0]; i++)
+        if (end[0] == units[i].unit && !end[1]) return (long long)(number * units[i].seconds);
+    return -1;
+}
+
+static int check_prune(lab_form *f, char *why, size_t n) {
+    const char *age = lab_form_value(f, PRUNE_AGE);
+    if (!*age || read_age(age) >= 0) return 0;
+    snprintf(why, n, "The time is a number with its unit: 90m, 72h, 3d");
+    return -1;
+}
+
+static void put_change(const lab_prune *x, lab_change *c, int is_question) {
+    memset(c, 0, sizeof *c);
+    c->kind = LAB_CHANGE_PRUNE;
+    c->name = x->tag;
+    c->other = x->model;
+    c->value = x->state;
+    c->number = x->older_than;
+    c->flag = is_question;
+}
+
+/* "12 jobs", "1 job" */
+static void count_jobs(long long count, char *out, size_t n) {
+    char number[32];
+    lab_format_count(count, number, sizeof number);
+    snprintf(out, n, "%s job%s", number, count == 1 ? "" : "s");
+}
+
+static void on_pruned(const char *error, void *user) {
+    lab_prune *x = user;
+    char some[48], text[80];
+    if (!error) count_jobs((long long)x->changer->app->status->pruned.jobs, some, sizeof some);
+    snprintf(text, sizeof text, "%s deleted", error ? "" : some);
+    lab_changer_end(x->changer, error, text);
+}
+
+static void prune(void *user) {
+    lab_prune *x = user;
+    lab_change c;
+    put_change(x, &c, 0);
+    lab_changer_start(x->changer, "Asking the server…", &c, 1, on_pruned, x);
+}
+
+/* what is asked for, in words: "Those of the project music that failed, more than 3d ago, on the model xor." */
+static void describe(const lab_prune *x, char *out, size_t n) {
+    const char *how = !x->state[0] ? "finished" : !strcmp(x->state, "cancelled") ? "were cancelled" : x->state;
+    size_t used = (size_t)snprintf(out, n, "Those of the project %s that %s", x->changer->app->status->role_project,
+                                   how);
+    if (x->age[0]) used += (size_t)snprintf(out + used, n - used, ", more than %s ago", x->age);
+    if (x->model[0]) used += (size_t)snprintf(out + used, n - used, ", on the model %s", x->model);
+    if (x->tag[0]) used += (size_t)snprintf(out + used, n - used, ", with the tag %s", x->tag);
+    snprintf(out + used, n - used, ". Models stay; the output of predictions is deleted. This cannot be undone.");
+}
+
+/* The server has said how many there are: the user is asked about these. */
+static void on_counted(const char *error, void *user) {
+    lab_form *f = user;
+    lab_prune *x = f->user;
+    const lab_pruned *found = &f->app->status->pruned;
+    char title[100], some[48], text[800];
+    lab_form_end(f, error);
+    if (error) return;
+    if (!found->jobs) {
+        lab_changer_end(x->changer, NULL, found->followed ? "All that fit are being followed: they stay"
+                                                          : "No finished job fits this: there is nothing to delete");
+        return;
+    }
+    count_jobs((long long)found->jobs, some, sizeof some);
+    snprintf(title, sizeof title, "Delete %s?", some);
+    describe(x, text, sizeof text);
+    lab_changer_ask(x->changer, title, text, "Delete", NULL, prune, x);
+}
+
+static void count_them(lab_form *f) {
+    lab_prune *x = f->user;
+    const char *state = lab_form_value(f, PRUNE_STATE);
+    lab_change c;
+    snprintf(x->state, sizeof x->state, "%s", strcmp(state, ends[0]) ? state : "");
+    snprintf(x->age, sizeof x->age, "%s", lab_form_value(f, PRUNE_AGE));
+    snprintf(x->model, sizeof x->model, "%s", lab_form_value(f, PRUNE_MODEL));
+    snprintf(x->tag, sizeof x->tag, "%s", lab_form_value(f, PRUNE_TAG));
+    x->older_than = x->age[0] ? read_age(x->age) : 0;
+    put_change(x, &c, 1);
+    lab_backend_change(f->app->backend, &c, on_counted, f);
+}
+
+void lab_prune_open(lab_prune *x, lab_changer *changer) {
+    static const lab_form_kind kind = {"Delete finished jobs", "Find them", "Looking for them…", check_prune,
+                                       count_them, NULL};
+    lab_form *f = &changer->app->form;
+    x->changer = changer;
+    lab_form_begin(f, changer->app, &kind, x);
+    lab_form_say(f, "Which of the jobs that you may delete. Nothing is deleted before you have seen how many.");
+    lab_form_choice(f, ends);
+    lab_form_input(f, "Finished longer ago than, as 72h or 3d (any time)", "");
+    lab_form_input(f, "On the model (any)", "");
+    lab_form_input(f, "With the tag (any)", "");
+    lab_form_show(f);
+}
+
+/* ------------------------------------------------- the output of a prediction */
+
+#define OUTPUT_REPLACE 1 /* the field after the path */
+
+static int check_output(lab_form *f, char *why, size_t n) { return lab_form_check_path(f, OUTPUT_REPLACE, why, n); }
+
+static void on_saved(const char *error, void *user) {
+    lab_form *f = user;
+    lab_output_target *x = f->user;
+    char text[1200];
+    snprintf(text, sizeof text, "The output of %s is saved in %s", x->id, x->path);
+    if (!error) lab_changer_end(x->changer, NULL, text);
+    lab_form_end(f, error);
+}
+
+static void save_output(lab_form *f) {
+    lab_output_target *x = f->user;
+    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, 0));
+    lab_form_download(0, 0, f);
+    lab_backend_save_output(f->app->backend, x->id, x->path, lab_form_download, on_saved, f);
+}
+
+static void stop_saving(lab_form *f) { lab_backend_stop_download(f->app->backend); }
+
+void lab_output_open(lab_output_target *x, lab_changer *changer, const char *id) {
+    static const lab_form_kind kind = {"Save the output", "Save", "Saving…", check_output, save_output, stop_saving};
+    lab_form *f = &changer->app->form;
+    const char *folder = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+    char path[1024];
+    x->changer = changer;
+    snprintf(x->id, sizeof x->id, "%s", id);
+    snprintf(path, sizeof path, "%s%s.csv", folder ? folder : "", id); /* (it ends with a separator) */
+    lab_form_begin(f, changer->app, &kind, x);
+    lab_form_say(f, "All the rows that the job predicted, as CSV.");
+    lab_form_file(f, "File", path, 0);
+    lab_form_checkbox(f, "Replace the file if it is there");
+    lab_form_show(f);
+}

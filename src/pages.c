@@ -2,6 +2,7 @@
  * that do not show are out of the tree, and cost nothing there. */
 #include "pages.h"
 
+#include "card.h"
 #include "ui.h"
 
 const char *lab_page_title(lab_page page) {
@@ -13,14 +14,12 @@ const char *lab_page_title(lab_page page) {
     return titles[page];
 }
 
-/* a page: for now its title only */
+/* a page: for now its title only, at its top */
 static nodis_node *build(lab_page page, const nodis_theme *t) {
     nodis_node *n = NULL;
     lab_check(nodis_node_create(&n, "page"));
     lab_num(n, "grow", 1);
-    lab_num(n, "padding", t->spacing[5]);
-    lab_num(n, "gap", t->spacing[4]);
-    lab_heading(n, lab_page_title(page), t->font_title);
+    lab_heading(lab_page_head(n, t), lab_page_title(page), t->font_title);
     return n;
 }
 

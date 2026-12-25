@@ -16,6 +16,8 @@ const char *lab_format_setting(const char *name, const char *value, char *out, s
 const char *lab_setting_hint(const char *name);
 /* "0.12345"; "": NAN, it is not known */
 void lab_format_loss(double loss, char *out, size_t n);
+/* a number that is larger when the loss is, to sort by; the largest: it is not known */
+long long lab_loss_place(double loss);
 /* "1,234,567" */
 void lab_format_count(long long count, char *out, size_t n);
 

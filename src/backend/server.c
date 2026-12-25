@@ -3,6 +3,7 @@
 
 #include "backend.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +85,11 @@ long long lab_get_int(const nmzp_val *map, const char *key, long long none) {
     return nmzp_get_int(map, key, &i) ? i : none;
 }
 
+double lab_get_number(const nmzp_val *map, const char *key) {
+    double d;
+    return nmzp_get_num(map, key, &d) ? d : NAN;
+}
+
 void lab_error_text(const nmzp_error *e, char *out, size_t n) {
     char *at = out, *end;
     snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
@@ -103,6 +109,12 @@ int lab_refuse(nmzp_error *e, const char *text) {
 
 int lab_no_memory(nmzp_error *e) { return lab_refuse(e, "out of memory"); }
 
+int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n) {
+    if (!v->client.connected) return -1;
+    lab_error_text(e, error, n);
+    return 0;
+}
+
 int lab_server_connect(lab_server *v, nmzp_error *e) {
     lab_request r;
     if (v->client.connected) return 0;
@@ -120,6 +132,11 @@ void *lab_copy_of(const void *p, size_t bytes) {
     void *copy = malloc(bytes ? bytes : 1);
     if (copy && bytes) memcpy(copy, p, bytes);
     return copy;
+}
+
+int lab_copy_text(char **out, const char *text) {
+    *out = text ? lab_copy_of(text, strlen(text) + 1) : NULL;
+    return !text || *out;
 }
 
 /* a list of texts has this one */
@@ -151,6 +168,16 @@ int lab_server_hello(lab_server *v, lab_status *s, nmzp_error *e) {
     s->uptime_s = s->storage_used = 0;
     nmzp_get_int(a, "uptime_s", &s->uptime_s);
     nmzp_get_int(user, "usage", &s->storage_used);
+    nmzp_val_free(a);
+    return 0;
+}
+
+int lab_server_role(lab_server *v, const char *project, char *role, size_t n, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    lab_request_begin(&r, "server.info", project);
+    if (lab_request_send(v, &r, &a, e)) return -1;
+    lab_get_text(nmzp_get(a, "user"), "role", role, n);
     nmzp_val_free(a);
     return 0;
 }

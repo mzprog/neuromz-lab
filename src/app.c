@@ -28,6 +28,7 @@ static void show_status(const lab_status *s, void *user) {
     lab_home_show(&app->home, s);
     lab_projects_show(&app->projects, s);
     lab_models_page_show(&app->models, s);
+    lab_jobs_page_show(&app->jobs, s);
     lab_app_set_model(app, s->loaded[0] ? s->loaded : NULL);
     lab_settings_show(&app->settings, s);
     lab_password_show(&app->password, app, s);
@@ -55,9 +56,12 @@ static void on_leave_connection(nodis_event *ev, void *user) {
     app->seconds = 0;
 }
 
-/* the jobs show on the Home page only, and the models on theirs */
+/* the job that runs shows on the Home page only, and the models and the jobs on theirs */
 void lab_app_follow(lab_app *app) {
+    lab_jobs_wanted w = {0};
     if (!app->backend) return;
+    if (app->pages.current == LAB_PAGE_JOBS) lab_jobs_page_wants(&app->jobs, &w);
+    lab_backend_open_jobs(app->backend, &w);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
     lab_backend_open_models(app->backend, app->pages.current == LAB_PAGE_MODELS, app->models.one.name);
 }
@@ -97,6 +101,7 @@ static void build(lab_app *app) {
     lab_home_build(&app->home, app, app->pages.pages[LAB_PAGE_HOME], t);
     lab_projects_build(&app->projects, app, app->pages.pages[LAB_PAGE_PROJECTS], t);
     lab_models_page_build(&app->models, app, app->pages.pages[LAB_PAGE_MODELS], t);
+    lab_jobs_page_build(&app->jobs, app, app->pages.pages[LAB_PAGE_JOBS], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_statusbar_build(&app->statusbar, root, t);
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
@@ -139,6 +144,7 @@ void lab_app_free(lab_app *app) {
     lab_home_free(&app->home);
     lab_projects_free(&app->projects);
     lab_models_page_free(&app->models);
+    lab_jobs_page_free(&app->jobs);
     lab_settings_free(&app->settings);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
@@ -154,6 +160,7 @@ void lab_app_show(lab_app *app, lab_page page) {
 void lab_app_show_top(lab_app *app, lab_page page) {
     if (page == LAB_PAGE_PROJECTS) lab_projects_leave(&app->projects);
     if (page == LAB_PAGE_MODELS) lab_models_page_leave(&app->models);
+    if (page == LAB_PAGE_JOBS) lab_jobs_page_leave(&app->jobs);
     lab_app_show(app, page);
     lab_scroll_to_top(app->pages.pages[page]);
 }
@@ -161,6 +168,16 @@ void lab_app_show_top(lab_app *app, lab_page page) {
 void lab_app_open_model(lab_app *app, const char *name) {
     lab_app_show(app, LAB_PAGE_MODELS);
     lab_models_page_open(&app->models, name);
+}
+
+void lab_app_open_job(lab_app *app, const char *id) {
+    lab_app_show(app, LAB_PAGE_JOBS);
+    lab_jobs_page_open(&app->jobs, id);
+}
+
+void lab_app_open_plan(lab_app *app, const lab_jobs_wanted *w) {
+    lab_app_show(app, LAB_PAGE_JOBS);
+    lab_jobs_page_open_plan(&app->jobs, w);
 }
 
 void lab_app_open_project(lab_app *app, const char *name) {

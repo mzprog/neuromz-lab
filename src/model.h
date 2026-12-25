@@ -28,6 +28,7 @@ typedef struct lab_model_view {
     nodis_node *scroll, *content;
     lab_hero hero;
     nodis_node *actions[LAB_MODEL_ACTION_COUNT]; /* its buttons */
+    nodis_node *monitor; /* before them, while there is a plan, or a job that has not ended */
     nodis_node *known;  /* all below the hero, once the server told */
     nodis_node *tabs, *tab[LAB_MODEL_TAB_COUNT];
     lab_table layers, jobs, settings; /* in their tabs, */

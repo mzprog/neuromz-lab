@@ -1,6 +1,7 @@
 /* home.c — the Home page. It has a view for each state of the connection:
  *
- *   connected       a header; the job that runs, if any; the cards, as many beside each other as fit
+ *   connected       the server's name at the top, which stays; under it the job that runs, if any, and the cards, as
+ *                   many beside each other as fit
  *   connecting      a bar that moves, and what is being done
  *   not connected   an alert box: why, when it is tried again, and what the user can do
  *
@@ -10,23 +11,15 @@
 #include "app.h"
 #include "backend/rights.h"
 #include "format.h"
+#include "jobcells.h"
 #include "ui.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #define ALERT_WIDTH 640     /* at most; the page may have less */
 #define ALERT_MIN_WIDTH 400 /* its three buttons beside each other */
 #define MOVING_BAR_HEIGHT 3
-
-/* ----------------------------------------------------------- small parts */
-
-static nodis_node *bar(nodis_node *parent, double value) {
-    nodis_node *n = lab_node(parent, "progress");
-    lab_num(n, "value", value > 1 ? 1 : value);
-    return n;
-}
 
 /* ------------------------------------------------------------- the cards */
 
@@ -98,7 +91,7 @@ static void fill_storage(lab_home *h, nodis_node *body, const lab_status *s) {
     }
     lab_format_bytes(quota, text, sizeof text);
     lab_line(body, "Quota", text, h->theme);
-    bar(body, (double)s->storage_used / (double)quota);
+    lab_bar(body, (double)s->storage_used / (double)quota);
 }
 
 static const struct {
@@ -112,63 +105,14 @@ static const struct {
 
 /* ------------------------------------------------------- the running job */
 
-/* a small name over a value */
-static void figure(nodis_node *parent, const char *name, const char *value, const nodis_theme *t) {
-    nodis_node *n = lab_node(parent, "figure");
-    lab_num(n, "gap", t->spacing[0]);
-    lab_muted(n, name, t);
-    lab_label(n, value);
-}
-
-/* (nothing for a figure that is not known yet) */
-static void number(nodis_node *parent, const char *name, int digits, double value, const nodis_theme *t) {
-    char text[48];
-    if (isnan(value)) return;
-    snprintf(text, sizeof text, "%.*g", digits, value);
-    figure(parent, name, text, t);
-}
-
-static void duration(nodis_node *parent, const char *name, double seconds, const nodis_theme *t) {
-    char text[48];
-    if (seconds < 0) return;
-    lab_format_duration(seconds, text, sizeof text);
-    figure(parent, name, text, t);
-}
-
 static void fill_running(lab_home *h, const lab_status *s) {
-    const nodis_theme *t = h->theme;
-    const lab_job *j = &s->job;
-    nodis_node *body = h->running.body, *n;
-    char text[256];
-    lab_wrap(lab_heading(body, j->model, t->font_large));
-    if (j->stage)
-        snprintf(text, sizeof text, "plan of %lld stages · stage %lld/%lld%s%s", j->stages, j->stage, j->stages,
-                 j->phase[0] ? " · " : "", j->phase);
-    else snprintf(text, sizeof text, "%s", j->phase);
-    lab_paragraph(body, text, t->text_muted);
-
-    n = lab_row(body, "line");
-    lab_num(n, "gap", t->spacing[3]);
-    lab_num(bar(n, j->done), "grow", 1);
-    snprintf(text, sizeof text, "%d%%", (int)(100 * j->done));
-    lab_label(n, text);
-    if (j->epochs) {
-        snprintf(text, sizeof text, "epoch %lld/%lld", j->epoch, j->epochs);
-        lab_muted(n, text, t);
-    }
-
-    n = lab_row(body, "figures");
-    lab_check(nodis_node_set_bool(n, "flex_wrap", 1));
-    lab_num(n, "gap", t->spacing[6]);
-    /* (as many digits as `jobs wait` prints) */
-    number(n, "Loss", 5, j->loss, t);
-    number(n, "Validation loss", 5, j->val, t);
-    number(n, "Last val", 6, j->last_val, t);
-    duration(n, j->stage ? "Stage left" : "Time left", j->left_s, t);
-    duration(n, "Plan left", j->plan_left_s, t);
+    nodis_node *body = h->running.body;
+    char text[64];
+    lab_wrap(lab_heading(body, s->live.model, h->theme->font_large));
+    lab_live_show(body, &s->live, h->theme);
     if (s->running > 1) {
         snprintf(text, sizeof text, "and %d more running", (int)s->running - 1);
-        lab_muted(body, text, t);
+        lab_muted(body, text, h->theme);
     }
 }
 
@@ -186,17 +130,25 @@ static void on_new_project(nodis_event *ev, void *user) {
     lab_new_project_open(app);
 }
 
+static void on_monitor(nodis_event *ev, void *user) {
+    lab_app *app = user;
+    lab_jobs_wanted w = {0};
+    (void)ev;
+    snprintf(w.model, sizeof w.model, "%s", app->status->live.model);
+    lab_app_open_plan(app, &w);
+}
+
 static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     const nodis_theme *t = h->theme;
-    nodis_node *view = NULL, *names, *projects;
+    nodis_node *view = NULL, *scroll, *names, *projects;
     int i;
-    lab_check(nodis_node_create(&view, "scroll"));
+    lab_check(nodis_node_create(&view, "connected"));
     lab_num(view, "grow", 1);
-    h->content = lab_node(view, "content");
-    lab_num(h->content, "padding", t->spacing[5]);
-    lab_num(h->content, "gap", t->spacing[4]);
-
-    h->header = lab_row(h->content, "header");
+    h->header = lab_page_head(view, t);
+    lab_check(nodis_node_set_bool(h->header, "flex_wrap", 0)); /* (a long name goes on in rows of its own) */
+    scroll = lab_node(view, "scroll");
+    lab_num(scroll, "grow", 1);
+    h->content = lab_page_content(scroll, t);
     names = lab_node(h->header, "names");
     lab_num(names, "grow", 1);
     lab_num(names, "gap", t->spacing[1]);
@@ -210,7 +162,7 @@ static nodis_node *build_connected(lab_home *h, struct lab_app *app) {
     lab_card_build(&h->running, "Running now", t);
     lab_spacer(h->running.head);
     h->monitor = lab_quiet_button(h->running.head, "Open monitor", t);
-    lab_enable(h->monitor, 0); /* (there is no monitor yet) */
+    lab_on_click(h->monitor, on_monitor, app);
 
     h->rows = lab_cards(h->content, t);
     for (i = 0; i < LAB_CARD_COUNT; i++) lab_card_build(&h->cards[i], cards[i].title, t);
@@ -396,6 +348,5 @@ void lab_home_show(lab_home *h, const lab_status *s) {
     if (nodis_node_parent(view)) return;
     for (i = 0; i < LAB_CONNECTION_COUNT; i++) lab_detach(h->views[i]);
     lab_clear(h->page); /* the title it had before */
-    lab_num(h->page, "padding", 0); /* (the views have their own) */
     lab_attach(h->page, view);
 }

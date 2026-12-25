@@ -6,7 +6,9 @@
 
 #include "app.h"
 #include "backend/rights.h"
+#include "backend/states.h"
 #include "format.h"
+#include "jobcells.h"
 #include "ui.h"
 
 #include <math.h>
@@ -185,6 +187,14 @@ static void on_back(nodis_event *ev, void *user) {
     lab_models_page_close(&v->app->models, "");
 }
 
+static void on_monitor(nodis_event *ev, void *user) {
+    const lab_model_view *v = user;
+    lab_jobs_wanted w = {0};
+    (void)ev;
+    snprintf(w.model, sizeof w.model, "%s", v->name);
+    lab_app_open_plan(v->app, &w);
+}
+
 static void on_to_model(nodis_event *ev, void *user) {
     lab_model_view *v = user;
     char name[sizeof v->name];
@@ -267,7 +277,6 @@ static void open_setting(void *user, size_t i, nodis_node *button) {
 /* ------------------------------------------------------------- the tables */
 
 enum { LAYER_NUMBER = 0, LAYER_TEXT, LAYER_PARAMS };
-enum { JOB_ID = 0, JOB_TYPE, JOB_STATE, JOB_PROGRESS, JOB_STAGE, JOB_DATASET, JOB_VERSION, JOB_CREATED };
 enum { SETTING_NAME = 0, SETTING_VALUE };
 
 static const char *layer_name(void *user, size_t i) {
@@ -289,46 +298,19 @@ static int layer_number(void *user, size_t i, int what, long long *out) {
     return 1;
 }
 
-/* how far a job is, in a few words, as `status` */
-static void format_progress(const lab_model_job *j, char *out, size_t n) {
-    char time[48];
-    int percent = (int)(100 * j->done);
-    if (!strcmp(j->state, "running") || !strcmp(j->state, "cancelling")) {
-        lab_format_duration(j->done > 0 ? j->elapsed_s * (1 - j->done) / j->done : 0, time, sizeof time);
-        if (j->done > 0) snprintf(out, n, "%d%%, %s left", percent, time);
-        else snprintf(out, n, "starting");
-    } else if (!strcmp(j->state, "queued") || !strcmp(j->state, "held")) {
-        if (j->is_paused || !j->after[0]) snprintf(out, n, "%s", j->is_paused ? "paused" : "waiting");
-        else snprintf(out, n, "after %s", j->after);
-    } else if (!strcmp(j->state, "succeeded")) {
-        lab_format_duration(j->elapsed_s, time, sizeof time);
-        snprintf(out, n, "done in %s", time);
-    } else if (j->done > 0) {
-        snprintf(out, n, "stopped at %d%%", percent);
-    } else {
-        *out = '\0';
-    }
-}
-
 static const char *job_name(void *user, size_t i) { return known(user)->jobs[i].id; }
 
 static void job_cell(void *user, size_t i, int what, char *out, size_t n) {
-    const lab_model_job *x = &known(user)->jobs[i];
-    switch (what) {
-    case JOB_ID: snprintf(out, n, "%s", x->id); break;
-    case JOB_TYPE: snprintf(out, n, "%s", x->type); break;
-    case JOB_STATE: snprintf(out, n, "%s", x->state); break;
-    case JOB_PROGRESS: format_progress(x, out, n); break;
-    case JOB_STAGE: snprintf(out, n, "%s", x->stage); break;
-    case JOB_DATASET: snprintf(out, n, "%s", x->dataset); break;
-    case JOB_VERSION: snprintf(out, n, "%s", x->version); break;
-    default: lab_format_time(x->created, out, n); break;
-    }
+    lab_job_cell(&known(user)->jobs[i], what, out, n);
 }
 
 static int job_number(void *user, size_t i, int what, long long *out) {
-    if (what == JOB_CREATED) *out = known(user)->jobs[i].created;
-    return what == JOB_CREATED;
+    return lab_job_number(&known(user)->jobs[i], what, out);
+}
+
+static void open_job(void *user, size_t i) {
+    const lab_model_view *v = user;
+    lab_app_open_job(v->app, known(v)->jobs[i].id);
 }
 
 static const char *setting_name(void *user, size_t i) { return known(user)->settings[i].name; }
@@ -351,24 +333,25 @@ static int may_set(void *user, size_t i) {
 static const lab_table_kind layers_kind = {
     "layer", "layers",
     {{"#", 56, 0, 0, 0, LAYER_NUMBER}, {"Layer", 200, 1, 0, 0, LAYER_TEXT}, {"Parameters", 130, 0, 1, 0, LAYER_PARAMS}},
-    3, 0, 0, NULL, -1, layer_name, NULL, layer_cell, layer_number, NULL, NULL, NULL, NULL, NULL};
+    3, 0, 0, NULL, -1, layer_name, NULL, layer_cell, layer_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
 
 static const lab_table_kind jobs_kind = {
     "job", "jobs",
-    {{"Job", 64, 0, 0, 0, JOB_ID},
-     {"Kind", 90, 0, 0, 560, JOB_TYPE},
-     {"State", 100, 0, 0, 0, JOB_STATE},
-     {"Progress", 130, 1, 0, 0, JOB_PROGRESS},
-     {"Stage", 70, 0, 0, 900, JOB_STAGE},
-     {"Data", 110, 1, 0, 460, JOB_DATASET},
-     {"Saved version", 130, 0, 0, 800, JOB_VERSION},
-     {"Created", 140, 0, 0, 660, JOB_CREATED}},
-    8, 8, 0, NULL, -1, job_name, NULL, job_cell, job_number, NULL, NULL, NULL, NULL, NULL};
+    {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
+     {"Kind", 90, 0, 0, 560, LAB_JOB_TYPE},
+     {"State", 100, 0, 0, 0, LAB_JOB_STATE},
+     {"Progress", 130, 1, 0, 0, LAB_JOB_PROGRESS},
+     {"Stage", 70, 0, 0, 900, LAB_JOB_STAGE},
+     {"Data", 110, 1, 0, 460, LAB_JOB_DATASET},
+     {"Saved version", 130, 0, 0, 800, LAB_JOB_VERSION},
+     {"Created", 140, 0, 0, 660, LAB_JOB_CREATED}},
+    8, 8, 0, NULL, -1, job_name, NULL, job_cell, job_number, NULL, NULL, open_job, NULL, NULL, NULL, NULL, 0};
 
 static const lab_table_kind settings_kind = {
     "setting", "settings",
     {{"Setting", 140, 0, 0, 0, SETTING_NAME}, {"Value", 160, 1, 0, 0, SETTING_VALUE}},
-    2, 2, 0, "Edit", -1, setting_name, NULL, setting_cell, setting_number, NULL, may_set, NULL, open_setting, NULL};
+    2, 2, 0, "Edit", -1, setting_name, NULL, setting_cell, setting_number, NULL, may_set, NULL, open_setting,
+    NULL, NULL, NULL, 0};
 
 /* ------------------------------------------------------------ what it says */
 
@@ -452,17 +435,11 @@ static void on_tab(nodis_event *ev, void *user) {
 /* --------------------------------------------------------------- building */
 
 static void build_bar(lab_model_view *v, const nodis_theme *t) {
-    nodis_node *bar = lab_row(v->view, "bar");
-    lab_num(bar, "gap", t->spacing[4]);
-    lab_num(bar, "padding", t->spacing[5]);
-    lab_num(bar, "padding_top", t->spacing[4]);
-    lab_num(bar, "padding_bottom", t->spacing[4] + LAB_LINE);
-    lab_border(bar, "border_bottom", t);
-    lab_check(nodis_node_set_bool(bar, "flex_wrap", 1)); /* (names can be long) */
-    v->way = lab_row(bar, "way");
-    lab_check(nodis_node_set_bool(v->way, "flex_wrap", 1));
+    nodis_node *head = lab_page_head(v->view, t);
+    v->way = lab_row(head, "way");
+    lab_check(nodis_node_set_bool(v->way, "flex_wrap", 1)); /* (names can be long) */
     lab_num(v->way, "gap", t->spacing[2]);
-    v->changer.outcome = lab_paragraph(bar, "", t->text_muted);
+    v->changer.outcome = lab_paragraph(head, "", t->text_muted);
     lab_num(v->changer.outcome, "grow", 1);
     lab_num(v->changer.outcome, "min_width", OUTCOME_MIN_WIDTH);
 }
@@ -476,6 +453,9 @@ static void build_actions(lab_model_view *v, const nodis_theme *t) {
         [LAB_MODEL_DELETE] = "Delete…",
     };
     int i;
+    v->monitor = lab_quiet_button(v->hero.buttons, "Open monitor", t);
+    lab_on_click(v->monitor, on_monitor, v);
+    lab_detach(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) {
         nodis_node *n = v->actions[i] = lab_node(v->hero.buttons, "button");
         lab_str(n, "text", names[i]);
@@ -516,10 +496,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
     build_bar(v, t);
     v->scroll = lab_node(v->view, "scroll");
     lab_num(v->scroll, "grow", 1);
-    v->content = lab_node(v->scroll, "content");
-    lab_num(v->content, "padding", t->spacing[5]);
-    lab_num(v->content, "padding_top", t->spacing[4]);
-    lab_num(v->content, "gap", t->spacing[4]);
+    v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
     build_actions(v, t);
     v->known = lab_node(v->content, "known");
@@ -535,6 +512,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
 
 void lab_model_view_free(lab_model_view *v) {
     int i;
+    nodis_node_free(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->layers);
     lab_table_free(&v->jobs);
@@ -547,6 +525,15 @@ void lab_model_view_free(lab_model_view *v) {
 
 /* ---------------------------------------------------------------- showing */
 
+/* there is something for the monitor to show: a job that has not ended, or a plan */
+static int has_plan(const lab_model_view *v) {
+    const lab_model *m = known(v);
+    size_t i;
+    for (i = 0; m && !is_version(v) && i < m->job_count; i++)
+        if (m->jobs[i].stage || !lab_job_has_ended(m->jobs[i].state)) return 1;
+    return 0;
+}
+
 static void place_actions(lab_model_view *v) {
     nodis_node *next = NULL;
     int i;
@@ -554,6 +541,7 @@ static void place_actions(lab_model_view *v) {
         lab_place(v->hero.buttons, v->actions[i], next, may(v, (lab_model_action)i));
         if (nodis_node_parent(v->actions[i])) next = v->actions[i];
     }
+    lab_place(v->hero.buttons, v->monitor, next, has_plan(v));
 }
 
 void lab_model_view_show(lab_model_view *v, const lab_status *s) {
@@ -575,9 +563,8 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
 }
 
 static nodis_node *add_step(lab_model_view *v, const char *text, nodis_handler_fn fn) {
-    nodis_node *n = lab_quiet_button(v->way, text, theme_of(v));
+    nodis_node *n = lab_step(v->way, text, theme_of(v));
     lab_on_click(n, fn, v);
-    lab_muted(v->way, "›", theme_of(v));
     return n;
 }
 
@@ -610,6 +597,7 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
     lab_detach(v->known);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) lab_detach(v->actions[i]);
+    lab_detach(v->monitor);
     v->is_asking = 1;
     lab_changer_say(&v->changer, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
     lab_changer_allow(&v->changer);

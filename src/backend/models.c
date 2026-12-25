@@ -9,8 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_JOBS 1000 /* the most that a server lists at once; the program's `status` looks at as many */
-
 /* --------------------------------------------------------------- the list */
 
 /* how much of a name is the model's: all of it, or what is before "@LABEL" */
@@ -65,13 +63,6 @@ lab_models *lab_models_copy(const lab_models *m) {
     return NULL;
 }
 
-/* Something has failed: 0 = the server is there, and `error` says what is wrong; -1 = the connection failed. */
-static int note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n) {
-    if (!v->client.connected) return -1;
-    lab_error_text(e, error, n);
-    return 0;
-}
-
 int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp_error *e) {
     lab_models *m = calloc(1, sizeof *m);
     *out = NULL;
@@ -79,7 +70,7 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
     snprintf(m->project, sizeof m->project, "%s", project);
     if (lab_server_list(v, project, 1, &m->all, &m->count, e)) {
         m->count = 0;
-        if (note_refusal(v, e, m->error, sizeof m->error)) {
+        if (lab_note_refusal(v, e, m->error, sizeof m->error)) {
             lab_models_free(m);
             return -1;
         }
@@ -193,24 +184,18 @@ static int find_in_list(const lab_models *all, lab_model *m) {
     return 1;
 }
 
-static double number_at(const nmzp_val *map, const char *key) {
-    double d;
-    return nmzp_get_num(map, key, &d) ? d : NAN;
-}
-
 /* what the job j ended with, if it made x */
-static void take_loss(lab_stored *x, const nmzp_val *j) {
-    const char *id = nmzp_get_str(j, "id");
-    if (!id || strcmp(id, x->made_by)) return;
-    x->loss = number_at(nmzp_get(j, "result"), "loss");
-    x->val = number_at(nmzp_get(j, "result"), "val_loss");
+static void take_loss(lab_stored *x, const lab_job *j) {
+    if (strcmp(j->id, x->made_by)) return;
+    x->loss = j->loss;
+    x->val = j->val;
 }
 
-/* It is not among the newest jobs: it was looked for before, or is asked about alone. (One that the server has
+/* It is not among the project's jobs: it was looked for before, or is asked about alone. (One that the server has
  * forgotten is no failure: then the loss is not known.) */
 static int find_loss(lab_server *v, lab_stored *x, const lab_model *before, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *j = NULL;
+    nmzp_val *item;
+    lab_job j;
     size_t i;
     for (i = 0; before && i < before->version_count; i++) {
         const lab_stored *was = &before->versions[i];
@@ -219,55 +204,23 @@ static int find_loss(lab_server *v, lab_stored *x, const lab_model *before, nmzp
         x->val = was->val;
         return 0;
     }
-    lab_request_begin(&r, "jobs.status", "");
-    nmzp_mw_kstr(&r.w, "id", x->made_by);
-    if (lab_request_send(v, &r, &j, e)) return v->client.connected ? 0 : -1;
-    take_loss(x, j);
-    nmzp_val_free(j);
+    if (lab_server_ask_job(v, x->made_by, &item, e)) return v->client.connected ? 0 : -1;
+    lab_read_job(item, &j);
+    take_loss(x, &j);
+    nmzp_val_free(item);
     return 0;
-}
-
-static void read_job(const nmzp_val *j, lab_model_job *x) {
-    const nmzp_val *stage = nmzp_get(j, "stage");
-    char version[200];
-    lab_get_text(j, "id", x->id, sizeof x->id);
-    lab_get_text(j, "type", x->type, sizeof x->type);
-    lab_get_text(j, "state", x->state, sizeof x->state);
-    lab_get_text(j, "dataset", x->dataset, sizeof x->dataset);
-    x->created = lab_get_int(j, "created", 0);
-    lab_get_text(j, "version_saved", version, sizeof version);
-    snprintf(x->version, sizeof x->version, "%.79s", version + base_of(version));
-    if (lab_get_int(stage, "k", 0))
-        snprintf(x->stage, sizeof x->stage, "%lld/%lld", lab_get_int(stage, "k", 0), lab_get_int(stage, "n", 0));
-    if (lab_get_int(j, "total", 0) > 0)
-        x->done = (double)lab_get_int(j, "done", 0) / (double)lab_get_int(j, "total", 0);
-    nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &x->elapsed_s);
-    nmzp_get_bool(j, "paused", &x->is_paused);
-    lab_get_text(j, "after", x->after, sizeof x->after);
 }
 
 /* the jobs on it, and from them its losses and those of its versions */
 static int read_jobs(lab_server *v, lab_model *m, const lab_model *before, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *items;
-    size_t i, k;
-    lab_request_begin(&r, "jobs.list", v->project);
-    nmzp_mw_kint(&r.w, "limit", MAX_JOBS);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    items = nmzp_get(a, "items");
-    m->jobs = calloc((items ? items->n : 0) + 1, sizeof *m->jobs);
-    for (i = 0; items && m->jobs && i < items->n; i++) { /* the newest first */
-        const nmzp_val *j = items->items[i];
-        const char *on = nmzp_get_str(j, "model");
-        int gone = 0; /* the job was on another model of this name */
-        nmzp_get_bool(j, "model_gone", &gone);
-        if (!gone && on && !strcmp(on, m->name)) read_job(j, &m->jobs[m->job_count++]);
+    size_t i, k, count;
+    if (lab_server_list_jobs(v, v->project, &m->jobs, &count, e)) return -1;
+    for (i = 0; i < count; i++) {
+        const lab_job *j = &m->jobs[i];
         take_loss(&m->about, j);
         for (k = 0; k < m->version_count; k++) take_loss(&m->versions[k], j);
+        if (!j->is_gone && !strcmp(j->model, m->name)) m->jobs[m->job_count++] = *j;
     }
-    nmzp_val_free(a);
-    if (!m->jobs) return lab_no_memory(e);
     if (m->about.made_by[0] && isnan(m->about.loss) && find_loss(v, &m->about, NULL, e)) return -1;
     for (k = 0; k < m->version_count; k++)
         if (m->versions[k].made_by[0] && isnan(m->versions[k].loss) && find_loss(v, &m->versions[k], before, e))
@@ -290,7 +243,7 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
     }
     if (!m->versions) failed = lab_no_memory(e);
     else failed = find_structure(v, m, before, e) || read_jobs(v, m, before, e);
-    if (failed) failed = note_refusal(v, e, m->error, sizeof m->error);
+    if (failed) failed = lab_note_refusal(v, e, m->error, sizeof m->error);
     if (failed) lab_model_free(m);
     else *out = m;
     return failed ? -1 : 0;

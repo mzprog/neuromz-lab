@@ -135,17 +135,44 @@ void copy_dataset(const char *from, const char *to) {
     static const char *const ends[] = {".data", ".meta.json"};
     copy_files("datasets", ends, from, to);
 }
-void copy_first_job(int number) {
+/* the file of j1, to free with SDL_free */
+static char *load_first_job(void) {
     static const char first[] = "{\"id\":\"j1\",\"type\":\"train\",\"seq\":1,";
-    char path[1024], name[64], *job, *copy = NULL;
+    char path[1024], *job;
     in_folder(&gpu, path, sizeof path, "jobs/j1.json");
     job = SDL_LoadFile(path, NULL);
     CHECK(job && !strncmp(job, first, strlen(first)));
-    if (job && !strncmp(job, first, strlen(first)))
-        SDL_asprintf(&copy, "{\"id\":\"j%d\",\"type\":\"train\",\"seq\":%d,%s", number, number, job + strlen(first));
+    return job;
+}
+/* `rest` is what j1 has after those three */
+static void write_job(int number, const char *rest) {
+    char path[1024], name[64], *copy = NULL;
+    SDL_asprintf(&copy, "{\"id\":\"j%d\",\"type\":\"train\",\"seq\":%d,%s", number, number, rest);
     snprintf(name, sizeof name, "jobs/j%d.json", number);
     in_folder(&gpu, path, sizeof path, name);
     CHECK(copy && write_private(path, copy) == 0);
+    SDL_free(copy);
+}
+static const char *after_number(const char *job) { return strstr(job, "\"project\":"); }
+
+void copy_first_job(int number) {
+    char *job = load_first_job();
+    write_job(number, after_number(job));
+    SDL_free(job);
+}
+
+/* Its request has the stage: a map (in MessagePack, as hex digits), which gets one entry more. */
+void copy_first_job_as_stage(int number, const char *batch, int k, int n) {
+    static const char before[] = "\"batch\":\"\"", request[] = "\"request_mp\":\"8";
+    char *job = load_first_job(), *copy = NULL, *b = strstr(job, before), *r = strstr(job, request), *end;
+    unsigned entries = 0;
+    CHECK(b && r && b < r && sscanf(r + strlen(request), "%1x", &entries) == 1 && entries < 15);
+    end = strchr(r + strlen(request), '"');
+    *b = *r = *end = '\0';
+    SDL_asprintf(&copy, "%s\"batch\":\"%s\"%s%s%x%sa5737461676582a16b%02xa16e%02x\"%s", after_number(job), batch,
+                 b + strlen(before), request, entries + 1, r + strlen(request) + 1, k, n, end + 1);
+    CHECK(copy != NULL);
+    if (copy) write_job(number, copy);
     SDL_free(copy);
     SDL_free(job);
 }
@@ -270,7 +297,8 @@ static int has_number(const char *text, int number) {
 /* the user chooses a file here, or is told where it is */
 static int is_about_file(const nodis_node *n) {
     return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
-               (app->form.dialog && app->form.browse && n == app->form.fields[0]);
+           n == app->jobs.one.changer.outcome ||
+           (app->form.dialog && app->form.browse && n == app->form.fields[0]);
 }
 
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or

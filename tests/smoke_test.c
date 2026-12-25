@@ -19,13 +19,17 @@ static const char *const icons[] = {"house", "folder", "box", "play", "list", "z
 
 static int is_open(const nodis_node *menu) { return (nodis_node_state(menu) & NODIS_STATE_OPEN) != 0; }
 
-/* the page shows, alone, with its title, and its entry alone is highlighted (none for a page not in the menu) */
+static void check_border(const nodis_node *n, const char *side);
+
+/* the page shows, alone, with its title and the line under it (Home's comes with a connection), and its entry alone is
+ * highlighted (none for a page not in the menu) */
 static void check_page(lab_page page) {
     nodis_node *shown = nodis_node_first_child(app->pages.area), *title = shown; /* (what comes first in it) */
     int i;
     CHECK(shown == app->pages.pages[page] && nodis_node_child_count(app->pages.area) == 1);
     while (nodis_node_first_child(title)) title = nodis_node_first_child(title);
     CHECK(says(title, "text", lab_page_title(page)));
+    if (page != LAB_PAGE_HOME) check_border(nodis_node_first_child(shown), "border_bottom");
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++)
         CHECK(has_color(app->sidemenu.entries[i].button, i == (int)page ? theme->surface_alt : theme->surface));
 }

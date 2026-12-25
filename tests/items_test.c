@@ -260,17 +260,19 @@ static void at_jobs(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_JOBS), " j2 j1")); /* the newest first */
     cli_in_music("jobs", "list", NULL, NULL);
     for (i = 0; i < d->job_count; i++) {
-        const lab_project_job *j = &d->jobs[i];
+        const lab_job *j = &d->jobs[i];
         lab_format_time(j->created, when, sizeof when);
         snprintf(want, sizeof want, "  %-7s %-10s %-11s", j->id, "train", "succeeded");
         CHECK(cli_says(want));
         snprintf(want, sizeof want, "|%s|xor|train|succeeded|" SONGS "|sam|%s", j->id, when);
         CHECK(has(row(LAB_ITEMS_JOBS, j->id), want));
     }
-    click(part(LAB_ITEMS_JOBS, "j1", 1)); /* it opens nothing */
+    click(link(LAB_ITEMS_JOBS, "j1")); /* its page */
 }
-static void at_no_job(void) {
-    CHECK(app->pages.current == LAB_PAGE_PROJECTS && !is_asked() && !app->form.dialog);
+static int is_job(void) { return is_laid_out(app->jobs.one.known); }
+static void at_job(void) {
+    CHECK(app->pages.current == LAB_PAGE_JOBS && says(app->jobs.one.hero.title, "text", "j1"));
+    CHECK(has_focus(app->jobs.one.back));
     close_window();
 }
 
@@ -786,7 +788,7 @@ static const scenario scenarios[] = {
     {"tabs", with_music, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, at_models}, {are_versions, at_versions}, {is_refreshed, close_versions},
       {no_versions, next_tab}, {are_datasets, at_datasets}, {is_dataset, at_dataset}, {is_no_dialog, next_tab},
-      {are_jobs, at_jobs}, {are_jobs, at_no_job}}},
+      {are_jobs, at_jobs}, {is_job, at_job}}},
     {"table", with_music, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, by_name}, {is_by_name, at_by_name}, {is_by_versions, at_by_versions},
       {are_ands, at_ands}, {is_second, at_second}, {are_versions, at_only_second}, {is_nothing, at_nothing},

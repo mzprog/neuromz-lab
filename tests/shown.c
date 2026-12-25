@@ -70,6 +70,25 @@ void check_account(const char *letter, const char *account, const char *role) {
 
 int is_laid_out(const nodis_node *n) { return n && in_window(n) && nodis_node_rect(n).w > 0; }
 
+void check_page_top(void) {
+    nodis_node *page = nodis_node_first_child(app->pages.area), *top = nodis_node_first_child(page), *below;
+    nodis_rect area = nodis_node_rect(app->pages.area), r;
+    nodis_color color = {0};
+    double line = 0, left = 0;
+    if (strcmp(nodis_node_tag(top), "head")) top = nodis_node_first_child(top); /* (in the view that is open) */
+    CHECK(!strcmp(nodis_node_tag(top), "head"));
+    r = nodis_node_rect(top);
+    nodis_node_get_number(top, "border_bottom", &line);
+    nodis_node_get_number(top, "padding_left", &left);
+    if (left <= 0) nodis_node_get_number(top, "padding", &left);
+    nodis_node_get_color(top, "border_color", &color);
+    CHECK(line == 1 && !memcmp(&color, &theme->border, sizeof color));
+    CHECK(fabs(r.x - area.x) < 1 && fabs(r.y - area.y) < 1 && fabs(r.w - area.w) < 1 && r.h > 30);
+    CHECK(fabs(nodis_node_rect(nodis_node_first_child(top)).x - r.x - left) < 1 && left == theme->spacing[5]);
+    below = nodis_node_next_sibling(top);
+    if (below) CHECK(!strcmp(nodis_node_tag(below), "scroll") && fabs(nodis_node_rect(below).y - r.y - r.h) < 1);
+}
+
 /* ----------------------------------------------------------- the dialogs */
 
 /* only the window knows Nodis's; it has the focus in it */
@@ -160,6 +179,25 @@ void search_in(lab_table *t, const char *text) {
     lab_str(t->search, "value", "");
     lab_focus(t->search);
     type_text(text);
+}
+
+static int option_index(const nodis_node *dropdown, const char *text) {
+    nodis_node *n = nodis_node_first_child((nodis_node *)dropdown);
+    const char *has = "";
+    int i = 0;
+    for (; n; n = nodis_node_next_sibling(n), i++)
+        if (nodis_node_get_string(n, "text", &has) == NODIS_OK && !strcmp(has, text)) return i;
+    CHECK(!"there is no such choice");
+    return 0;
+}
+void choose_in(nodis_node *dropdown, const char *text) {
+    const char *now = "";
+    int moves;
+    nodis_node_get_string(dropdown, "value", &now);
+    moves = option_index(dropdown, text) - option_index(dropdown, now);
+    activate(dropdown, SDLK_RETURN);
+    for (; moves; moves += moves > 0 ? -1 : 1) press(moves > 0 ? SDLK_DOWN : SDLK_UP);
+    press(SDLK_RETURN);
 }
 
 static int text_is(const nodis_node *n, const char *want) {

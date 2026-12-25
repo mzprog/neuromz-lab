@@ -13,6 +13,8 @@ typedef enum lab_item_kind {
     LAB_ITEMS_JOBS,
     LAB_ITEMS_CURRENT,    /* the models of the project in use */
     LAB_ITEMS_VERSIONS,   /* those of one of them, the newest first */
+    LAB_ITEMS_QUEUE,      /* the jobs of the project in use */
+    LAB_ITEMS_JOB,        /* one job, on its own page: that has its actions, and no table shows */
     LAB_ITEMS_COUNT
 } lab_item_kind;
 
@@ -53,6 +55,8 @@ typedef struct lab_items {
     lab_item_task *tasks;              /* with these */
     size_t task_count, ended, failed;
     lab_model_target model;            /* what a dialog about a model is about */
+    /* The one thing that its page is about is deleted, and `text` says so (NULL: the page is about a list). */
+    void (*gone)(void *page, const char *text);
 } lab_items;
 
 void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent, const nodis_theme *t);
@@ -64,6 +68,8 @@ void lab_items_show(lab_items *x);
 void lab_items_enable(lab_items *x, int enabled);
 
 /* ---- what itemactions.c does for the tables */
+
+int lab_item_is_job(lab_item_kind kind);
 
 /* what can be done with the items of a kind: a list that ends with one without a text */
 const lab_item_action *lab_item_actions(lab_item_kind kind);

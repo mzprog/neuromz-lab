@@ -3,8 +3,9 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models and
-Settings pages; each other page only shows its title.
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models, Jobs and
+Settings pages; each other page only shows its title. The top of a page, with its title and buttons, stays while the
+part under its line scrolls.
 
 A button or a field shows only when your role lets you do what it is for, by the server's own rules. What a server does
 not tell beforehand, as whether a login of its tokens file may create a project, it decides when it is asked, and Lab
@@ -60,7 +61,7 @@ without the profile. When it was the default one, that is this computer. When it
 What `neuromz show server`, `show storage`, `project list` and `show device` say, asked again with every check and by
 "Refresh": the server, the user, the limits in force, the devices, and the projects with what is stored. While a job
 of the user runs in the current project, its progress is at the top, with the figures of `neuromz jobs wait MODEL`,
-asked every 5 s. With several, it is the one that started first.
+asked every 5 s. With several, it is the one that started first. "Open monitor" shows its whole plan on the Jobs page.
 
 "New project" creates one. While the name is typed, the dialog says what is wrong with it, by the protocol's rule: 1
 to 64 of `A-Z a-z 0-9 . _ -`, a letter or a digit first, no dot at the end, and no name that Windows keeps for a
@@ -91,8 +92,8 @@ versions" shows or hides them. While the window is narrow, the less important co
 in a section that opens with a click.
 
 A click on a model opens it on the Models page, which is about the current project: for another one Lab asks first
-whether to use it. A click on a dataset shows all that the server tells about it. The jobs get a page of their own
-later.
+whether to use it. A click on a dataset shows all that the server tells about it, and a click on a job opens it on the
+Jobs page.
 
 What `neuromz` changes about projects, the page changes with the same requests:
 
@@ -129,10 +130,10 @@ comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is dele
 ## Models
 
 The models of the current project, as `neuromz models list` has them, in the same table as on a project's page: name,
-parameters, saved versions, size, the size with all saved versions, owner, the job that made it, and time. Only the
-part under the line scrolls. Tab, Enter and Space work as on the Projects page, and Page Up, Page Down, Home and End
-scroll. "Models" in the side menu always opens this list at its top, as each entry there opens the first view of its
-page.
+parameters, saved versions, size, the size with all saved versions, owner, the job that made it, and time. Tab, Enter
+and Space work as on the Projects page, and Page Up, Page Down, Home and End scroll. "Models" in the side menu always
+opens this list at its top, as each entry there opens the first view of its page. The list stays sorted as it was
+then, and its search is empty.
 
 A model's page has the way back at the top ("Models › xor"). Then come its name, what is known of it in one line, and
 what can be done with it. Under them are four tabs, each with a table: "Layers", "Versions" (`NAME@LABEL`, the newest
@@ -166,6 +167,37 @@ The loaded model is Lab's until it closes, or another project or profile is used
 
 On this computer models are files: `neuromz` has no list of them there, and so the page has none.
 
+## Jobs
+
+The jobs of the current project, as `neuromz jobs list` has them, the newest first: id, model, kind, state, stage,
+data, progress, when it started and how long it has worked, its place in the queue and its owner. A list beside the
+search shows only the jobs in one state, as `--state`, or those in the queue, as `jobs queue`.
+
+| On the page | `neuromz` |
+|---|---|
+| "Cancel…", "Retry", "Delete…" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
+| "Pause", "Resume" * | `jobs pause ID`, `jobs resume ID` |
+| "Start first", "Start before…" | `jobs move ID --first`, `jobs move ID --before ID2` |
+| "Prune…" | `jobs prune`, with `--state`, `--older-than`, `--model` and `--tag`; first with `--dry-run` |
+| "Save as…" on a prediction's page | `jobs output ID --out FILE` |
+
+They are there for one's own jobs, and for all jobs for the project's owners and the server's admins. A reader only
+looks. Those with a * can be done with several at once.
+
+A click on a job opens it, with what `jobs show` says and the same commands. While it works, its percent, epoch,
+losses and time left are asked every second. A prediction shows the first 256 KiB of its rows, and "Save as…" saves
+all of them; an importance job shows its ranking, also of the groups that it has measured so far, as `jobs output`;
+and a training job with `--sample` shows what the model wrote.
+
+"Open monitor" on Home, on a model's page and on the page of a job in a plan shows what `jobs wait MODEL` shows: each
+stage of the model's plan with its state, its losses and its time, how far the running one is, the time left for it and
+for the plan, and a chart of the losses. From a job it is the plan of that job; else the one that `neuromz` would wait
+for: of the oldest job that has not ended, or the newest plan. Without a plan it shows the model's jobs that have not
+ended, in turn. To leave the page ends only the watching.
+
+Batches of jobs (`batch`), the losses of each epoch (`jobs show --json`) and the jobs of all projects at once
+(`--all-projects`) are not on the pages.
+
 ## Build and run
 
 It needs CMake 3.24, a C11 compiler and these checkouts. Nodis finds SDL3, SDL3_ttf and SDL3_image, or fetches them.
@@ -196,13 +228,15 @@ its tables, give each command there to one or several, and with `neuromz` to cop
 fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an
 optimized build). The models tests do the same for the Models page and for each tab of a model, with 1,000 models and
 100 versions of one. They give each command there and with `neuromz` to a copy of the model, and compare the two files
-to the last byte. Both do it as an admin or owner and as users with fewer rights. The switch tests go
-from one profile to another, between two servers and this computer, and to servers that are down or never answer. The
-settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog, and correct
-what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write, which the window must
-not feel. They count in the server's audit log how often a refused login is tried. The size
-tests look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both
-programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
+to the last byte. The jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs
+and after it, its output, and a plan of three stages while `jobs wait` follows it too; and they measure the page with
+1,200 jobs and a plan of 100 stages. All three do it as an admin or owner and as users with fewer rights. The switch
+tests go from one profile to another, between two servers and this computer, and to servers that are down or never
+answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog,
+and correct what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write, which
+the window must not feel. They count in the server's audit log how often a refused login is tried. The size tests look
+at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both programs
+are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
 `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
@@ -226,7 +260,9 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/table.c`, `src/names.c` | a table with sorting, search, pages and a selection; a set of names |
 | `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
-| `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the cards and the top of a page about one thing, and what shows without a connection |
+| `src/jobs.c`, `src/job.c`, `src/plan.c`, `src/jobforms.c` | the Jobs page; all about one job; the monitor of a plan; the dialogs |
+| `src/jobcells.c` | what every table says about a job, and how far one is that works |
+| `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the top of a page and its cards, and what shows without a connection |
 | `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |
 | `src/form.c`, `src/setform.c` | a dialog with fields; the form that sets one of a project's limits |
 | `src/settings.c` | the Settings page |
@@ -239,11 +275,12 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/profile.c` | changes or deletes a profile in that file |
 | `src/backend/refusals.c` | the logins that a server refused, in memory |
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
-| `src/backend/server.c`, `src/backend/jobs.c` | what a server says; the job that runs there |
+| `src/backend/server.c` | what a server says |
+| `src/backend/jobs.c`, `src/backend/job.c`, `src/backend/plan.c`, `src/backend/states.c` | the jobs of a project, and the one that runs; all about one; the plan of a model; what the states mean |
 | `src/backend/projects.c` | the projects of a server, and all about one |
 | `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
 | `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
-| `src/backend/download.c` | downloads a model into a file |
+| `src/backend/download.c` | downloads a model, or the output of a job, into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |

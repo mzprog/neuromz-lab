@@ -355,11 +355,7 @@ static void build_tabs(lab_project_view *v, const nodis_theme *t) {
 }
 
 static void build_bar(lab_project_view *v, const nodis_theme *t) {
-    nodis_node *bar = lab_row(v->view, "bar");
-    lab_num(bar, "gap", t->spacing[3]);
-    lab_num(bar, "padding", t->spacing[5]);
-    lab_num(bar, "padding_top", t->spacing[4]);
-    lab_num(bar, "padding_bottom", t->spacing[2]);
+    nodis_node *bar = lab_page_head(v->view, t);
     v->back = lab_quiet_button(bar, "All projects", t);
     lab_on_click(v->back, on_back, v);
     v->changer.outcome = lab_paragraph(bar, "", t->text_muted);
@@ -443,10 +439,7 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
     build_bar(v, t);
     v->scroll = lab_node(v->view, "scroll");
     lab_num(v->scroll, "grow", 1);
-    v->content = lab_node(v->scroll, "content");
-    lab_num(v->content, "padding", t->spacing[5]);
-    lab_num(v->content, "padding_top", t->spacing[1]); /* (room for a focus ring) */
-    lab_num(v->content, "gap", t->spacing[4]);
+    v->content = lab_page_content(v->scroll, t);
     build_hero(v, t);
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);

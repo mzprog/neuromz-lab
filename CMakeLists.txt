@@ -68,9 +68,10 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/backend.c src/backend/changes.c src/backend/conffile.c
                                src/backend/config.c src/backend/devices.c src/backend/download.c
-                               src/backend/jobs.c src/backend/models.c src/backend/name.c src/backend/platform.c
-                               src/backend/profile.c src/backend/projects.c src/backend/refusals.c
-                               src/backend/rights.c src/backend/server.c src/backend/state.c
+                               src/backend/job.c src/backend/jobs.c src/backend/models.c src/backend/name.c
+                               src/backend/plan.c src/backend/platform.c src/backend/profile.c
+                               src/backend/projects.c src/backend/refusals.c src/backend/rights.c
+                               src/backend/server.c src/backend/state.c src/backend/states.c
                                src/backend/structure.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
@@ -79,7 +80,8 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/changer.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
                            src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
-                           src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
+                           src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
+                           src/job.c src/jobcells.c src/jobforms.c src/plan.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -103,6 +105,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
 #   projects-*  the Projects page, and the same commands of the neuromz program
 #   models-*    the Models page, and the same commands of the neuromz program
+#   jobs-*      the Jobs page, one job's and the plan monitor, and the same commands of the neuromz program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
 #   size-*      every page in the window's least size
@@ -131,17 +134,17 @@ endfunction()
 lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
 lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
 
-add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c)
+add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
-          switch_test settings_test size_test)
+          jobs_test switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
-                      models_test switch_test size_test PROPERTIES
+                      models_test jobs_test switch_test size_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -151,6 +154,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(projects_test ${p}_program)
     add_dependencies(items_test ${p}_program)
     add_dependencies(models_test ${p}_program)
+    add_dependencies(jobs_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
   endif()
@@ -180,9 +184,13 @@ foreach(s tabs table pages open models datasets jobs reader trainer smooth)
   add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
   list(APPEND LAB_TESTS items-${s})
 endforeach()
-foreach(s list table actions many menu details commands grow download reader trainer lost local)
+foreach(s list table again actions many menu details commands grow download reader trainer lost local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
+endforeach()
+foreach(s list actions prune running output plan steps many reader trainer local)
+  add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
+  list(APPEND LAB_TESTS jobs-${s})
 endforeach()
 foreach(s all click job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
@@ -198,16 +206,16 @@ foreach(s edit add password save cancel login discard delete missing wrong-passw
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
 endforeach()
-foreach(s connected projects models connecting unreached refused wrong-password broken password local)
+foreach(s connected projects models jobs connecting unreached refused wrong-password broken password local)
   add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})
   list(APPEND LAB_TESTS size-${s})
 endforeach()
 set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files ENVIRONMENT
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")
 # (it compares what two programs saw of a job at the same moments: others beside it make them miss each other)
-set_tests_properties(home-figures PROPERTIES RUN_SERIAL ON)
+set_tests_properties(home-figures jobs-plan PROPERTIES RUN_SERIAL ON)
 # (they measure how long the window takes: with less beside them)
-set_tests_properties(items-smooth models-many PROPERTIES PROCESSORS 3)
+set_tests_properties(items-smooth models-many jobs-many PROPERTIES PROCESSORS 3)
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT
                "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")

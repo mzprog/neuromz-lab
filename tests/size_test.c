@@ -83,6 +83,7 @@ static int is_least(void) {
 static int page;
 static void look_at_all(void) {
     check_inside(nodis_window_root(app->win));
+    if (page % LAB_PAGE_COUNT != LAB_PAGE_HOME || app->status->connection == LAB_CONNECTION_CONNECTED) check_page_top();
     CHECK(is_least());
     page++;
     if (page == LAB_PAGE_COUNT) lab_sidemenu_collapse(&app->sidemenu, 1);
@@ -260,7 +261,10 @@ static void see_loaded(void) {
     check_inside(nodis_window_root(app->win));
     lab_sidemenu_collapse(&app->sidemenu, !app->sidemenu.collapsed);
 }
-static void look(void) { check_inside(nodis_window_root(app->win)); }
+static void look(void) {
+    check_inside(nodis_window_root(app->win));
+    check_page_top();
+}
 /* each tab in turn, and the dialog of a setting, which is on the last */
 static int tabs_seen(void) {
     static int passes;
@@ -322,6 +326,38 @@ static int is_long_version(void) { return is_shown(LONG_MODEL "@" LONG_LABEL); }
 static void at_long_version(void) {
     check_inside(app->models.page);
     close_window();
+}
+
+/* the list of jobs, each kind of a job, and a plan; then the same beside the narrow side menu */
+static const char *const job_ids[] = {"j1", "j2", "j4", "j5"};
+static void open_view(int i) {
+    lab_jobs_wanted w = {0};
+    snprintf(w.model, sizeof w.model, "%s", LONG_MODEL);
+    if (i < 4) lab_app_open_job(app, job_ids[i]);
+    else if (i == 4) lab_app_open_plan(app, &w);
+    else lab_app_show_top(app, LAB_PAGE_JOBS);
+}
+static int is_view(int i) {
+    const lab_jobs_page *p = &app->jobs;
+    const lab_status *s = app->status;
+    if (i < 4) return s->job && !strcmp(s->job->job.id, job_ids[i]) && is_laid_out(p->one.known);
+    return is_laid_out(i == 4 ? p->plan.known : p->items.table.view);
+}
+static int all_viewed(void) {
+    static int view = -1, laid_out;
+    if (view < 12 && view >= 0 && (!is_view(view % 6) || laid_out++ < 4)) return 0;
+    if (view >= 0 && view < 12) look();
+    if (view < 12) laid_out = 0, view++;
+    if (view == 6) lab_sidemenu_collapse(&app->sidemenu, 1);
+    if (view < 12) open_view(view % 6);
+    return view == 12;
+}
+static void check_job_columns(void) {
+    check_columns(&app->jobs.items.table);
+    check_columns(&app->jobs.one.ranks);
+    check_columns(&app->jobs.plan.stages);
+    lab_focus(app->jobs.prune);
+    press(SDLK_RETURN);
 }
 
 /* the dialogs and the menu fit too */
@@ -395,6 +431,27 @@ static void with_long_model(void) {
     in_dir(state, sizeof state, "client.state");
     CHECK(write_private(state, LONG_NAME " = music\n") == 0);
 }
+/* the same with a plan of two stages, j2 and j3, a prediction, j4, and a ranking, j5 */
+static void with_long_jobs(void) {
+    char a[1024], b[1024];
+    const char *const more[][20] = {
+        {"-m", LONG_MODEL, "train", a, b, "--inputs", "0-1", "--targets", "2", "--epochs", "1", "--device", "cpu",
+         "--stages", NULL},
+        {"-m", LONG_MODEL, "predict", "--data", a, "--inputs", "0-1", "--targets", "2", "--detach", NULL},
+        {"-m", LONG_MODEL, "show", "importance", "--data", a, "--inputs", "0-1", "--targets", "2", NULL}};
+    const char *args[24] = {cli_program, "--project", "music"};
+    size_t i, k;
+    with_long_model();
+    write_table("a-table.csv", 8, 0);
+    write_table("b-table.csv", 8, 1);
+    in_dir(a, sizeof a, "a-table.csv");
+    in_dir(b, sizeof b, "b-table.csv");
+    for (i = 0; i < COUNT(more); i++) {
+        for (k = 0; more[i][k]; k++) args[3 + k] = more[i][k];
+        args[3 + k] = NULL;
+        cli_run(args);
+    }
+}
 static void with_wrong_token(void) {
     with_server();
     write_profile(gpu.port, "token = no");
@@ -427,6 +484,9 @@ static const scenario scenarios[] = {
       {is_model_loaded, look}, {tabs_seen, edit_setting}, {is_form, at_form_open}, {is_dialog_gone, see_loaded},
       {tabs_seen, edit_setting}, {is_form, at_form_open}, {all_asked, ask_about_model},
       {is_model_question, at_model_question}, {is_long_version, at_long_version}}},
+    {"jobs", with_long_jobs, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, go_home}, {all_viewed, check_job_columns}, {is_form, at_form_open},
+      {is_dialog_gone, close_window}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

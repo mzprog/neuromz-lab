@@ -30,6 +30,7 @@
 #define NEVER ((unsigned long long)-1)
 #define LONGEST_WAIT_MS 3600000 /* at once: then it waits again */
 #define PROGRESS_MS 100 /* between two reports of a download */
+#define WATCH_MS 1000   /* between two looks at the one job or plan that the user watches, as in `jobs wait` */
 
 /* why a thread goes on */
 typedef enum wake {
@@ -40,7 +41,7 @@ typedef enum wake {
     WAKE_LIST,  /* the profiles may be others now */
     WAKE_CHECK, /* it is time to check */
     WAKE_JOBS,  /* it is time to look at the jobs */
-    WAKE_OPEN   /* a project or a model is opened, or the models are wanted */
+    WAKE_OPEN   /* something is opened: it is to read */
 } wake;
 
 /* what the UI shows, besides what is in every status */
@@ -48,6 +49,7 @@ typedef struct wanted {
     char project[65]; /* all about this one; "": about none */
     int models;       /* the models of the project in use, */
     char model[130];  /* and all about this one of them; "": about none */
+    lab_jobs_wanted jobs;
 } wanted;
 
 /* something to change, that the UI asked for, and how it ended */
@@ -166,6 +168,9 @@ static void status_free(lab_status *s) {
     lab_details_free(s->details);
     lab_models_free(s->models);
     lab_model_free(s->model);
+    lab_jobs_free(s->jobs);
+    lab_job_details_free(s->job);
+    lab_plan_free(s->plan);
     free(s);
 }
 
@@ -177,8 +182,11 @@ static lab_status *status_copy(const lab_status *s) {
     c->details = s->details ? lab_details_copy(s->details) : NULL;
     c->models = s->models ? lab_models_copy(s->models) : NULL;
     c->model = s->model ? lab_model_copy(s->model) : NULL;
+    c->jobs = s->jobs ? lab_jobs_copy(s->jobs) : NULL;
+    c->job = s->job ? lab_job_details_copy(s->job) : NULL;
+    c->plan = s->plan ? lab_plan_copy(s->plan) : NULL;
     if (c->projects && c->profiles && !c->details == !s->details && !c->models == !s->models &&
-        !c->model == !s->model)
+        !c->model == !s->model && !c->jobs == !s->jobs && !c->job == !s->job && !c->plan == !s->plan)
         return c;
     status_free(c);
     return NULL;
@@ -293,15 +301,25 @@ static void show(session *n, const lab_status *s) {
 
 /* ------------------------------------------------------------- the thread */
 
+/* when the jobs that the UI shows, but for Home's, are looked at next */
+static unsigned long long next_watch(const session *n, const lab_status *s) {
+    int is_one = s->job || s->plan;
+    if (!lab_jobs_are_busy(s)) return NEVER;
+    return lab_clock() + (unsigned long long)(is_one && n->job_ms > WATCH_MS ? WATCH_MS : n->job_ms);
+}
+
 static wake wait_for_anything(session *n, unsigned long long check, const lab_status *s, int busy) {
     int on_server = s->connection == LAB_CONNECTION_CONNECTED && !s->local;
     unsigned long long now = lab_clock(), jobs = busy ? now + (unsigned long long)n->job_ms : NEVER, until;
+    unsigned long long watch = next_watch(n, s);
     wake w;
     SDL_LockMutex(n->mutex);
     for (;; now = lab_clock()) {
         if (n->look) jobs = now;
         n->look = 0;
-        until = n->follow && on_server && jobs < check ? jobs : check;
+        until = check;
+        if (n->follow && on_server && jobs < until) until = jobs;
+        if (on_server && watch < until) until = watch;
         if (n->stop) w = WAKE_STOP;
         else if (n->asked) w = n->asked;
         else if (n->changes) w = WAKE_ASKED;
@@ -440,6 +458,7 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     else if (!x->worked) lab_error_text(e, x->error, sizeof x->error);
     if (x->worked && x->change.kind == LAB_CHANGE_USE) use_project(n, s->profile, x);
     if (x->worked) follow_change(n, s->role_project, &x->change);
+    if (x->worked && x->change.kind == LAB_CHANGE_PRUNE) s->pruned = v->pruned;
     if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) s->model->told[0] = '\0'; /* to read again */
     append(&n->finished, x);
 }
@@ -476,7 +495,30 @@ static void look_for_project(pending *x, const lab_status *s) {
     x->worked = s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count;
 }
 
-/* Read what the UI shows besides: all about the project that is open, the models, and all about one of them. */
+/* Read the jobs that the UI shows, but for Home's. */
+static int read_jobs(lab_server *v, const lab_jobs_wanted *w, lab_status *s, nmzp_error *e) {
+    lab_jobs *jobs = NULL;
+    lab_job_details *job = NULL;
+    lab_plan *plan = NULL;
+    lab_jobs_wanted of = *w;
+    if (!of.project[0]) snprintf(of.project, sizeof of.project, "%s", s->role_project);
+    if ((w->list && lab_server_jobs(v, s->role_project, &jobs, e)) ||
+        (w->job[0] && lab_server_job(v, w->job, s->job, &job, e)) ||
+        (w->model[0] && lab_server_plan(v, &of, s->plan, &plan, e))) {
+        lab_jobs_free(jobs);
+        lab_job_details_free(job);
+        return -1;
+    }
+    lab_jobs_free(s->jobs);
+    lab_job_details_free(s->job);
+    lab_plan_free(s->plan);
+    s->jobs = jobs;
+    s->job = job;
+    s->plan = plan;
+    return 0;
+}
+
+/* Read what the UI shows besides: all about the project that is open, the models, all about one of them, the jobs. */
 static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     wanted open;
     lab_details *details = NULL;
@@ -489,10 +531,12 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     SDL_UnlockMutex(n->mutex);
     failed = (open.project[0] && lab_server_details(v, open.project, &details, e)) ||
              (open.models && lab_server_models(v, s->role_project, &models, e)) ||
-             (open.models && open.model[0] && lab_server_model(v, models, open.model, s->model, &model, e));
+             (open.models && open.model[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
+             read_jobs(v, &open.jobs, s, e);
     if (failed) {
         lab_details_free(details);
         lab_models_free(models);
+        lab_model_free(model);
         return -1;
     }
     lab_details_free(s->details);
@@ -504,12 +548,21 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     return 0;
 }
 
+/* Look at the jobs that the UI shows. */
+static int look_at_jobs(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
+    int follow;
+    SDL_LockMutex(n->mutex);
+    follow = n->follow;
+    SDL_UnlockMutex(n->mutex);
+    return (follow && lab_server_check_jobs(v, s, e)) || lab_server_follow_jobs(v, s, e) ? -1 : 0;
+}
+
 /* Check, look at the jobs or at what is open, or for this computer read its devices. *e: how the request before it
  * ended; when that was with a refused login, it is not sent again. */
 static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, wake why, nmzp_error *e) {
     if (e->code == NMZP_E_UNAUTHORIZED) return -1;
     memset(e, 0, sizeof *e);
-    if (why == WAKE_JOBS) return lab_server_check_jobs(v, s, e);
+    if (why == WAKE_JOBS) return look_at_jobs(n, v, s, e);
     if (why == WAKE_OPEN) return read_open(n, v, s, e);
     if (!s->local) return lab_server_check(v, s, e) ? -1 : read_open(n, v, s, e);
     lab_devices_read(c, s);
@@ -981,6 +1034,17 @@ void lab_backend_open_models(lab_backend *b, int on, const char *model) {
     read_soon(b);
 }
 
+static int same_wish(const lab_jobs_wanted *a, const lab_jobs_wanted *b) {
+    return a->list == b->list && !strcmp(a->job, b->job) && !strcmp(a->model, b->model) &&
+           !strcmp(a->project, b->project) && !strcmp(a->batch, b->batch);
+}
+
+void lab_backend_open_jobs(lab_backend *b, const lab_jobs_wanted *w) {
+    if (same_wish(&b->open.jobs, w)) return;
+    b->open.jobs = *w;
+    read_soon(b);
+}
+
 /* a text of a change, in the place that keeps it */
 static const char *keep_text(char *place, size_t n, const char *text) {
     snprintf(place, n, "%s", text ? text : "");
@@ -1043,9 +1107,10 @@ static void deliver_download(void *user) {
     b->download_fn(works ? NULL : why, b->download_user);
 }
 
-void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
-                          lab_progress_fn progress, lab_done_fn fn, void *user) {
-    lab_download *d = calloc(1, sizeof *d);
+/* Start the download of *what, in the place of one that runs. */
+static void start_download(lab_backend *b, const lab_download *what, lab_progress_fn progress, lab_done_fn fn,
+                           void *user) {
+    lab_download *d = lab_copy_of(what, sizeof *what);
     lab_config *login;
     errand e = {0};
     SDL_LockMutex(b->now->mutex);
@@ -1056,9 +1121,6 @@ void lab_backend_download(lab_backend *b, const char *model, const char *path, i
     b->download_fn = fn;
     b->download_user = user;
     if (d && login) {
-        snprintf(d->model, sizeof d->model, "%s", model);
-        snprintf(d->path, sizeof d->path, "%s", path);
-        d->without_optimizer = without_optimizer;
         if (b->shown) snprintf(login->project, sizeof login->project, "%s", b->shown->role_project);
         e.download = d;
         e.login = login;
@@ -1068,6 +1130,24 @@ void lab_backend_download(lab_backend *b, const char *model, const char *path, i
         free(login);
     }
     if (!b->download) fn("out of memory", user);
+}
+
+void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
+                          lab_progress_fn progress, lab_done_fn fn, void *user) {
+    lab_download d = {0};
+    snprintf(d.name, sizeof d.name, "%s", model);
+    snprintf(d.path, sizeof d.path, "%s", path);
+    d.without_optimizer = without_optimizer;
+    start_download(b, &d, progress, fn, user);
+}
+
+void lab_backend_save_output(lab_backend *b, const char *job, const char *path, lab_progress_fn progress,
+                             lab_done_fn fn, void *user) {
+    lab_download d = {0};
+    snprintf(d.name, sizeof d.name, "%s", job);
+    snprintf(d.path, sizeof d.path, "%s", path);
+    d.is_output = 1;
+    start_download(b, &d, progress, fn, user);
 }
 
 void lab_backend_stop_download(lab_backend *b) { leave(b, &b->download); }

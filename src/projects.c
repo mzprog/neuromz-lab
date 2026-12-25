@@ -2,7 +2,9 @@
  *
  *   the list    every project that the user can see, as `neuromz project list`
  *   a project   all about the one that was chosen in the list, or on Home (project.c)
- *   a message   for this computer, which has no projects, and while there is no connection */
+ *   a message   for this computer, which has no projects, and while there is no connection
+ *
+ * The list and the message scroll under the page's title, which has a line under it. */
 #include "projects.h"
 
 #include "app.h"
@@ -43,19 +45,10 @@ static void on_use_default(nodis_event *ev, void *user) {
 
 /* --------------------------------------------------------------- building */
 
-static void build_list(lab_projects *p, const nodis_theme *t) {
-    nodis_node *header;
-    lab_check(nodis_node_create(&p->list_view, "scroll"));
-    lab_num(p->list_view, "grow", 1);
-    p->content = lab_node(p->list_view, "content");
-    lab_num(p->content, "padding", t->spacing[5]);
-    lab_num(p->content, "gap", t->spacing[4]);
-
-    header = lab_row(p->content, "header"); /* the buttons go under the title when there is no room beside it */
-    lab_check(nodis_node_set_bool(header, "flex_wrap", 1));
-    lab_num(header, "gap", t->spacing[2]);
-    lab_heading(header, lab_page_title(LAB_PAGE_PROJECTS), t->font_title);
-    p->buttons = lab_row(header, "buttons");
+static void build_head(lab_projects *p, const nodis_theme *t) {
+    p->head = lab_page_head(p->page, t);
+    lab_heading(p->head, lab_page_title(LAB_PAGE_PROJECTS), t->font_title);
+    p->buttons = lab_row(p->head, "buttons");
     lab_num(p->buttons, "grow", 1);
     lab_num(p->buttons, "gap", t->spacing[2]);
     lab_spacer(p->buttons);
@@ -67,7 +60,12 @@ static void build_list(lab_projects *p, const nodis_theme *t) {
     lab_color(p->use_default, "background", t->surface_alt);
     lab_color(p->use_default, "color", t->text);
     lab_on_click(p->use_default, on_use_default, p);
+}
 
+static void build_list(lab_projects *p, const nodis_theme *t) {
+    lab_check(nodis_node_create(&p->list_view, "scroll"));
+    lab_num(p->list_view, "grow", 1);
+    p->content = lab_page_content(p->list_view, t);
     p->panel = lab_node(p->content, "panel");
     lab_project_list_build(&p->list, p->app, p->panel);
     p->missing = lab_paragraph(p->content, "", t->warning);
@@ -79,6 +77,8 @@ static void build_list(lab_projects *p, const nodis_theme *t) {
 void lab_projects_build(lab_projects *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
     p->app = app;
     p->page = page;
+    lab_clear(page); /* the title it had before */
+    build_head(p, t);
     build_list(p, t);
     lab_blank_build(&p->message, app, t, "This computer has no projects",
                       "Projects are on a server. To see them, switch to a profile that has one.",
@@ -91,6 +91,7 @@ void lab_projects_free(lab_projects *p) {
     nodis_node_free(p->missing);
     nodis_node_free(p->use_default);
     nodis_node_free(p->new_project);
+    nodis_node_free(p->head);
     nodis_node_free(p->list_view);
     lab_blank_free(&p->message);
     lab_project_view_free(&p->one);
@@ -127,8 +128,7 @@ static void choose_view(lab_projects *p, const lab_status *s) {
     lab_detach(p->list_view);
     lab_detach(p->one.view);
     lab_detach(p->message.view);
-    lab_clear(p->page); /* the title it had before */
-    lab_num(p->page, "padding", 0); /* (the views have their own) */
+    lab_place(p->page, p->head, NULL, view != p->one.view);
     lab_attach(p->page, view);
 }
 
@@ -144,8 +144,13 @@ void lab_projects_show(lab_projects *p, const lab_status *s) {
         say(p, "", nodis_window_theme(p->app->win)->text_muted);
     }
     lab_rows_hold(&p->list.rows);
-    if (lab_blank_is_needed(s)) lab_blank_show(&p->message, s);
-    else show_list(p, s);
+    if (lab_blank_is_needed(s)) {
+        lab_blank_show(&p->message, s);
+        lab_detach(p->new_project);
+        lab_detach(p->use_default);
+    } else {
+        show_list(p, s);
+    }
     if (s->connection == LAB_CONNECTION_CONNECTING) lab_enable(p->use_default, 1);
     lab_project_view_show(&p->one, s);
     choose_view(p, s);

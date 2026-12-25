@@ -32,6 +32,8 @@ typedef enum lab_change_kind {
     LAB_CHANGE_PAUSE,      /* jobs pause NAME */
     LAB_CHANGE_RESUME,     /* jobs resume NAME */
     LAB_CHANGE_MOVE,       /* jobs move NAME --before OTHER, or (OTHER "") --first */
+    LAB_CHANGE_PRUNE,      /* jobs prune [--tag NAME] [--model OTHER] [--state VALUE] [--older-than NUMBER: seconds,
+                              when it is not 0] [--dry-run: flag]; the status has what became of it: lab_pruned */
     LAB_CHANGE_COUNT
 } lab_change_kind;
 
@@ -41,7 +43,7 @@ typedef struct lab_change {
     const char *other, *value; /* what the kind says (NULL is "") */
     long long number;
     int flag;
-    const char *project; /* where the model or the dataset is; "" (or NULL): in the project in use */
+    const char *project; /* where the model, the dataset or the jobs are; "" (or NULL): in the project in use */
 } lab_change;
 
 #endif /* LAB_CHANGE_H */

@@ -4,6 +4,7 @@
 #include "settings.h"
 
 #include "app.h"
+#include "card.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -456,11 +457,7 @@ void lab_settings_build(lab_settings *s, struct lab_app *app, nodis_node *page, 
     nodis_node *scroll = lab_node(page, "scroll"), *columns, *panel;
     s->app = app;
     lab_num(scroll, "grow", 1);
-    lab_num(page, "padding_right", 0); /* the scrollbar is at the window's edge */
-    lab_num(page, "padding_bottom", 0);
-    s->columns = columns = lab_node(scroll, "columns");
-    lab_num(columns, "padding_right", t->spacing[5]);
-    lab_num(columns, "padding_bottom", t->spacing[5]);
+    s->columns = columns = lab_page_content(scroll, t);
     lab_str(columns, "direction", "row");
     lab_str(columns, "align", "start");
     lab_check(nodis_node_set_bool(columns, "flex_wrap", 1));

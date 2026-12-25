@@ -273,3 +273,15 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "table" whose first column shall be a checkbox.
 - **Blocking:** no. Lab shows 50 rows at a time, made of ordinary nodes (`src/table.c`), and works out the widths itself
   in a handler of NODIS_EVENT_TYPE_RESIZE.
+
+## 23. A chart's ticks for whole numbers, and for values close together
+
+- **Kind:** missing feature, and a wrong label
+- **Where:** the "chart" widget, the texts at its axes
+- **Tried:** the loss of each stage of a plan: x is the stage's number, 1, 2, 3; the losses are close together.
+- **Expected:** a prop that keeps the ticks of an axis on whole numbers; and labels with as many digits as it takes to
+  tell two ticks apart.
+- **Actual:** with two or three stages the x axis says 1.0, 1.1, 1.2, …. When the values differ only after the sixth
+  digit, all labels of the y axis are the same: "0.125022" five times.
+- **Steps:** a chart with the points (1, 0.1250222) and (2, 0.1250219).
+- **Blocking:** no. The table under the chart has the exact numbers, and hovering tells the values of a point.

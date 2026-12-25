@@ -1,4 +1,5 @@
-/* download.c — a server's model into a file of this computer, as the neuromz program's `save` does it. */
+/* download.c — a server's model, or the output of a job, into a file of this computer, as the neuromz program's
+ * `save` and `jobs output --out` do it. */
 #include "download.h"
 
 #include "server.h"
@@ -78,8 +79,8 @@ static int fetch(lab_server *v, running *r, nmzp_error *e) {
     }
     nmzp_val_free(r->head);
     r->head = NULL;
-    lab_request_begin(&q, "models.download", v->project);
-    nmzp_mw_kstr(&q.w, "name", r->d->model);
+    lab_request_begin(&q, r->d->is_output ? "jobs.output" : "models.download", r->d->is_output ? "" : v->project);
+    nmzp_mw_kstr(&q.w, r->d->is_output ? "id" : "name", r->d->name);
     if (r->d->without_optimizer) nmzp_mw_kbool(&q.w, "optimizer", 0);
     if (r->have) nmzp_mw_kint(&q.w, "offset", r->have);
     failed = lab_request_download(v, &q, &r->head, write_part, r, e);
@@ -96,14 +97,14 @@ static int pause_or_stop(running *r, int ms) {
     return r->stopped;
 }
 
-/* a part that is longer than the file: it is of another version of the model */
+/* a part that is longer than the file: it is of another file */
 static int is_wrong_offset(const running *r, const nmzp_error *e) {
     return r->have && e->code == NMZP_E_BAD_REQUEST && strstr(e->message, "offset");
 }
 
 /* Get all of it into the part. 0 = ok; -1 = err says why not. */
 static int fetch_all(lab_server *v, running *r, char *err, size_t errn) {
-    int tries = 1, again = 0; /* again: from the start, once, after a part of another version */
+    int tries = 1, again = 0; /* again: from the start, once, after a part of another file */
     nmzp_error e;
     if (lab_server_connect(v, &e)) {
         lab_error_text(&e, err, errn);
@@ -115,7 +116,7 @@ static int fetch_all(lab_server *v, running *r, char *err, size_t errn) {
         if (r->stopped) snprintf(err, errn, "Stopped");
         else if (r->disk_failed) snprintf(err, errn, "%s cannot be written", r->part);
         else if (failed) lab_error_text(&e, err, errn);
-        else snprintf(err, errn, "What came is not the model that the server described: download it again");
+        else snprintf(err, errn, "What came is not the file that the server described: download it again");
         if (r->stopped || r->disk_failed) return -1;
         if (!failed || is_wrong_offset(r, &e)) {
             if (again++) return -1;

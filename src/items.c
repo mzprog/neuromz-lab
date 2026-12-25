@@ -3,12 +3,12 @@
 
 #include "app.h"
 #include "backend/rights.h"
+#include "backend/states.h"
 #include "dataset.h"
 #include "format.h"
+#include "jobcells.h"
 #include "ui.h"
 
-#include <math.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -16,20 +16,22 @@
 
 const lab_details *lab_items_known(const lab_items *x) { return x->changer->known(x->changer->page); }
 
+int lab_item_is_job(lab_item_kind kind) {
+    return kind == LAB_ITEMS_JOBS || kind == LAB_ITEMS_QUEUE || kind == LAB_ITEMS_JOB;
+}
+
 const char *lab_item_name(const lab_details *d, lab_item_kind kind, size_t i) {
-    return kind == LAB_ITEMS_JOBS       ? d->jobs[i].id
-           : kind == LAB_ITEMS_DATASETS ? d->datasets[i].name
-                                        : d->models[i].name;
+    if (lab_item_is_job(kind)) return d->jobs[i].id;
+    return kind == LAB_ITEMS_DATASETS ? d->datasets[i].name : d->models[i].name;
 }
 
 const char *lab_item_owner(const lab_details *d, lab_item_kind kind, size_t i) {
-    return kind == LAB_ITEMS_JOBS       ? d->jobs[i].owner
-           : kind == LAB_ITEMS_DATASETS ? d->datasets[i].owner
-                                        : d->models[i].owner;
+    if (lab_item_is_job(kind)) return d->jobs[i].owner;
+    return kind == LAB_ITEMS_DATASETS ? d->datasets[i].owner : d->models[i].owner;
 }
 
 size_t lab_item_count(const lab_details *d, lab_item_kind kind) {
-    return kind == LAB_ITEMS_JOBS ? d->job_count : kind == LAB_ITEMS_DATASETS ? d->dataset_count : d->model_count;
+    return lab_item_is_job(kind) ? d->job_count : kind == LAB_ITEMS_DATASETS ? d->dataset_count : d->model_count;
 }
 
 static const char *name_at(void *user, size_t i) {
@@ -65,7 +67,6 @@ enum {
     MODEL_CHANGED
 };
 enum { DATASET_NAME = 0, DATASET_FORMAT, DATASET_SIZE, DATASET_OWNER, DATASET_CREATED };
-enum { JOB_ID = 0, JOB_MODEL, JOB_TYPE, JOB_STATE, JOB_DATASET, JOB_OWNER, JOB_CREATED };
 
 static int is_version(void *user, size_t i) { return lab_items_known(user)->models[i].is_version; }
 
@@ -97,14 +98,6 @@ static void model_cell(void *user, size_t i, int what, char *out, size_t n) {
     }
 }
 
-/* a number that is larger when the loss is; the largest: it is not known */
-static long long place_of(double loss) {
-    int64_t bits;
-    if (isnan(loss)) return INT64_MAX;
-    memcpy(&bits, &loss, sizeof bits); /* (in this order they are for one sign) */
-    return bits < 0 ? INT64_MIN - bits : bits;
-}
-
 static int model_number(void *user, size_t i, int what, long long *out) {
     const lab_stored *x = &lab_items_known(user)->models[i];
     switch (what) {
@@ -112,8 +105,8 @@ static int model_number(void *user, size_t i, int what, long long *out) {
     case MODEL_VERSIONS: *out = (long long)x->versions; return 1;
     case MODEL_SIZE: *out = x->size; return 1;
     case MODEL_TOTAL: *out = x->total; return 1;
-    case MODEL_LOSS: *out = place_of(x->loss); return 1;
-    case MODEL_VAL: *out = place_of(x->val); return 1;
+    case MODEL_LOSS: *out = lab_loss_place(x->loss); return 1;
+    case MODEL_VAL: *out = lab_loss_place(x->val); return 1;
     case MODEL_CHANGED: *out = x->changed; return 1;
     default: return 0;
     }
@@ -138,21 +131,20 @@ static int dataset_number(void *user, size_t i, int what, long long *out) {
 }
 
 static void job_cell(void *user, size_t i, int what, char *out, size_t n) {
-    const lab_project_job *j = &lab_items_known(user)->jobs[i];
-    switch (what) {
-    case JOB_ID: snprintf(out, n, "%s", j->id); break;
-    case JOB_MODEL: snprintf(out, n, "%s", j->model); break;
-    case JOB_TYPE: snprintf(out, n, "%s", j->type); break;
-    case JOB_STATE: snprintf(out, n, "%s", j->is_paused ? "paused" : j->state); break;
-    case JOB_DATASET: snprintf(out, n, "%s", j->dataset); break;
-    case JOB_OWNER: snprintf(out, n, "%s", j->owner); break;
-    default: lab_format_time(j->created, out, n); break;
-    }
+    lab_job_cell(&lab_items_known(user)->jobs[i], what, out, n);
 }
 
 static int job_number(void *user, size_t i, int what, long long *out) {
-    if (what == JOB_CREATED) *out = lab_items_known(user)->jobs[i].created;
-    return what == JOB_CREATED;
+    return lab_job_number(&lab_items_known(user)->jobs[i], what, out);
+}
+
+/* the states that `jobs list --state` knows, after what `jobs queue` lists */
+static const char *const job_choices[] = {"All states", "In the queue", "queued", "held", "preparing", "running",
+                                          "succeeded", "failed", "cancelled", "interrupted", NULL};
+
+static int job_passes(void *user, size_t i, size_t choice) {
+    const char *state = lab_items_known(user)->jobs[i].state;
+    return choice == 1 ? lab_job_waits(state) : !strcmp(state, job_choices[choice]);
 }
 
 /* -------------------------------------------------------- what is clicked */
@@ -197,6 +189,11 @@ static void open_model(void *user, size_t i) {
 static void open_dataset(void *user, size_t i) {
     const lab_items *x = user;
     lab_dataset_open(x->changer->app, &lab_items_known(x)->datasets[i]);
+}
+
+static void open_job(void *user, size_t i) {
+    const lab_items *x = user;
+    lab_app_open_job(x->changer->app, lab_items_known(x)->jobs[i].id);
 }
 
 static void on_menu_item(nodis_event *ev, void *user) {
@@ -253,7 +250,8 @@ static void show_bulk(void *user) {
 }
 
 /* the functions of a table of models */
-#define OF_MODELS model_cell, model_number, may_select, has_menu, open_model, open_menu, show_bulk
+#define OF_MODELS model_cell, model_number, may_select, has_menu, open_model, open_menu, show_bulk, NULL, NULL, 0
+#define OF_JOBS job_cell, job_number, may_select, has_menu, open_job, open_menu, show_bulk
 
 static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
     [LAB_ITEMS_MODELS] = {"model", "models",
@@ -271,17 +269,16 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                              {"Uploaded by", 120, 0, 0, 640, DATASET_OWNER},
                              {"Created", 140, 0, 0, 510, DATASET_CREATED}},
                             5, 0, 0, NULL, -1, name_at, NULL, dataset_cell, dataset_number, may_select, has_menu,
-                            open_dataset, open_menu, show_bulk},
+                            open_dataset, open_menu, show_bulk, NULL, NULL, 0},
     [LAB_ITEMS_JOBS] = {"job", "jobs",
-                        {{"Job", 64, 0, 0, 0, JOB_ID},
-                         {"Model", 110, 1, 0, 0, JOB_MODEL},
-                         {"Kind", 100, 0, 0, 570, JOB_TYPE},
-                         {"State", 100, 0, 0, 0, JOB_STATE},
-                         {"Data", 110, 1, 0, 460, JOB_DATASET},
-                         {"Owner", 100, 0, 0, 800, JOB_OWNER},
-                         {"Created", 140, 0, 0, 700, JOB_CREATED}},
-                        7, 0, 1, NULL, -1, name_at, NULL, job_cell, job_number, may_select, has_menu, NULL,
-                        open_menu, show_bulk},
+                        {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
+                         {"Model", 110, 1, 0, 0, LAB_JOB_MODEL},
+                         {"Kind", 100, 0, 0, 570, LAB_JOB_TYPE},
+                         {"State", 100, 0, 0, 0, LAB_JOB_STATE},
+                         {"Data", 110, 1, 0, 460, LAB_JOB_DATASET},
+                         {"Owner", 100, 0, 0, 800, LAB_JOB_OWNER},
+                         {"Created", 140, 0, 0, 700, LAB_JOB_CREATED}},
+                        7, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, NULL, NULL, 0},
     [LAB_ITEMS_CURRENT] = {"model", "models",
                            {{"Name", 130, 1, 0, 0, MODEL_NAME},
                             {"Parameters", 110, 0, 1, 800, MODEL_PARAMS},
@@ -301,6 +298,21 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                              {"Made by", 80, 0, 0, 760, MODEL_JOB},
                              {"Changed", 140, 0, 0, 440, MODEL_CHANGED}},
                             7, 6, 1, NULL, -1, name_at, NULL, OF_MODELS},
+    [LAB_ITEMS_QUEUE] = {"job", "jobs",
+                         {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
+                          {"Model", 110, 1, 0, 0, LAB_JOB_MODEL},
+                          {"Kind", 100, 0, 0, 880, LAB_JOB_TYPE},
+                          {"State", 100, 0, 0, 0, LAB_JOB_STATE},
+                          {"Stage", 70, 0, 0, 780, LAB_JOB_STAGE},
+                          {"Data", 110, 1, 0, 620, LAB_JOB_DATASET},
+                          {"Progress", 150, 0, 0, 500, LAB_JOB_HOW_FAR},
+                          {"Started", 140, 0, 0, 1020, LAB_JOB_STARTED},
+                          {"Duration", 100, 0, 0, 720, LAB_JOB_DURATION},
+                          {"Queue", 70, 0, 0, 1090, LAB_JOB_PLACE},
+                          {"Owner", 100, 0, 0, 1190, LAB_JOB_OWNER}},
+                         11, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, job_choices, job_passes, 0},
+    [LAB_ITEMS_JOB] = {"job", "jobs", {{"Job", 64, 1, 0, 0, LAB_JOB_ID}}, 1, 0, 1, NULL, -1, name_at, NULL, OF_JOBS,
+                       NULL, NULL, 0},
 };
 
 /* --------------------------------------------------------------- building */

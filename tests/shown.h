@@ -24,6 +24,9 @@ void check_account(const char *letter, const char *account, const char *role);
 
 /* n shows, and a layout has given it room */
 int is_laid_out(const nodis_node *n);
+/* The page that shows has the part at its top that stays, as every page: from one side to the other, with a line of a
+ * pixel in the theme's border colour under it, and right under that what scrolls. */
+void check_page_top(void);
 
 /* ----------------------------------------------------------- the dialogs */
 
@@ -55,6 +58,8 @@ void select_these(lab_table *t, const char *const *names);
 int are_selected(void);
 /* Type into its search field, over what it has. */
 void search_in(lab_table *t, const char *text);
+/* Choose this in a dropdown, with the keyboard. */
+void choose_in(nodis_node *dropdown, const char *text);
 /* the title of a column, with the arrow of the order */
 int is_title(const lab_table *t, size_t column, const char *title);
 int total_has(const lab_table *t, const char *text); /* as "|2 of 3 models" */

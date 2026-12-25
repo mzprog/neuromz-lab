@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -102,6 +103,13 @@ const char *lab_setting_hint(const char *name) {
 void lab_format_loss(double loss, char *out, size_t n) {
     if (isnan(loss)) *out = '\0';
     else snprintf(out, n, "%.6g", loss);
+}
+
+long long lab_loss_place(double loss) {
+    int64_t bits;
+    if (isnan(loss)) return INT64_MAX;
+    memcpy(&bits, &loss, sizeof bits); /* (in this order they are for one sign) */
+    return bits < 0 ? INT64_MIN - bits : bits;
 }
 
 void lab_format_count(long long count, char *out, size_t n) {

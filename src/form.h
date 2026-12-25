@@ -29,7 +29,7 @@ typedef struct lab_form {
     const lab_form_kind *kind;
     void *user;         /* the opener's */
     nodis_node *dialog; /* NULL: none is open */
-    nodis_node *fields[LAB_FORM_FIELDS]; /* the inputs and the checkboxes, in the order they were added */
+    nodis_node *fields[LAB_FORM_FIELDS]; /* the inputs, the choices and the checkboxes, in the order they were added */
     size_t count;
     nodis_node *browse;           /* the button beside a file's path (the first field), if it has one */
     int reads;                    /* that file is there: it is read */
@@ -46,6 +46,8 @@ void lab_form_input(lab_form *f, const char *hint, const char *value);         /
 /* the path of a file, the first field: one to read, or else to save to */
 void lab_form_file(lab_form *f, const char *hint, const char *value, int reads);
 void lab_form_checkbox(lab_form *f, const char *text);
+/* one of these, the first at first; a NULL ends them */
+void lab_form_choice(lab_form *f, const char *const *choices);
 void lab_form_show(lab_form *f);
 
 /* what is typed in the i-th field; whether it is checked */
@@ -54,6 +56,10 @@ int lab_form_is_checked(const lab_form *f, size_t i);
 
 /* While it is being done: how far it is. */
 void lab_form_progress(lab_form *f, const char *text);
+/* the same for a download, of the lab_form `f`: a lab_progress_fn */
+void lab_form_download(long long done, long long size, void *f);
+/* for `check`: a file can be saved at the path in the first field; the field `replace` says whether it may be there */
+int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n);
 /* It is done: the dialog closes. Or (error not NULL) it could not be: the dialog says why. */
 void lab_form_end(lab_form *f, const char *error);
 

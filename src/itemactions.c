@@ -5,6 +5,7 @@
 
 #include "app.h"
 #include "backend/rights.h"
+#include "backend/states.h"
 #include "dataset.h"
 #include "format.h"
 #include "ui.h"
@@ -91,27 +92,22 @@ const lab_item_action *lab_item_actions(lab_item_kind kind) {
     static const lab_item_action *const all[LAB_ITEMS_COUNT] = {
         [LAB_ITEMS_MODELS] = model_actions, [LAB_ITEMS_DATASETS] = dataset_actions, [LAB_ITEMS_JOBS] = job_actions,
         [LAB_ITEMS_CURRENT] = current_actions, [LAB_ITEMS_VERSIONS] = version_actions,
+        [LAB_ITEMS_QUEUE] = job_actions, [LAB_ITEMS_JOB] = job_actions,
     };
     return all[kind];
 }
 
 /* ------------------------------------------------------- what may be done */
 
-static int is_one_of(const char *state, const char *const *states) {
-    while (*states && strcmp(*states, state)) states++;
-    return *states != NULL;
-}
-
-static int job_fits(const lab_project_job *j, lab_change_kind change) {
-    static const char *const waiting[] = {"queued", "held", NULL}, *const working[] = {"preparing", "running", NULL},
-                             *const ended[] = {"succeeded", "failed", "cancelled", "interrupted", NULL};
+static int job_fits(const lab_job *j, lab_change_kind change) {
+    int waits = lab_job_waits(j->state), has_ended = lab_job_has_ended(j->state);
     switch (change) {
-    case LAB_CHANGE_CANCEL: return is_one_of(j->state, waiting) || is_one_of(j->state, working);
-    case LAB_CHANGE_RETRY: return is_one_of(j->state, ended + 1); /* (not one that succeeded) */
-    case LAB_CHANGE_PAUSE: return is_one_of(j->state, waiting) && !j->is_paused;
-    case LAB_CHANGE_RESUME: return is_one_of(j->state, waiting) && j->is_paused;
-    case LAB_CHANGE_MOVE: return is_one_of(j->state, waiting);
-    default: return is_one_of(j->state, ended);
+    case LAB_CHANGE_CANCEL: return !has_ended && strcmp(j->state, "cancelling");
+    case LAB_CHANGE_RETRY: return has_ended && strcmp(j->state, "succeeded");
+    case LAB_CHANGE_PAUSE: return waits && !j->is_paused;
+    case LAB_CHANGE_RESUME: return waits && j->is_paused;
+    case LAB_CHANGE_MOVE: return waits;
+    default: return has_ended;
     }
 }
 
@@ -139,7 +135,7 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_DELETE_LATEST: return d->models[i].versions && lab_may_change(s, d->role, d->models[i].owner);
     default:
         return lab_may_change(s, d->role, lab_item_owner(d, x->kind, i)) &&
-               (x->kind != LAB_ITEMS_JOBS || job_fits(&d->jobs[i], a->change));
+               (!lab_item_is_job(x->kind) || job_fits(&d->jobs[i], a->change));
     }
 }
 
@@ -201,6 +197,7 @@ static void finish(lab_items *x) {
         for (i = 0; i < x->task_count; i++)
             if (!x->tasks[i].error) lab_names_set(&x->table.selected, x->tasks[i].name, 0);
         lab_items_show(x);
+        if (x->gone && !x->failed && x->doing->change == LAB_CHANGE_DELETE_JOB) x->gone(x->changer->page, text);
     }
     if (x->failed && !is_one) say_failures(x, text);
 }
@@ -245,7 +242,7 @@ static int goes_with_its_model(const lab_items *x, const lab_details *d, const l
 static void describe(const lab_details *d, lab_item_kind kind, lab_change_kind change, size_t i, char *out, size_t n) {
     size_t versions = change == LAB_CHANGE_DELETE_MODEL ? d->models[i].versions : 0;
     *out = '\0';
-    if (kind == LAB_ITEMS_JOBS)
+    if (lab_item_is_job(kind))
         snprintf(out, n, "  (%s, %s, %s)", d->jobs[i].type, d->jobs[i].model, d->jobs[i].state);
     if (versions) snprintf(out, n, "  (with %d saved version%s)", (int)versions, versions == 1 ? "" : "s");
 }
@@ -259,7 +256,7 @@ static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
     x->doing = a;
     x->tasks = calloc(room + 1, sizeof *x->tasks);
     for (k = 0; x->tasks && k < count && x->task_count < room; k++) {
-        size_t i = x->kind == LAB_ITEMS_JOBS ? count - 1 - k : k;
+        size_t i = lab_item_is_job(x->kind) ? count - 1 - k : k;
         const char *name = lab_item_name(d, x->kind, i);
         if (with_selected ? !lab_names_has(selected, name) : strcmp(name, x->name) != 0) continue;
         if (with_selected && goes_with_its_model(x, d, a, i)) continue;

@@ -48,6 +48,11 @@ void lab_backend_open_project(lab_backend *b, const char *name);
  * ("") about none: its model. on 0: no models, as at first. */
 void lab_backend_open_models(lab_backend *b, int on, const char *model);
 
+/* Read these jobs, now and with every check: lab_status's jobs, job and plan. While one of them has not ended they are
+ * followed: the job, or else the plan, every second; the list as often as in lab_backend_follow_jobs. Nothing (0 and
+ * ""), as at first: none. */
+void lab_backend_open_jobs(lab_backend *b, const lab_jobs_wanted *w);
+
 /* Change something on the server, as one of the neuromz program's commands (change.h); one after the other, in the
  * order they are asked for. The status with what is so then comes right before fn is called. A project that is created
  * went well when the server lists it, too; the project in use stays. The one that is used is used for as long as the
@@ -62,6 +67,9 @@ void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count,
 typedef void (*lab_progress_fn)(long long done, long long size, void *user);
 void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
                           lab_progress_fn progress, lab_done_fn fn, void *user);
+/* The same with the rows that a prediction's job has written (`jobs output ID --out FILE`). */
+void lab_backend_save_output(lab_backend *b, const char *job, const char *path, lab_progress_fn progress,
+                             lab_done_fn fn, void *user);
 /* Neither is called any more. What came so far stays beside the file: the next download of it goes on from there. */
 void lab_backend_stop_download(lab_backend *b);
 

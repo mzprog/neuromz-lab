@@ -15,6 +15,7 @@
 #include "connection.h"
 #include "form.h"
 #include "home.h"
+#include "jobs.h"
 #include "models.h"
 #include "newproject.h"
 #include "pages.h"
@@ -35,6 +36,7 @@ typedef struct lab_app {
     lab_home home;
     lab_projects projects;
     lab_models_page models;
+    lab_jobs_page jobs;
     lab_settings settings;
     lab_password password;
     lab_form form; /* the dialog that asks for a few things, for all pages */
@@ -47,8 +49,8 @@ typedef struct lab_app {
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */
 nodis_status lab_app_create(lab_app **out);
 /* Connect to the default profile of the client configuration, and show how that goes, from the first moments of
- * lab_app_run on. The connection is checked every check_interval_ms; a job that runs is looked at every
- * job_interval_ms while the Home page shows. */
+ * lab_app_run on. The connection is checked every check_interval_ms; jobs that run are looked at every
+ * job_interval_ms while a page shows them, and one that is watched alone every second. */
 nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interval_ms);
 /* Use another profile, for as long as the program runs, from the menu of the avatar: no dialog is open then. */
 void lab_app_switch(lab_app *app, const char *profile);
@@ -68,6 +70,10 @@ void lab_app_show_top(lab_app *app, lab_page page);
 void lab_app_open_project(lab_app *app, const char *name);
 /* Go to the Models page, to all about this model of the project in use. */
 void lab_app_open_model(lab_app *app, const char *name);
+/* Go to the Jobs page, to all about this job, of any project. */
+void lab_app_open_job(lab_app *app, const char *id);
+/* The same, to watch the plan of a model (backend/status.h says which one). */
+void lab_app_open_plan(lab_app *app, const lab_jobs_wanted *w);
 /* What a page shows has changed: have the backend read what that needs, and no more. */
 void lab_app_follow(lab_app *app);
 /* Show the name of the loaded model (NULL: none). */

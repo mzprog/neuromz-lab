@@ -244,7 +244,7 @@ static void away_from_job(void) {
 }
 static void back_at_job(void) {
     at_job();
-    cli("jobs", "cancel", app->status->job.id, NULL);
+    cli("jobs", "cancel", app->status->live.id, NULL);
     close_window();
 }
 
