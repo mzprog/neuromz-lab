@@ -29,6 +29,8 @@ void lab_projects_free(lab_projects *p);
 void lab_projects_show(lab_projects *p, const lab_status *s);
 /* Show all about this project. (lab_app_open_project goes to the page, too.) */
 void lab_projects_open(lab_projects *p, const char *name);
+/* Go back to the list, if a project is open. (The focus stays where it is.) */
+void lab_projects_leave(lab_projects *p);
 /* Go back to the list, and say this there (""): nothing. */
 void lab_projects_close(lab_projects *p, const char *notice);
 

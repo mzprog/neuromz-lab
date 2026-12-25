@@ -1,0 +1,42 @@
+/* changer.h — what a page needs to change things on the server: one change at a time (or several that belong together),
+ * a question before it when it must be asked, and a line that says what became of it (changer.c). */
+#ifndef LAB_CHANGER_H
+#define LAB_CHANGER_H
+
+#include "backend/backend.h"
+#include "backend/status.h"
+
+struct lab_app;
+
+typedef struct lab_changer {
+    struct lab_app *app;
+    void *page;            /* whose it is; it gives these: */
+    nodis_node *outcome;   /* the line */
+    const char *about;     /* the name of what shows, "" for nothing: a change is spoken of where it was made */
+    /* What is known of what shows, as of a project with the models, the datasets and the jobs that can be changed
+     * there. NULL: nothing is now, and nothing can be changed. */
+    const lab_details *(*known)(void *page);
+    void (*allow)(void *page, int allowed); /* let its buttons work, or not */
+
+    int waiting;           /* for the server's answer to a change */
+    char changed[130];     /* what that is made in: `about` then */
+    void (*agreed)(void *user); /* what the open question is about; NULL: none is open */
+    void *user;
+} lab_changer;
+
+void lab_changer_say(lab_changer *c, const char *text, nodis_color color);
+/* Call agreed(user) if the user clicks the button `yes` (no NULL: "Cancel" is on the other one). */
+void lab_changer_ask(lab_changer *c, const char *title, const char *text, const char *yes, const char *no,
+                     void (*agreed)(void *user), void *user);
+/* Ask the server for these changes; `what` says so, until lab_changer_end. Nothing else can be changed then. */
+void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, size_t count, lab_done_fn fn,
+                       void *user);
+/* They have ended; error NULL: it went well, and then `what` says so. (A dialog that made a change by itself says so
+ * here, too.) 0: the page shows something else now, and nothing is said of it there. */
+int lab_changer_end(lab_changer *c, const char *error, const char *what);
+/* Let the buttons work if something can be changed now. */
+void lab_changer_allow(lab_changer *c);
+/* With each status: what was asked for before the connection was made anew has no answer. */
+void lab_changer_show(lab_changer *c, const lab_status *s);
+
+#endif /* LAB_CHANGER_H */

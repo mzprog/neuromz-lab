@@ -40,8 +40,13 @@ void lab_sort_models(lab_stored *all, size_t count) {
     for (i = 0; i < count; i++) {
         lab_stored *x = &all[i];
         x->is_version = i > 0 && has_label(x->name) && same_model(all[of].name, x->name) && !has_label(all[of].name);
-        if (x->is_version) all[of].versions++;
-        else of = i;
+        x->total = x->size;
+        if (x->is_version) {
+            all[of].versions++;
+            all[of].total += x->size;
+        } else {
+            of = i;
+        }
     }
 }
 
@@ -229,6 +234,7 @@ static void read_job(const nmzp_val *j, lab_model_job *x) {
     lab_get_text(j, "type", x->type, sizeof x->type);
     lab_get_text(j, "state", x->state, sizeof x->state);
     lab_get_text(j, "dataset", x->dataset, sizeof x->dataset);
+    x->created = lab_get_int(j, "created", 0);
     lab_get_text(j, "version_saved", version, sizeof version);
     snprintf(x->version, sizeof x->version, "%.79s", version + base_of(version));
     if (lab_get_int(stage, "k", 0))
@@ -251,7 +257,7 @@ static int read_jobs(lab_server *v, lab_model *m, const lab_model *before, nmzp_
     if (lab_request_send(v, &r, &a, e)) return -1;
     items = nmzp_get(a, "items");
     m->jobs = calloc((items ? items->n : 0) + 1, sizeof *m->jobs);
-    for (i = items && m->jobs ? items->n : 0; i-- > 0;) {
+    for (i = 0; items && m->jobs && i < items->n; i++) { /* the newest first */
         const nmzp_val *j = items->items[i];
         const char *on = nmzp_get_str(j, "model");
         int gone = 0; /* the job was on another model of this name */

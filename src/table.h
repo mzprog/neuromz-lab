@@ -22,6 +22,7 @@ typedef struct lab_table_column {
     int grows;         /* it shares the width that the others leave */
     int is_right;      /* its text ends at the right: a size */
     double from;       /* it shows only in a table that is at least so wide */
+    int what;          /* the owner's word for it: that is what `cell` and `number` are asked for */
 } lab_table_column;
 
 /* What the table is about. The functions are asked about the i-th thing, 0 <= i < the count of lab_table_show. */
@@ -29,21 +30,22 @@ typedef struct lab_table_kind {
     const char *one, *many; /* "model", "models" */
     lab_table_column columns[LAB_TABLE_COLUMNS]; /* the first is what a click opens */
     size_t column_count;
-    size_t sort;        /* the column that it is sorted by at first, */
+    size_t sort;        /* the column that it is sorted by at first (column_count: none, it is as its owner has it), */
     int is_descending;  /* and how */
+    const char *button; /* the text of the button at the end of a row; NULL: it has the icon of a menu */
     int group;          /* the column with the button that shows what is under a thing; -1: nothing is ever */
 
     const char *(*name)(void *user, size_t i); /* no other thing has it */
     /* It is under the first one before it that is under none; NULL: none is. */
     int (*is_under)(void *user, size_t i);
-    void (*cell)(void *user, size_t i, size_t column, char *out, size_t n); /* (out is "") */
+    void (*cell)(void *user, size_t i, int what, char *out, size_t n); /* (out is "") */
     /* 1 = the column is sorted by this number, and not by its text */
-    int (*number)(void *user, size_t i, size_t column, long long *out);
-    int (*may_select)(void *user, size_t i);
-    int (*has_menu)(void *user, size_t i);
+    int (*number)(void *user, size_t i, int what, long long *out);
+    int (*may_select)(void *user, size_t i);                  /* NULL: nothing can be selected */
+    int (*has_menu)(void *user, size_t i);                    /* it has the button at the end; NULL: none has */
     void (*open)(void *user, size_t i);                       /* it was clicked; NULL: it opens nothing */
-    void (*menu)(void *user, size_t i, nodis_node *button);   /* its menu shall open at this button */
-    void (*selected)(void *user);                             /* others are selected now */
+    void (*menu)(void *user, size_t i, nodis_node *button);   /* the button was clicked: its menu shall open there */
+    void (*selected)(void *user);                             /* others are selected now; NULL as may_select */
 } lab_table_kind;
 
 typedef struct lab_table {
@@ -76,6 +78,12 @@ void lab_table_free(lab_table *t);
 void lab_table_reset(lab_table *t);
 /* There are `count` things now: show them. */
 void lab_table_show(lab_table *t, size_t count);
+/* Show its first page. */
+void lab_table_first_page(lab_table *t);
+/* Show the page with this one, and give its name the focus. (It may be gone: then nothing happens.) */
+void lab_table_focus(lab_table *t, const char *name);
+/* The title of the tab that has a table: "Jobs (12)". */
+void lab_table_title(nodis_node *tab, const char *name, size_t count);
 /* Nothing is known of them now: the rows stay as they are, and do nothing. */
 void lab_table_hold(lab_table *t);
 

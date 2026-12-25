@@ -6,10 +6,10 @@
 #include "backend/status.h"
 
 struct lab_app;
-struct lab_project_view;
+struct lab_items;
 
 void lab_dataset_open(struct lab_app *app, const lab_stored *x);
-/* Ask for a name and a file with columns, and make the new dataset from this one of the open project. */
-void lab_dataset_derive(struct lab_project_view *v, const char *name);
+/* Ask for a name and a file with columns, and make the new dataset from the one that x->name says. */
+void lab_dataset_derive(struct lab_items *x);
 
 #endif /* LAB_DATASET_H */

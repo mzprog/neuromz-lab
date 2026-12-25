@@ -21,19 +21,11 @@
 #define SONGS "songs-csv-0448ef7644" /* what the program calls the dataset of songs.csv */
 
 static lab_project_view *one(void) { return &app->projects.one; }
-static lab_items *items(void) { return &one()->items; }
-static lab_table *table(lab_item_kind kind) { return &items()->tabs[kind].table; }
+static lab_items *items(lab_item_kind kind) { return &one()->items[kind]; }
+static lab_table *table(lab_item_kind kind) { return &items(kind)->table; }
 static const lab_details *details(void) { return app->status->details; }
 
 /* ----------------------------------------------------------- the server */
-
-static void run_in_music(const char *const *more) {
-    const char *args[24] = {cli_program, "--profile", "gpu", "--project", "music"};
-    size_t i;
-    for (i = 5; *more && i < COUNT(args) - 1; i++) args[i] = *more++;
-    args[i] = NULL;
-    cli_run(args);
-}
 
 static void new_model(const char *name) {
     const char *const args[] = {"new", "2", "3", "1", "--name", name, NULL};
@@ -164,7 +156,7 @@ static int are_models(void) { return is_open() && shows(LAB_ITEMS_MODELS); }
 static int are_datasets(void) { return shows(LAB_ITEMS_DATASETS); }
 static int are_jobs(void) { return shows(LAB_ITEMS_JOBS); }
 static void next_tab(void) {
-    lab_focus(items()->view);
+    lab_focus(one()->tabs);
     press(SDLK_RIGHT);
 }
 static void to_jobs(void) {
@@ -172,87 +164,19 @@ static void to_jobs(void) {
     press(SDLK_RIGHT);
 }
 
-static nodis_node *row(lab_item_kind kind, const char *name) {
-    nodis_node *n = lab_table_row(table(kind), name);
-    CHECK(n != NULL);
-    return n;
-}
-static nodis_node *part(lab_item_kind kind, const char *name, size_t i) {
-    nodis_node *n = nodis_node_first_child(row(kind, name));
-    while (i--) n = nodis_node_next_sibling(n);
-    return n;
-}
+static nodis_node *row(lab_item_kind kind, const char *name) { return row_in(table(kind), name); }
+static nodis_node *part(lab_item_kind kind, const char *name, size_t i) { return part_in(table(kind), name, i); }
 static nodis_node *checkbox(lab_item_kind kind, const char *name) { return part(kind, name, 0); }
 static nodis_node *link(lab_item_kind kind, const char *name) { return part(kind, name, 1); }
 static nodis_node *menu_button(lab_item_kind kind, const char *name) {
     return nodis_node_last_child(row(kind, name));
 }
-/* (with the keyboard: a row may be further down than the window shows) */
-static void activate(nodis_node *n, SDL_Keycode key) {
-    CHECK(in_window(n));
-    lab_focus(n);
-    press(key);
-}
-/* Select these, one after the other: a key goes to what has the focus when it comes. */
-static lab_item_kind select_in;
-static const char *const *to_select;
-static int pressed;
-static void select_these(lab_item_kind kind, const char *const *names) {
-    select_in = kind;
-    to_select = names;
-    pressed = 0;
-}
-static int are_selected(void) {
-    if (!*to_select) return 1;
-    if (lab_names_has(&table(select_in)->selected, *to_select)) {
-        to_select++;
-        pressed = 0;
-    } else if (!pressed) {
-        activate(checkbox(select_in, *to_select), SDLK_SPACE);
-        pressed = 1;
-    }
-    return 0;
-}
 static const char *const twins[] = {"lab-a", "lab-b", "lab-c", NULL};
 
-/* the names of the rows, each after a space */
-static const char *rows_of(lab_item_kind kind) {
-    static char all[8192];
-    nodis_node *n = nodis_node_first_child(table(kind)->rows);
-    size_t used = 0;
-    all[0] = '\0';
-    for (; n && used < sizeof all; n = nodis_node_next_sibling(n))
-        used += (size_t)snprintf(all + used, sizeof all - used, " %s", lab_row_name(n));
-    return all;
-}
-
-/* what the menu of a row offers, and choosing one of that */
-static void open_menu(lab_item_kind kind, const char *name) { activate(menu_button(kind, name), SDLK_RETURN); }
-static int is_menu(void) { return (nodis_node_state(items()->menu) & NODIS_STATE_OPEN) != 0; }
-static void choose(const char *text) {
-    nodis_node *n = nodis_node_first_child(items()->menu);
-    press(SDLK_HOME);
-    for (; n && strcmp(texts(n) + 1, text); n = nodis_node_next_sibling(n)) press(SDLK_DOWN);
-    CHECK(n != NULL);
-    press(SDLK_RETURN);
-}
-/* the buttons for the selected ones, those that are there */
-static const char *bulk_of(lab_item_kind kind) {
-    static char all[400];
-    const char *shown = table(kind)->selected.count ? strstr(texts(table(kind)->tools), "|Clear") : NULL;
-    snprintf(all, sizeof all, "%s", shown ? shown + strlen("|Clear") : "");
-    return all;
-}
-static nodis_node *bulk(lab_item_kind kind, lab_change_kind change) {
-    const lab_item_action *a = lab_item_actions(kind);
-    size_t i = 0;
-    while (a[i].change != change) i++;
-    CHECK(in_window(items()->tabs[kind].bulk[i]));
-    return items()->tabs[kind].bulk[i];
-}
+static const char *rows_of(lab_item_kind kind) { return rows_in(table(kind)); }
 static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
 static int is_done(void) { return !app->form.dialog && outcome_is(""); }
-static void forget_outcome(void) { lab_str(one()->outcome, "text", ""); }
+static void forget_outcome(void) { lab_str(one()->changer.outcome, "text", ""); }
 
 /* ------------------------------------------------------- steps: the tables */
 
@@ -261,9 +185,9 @@ static void at_models(void) {
     const lab_details *d = details();
     char size[48], when[32], want[600];
     size_t i;
-    CHECK(says(items()->tabs[LAB_ITEMS_MODELS].tab, "title", "Models (3)"));
-    CHECK(says(items()->tabs[LAB_ITEMS_DATASETS].tab, "title", "Datasets (2)"));
-    CHECK(says(items()->tabs[LAB_ITEMS_JOBS].tab, "title", "Jobs (2)"));
+    CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (3)"));
+    CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (2)"));
+    CHECK(says(one()->tab[LAB_ITEMS_JOBS], "title", "Jobs (2)"));
     /* by their names, and the numbers in these as numbers; the versions of xor are under it, and hidden */
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 xor"));
     CHECK(has(table(LAB_ITEMS_MODELS)->total, "|3 models") && !in_window(table(LAB_ITEMS_MODELS)->pager));
@@ -353,67 +277,55 @@ static void at_no_job(void) {
 /* ------------------------------------------- steps: sorting and searching */
 
 static void sort_by(lab_item_kind kind, size_t column) { activate(table(kind)->titles[column], SDLK_RETURN); }
-static int is_sorted(lab_item_kind kind, size_t column, const char *title) {
-    const char *text = "";
-    nodis_node_get_string(table(kind)->titles[column], "text", &text);
-    return !strcmp(text, title);
-}
-static void search(lab_item_kind kind, const char *text) {
-    lab_str(table(kind)->search, "value", "");
-    lab_focus(table(kind)->search);
-    type_text(text);
-}
-static int total_is(lab_item_kind kind, const char *text) { return strstr(texts(table(kind)->total), text) != NULL; }
-
 static void by_name(void) { sort_by(LAB_ITEMS_MODELS, 0); }
-static int is_by_name(void) { return is_sorted(LAB_ITEMS_MODELS, 0, "Name ↓"); }
+static int is_by_name(void) { return is_title(table(LAB_ITEMS_MODELS), 0, "Name ↓"); }
 static void at_by_name(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor and-10 and-9"));
     sort_by(LAB_ITEMS_MODELS, 1);
 }
-static int is_by_versions(void) { return is_sorted(LAB_ITEMS_MODELS, 1, "Versions ↑"); }
+static int is_by_versions(void) { return is_title(table(LAB_ITEMS_MODELS), 1, "Versions ↑"); }
 static void at_by_versions(void) {
-    CHECK(is_sorted(LAB_ITEMS_MODELS, 0, "Name") && !strcmp(rows_of(LAB_ITEMS_MODELS) + 14, "xor"));
-    search(LAB_ITEMS_MODELS, "AND");
+    CHECK(is_title(table(LAB_ITEMS_MODELS), 0, "Name") && !strcmp(rows_of(LAB_ITEMS_MODELS) + 14, "xor"));
+    search_in(table(LAB_ITEMS_MODELS), "AND");
 }
-static int are_ands(void) { return total_is(LAB_ITEMS_MODELS, "|2 of 3 models"); }
+static int are_ands(void) { return total_has(table(LAB_ITEMS_MODELS), "|2 of 3 models"); }
 static void at_ands(void) {
     CHECK(!strstr(rows_of(LAB_ITEMS_MODELS), "xor"));
-    search(LAB_ITEMS_MODELS, "@second"); /* a version: its model is there for it */
+    search_in(table(LAB_ITEMS_MODELS), "@second"); /* a version: its model is there for it */
 }
-static int is_second(void) { return total_is(LAB_ITEMS_MODELS, "|1 of 3 models"); }
+static int is_second(void) { return total_has(table(LAB_ITEMS_MODELS), "|1 of 3 models"); }
 static void at_second(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor"));
     activate(part(LAB_ITEMS_MODELS, "xor", 2), SDLK_RETURN);
 }
 static void at_only_second(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " xor xor@second"));
-    search(LAB_ITEMS_MODELS, "nothing");
+    search_in(table(LAB_ITEMS_MODELS), "nothing");
 }
 static int is_nothing(void) { return is_laid_out(table(LAB_ITEMS_MODELS)->none); }
 static void at_nothing(void) {
     CHECK(has(table(LAB_ITEMS_MODELS)->none, "|Nothing here has this in it"));
-    CHECK(total_is(LAB_ITEMS_MODELS, "|0 of 3 models") && !in_window(table(LAB_ITEMS_MODELS)->panel));
+    CHECK(total_has(table(LAB_ITEMS_MODELS), "|0 of 3 models") && !in_window(table(LAB_ITEMS_MODELS)->panel));
     next_tab();
 }
 static void by_size(void) { sort_by(LAB_ITEMS_DATASETS, 2); }
-static int is_by_size(void) { return is_sorted(LAB_ITEMS_DATASETS, 2, "Size ↑"); }
+static int is_by_size(void) { return is_title(table(LAB_ITEMS_DATASETS), 2, "Size ↑"); }
 static void at_by_size(void) {
     CHECK(!strncmp(rows_of(LAB_ITEMS_DATASETS), " " SONGS " other", 27));
-    search(LAB_ITEMS_DATASETS, "other");
+    search_in(table(LAB_ITEMS_DATASETS), "other");
 }
-static int is_other(void) { return total_is(LAB_ITEMS_DATASETS, "|1 of 2 datasets"); }
+static int is_other(void) { return total_has(table(LAB_ITEMS_DATASETS), "|1 of 2 datasets"); }
 static void at_other(void) {
     CHECK(!strstr(rows_of(LAB_ITEMS_DATASETS), SONGS));
     next_tab();
 }
 static void by_job(void) { sort_by(LAB_ITEMS_JOBS, 0); }
-static int is_by_job(void) { return is_sorted(LAB_ITEMS_JOBS, 0, "Job ↑"); }
+static int is_by_job(void) { return is_title(table(LAB_ITEMS_JOBS), 0, "Job ↑"); }
 static void at_by_job(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_JOBS), " j1 j2"));
-    search(LAB_ITEMS_JOBS, "j2");
+    search_in(table(LAB_ITEMS_JOBS), "j2");
 }
-static int is_j2(void) { return total_is(LAB_ITEMS_JOBS, "|1 of 2 jobs"); }
+static int is_j2(void) { return total_has(table(LAB_ITEMS_JOBS), "|1 of 2 jobs"); }
 static void at_j2(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_JOBS), " j2"));
     close_window();
@@ -426,24 +338,19 @@ static double offset(void) {
     nodis_node_get_number(one()->scroll, "offset_y", &y);
     return y;
 }
-static int page_is(lab_item_kind kind, const char *text) {
-    const char *shown = "";
-    nodis_node_get_string(table(kind)->page_text, "text", &shown);
-    return in_window(table(kind)->pager) && !strcmp(shown, text);
-}
 static size_t row_count(lab_item_kind kind) { return nodis_node_child_count(table(kind)->rows); }
 
 static void at_first_page(void) {
     CHECK(details()->model_count == MANY + VERSIONS);
     CHECK(details()->dataset_count == MANY && details()->job_count == JOBS);
-    CHECK(says(items()->tabs[LAB_ITEMS_MODELS].tab, "title", "Models (1,000)"));
-    CHECK(says(items()->tabs[LAB_ITEMS_JOBS].tab, "title", "Jobs (1,200)"));
-    CHECK(row_count(LAB_ITEMS_MODELS) == 50 && page_is(LAB_ITEMS_MODELS, "Page 1 of 20"));
+    CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (1,000)"));
+    CHECK(says(one()->tab[LAB_ITEMS_JOBS], "title", "Jobs (1,200)"));
+    CHECK(row_count(LAB_ITEMS_MODELS) == 50 && page_is(table(LAB_ITEMS_MODELS), "Page 1 of 20"));
     CHECK(!strncmp(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 model-4 model-5 ", 30));
     CHECK(nodis_node_state(table(LAB_ITEMS_MODELS)->previous) & NODIS_STATE_DISABLED);
     activate(table(LAB_ITEMS_MODELS)->next, SDLK_RETURN);
 }
-static int is_page_2(void) { return page_is(LAB_ITEMS_MODELS, "Page 2 of 20"); }
+static int is_page_2(void) { return page_is(table(LAB_ITEMS_MODELS), "Page 2 of 20"); }
 /* it begins at the head, which is in view */
 static void at_page_2(void) {
     nodis_rect head = nodis_node_rect(table(LAB_ITEMS_MODELS)->head), view = nodis_node_rect(one()->scroll);
@@ -451,29 +358,16 @@ static void at_page_2(void) {
     CHECK(row_count(LAB_ITEMS_MODELS) == 50 && !strncmp(rows_of(LAB_ITEMS_MODELS), " model-52 model-53 ", 19));
     sort_by(LAB_ITEMS_MODELS, 0); /* the last first, from the first page on */
 }
-static int is_xor_first(void) { return is_by_name() && page_is(LAB_ITEMS_MODELS, "Page 1 of 20"); }
+static int is_xor_first(void) { return is_by_name() && page_is(table(LAB_ITEMS_MODELS), "Page 1 of 20"); }
 static void open_versions(void) {
     CHECK(has(row(LAB_ITEMS_MODELS, "xor"), "|xor|117 versions|"));
     activate(part(LAB_ITEMS_MODELS, "xor", 2), SDLK_RETURN);
 }
-static int is_more(void) { return page_is(LAB_ITEMS_MODELS, "Page 1 of 23"); }
+static int is_more(void) { return page_is(table(LAB_ITEMS_MODELS), "Page 1 of 23"); }
 static void at_more(void) {
     CHECK(!strncmp(rows_of(LAB_ITEMS_MODELS), " xor xor@stage117 xor@stage116 ", 31));
-    /* the side menu opens the page at its top, wherever it was: also when it shows already */
-    lab_num(one()->scroll, "offset_y", 500);
-    click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
+    activate(table(LAB_ITEMS_MODELS)->all, SDLK_SPACE);
 }
-static int is_top(void) { return offset() == 0; }
-static void scroll_again(void) {
-    lab_num(one()->scroll, "offset_y", 500);
-    click(app->sidemenu.entries[LAB_PAGE_HOME].button);
-}
-static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
-static void go_back(void) {
-    CHECK(offset() > 0);
-    click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
-}
-static int is_top_again(void) { return app->pages.current == LAB_PAGE_PROJECTS && is_open() && offset() == 0; }
 static void select_page(void) { activate(table(LAB_ITEMS_MODELS)->all, SDLK_SPACE); }
 static int is_page_selected(void) { return table(LAB_ITEMS_MODELS)->selected.count == 50; }
 static void at_page_selected(void) {
@@ -484,7 +378,7 @@ static int are_all_selected(void) { return table(LAB_ITEMS_MODELS)->selected.cou
 /* one question, with the name of every model: the versions go with theirs */
 static void ask_for_all(void) {
     CHECK(!in_window(table(LAB_ITEMS_MODELS)->select_all));
-    activate(bulk(LAB_ITEMS_MODELS, LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+    activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
 static void at_all_asked(void) {
     CHECK(question_has("|Delete 1,000 models?|The saved versions of a model are deleted with it. This cannot be"));
@@ -492,12 +386,27 @@ static void at_all_asked(void) {
     CHECK(question_has("xor  (with 117 saved versions)"));
     answer(0);
 }
-static int is_kept(void) { return !one()->agreed; }
+static int is_kept(void) { return !one()->changer.agreed; }
 static void at_kept(void) {
-    CHECK(are_all_selected() && !one()->waiting);
+    CHECK(are_all_selected() && !one()->changer.waiting);
     activate(table(LAB_ITEMS_MODELS)->clear, SDLK_RETURN);
 }
 static int is_clear(void) { return !table(LAB_ITEMS_MODELS)->selected.count; }
+
+/* The side menu opens the list of projects, at its top, wherever the page was; also when another one is in front. */
+static void to_projects(void) {
+    lab_num(one()->scroll, "offset_y", 500);
+    click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
+}
+static int is_first_view(void) {
+    return app->pages.current == LAB_PAGE_PROJECTS && is_laid_out(app->projects.panel) && !one()->name[0];
+}
+static void open_again(void) {
+    CHECK(!in_window(one()->view));
+    open_music();
+}
+static void go_home(void) { click(app->sidemenu.entries[LAB_PAGE_HOME].button); }
+static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
 
 /* ------------------------------------------------------------- steps: open */
 
@@ -508,17 +417,16 @@ static void refuse_use(void) {
 }
 static void agree(void) { answer(1); }
 static int is_model(void) {
-    return app->pages.current == LAB_PAGE_MODELS && is_laid_out(app->models.one.view) &&
-           is_laid_out(app->models.one.cards[0].panel);
+    return app->pages.current == LAB_PAGE_MODELS && is_laid_out(app->models.one.known);
 }
 static void at_model(void) {
-    CHECK(says(app->models.one.title, "text", "xor") && !strcmp(app->status->role_project, "music"));
+    CHECK(says(app->models.one.hero.title, "text", "xor") && !strcmp(app->status->role_project, "music"));
     CHECK(strstr(cli("project", "show", NULL, NULL), "  music  "));
     click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
 }
 static void open_other(void) { click(row(LAB_ITEMS_MODELS, "and-9")); } /* anywhere on the row */
 static void at_model_again(void) {
-    CHECK(says(app->models.one.title, "text", "and-9"));
+    CHECK(says(app->models.one.hero.title, "text", "and-9"));
     close_window();
 }
 
@@ -558,11 +466,11 @@ static void select_models(void) {
     CHECK(!in_window(table(LAB_ITEMS_MODELS)->tools));
     delete_behind("models", "lab-b");
     delete_behind("models", "cli-b");
-    select_these(LAB_ITEMS_MODELS, twins);
+    select_these(table(LAB_ITEMS_MODELS), twins);
 }
 static void delete_models(void) {
-    CHECK(same_text(bulk_of(LAB_ITEMS_MODELS), "|Delete latest…|Delete…"));
-    activate(bulk(LAB_ITEMS_MODELS, LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+    CHECK(same_text(bulk_texts(items(LAB_ITEMS_MODELS)), "|Delete latest…|Delete…"));
+    activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
 static void agree_models(void) {
     CHECK(question_has("|Delete 3 models?|") && question_has("\nlab-a\nlab-b\nlab-c  (with 1 saved version)|"));
@@ -573,7 +481,7 @@ static void at_failed(const char *kind, const char *one_name) {
     const char *const args[] = {kind, "delete", names[0], names[1], names[2], NULL};
     char *said = cli_fails(args), want[200];
     snprintf(want, sizeof want, "|2 of 3 %s are deleted", kind);
-    CHECK(has(one()->outcome, want));
+    CHECK(has(one()->changer.outcome, want));
     CHECK(question_has("|Not deleted:\nlab-b: no ") && said && strstr(said, one_name));
     SDL_free(said);
     check_twins(kind);
@@ -585,37 +493,38 @@ static void at_models_failed(void) {
     CHECK(!table(LAB_ITEMS_MODELS)->selected.count); /* (it is not there) */
 }
 static int is_told(void) { return !is_asked(); }
-static void menu_old(void) { open_menu(LAB_ITEMS_MODELS, "lab-old"); }
+static void menu_old(void) { open_menu(items(LAB_ITEMS_MODELS), "lab-old"); }
 static void delete_latest(void) {
-    CHECK(same_text(texts(items()->menu), "|Copy…|Grow…|Rename…|Delete latest…|Delete…"));
+    CHECK(same_text(menu_texts(), "|Copy…|Grow…|Rename…|Delete latest…|Delete…"));
     forget_outcome();
-    choose("Delete latest…");
+    pick("Delete latest…");
 }
 static void agree_latest(void) {
     CHECK(question_has("|Delete the latest state of the model lab-old?|A model goes on from its newest saved version"));
     answer(1);
 }
 static void at_latest(void) {
-    CHECK(has(one()->outcome, "|lab-old is back at the newest saved version"));
+    CHECK(has(one()->changer.outcome, "|lab-old is back at the newest saved version"));
     cli_in_music("models", "delete", "--latest", "cli-old");
     check_twins("models");
     forget_outcome();
-    open_menu(LAB_ITEMS_MODELS, "lab-kept");
+    open_menu(items(LAB_ITEMS_MODELS), "lab-kept");
 }
-static void copy_kept(void) { choose("Copy…"); }
+static void copy_kept(void) { pick("Copy…"); }
 static void type_copy(void) {
     type_text("lab-new");
     press(SDLK_RETURN);
 }
 static void at_copied(void) {
     static const char *const args[] = {"models", "copy", "cli-kept", "cli-new", NULL};
-    CHECK(has(one()->outcome, "|lab-kept is copied as lab-new") && lab_table_row(table(LAB_ITEMS_MODELS), "lab-new"));
+    CHECK(has(one()->changer.outcome, "|lab-kept is copied as lab-new"));
+    CHECK(lab_table_row(table(LAB_ITEMS_MODELS), "lab-new"));
     run_in_music(args);
     check_twins("models");
     forget_outcome();
-    open_menu(LAB_ITEMS_MODELS, "lab-new");
+    open_menu(items(LAB_ITEMS_MODELS), "lab-new");
 }
-static void rename_new(void) { choose("Rename…"); }
+static void rename_new(void) { pick("Rename…"); }
 static void type_name(void) {
     lab_str(app->form.fields[0], "value", "");
     type_text("lab-b");
@@ -623,7 +532,7 @@ static void type_name(void) {
 }
 static void at_renamed(void) {
     static const char *const args[] = {"models", "rename", "cli-new", "cli-b", NULL};
-    CHECK(has(one()->outcome, "|lab-new is renamed to lab-b"));
+    CHECK(has(one()->changer.outcome, "|lab-new is renamed to lab-b"));
     run_in_music(args);
     check_twins("models");
     close_window();
@@ -632,22 +541,22 @@ static void at_renamed(void) {
 static void select_datasets(void) {
     delete_behind("datasets", "lab-b");
     delete_behind("datasets", "cli-b");
-    select_these(LAB_ITEMS_DATASETS, twins);
+    select_these(table(LAB_ITEMS_DATASETS), twins);
 }
 static void delete_datasets(void) {
-    CHECK(same_text(bulk_of(LAB_ITEMS_DATASETS), "|Delete…"));
-    activate(bulk(LAB_ITEMS_DATASETS, LAB_CHANGE_DELETE_DATASET), SDLK_RETURN);
+    CHECK(same_text(bulk_texts(items(LAB_ITEMS_DATASETS)), "|Delete…"));
+    activate(bulk_button(items(LAB_ITEMS_DATASETS), LAB_CHANGE_DELETE_DATASET), SDLK_RETURN);
 }
 static void agree_datasets(void) {
     CHECK(question_has("|Delete 3 datasets?|") && question_has("\nlab-a\nlab-b\nlab-c|"));
     answer(1);
 }
 static void at_datasets_failed(void) { at_failed("datasets", "cli-b"); }
-static void menu_kept(void) { open_menu(LAB_ITEMS_DATASETS, "lab-kept"); }
+static void menu_kept(void) { open_menu(items(LAB_ITEMS_DATASETS), "lab-kept"); }
 static void derive(void) {
-    CHECK(same_text(texts(items()->menu), "|Derive…|Delete…"));
+    CHECK(same_text(menu_texts(), "|Derive…|Delete…"));
     forget_outcome();
-    choose("Derive…");
+    pick("Derive…");
 }
 static void type_derived(void) {
     char path[1024];
@@ -664,7 +573,7 @@ static void at_derived(void) {
     char path[1024];
     const char *const args[] = {"datasets", "derive", "cli-new", "--from", "cli-kept", "--columns-file", path, NULL};
     in_dir(path, sizeof path, "columns.csv");
-    CHECK(has(one()->outcome, "|lab-new is made"));
+    CHECK(has(one()->changer.outcome, "|lab-new is made"));
     run_in_music(args);
     check_twins("datasets");
     forget_outcome();
@@ -700,11 +609,11 @@ static void select_jobs(void) {
     static const char *const names[] = {"j1", "j4", "j5", NULL}; /* (j1 has ended: it cannot be paused or cancelled) */
     CHECK(state_is("j3", "running") || state_is("j3", "preparing"));
     CHECK(state_is("j4", "queued") && state_is("j8", "queued"));
-    select_these(LAB_ITEMS_JOBS, names);
+    select_these(table(LAB_ITEMS_JOBS), names);
 }
 static void pause_jobs(void) {
-    CHECK(same_text(bulk_of(LAB_ITEMS_JOBS), "|Cancel…|Pause|Delete…"));
-    activate(bulk(LAB_ITEMS_JOBS, LAB_CHANGE_PAUSE), SDLK_RETURN);
+    CHECK(same_text(bulk_texts(items(LAB_ITEMS_JOBS)), "|Cancel…|Pause|Delete…"));
+    activate(bulk_button(items(LAB_ITEMS_JOBS), LAB_CHANGE_PAUSE), SDLK_RETURN);
 }
 /* the oldest first */
 static void agree_pause(void) {
@@ -715,7 +624,7 @@ static void agree_pause(void) {
 static void at_paused(void) {
     static const char *const args[] = {"jobs", "pause", "j1", NULL};
     char *said = cli_fails(args);
-    CHECK(has(one()->outcome, "|2 of 3 jobs are paused") && question_has("|Not paused:\nj1: "));
+    CHECK(has(one()->changer.outcome, "|2 of 3 jobs are paused") && question_has("|Not paused:\nj1: "));
     CHECK(said && strstr(strstr(said, "j1"), "j1"));
     SDL_free(said);
     CHECK(state_is("j4", "paused") && state_is("j5", "paused"));
@@ -726,26 +635,26 @@ static void at_paused(void) {
 }
 static void menu_j4(void) {
     forget_outcome();
-    open_menu(LAB_ITEMS_JOBS, "j4");
+    open_menu(items(LAB_ITEMS_JOBS), "j4");
 }
 static void resume_j4(void) {
-    CHECK(same_text(texts(items()->menu), "|Cancel…|Resume|Start first|Start before…"));
-    choose("Resume");
+    CHECK(same_text(menu_texts(), "|Cancel…|Resume|Start first|Start before…"));
+    pick("Resume");
 }
 static void at_resumed(void) {
-    CHECK(has(one()->outcome, "|j4 is resumed") && same_state("j4", "queued"));
+    CHECK(has(one()->changer.outcome, "|j4 is resumed") && same_state("j4", "queued"));
     forget_outcome();
-    open_menu(LAB_ITEMS_JOBS, "j8");
+    open_menu(items(LAB_ITEMS_JOBS), "j8");
 }
-static void move_j8(void) { choose("Start first"); }
+static void move_j8(void) { pick("Start first"); }
 static void at_moved(void) {
     const char *queue = cli_in_music("jobs", "queue", NULL, NULL);
-    CHECK(has(one()->outcome, "|j8 is the first in the queue"));
+    CHECK(has(one()->changer.outcome, "|j8 is the first in the queue"));
     CHECK(strstr(queue, "j8") && strstr(queue, "j8") < strstr(queue, "j4"));
     forget_outcome();
-    open_menu(LAB_ITEMS_JOBS, "j7");
+    open_menu(items(LAB_ITEMS_JOBS), "j7");
 }
-static void move_j7(void) { choose("Start before…"); }
+static void move_j7(void) { pick("Start before…"); }
 static void type_j8(void) {
     type_text("j8");
     press(SDLK_RETURN);
@@ -753,38 +662,38 @@ static void type_j8(void) {
 static void at_before(void) {
     static const char *const names[] = {"j4", "j5", NULL}; /* (j1 is selected) */
     const char *queue = cli_in_music("jobs", "queue", NULL, NULL);
-    CHECK(has(one()->outcome, "|j7 starts before j8") && strstr(queue, "j7") < strstr(queue, "j8"));
+    CHECK(has(one()->changer.outcome, "|j7 starts before j8") && strstr(queue, "j7") < strstr(queue, "j8"));
     forget_outcome();
-    select_these(LAB_ITEMS_JOBS, names);
+    select_these(table(LAB_ITEMS_JOBS), names);
 }
-static void cancel_jobs(void) { activate(bulk(LAB_ITEMS_JOBS, LAB_CHANGE_CANCEL), SDLK_RETURN); }
+static void cancel_jobs(void) { activate(bulk_button(items(LAB_ITEMS_JOBS), LAB_CHANGE_CANCEL), SDLK_RETURN); }
 static void agree_cancel(void) {
     CHECK(question_has("|Cancel 3 jobs?|") && question_has("|No|Yes, cancel"));
     answer(1);
 }
 static void at_cancelled(void) {
-    CHECK(has(one()->outcome, "|2 of 3 jobs are cancelled") && question_has("|Not cancelled:\nj1: "));
+    CHECK(has(one()->changer.outcome, "|2 of 3 jobs are cancelled") && question_has("|Not cancelled:\nj1: "));
     cli_in_music("jobs", "cancel", "j6", NULL);
     CHECK(same_state("j4", "cancelled") && same_state("j5", "cancelled"));
     answer(0);
 }
 static void menu_j5(void) {
     forget_outcome();
-    open_menu(LAB_ITEMS_JOBS, "j5");
+    open_menu(items(LAB_ITEMS_JOBS), "j5");
 }
 static void retry_j5(void) {
-    CHECK(same_text(texts(items()->menu), "|Retry|Delete…"));
-    choose("Retry");
+    CHECK(same_text(menu_texts(), "|Retry|Delete…"));
+    pick("Retry");
 }
 static void at_retried(void) {
     static const char *const names[] = {"j4", NULL};
-    CHECK(has(one()->outcome, "|j5 is queued again") && state_is("j5", "paused"));
+    CHECK(has(one()->changer.outcome, "|j5 is queued again") && state_is("j5", "paused"));
     forget_outcome();
-    select_these(LAB_ITEMS_JOBS, names);
+    select_these(table(LAB_ITEMS_JOBS), names);
 }
 static void delete_jobs(void) {
-    CHECK(same_text(bulk_of(LAB_ITEMS_JOBS), "|Retry|Delete…"));
-    activate(bulk(LAB_ITEMS_JOBS, LAB_CHANGE_DELETE_JOB), SDLK_RETURN);
+    CHECK(same_text(bulk_texts(items(LAB_ITEMS_JOBS)), "|Retry|Delete…"));
+    activate(bulk_button(items(LAB_ITEMS_JOBS), LAB_CHANGE_DELETE_JOB), SDLK_RETURN);
 }
 static void agree_delete(void) {
     CHECK(question_has("|Delete 2 jobs?|"));
@@ -792,7 +701,7 @@ static void agree_delete(void) {
     answer(1);
 }
 static void at_jobs_deleted(void) {
-    CHECK(has(one()->outcome, "|2 jobs are deleted") && state_is("j1", "") && state_is("j4", ""));
+    CHECK(has(one()->changer.outcome, "|2 jobs are deleted") && state_is("j1", "") && state_is("j4", ""));
     cli_in_music("jobs", "list", NULL, NULL);
     CHECK(!strstr(rows_of(LAB_ITEMS_JOBS), "j1") && !table(LAB_ITEMS_JOBS)->selected.count);
     cli_in_music("jobs", "cancel", "j3", NULL);
@@ -822,84 +731,54 @@ static void at_reader_jobs(void) {
 static void at_trainer(void) {
     CHECK(!strcmp(details()->role, "trainer") && !is_empty(checkbox(LAB_ITEMS_MODELS, "anns")));
     CHECK(is_empty(checkbox(LAB_ITEMS_MODELS, "xor")));
-    open_menu(LAB_ITEMS_MODELS, "xor");
+    open_menu(items(LAB_ITEMS_MODELS), "xor");
 }
 static void at_trainer_menu(void) {
-    CHECK(same_text(texts(items()->menu), "|Copy…|Grow…"));
+    CHECK(same_text(menu_texts(), "|Copy…|Grow…"));
     press(SDLK_ESCAPE);
     select_page();
 }
 static int is_own_selected(void) { return table(LAB_ITEMS_MODELS)->selected.count == 1; }
 static void at_own_selected(void) {
     CHECK(lab_names_has(&table(LAB_ITEMS_MODELS)->selected, "anns"));
-    CHECK(same_text(bulk_of(LAB_ITEMS_MODELS), "|Delete…"));
+    CHECK(same_text(bulk_texts(items(LAB_ITEMS_MODELS)), "|Delete…"));
     to_jobs();
 }
 
 /* --------------------------------- steps: how long a pass of the loop takes */
 
-/* Each is done a few times, there and back; what the computer does besides makes a pass longer now and then. */
 static void sort_models(int i) { (void)i, sort_by(LAB_ITEMS_MODELS, 5); }
 static void turn_models(int i) {
     activate(i % 2 ? table(LAB_ITEMS_MODELS)->previous : table(LAB_ITEMS_MODELS)->next, SDLK_RETURN);
 }
-static void search_models(int i) { search(LAB_ITEMS_MODELS, i % 2 ? "model" : "9"); }
+static void search_models(int i) { search_in(table(LAB_ITEMS_MODELS), i % 2 ? "model" : "9"); }
 static void select_models_all(int i) {
     lab_str(table(LAB_ITEMS_MODELS)->search, "value", "");
     if (i % 2) activate(table(LAB_ITEMS_MODELS)->clear, SDLK_RETURN);
     else activate(table(LAB_ITEMS_MODELS)->all, SDLK_SPACE);
 }
 static void go_to_tab(int i) {
-    lab_focus(items()->view);
+    lab_focus(one()->tabs);
     press(i % 2 ? SDLK_LEFT : SDLK_RIGHT);
 }
 static void scroll(int i) { lab_num(one()->scroll, "offset_y", i % 2 ? 0 : 600); }
-static void go_to_page(int i) {
-    lab_app_show_top(app, i % 2 ? LAB_PAGE_PROJECTS : LAB_PAGE_HOME);
-}
+static void go_to_page(int i) { lab_app_show(app, i % 2 ? LAB_PAGE_PROJECTS : LAB_PAGE_HOME); }
 static void refresh(int i) { (void)i, lab_backend_refresh(app->backend); }
 static void ask_all(int i) {
     lab_table *t = table(LAB_ITEMS_MODELS);
     if (!i) activate(t->all, SDLK_SPACE);
     else if (i == 1) activate(t->select_all, SDLK_RETURN);
     else if (i % 2) press(SDLK_ESCAPE);
-    else activate(bulk(LAB_ITEMS_MODELS, LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+    else activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
 
-static const struct {
-    const char *what;
-    void (*act)(int i);
-} acts[] = {{"sorting", sort_models},     {"another page", turn_models},
+static const act acts[] = {{"sorting", sort_models},     {"another page", turn_models},
             {"searching", search_models}, {"selecting a page", select_models_all},
             {"another tab", go_to_tab},   {"scrolling", scroll},
-            {"the side menu", go_to_page}, {"a status", refresh},
+            {"another page of Lab", go_to_page}, {"a status", refresh},
             {"a question about all", ask_all}};
 
-#define TIMES 8
-#define PASSES 25 /* until it is over */
-/* All of them were done; the two halves of one (there, and back) are measured apart. */
-static int all_acted(void) {
-    static size_t act;
-    static int i, waited;
-    static double least[2] = {1e9, 1e9};
-    if (waited) {
-        if (++waited < PASSES) return 0;
-        least[i % 2] = SDL_min(least[i % 2], longest_pass_ms());
-        i++;
-    }
-    if (i == TIMES) {
-        printf("  %-22s %5.1f ms, and back %5.1f ms\n", acts[act].what, least[0], least[1]);
-        CHECK(least[0] < SMOOTH_MS && least[1] < SMOOTH_MS);
-        least[0] = least[1] = 1e9;
-        i = 0;
-        act++;
-    }
-    waited = 1;
-    if (act == COUNT(acts)) return 1;
-    acts[act].act(i);
-    measure_passes();
-    return 0;
-}
+static int all_acted(void) { return all_done(acts, COUNT(acts)); }
 
 /* -------------------------------------------------------------- scenarios */
 
@@ -915,12 +794,14 @@ static const scenario scenarios[] = {
       {is_by_job, at_by_job}, {is_j2, at_j2}}},
     {"pages", with_thousands, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, at_first_page}, {is_page_2, at_page_2}, {is_xor_first, open_versions},
-      {is_more, at_more}, {is_top, scroll_again}, {is_home, go_back}, {is_top_again, select_page},
+      {is_more, at_more},
       {is_page_selected, at_page_selected}, {are_all_selected, ask_for_all}, {is_asked, at_all_asked},
-      {is_kept, at_kept}, {is_clear, close_window}}},
+      {is_kept, at_kept}, {is_clear, to_projects}, {is_first_view, open_again}, {are_models, go_home},
+      {is_home, to_projects}, {is_first_view, close_window}}},
     {"open", with_music, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, open_model}, {is_asked, refuse_use}, {is_kept, open_model},
-      {is_asked, agree}, {is_model, at_model}, {are_models, open_other}, {is_model, at_model_again}}},
+      {is_asked, agree}, {is_model, at_model}, {is_first_view, open_again}, {are_models, open_other},
+      {is_model, at_model_again}}},
     {"models", with_twins, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, select_models}, {are_selected, delete_models}, {is_asked, agree_models},
       {is_done, look}, {is_asked, at_models_failed}, {is_told, menu_old}, {is_menu, delete_latest},

@@ -14,6 +14,8 @@ void lab_format_time(long long seconds, char *out, size_t n);
 const char *lab_format_setting(const char *name, const char *value, char *out, size_t n);
 /* what may be typed for it, as in the program's `settings set` */
 const char *lab_setting_hint(const char *name);
+/* "0.12345"; "": NAN, it is not known */
+void lab_format_loss(double loss, char *out, size_t n);
 /* "1,234,567" */
 void lab_format_count(long long count, char *out, size_t n);
 

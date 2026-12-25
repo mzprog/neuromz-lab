@@ -47,8 +47,8 @@ static void on_inherit(nodis_event *ev, void *user) {
     f->fn(f->user, text_of(f->key), "inherit");
 }
 
-void lab_setform_build(lab_setform *f, nodis_node *panel, int inherits, lab_set_choice_fn choice, lab_set_fn fn,
-                       void *user, const nodis_theme *t) {
+void lab_setform_build(lab_setform *f, nodis_node *panel, lab_set_choice_fn choice, lab_set_fn fn, void *user,
+                       const nodis_theme *t) {
     nodis_node *row;
     f->panel = panel;
     f->choice = choice;
@@ -68,11 +68,9 @@ void lab_setform_build(lab_setform *f, nodis_node *panel, int inherits, lab_set_
     lab_check(nodis_node_add_handler(f->value, NODIS_EVENT_TYPE_SUBMIT, on_set, f));
     f->set = lab_quiet_button(row, "Set", t);
     lab_on_click(f->set, on_set, f);
-    if (inherits) {
-        f->inherit = lab_quiet_button(row, "Inherit", t);
-        lab_str(f->inherit, "tooltip", "The project sets none itself: the server's value holds");
-        lab_on_click(f->inherit, on_inherit, f);
-    }
+    f->inherit = lab_quiet_button(row, "Inherit", t);
+    lab_str(f->inherit, "tooltip", "The project sets none itself: the server's value holds");
+    lab_on_click(f->inherit, on_inherit, f);
     f->hint = lab_wrap(lab_muted(f->view, "", t));
 }
 
@@ -110,5 +108,5 @@ void lab_setform_show(lab_setform *f, int shown) {
 
 void lab_setform_enable(lab_setform *f, int enabled) {
     lab_enable(f->set, enabled);
-    if (f->inherit) lab_enable(f->inherit, enabled);
+    lab_enable(f->inherit, enabled);
 }

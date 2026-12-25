@@ -21,10 +21,11 @@ static int is_open(const nodis_node *menu) { return (nodis_node_state(menu) & NO
 
 /* the page shows, alone, with its title, and its entry alone is highlighted (none for a page not in the menu) */
 static void check_page(lab_page page) {
-    nodis_node *shown = nodis_node_first_child(app->pages.area);
+    nodis_node *shown = nodis_node_first_child(app->pages.area), *title = shown; /* (what comes first in it) */
     int i;
     CHECK(shown == app->pages.pages[page] && nodis_node_child_count(app->pages.area) == 1);
-    CHECK(says(nodis_node_first_child(nodis_node_first_child(shown)), "text", lab_page_title(page)));
+    while (nodis_node_first_child(title)) title = nodis_node_first_child(title);
+    CHECK(says(title, "text", lab_page_title(page)));
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++)
         CHECK(has_color(app->sidemenu.entries[i].button, i == (int)page ? theme->surface_alt : theme->surface));
 }
@@ -180,7 +181,7 @@ static void on_next_page(void) {
 /* the page that opens from another one */
 static void open_new_model(void) {
     check_page(LAB_PAGE_MODELS);
-    click(app->pages.new_model);
+    click(app->models.new_model);
 }
 static void at_new_model(void) {
     check_page(LAB_PAGE_NEW_MODEL);

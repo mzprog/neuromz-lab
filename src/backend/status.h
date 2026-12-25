@@ -73,6 +73,7 @@ typedef struct lab_stored {
     int goes_when_used;   /* a dataset that it deletes once a job has trained on it */
     long long params;     /* a model's, as the next two */
     size_t versions;      /* how many saved versions it has: they follow it in lab_models */
+    long long total;      /* its size with all of these */
     int is_version;       /* it is one of those (one whose model is not in the list is there as a model) */
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
 } lab_stored;
@@ -131,6 +132,7 @@ typedef struct lab_layer {
 /* a job on a model, as `neuromz status MODEL` lists it */
 typedef struct lab_model_job {
     char id[32], type[16], state[16], dataset[128];
+    long long created; /* seconds since 1970 */
     char version[80];  /* the label of the version it saved, "@stage101"; "" */
     char stage[24];    /* its place in a plan, "2/5"; "" */
     double done;       /* the part of it that is done, 0 to 1 */
@@ -149,7 +151,7 @@ typedef struct lab_model {
     lab_layer *layers;
     lab_fact *settings;    /* every one that `neuromz set` changes, by the name it has there */
     lab_stored *versions;  /* the newest first; none for a version */
-    lab_model_job *jobs;   /* the oldest first */
+    lab_model_job *jobs;   /* the newest first */
     size_t fact_count, layer_count, setting_count, version_count, job_count;
 } lab_model;
 

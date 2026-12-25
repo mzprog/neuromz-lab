@@ -1,4 +1,4 @@
-/* card.c — the cards of a page, and the lines in them. */
+/* card.c — the cards of a page, the lines in them, and the top of a page about one thing. */
 #include "card.h"
 
 #include "ui.h"
@@ -41,4 +41,22 @@ nodis_node *lab_mark(nodis_node *parent, const char *text, const nodis_theme *t)
     lab_num(n, "radius", t->radius_small);
     lab_color(n, "background", t->surface_alt);
     return n;
+}
+
+void lab_hero_build(lab_hero *h, nodis_node *parent, double title_min_width, const nodis_theme *t) {
+    nodis_node *n = lab_node(parent, "hero"), *top = lab_row(n, "top"), *line = lab_row(top, "line");
+    lab_num(n, "gap", t->spacing[2]);
+    lab_check(nodis_node_set_bool(top, "flex_wrap", 1));
+    lab_num(top, "gap", t->spacing[3]);
+    lab_num(line, "grow", 1);
+    lab_num(line, "min_width", title_min_width);
+    lab_check(nodis_node_set_bool(line, "flex_wrap", 1)); /* the marks go under a long name */
+    lab_num(line, "gap", t->spacing[2]);
+    h->title = lab_wrap(lab_heading(line, "", t->font_title));
+    h->marks = lab_row(line, "marks");
+    lab_num(h->marks, "gap", t->spacing[2]);
+    h->buttons = lab_row(top, "buttons");
+    lab_check(nodis_node_set_bool(h->buttons, "flex_wrap", 1));
+    lab_num(h->buttons, "gap", t->spacing[2]);
+    h->facts = lab_wrap(lab_muted(n, "", t));
 }

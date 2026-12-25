@@ -19,18 +19,10 @@
 
 static lab_models_page *page(void) { return &app->models; }
 static lab_model_view *one(void) { return &app->models.one; }
-static nodis_node *body(lab_model_card c) { return one()->cards[c].body; }
+static lab_table *list(void) { return &page()->items.table; }
 static nodis_node *action(lab_model_action a) { return one()->actions[a]; }
 
 /* ----------------------------------------------------------- the server */
-
-static void run_in_music(const char *const *more) {
-    const char *args[24] = {cli_program, "--profile", "gpu", "--project", "music"};
-    size_t i;
-    for (i = 5; *more && i < COUNT(args) - 1; i++) args[i] = *more++;
-    args[i] = NULL;
-    cli_run(args);
-}
 
 static void train(const char *model, const char *label) {
     char table[1024];
@@ -60,6 +52,26 @@ static void with_music(void) {
     train("xor", "first");
     train("xor", "second");
     run_in_music(names);
+    work_in_music("token = " TOKEN);
+}
+
+/* the same, and copies of xor and of its first version: one set for Lab, and one for the program */
+static void with_twins(void) {
+    static const char *const names[] = {"a", "b", "c", "old"};
+    static const char *const sides[] = {"lab", "cli"};
+    char to[64];
+    size_t i, side;
+    with_music();
+    stop_server(&gpu);
+    for (side = 0; side < 2; side++) {
+        for (i = 0; i < COUNT(names); i++) {
+            snprintf(to, sizeof to, "%s-%s", sides[side], names[i]);
+            copy_stored("xor", to);
+            snprintf(to, sizeof to, "%s-%s@first", sides[side], names[i]);
+            if (i > 1) copy_stored("xor@first", to);
+        }
+    }
+    start_server(&gpu);
     work_in_music("token = " TOKEN);
 }
 
@@ -97,25 +109,38 @@ static void go_to_page(void) {
     measure_passes();
     click(app->sidemenu.entries[LAB_PAGE_MODELS].button);
 }
-static int is_list(void) { return is_laid_out(page()->panel) && lab_rows_done(&page()->rows) && page()->rows.count; }
-static nodis_node *row(const char *name) {
-    nodis_node *n = lab_rows_find(&page()->rows, name);
-    CHECK(n != NULL);
-    return n;
-}
-static int is_open(const char *name) {
-    return !strcmp(one()->name, name) && is_laid_out(one()->cards[LAB_MODEL_ABOUT].panel) &&
-           lab_rows_done(&one()->versions) && lab_rows_done(&one()->layers) && lab_rows_done(&one()->jobs);
-}
+static int is_list(void) { return is_laid_out(list()->view) && !one()->name[0] && list()->count; }
+static nodis_node *row(const char *name) { return row_in(list(), name); }
+static nodis_node *link(const char *name) { return part_in(list(), name, 1); }
+static int is_open(const char *name) { return !strcmp(one()->name, name) && is_laid_out(one()->known); }
 static int is_xor(void) { return is_open("xor"); }
 static int is_names(void) { return is_open("names"); }
-static void click_xor(void) { click(row("xor")); }
+static void click_xor(void) { activate(link("xor"), SDLK_RETURN); }
 
-static int said(const char *text) {
-    const char *shown = "";
-    nodis_node_get_string(one()->outcome, "text", &shown);
-    return !one()->waiting && one()->asked == LAB_MODEL_ACTION_COUNT && !strcmp(shown, text);
+static int said(const char *text) { return outcome_of(&one()->changer, text); }
+
+/* To another tab, with the keyboard; it shows. */
+static lab_table *table_of(lab_model_tab tab) {
+    return tab == LAB_MODEL_LAYERS     ? &one()->layers
+           : tab == LAB_MODEL_VERSIONS ? &one()->versions.table
+           : tab == LAB_MODEL_JOBS     ? &one()->jobs
+                                       : &one()->settings;
 }
+static void to_tab(lab_model_tab tab) {
+    nodis_node *n = one()->tab[tab];
+    int i = 0;
+    while ((n = nodis_node_prev_sibling(n)) != NULL) i++;
+    lab_check(nodis_node_set_int(one()->tabs, "selected", i ? i - 1 : 1));
+    lab_focus(one()->tabs);
+    press(i ? SDLK_RIGHT : SDLK_LEFT);
+}
+static int is_tab(lab_model_tab tab) { return is_laid_out(table_of(tab)->view) && table_of(tab)->count; }
+static void to_versions(void) { to_tab(LAB_MODEL_VERSIONS); }
+static void to_model_jobs(void) { to_tab(LAB_MODEL_JOBS); }
+static void to_settings(void) { to_tab(LAB_MODEL_SETTINGS); }
+static int are_versions(void) { return is_tab(LAB_MODEL_VERSIONS); }
+static int are_model_jobs(void) { return is_tab(LAB_MODEL_JOBS); }
+static int are_settings(void) { return is_tab(LAB_MODEL_SETTINGS); }
 
 static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.send).w > 0; }
 static int is_form_gone(void) { return !app->form.dialog; }
@@ -138,41 +163,66 @@ static const lab_stored *stored(const char *name) {
     return NULL;
 }
 
-static void check_row(const char *name, const char *params, int versions) {
+/* its size with all its versions */
+static long long total_of(const char *name) {
+    const lab_models *m = app->status->models;
+    long long total = 0;
+    size_t i, n = strlen(name);
+    for (i = 0; i < m->count; i++)
+        if (!strncmp(m->all[i].name, name, n) && (!m->all[i].name[n] || m->all[i].name[n] == '@'))
+            total += m->all[i].size;
+    return total;
+}
+
+static void check_row(const char *name, const char *params, const char *versions, const char *made_by) {
     const lab_stored *x = stored(name);
-    char want[400], size[48], when[32];
+    char want[400], size[48], total[48], when[32];
     CHECK(x != NULL);
     if (!x) return;
     lab_format_bytes(x->size, size, sizeof size);
+    lab_format_bytes(total_of(name), total, sizeof total);
     lab_format_time(x->changed, when, sizeof when);
-    snprintf(want, sizeof want, "|%s|%s|%s parameters · %d versions · sam · %s", name, size, params, versions, when);
-    CHECK(same_text(texts(row(name)), want));
+    snprintf(want, sizeof want, "|%s|%s%s|%s|%s|sam%s|%s", name, params, versions, size, total, made_by, when);
+    CHECK(has(row(name), want));
     snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-14s %s", name, "server", x->version, size, "sam", when);
     CHECK(cli_says(want));
 }
 
+/* the line between what stays at the top and what scrolls under it */
+static void check_line(const nodis_node *top, const nodis_node *under) {
+    nodis_rect a = nodis_node_rect(top), b = nodis_node_rect(under);
+    nodis_color line = {0};
+    double width = 0;
+    CHECK(nodis_node_get_number(top, "border_bottom", &width) == NODIS_OK && width == 1);
+    CHECK(nodis_node_get_color(top, "border_color", &line) == NODIS_OK);
+    CHECK(!memcmp(&line, &nodis_window_theme(app->win)->border, sizeof line));
+    CHECK(fabs(a.y + a.h - b.y) < 0.01 && fabs(a.w - b.w) < 0.01 && fabs(a.x - b.x) < 0.01);
+}
+
 static void at_list(void) {
-    CHECK(app->pages.current == LAB_PAGE_MODELS && in_window(page()->new_model) && !in_window(page()->notice));
-    CHECK(same_text(texts(page()->count), "|2 models in the project music"));
-    CHECK(nodis_node_child_count(page()->rows.box) == 2);
+    CHECK(app->pages.current == LAB_PAGE_MODELS && in_window(page()->new_model));
+    CHECK(same_text(texts(page()->head), "|Models|New model"));
+        CHECK(has(page()->about, "|The models of the project music"));
+    check_line(page()->head, page()->list_view);
+    CHECK(same_text(rows_in(list()), " names xor") && total_has(list(), "|2 models"));
     cli_in_music("models", "list", NULL, NULL);
     CHECK(cli_says(" (4):")); /* (with the versions) */
-    check_row("names", "2,688", 0);
-    check_row("xor", "13", 2);
+    check_row("names", "2,688", "", "");
+    check_row("xor", "13", "|2 versions", "|j2");
     CHECK(app->topbar.model == NULL);
-    lab_rows_focus(&page()->rows, "names");
-    press(SDLK_TAB);
-    press(SDLK_RETURN);
+    activate(link("names"), SDLK_RETURN);
 }
-/* Escape is no way back; the button is, which has the focus */
+/* the title is the model's name; Escape is no way back, "Models" above it is, and has the focus */
 static void go_back(void) {
+    CHECK(says(one()->hero.title, "text", "names") && same_text(texts(one()->way), "|Models|›|names"));
+    CHECK(!in_window(page()->head) && in_window(one()->back));
+    check_line(nodis_node_parent(one()->way), one()->scroll);
     CHECK(has_focus(one()->back));
     press(SDLK_SPACE);
 }
 static void at_list_again(void) {
-    CHECK(has_focus(row("xor")) && !one()->name[0]);
-    lab_rows_focus(&page()->rows, "names");
-    press(SDLK_SPACE);
+    CHECK(has_focus(link("names")) && in_window(page()->head));
+    press(SDLK_RETURN);
 }
 static void on_used(const char *error, void *user) {
     (void)user;
@@ -183,167 +233,418 @@ static void use_default(void) {
     lab_backend_change(app->backend, &change, on_used, NULL);
 }
 static int is_empty(void) {
-    return !strcmp(texts(page()->count), "|The project default has no models") && !in_window(page()->panel);
+    return !strcmp(texts(page()->about), "|The models of the project default") && is_laid_out(list()->none);
 }
 static void at_empty(void) {
-    CHECK(!one()->name[0] && in_window(page()->list_view));
+    CHECK(!one()->name[0] && in_window(page()->list_view) && has(list()->none, "|No models"));
+    close_window();
+}
+
+/* ------------------------------------------- steps: sorting and searching */
+
+static void by_params(void) { activate(list()->titles[1], SDLK_RETURN); }
+static int is_by_params(void) { return is_title(list(), 1, "Parameters ↑"); }
+static void at_by_params(void) {
+    CHECK(!strncmp(rows_in(list()), " cli-a", 6) && strstr(rows_in(list()), " xor names"));
+    activate(list()->titles[4], SDLK_RETURN);
+}
+static int is_by_total(void) { return is_title(list(), 4, "With versions ↑"); }
+static void again(void) {
+    CHECK(is_title(list(), 1, "Parameters") && strstr(rows_in(list()), " xor names")); /* (two versions; the text) */
+    activate(list()->titles[4], SDLK_RETURN);
+}
+static int is_by_total_down(void) { return is_title(list(), 4, "With versions ↓"); }
+static void at_by_total(void) {
+    CHECK(!strncmp(rows_in(list()), " names xor ", 11));
+    search_in(list(), "LAB-");
+}
+static int is_found(void) { return total_has(list(), "|4 of 10 models"); }
+static void at_found(void) {
+    CHECK(!strstr(rows_in(list()), "cli-") && strstr(rows_in(list()), " lab-old"));
+    activate(part_in(list(), "lab-old", 3), SDLK_RETURN); /* "1 version" */
+}
+static int is_version_there(void) { return is_laid_out(lab_table_row(list(), "lab-old@first")); }
+static void at_version_there(void) {
+    CHECK(strstr(rows_in(list()), " lab-old lab-old@first"));
+    activate(link("lab-old@first"), SDLK_RETURN);
+}
+static int is_old_first(void) { return is_open("lab-old@first"); }
+
+/* --------------------------------------- steps: what is done from the list */
+
+static lab_items *models(void) { return &page()->items; }
+static int is_done(void) { return !app->form.dialog && outcome_of(&page()->changer, ""); }
+static int is_outcome(const char *text) { return outcome_of(&page()->changer, text); }
+static void forget_outcome(void) { lab_str(page()->changer.outcome, "text", ""); }
+static void menu_old(void) { open_menu(models(), "lab-old"); }
+static void load_old(void) {
+    CHECK(same_text(menu_texts(), "|Load|Copy…|Grow…|Rename…|Reinitialize…|Download…|Delete latest…|Delete…"));
+    pick("Load");
+}
+static void at_old_loaded(void) {
+    CHECK(is_outcome("lab-old is the loaded model now") && has(row("lab-old"), "|lab-old · loaded|"));
+    CHECK(says(app->topbar.model, "text", "Model: lab-old"));
+    forget_outcome();
+    menu_old();
+}
+static void unload_old(void) {
+    CHECK(has(models()->menu, "|Unload|Copy…"));
+    pick("Unload");
+}
+static void at_old_unloaded(void) {
+    CHECK(is_outcome("lab-old is not loaded any more") && app->topbar.model == NULL);
+    forget_outcome();
+    menu_old();
+}
+static void reinit_old(void) { pick("Reinitialize…"); }
+static void type_seven(void) {
+    type_text("7");
+    press(SDLK_RETURN);
+}
+static int same_models(const char *a, const char *b);
+static void at_old_reinit(void) {
+    static const char *const same[] = {"-m", "cli-old", "reinit", "7", NULL};
+    run_in_music(same);
+    CHECK(is_outcome("lab-old has new random weights") && same_models("lab-old", "cli-old"));
+    CHECK(!same_models("lab-old", "xor"));
+    forget_outcome();
+    menu_old();
+}
+static void download_old(void) { pick("Download…"); }
+static void fill_path(const char *file);
+static int same_files(const char *a, const char *b);
+static void save_model(const char *model, const char *file);
+static void type_old_path(void) {
+    fill_path("old.nmz");
+    press(SDLK_RETURN);
+}
+static void at_old_downloaded(void) {
+    save_model("lab-old", "cli-old.nmz");
+    CHECK(is_outcome("lab-old is downloaded to ") && same_files("old.nmz", "cli-old.nmz"));
+    forget_outcome();
+    activate(part_in(list(), "lab-old", 3), SDLK_RETURN);
+}
+static void menu_version(void) { open_menu(models(), "lab-old@first"); }
+static const char *const with_versions[] = {"lab-c", "lab-old", NULL};
+static void at_version_menu(void) {
+    CHECK(same_text(menu_texts(), "|Load|Copy…|Grow…|Download…|Delete…"));
+    press(SDLK_ESCAPE);
+    select_these(list(), with_versions);
+}
+static void latest_of_both(void) {
+    CHECK(same_text(bulk_texts(models()), "|Delete latest…|Delete…"));
+    activate(bulk_button(models(), LAB_CHANGE_DELETE_LATEST), SDLK_RETURN);
+}
+static void agree_both(void) {
+    CHECK(question_has("|Delete the latest state of 2 models?|"));
+        CHECK(question_has("\nlab-c") && question_has("\nlab-old"));
+    answer(1);
+}
+static void at_both_latest(void) {
+    static const char *const same[] = {"models", "delete", "--latest", "cli-c", "cli-old", NULL};
+    run_in_music(same);
+    CHECK(is_outcome("2 models are back at the newest saved version") && !list()->selected.count);
+    CHECK(same_models("lab-old", "cli-old") && same_models("lab-c", "cli-c") && same_models("lab-c", "xor@first"));
+    forget_outcome();
+    cli_in_music("models", "delete", "lab-b", NULL); /* it is gone, and the page does not know it yet */
+    cli_in_music("models", "delete", "cli-b", NULL);
+}
+static const char *const three[] = {"lab-a", "lab-b", "lab-old", NULL};
+static void select_three(void) {
+    at_both_latest();
+    select_these(list(), three);
+}
+static void delete_three(void) { activate(bulk_button(models(), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN); }
+static void agree_three(void) {
+    CHECK(question_has("|Delete 3 models?|The saved versions of a model are deleted with it. This cannot be undone."));
+    CHECK(question_has("\nlab-a\nlab-b\nlab-old  (with 1 saved version)|"));
+    answer(1);
+}
+static void look(void) {}
+static int exists(const char *model);
+static void at_three(void) {
+    static const char *const names[] = {"a", "b", "c", "c@first", "old", "old@first"};
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "models", "delete", "cli-a",
+                                "cli-b", "cli-old", NULL};
+    int code = 0;
+    char *text = run_program(args, NULL, &code), lab[40], program[40];
+    size_t i;
+    CHECK(code != 0 && text && strstr(text, "cli-b")); /* it goes on after one that is not there, too */
+    SDL_free(text);
+    CHECK(is_outcome("2 of 3 models are deleted") && question_has("|Not deleted:\nlab-b: no "));
+    for (i = 0; i < COUNT(names); i++) {
+        snprintf(lab, sizeof lab, "lab-%s", names[i]);
+        snprintf(program, sizeof program, "cli-%s", names[i]);
+        CHECK(exists(lab) == exists(program));
+    }
+    CHECK(exists("lab-c") && !exists("lab-a") && !exists("lab-old@first"));
+    answer(0);
     close_window();
 }
 
 /* --------------------------------------------- steps: a list of a thousand */
 
-static double offset(void) {
+static double offset_of(const nodis_node *scroll) {
     double y = 0;
-    nodis_node_get_number(page()->list_view, "offset_y", &y);
+    nodis_node_get_number(scroll, "offset_y", &y);
     return y;
 }
-static int written;
-static double first_ms; /* as refresh_ms, for rows that are new */
-static void start_measuring(void) {
+static void at_many(void) {
     printf("the first time: %.1f ms\n", longest_pass_ms());
-    CHECK(nodis_node_child_count(page()->rows.box) == MANY);
-    first_ms = 1e9;
+    CHECK(total_has(list(), "|1,000 models") && page_is(list(), "Page 1 of 20"));
+    CHECK(nodis_node_child_count(list()->rows) == 50 && !strncmp(rows_in(list()), " model-0002 model-0003 ", 23));
+    lab_num(page()->list_view, "offset_y", 0);
 }
-static int are_written(void) {
-    if (!is_list()) return 0;
-    if (written) first_ms = SDL_min(first_ms, longest_pass_ms());
-    if (written++ >= 5) return 1;
-    lab_rows_clear(&page()->rows);
-    lab_rows_show(&page()->rows, app->status->models->count);
-    measure_passes();
-    return 0;
+
+static void sort_list(int i) { (void)i, activate(list()->titles[4], SDLK_RETURN); }
+static void turn_list(int i) { activate(i % 2 ? list()->previous : list()->next, SDLK_RETURN); }
+static void search_list(int i) { search_in(list(), i % 2 ? "model" : "9"); }
+static void select_list(int i) {
+    lab_str(list()->search, "value", "");
+    if (i % 2) activate(list()->clear, SDLK_RETURN);
+    else activate(list()->all, SDLK_SPACE);
 }
-static void at_measured(void) {
-    printf("%d models: the longest pass is %.1f ms when the rows are new, %.1f ms at a refresh\n", MANY, first_ms,
-           refresh_ms());
-    CHECK(first_ms < SMOOTH_MS && refresh_ms() < SMOOTH_MS);
-    lab_rows_focus(&page()->rows, "xor");
-    press(SDLK_HOME);
+static void scroll_list(int i) { lab_num(page()->list_view, "offset_y", i % 2 ? 0 : 600); }
+static void menu_page(int i) { lab_app_show_top(app, i % 2 ? LAB_PAGE_MODELS : LAB_PAGE_HOME); }
+static void refresh(int i) { (void)i, lab_backend_refresh(app->backend); }
+static void open_and_close(int i) {
+    if (i % 2) lab_models_page_close(page(), "");
+    else lab_models_page_open(page(), "xor");
 }
-static int is_at_top(void) { return offset() == 0; }
-static void page_down(void) { press(SDLK_PAGEDOWN); }
-static int is_a_page_down(void) { return offset() == nodis_node_rect(page()->list_view).h - 24; }
-static void press_end(void) { press(SDLK_END); }
-static int is_at_end(void) { return offset() > 20000; }
-static void press_enter(void) {
-    CHECK(has_focus(row("xor"))); /* (scrolling leaves it) */
-    press(SDLK_RETURN);
+static int list_acted(void) {
+    static const act acts[] = {{"sorting", sort_list},     {"another page", turn_list}, {"searching", search_list},
+                               {"selecting", select_list}, {"scrolling", scroll_list},  {"the side menu", menu_page},
+                               {"a status", refresh},      {"a model, and back", open_and_close}};
+    return all_done(acts, COUNT(acts));
 }
+static void open_xor(void) { lab_models_page_open(page(), "xor"); }
+
 static void at_many_versions(void) {
     CHECK(app->status->model->version_count == VERSIONS);
-    CHECK(has(one()->cards[LAB_MODEL_VERSIONS].title, "|Saved versions (100)"));
-    CHECK(nodis_node_child_count(one()->versions.box) == VERSIONS);
-    start_refreshes();
+    CHECK(says(one()->tab[LAB_MODEL_VERSIONS], "title", "Versions (100)"));
+    CHECK(has(one()->hero.facts, " with its 100 versions)"));
+    to_versions();
 }
-static void at_versions_measured(void) {
-    printf("%d versions: the longest pass is %.1f ms at a refresh\n", VERSIONS, refresh_ms());
-    CHECK(refresh_ms() < SMOOTH_MS);
-    click(action(LAB_MODEL_DELETE));
+static void at_first_versions(void) {
+    CHECK(nodis_node_child_count(one()->versions.table.rows) == 50);
+    CHECK(page_is(&one()->versions.table, "Page 1 of 2") && total_has(&one()->versions.table, "|100 saved versions"));
 }
+static void sort_versions(int i) { (void)i, activate(one()->versions.table.titles[0], SDLK_RETURN); }
+static void turn_versions(int i) {
+    activate(i % 2 ? one()->versions.table.previous : one()->versions.table.next, SDLK_RETURN);
+}
+static void search_versions(int i) { search_in(&one()->versions.table, i % 2 ? "" : "stage9"); }
+static void turn_tabs(int i) {
+    lab_focus(one()->tabs);
+    press(i % 2 ? SDLK_LEFT : SDLK_RIGHT);
+}
+static void scroll_model(int i) { lab_num(one()->scroll, "offset_y", i % 2 ? 0 : 600); }
+static int model_acted(void) {
+    static const act acts[] = {{"sorting versions", sort_versions}, {"their other page", turn_versions},
+                               {"searching them", search_versions}, {"another tab", turn_tabs},
+                               {"scrolling", scroll_model},         {"a status", refresh}};
+    return all_done(acts, COUNT(acts));
+}
+static void ask_to_delete(void) { activate(action(LAB_MODEL_DELETE), SDLK_RETURN); }
 static void at_long_question(void) {
     CHECK(question_has("|Delete the model xor?|Its 100 saved versions are deleted too: @"));
     CHECK(question_has(" and 90 more. This cannot be undone.|Cancel|Delete"));
     answer(0);
-    close_window();
 }
+static int is_not_asked(void) { return !one()->changer.agreed; }
+
+/* The side menu opens the list, at its first page and its top, whatever the page showed; also from another page. */
+static void leave_by_menu(void) {
+    lab_num(one()->scroll, "offset_y", 300);
+    click(app->sidemenu.entries[LAB_PAGE_MODELS].button);
+}
+static int is_first_view(void) {
+    return app->pages.current == LAB_PAGE_MODELS && is_list() && page_is(list(), "Page 1 of 20") &&
+           offset_of(page()->list_view) == 0;
+}
+static void at_first_view(void) {
+    CHECK(in_window(page()->head) && !in_window(one()->view));
+    activate(list()->next, SDLK_RETURN);
+}
+static int is_page_two(void) { return page_is(list(), "Page 2 of 20"); }
+static void scroll_and_leave(void) {
+    lab_num(page()->list_view, "offset_y", 500);
+    click(app->sidemenu.entries[LAB_PAGE_MODELS].button);
+}
+static void open_version(void) { lab_models_page_open(page(), "xor@first"); }
+static int is_first_version(void) { return is_open("xor@first"); }
+static void go_home(void) { click(app->sidemenu.entries[LAB_PAGE_HOME].button); }
+static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
 
 /* --------------------------------------------------- steps: all about one */
 
-/* every layer, and every setting, as `show --full` prints them */
-static void check_structure(const char *name) {
+/* every layer as `show --full` prints it, on the first tab */
+static void check_layers(const char *name) {
     const lab_model *m = app->status->model;
     const char *const show[] = {"-m", name, "show", "--full", NULL};
-    char want[300], value[200], count[32];
+    char want[300], count[32], number[16];
     size_t i;
     run_in_music(show);
-    CHECK(m->layer_count == nodis_node_child_count(one()->layers.box) && m->layer_count > 0);
+    CHECK(m->layer_count == nodis_node_child_count(one()->layers.rows) && m->layer_count > 0);
     for (i = 0; i < m->layer_count; i++) {
         lab_format_count(m->layers[i].params, count, sizeof count);
-        snprintf(want, sizeof want, "|%d  %s%s%s", (int)i, m->layers[i].description, count[0] ? "|" : "", count);
-        CHECK(has(body(LAB_MODEL_LAYERS), want));
+        snprintf(number, sizeof number, "%d", (int)i);
+        snprintf(want, sizeof want, "|%s|%s|%s", number, m->layers[i].description, count);
+        CHECK(same_text(texts(row_in(&one()->layers, number)), want));
         if (m->layers[i].params)
             snprintf(want, sizeof want, "[layer %d]  %-58s %lld params", (int)i, m->layers[i].description,
                      m->layers[i].params);
         else snprintf(want, sizeof want, "[layer %d]  %s\n", (int)i, m->layers[i].description);
         CHECK(cli_says(want));
     }
-    CHECK(m->setting_count >= 24);
-    for (i = 0; i < 24; i++) { /* those of training */
-        value_in(body(LAB_MODEL_SETTINGS), m->settings[i].name, value, sizeof value);
-        snprintf(want, sizeof want, " %-13s %s\n", m->settings[i].name, value);
-        CHECK(value[0] && cli_says(want));
-    }
     snprintf(want, sizeof want, "parameters   %lld\n", m->about.params);
     CHECK(cli_says(want));
 }
 
+/* every setting, each with a button if it may be changed */
+static void check_settings(const char *name, int may_change) {
+    const lab_model *m = app->status->model;
+    const char *const show[] = {"-m", name, "show", "--full", NULL};
+    char value[200], want[300];
+    size_t i;
+    run_in_music(show);
+    CHECK(m->setting_count >= 24 && nodis_node_child_count(one()->settings.rows) == m->setting_count);
+    for (i = 0; i < 24; i++) { /* those of training */
+        nodis_node *n = row_in(&one()->settings, m->settings[i].name);
+        value_in(n, m->settings[i].name, value, sizeof value);
+        snprintf(want, sizeof want, " %-13s %s\n", m->settings[i].name, value);
+        CHECK(value[0] && cli_says(want));
+            CHECK(!strcmp(nodis_node_tag(nodis_node_last_child(n)), may_change ? "button" : "none"));
+        if (may_change) CHECK(says(nodis_node_last_child(n), "text", "Edit"));
+    }
+}
+
 static void at_xor(void) {
+    const lab_model *m = app->status->model;
+    const lab_stored *x = &m->about;
+    char want[600], size[48], total[48], when[32];
+    CHECK(says(one()->hero.title, "text", "xor") && !texts(one()->hero.marks)[0]);
+    lab_format_bytes(x->size, size, sizeof size);
+    lab_format_bytes(total_of("xor"), total, sizeof total);
+    lab_format_time(x->changed, when, sizeof when);
+    snprintf(want, sizeof want, "|13 parameters · %s (%s with its 2 versions) · loss %.6g · val loss %.6g · made by j2"
+                                " · owner sam · changed %s", size, total, x->loss, x->val, when);
+    if (isnan(x->loss)) snprintf(want, sizeof want, "|13 parameters · %s (%s with its 2 versions) · made by j2 · owner "
+                                                    "sam · changed %s", size, total, when);
+    CHECK(same_text(texts(one()->hero.facts), want));
+    CHECK(m->layer_count == 4 && says(one()->tab[LAB_MODEL_LAYERS], "title", "Layers (4)"));
+    CHECK(says(one()->tab[LAB_MODEL_VERSIONS], "title", "Versions (2)"));
+    CHECK(says(one()->tab[LAB_MODEL_JOBS], "title", "Jobs (2)"));
+    check_layers("xor");
+    CHECK(!(nodis_node_state(one()->details) & NODIS_STATE_OPEN)); /* (closed at first) */
+    CHECK(has(one()->lines, "|Input|2 (2 values per sample)|"));
+    CHECK(has(one()->lines, "|Outputs|1|Training steps|4|Optimizer state|SGD's velocity"));
+    CHECK(has(one()->lines, "|Kept|on the server|Changes|"));
+    CHECK(cli_says("2 (2 value(s) per sample)") && cli_says("steps        4 "));
+    to_versions();
+}
+/* the newest first, each with what its job ended with */
+static void at_versions(void) {
     const lab_model *m = app->status->model;
     char want[400], size[48], when[32];
     size_t i;
-    CHECK(says(one()->title, "text", "xor") && !texts(one()->marks)[0]);
-    check_structure("xor");
-    CHECK(has(body(LAB_MODEL_ABOUT), "|Parameters|13|"));
-    CHECK(has(body(LAB_MODEL_ABOUT), "|Input|2 (2 values per sample)|"));
-    CHECK(has(body(LAB_MODEL_ABOUT), "|Outputs|1|Training steps|4|Optimizer state|SGD's velocity"));
-    CHECK(cli_says("2 (2 value(s) per sample)") && cli_says("steps        4 "));
-    CHECK(has(body(LAB_MODEL_SETTINGS), "|normalize|none"));
-    /* the versions, the newest first, each with what its job ended with */
-    CHECK(m->version_count == 2 && !strcmp(m->versions[0].name, "xor@second"));
+    CHECK(m->version_count == 2 && same_text(rows_in(&one()->versions.table), " xor@second xor@first"));
     for (i = 0; i < m->version_count; i++) {
         const lab_stored *x = &m->versions[i];
         lab_format_bytes(x->size, size, sizeof size);
         lab_format_time(x->changed, when, sizeof when);
         CHECK(!isnan(x->loss) && !isnan(x->val));
-        snprintf(want, sizeof want, "|%s|%s|loss %.6g · val loss %.6g · %s · made by %s", x->name, size, x->loss,
-                 x->val, when, x->made_by);
-        CHECK(has(body(LAB_MODEL_VERSIONS), want));
+        snprintf(want, sizeof want, "|%s|%.6g|%.6g|%s|sam|%s|%s", x->name, x->loss, x->val, size, x->made_by, when);
+        CHECK(has(row_in(&one()->versions.table, x->name), want));
         cli_in_music("--json", "jobs", "show", x->made_by);
         CHECK(cli_says(x->name) && cli_has_result("loss", x->loss) && cli_has_result("val_loss", x->val));
     }
     cli_in_music("models", "list", NULL, NULL);
     CHECK(cli_says("  xor@first ") && cli_says("  xor@second "));
-    /* the jobs, the oldest first */
+    to_model_jobs();
+}
+/* the newest first */
+static void at_model_jobs(void) {
+    const lab_model *m = app->status->model;
+    char want[400], when[32];
+    size_t i;
     cli_in_music("status", "xor", NULL, NULL);
-    CHECK(m->job_count == 2);
+    CHECK(m->job_count == 2 && same_text(rows_in(&one()->jobs), " j2 j1"));
     for (i = 0; i < m->job_count; i++) {
         const lab_model_job *j = &m->jobs[i];
+        lab_format_time(j->created, when, sizeof when);
         CHECK(cli_says(j->id) && cli_says(j->version) && cli_says(j->dataset));
-        snprintf(want, sizeof want, "|%s|succeeded|train · %s · saved %s · done in ", j->id, j->dataset, j->version);
-        CHECK(has(body(LAB_MODEL_JOBS), want));
+        snprintf(want, sizeof want, "|%s|train|succeeded|done in ", j->id);
+        CHECK(has(row_in(&one()->jobs, j->id), want) && has(row_in(&one()->jobs, j->id), when));
+        CHECK(has(row_in(&one()->jobs, j->id), j->version) && has(row_in(&one()->jobs, j->id), j->dataset));
     }
-    CHECK(!strcmp(m->jobs[0].version, "@first"));
-    click(lab_rows_find(&one()->versions, "xor@second"));
+    CHECK(!strcmp(m->jobs[0].version, "@second") && m->jobs[0].created >= m->jobs[1].created);
+    activate(one()->jobs.titles[0], SDLK_RETURN); /* by their numbers */
 }
+static int is_by_job(void) { return is_title(&one()->jobs, 0, "Job ↑"); }
+static void at_by_job(void) {
+    CHECK(same_text(rows_in(&one()->jobs), " j1 j2"));
+    to_settings();
+}
+static void at_settings(void) {
+    check_settings("xor", 1);
+    CHECK(has(row_in(&one()->settings, "normalize"), "|normalize|none|Edit"));
+    to_versions();
+}
+static void click_second_version(void) { activate(part_in(&one()->versions.table, "xor@second", 1), SDLK_RETURN); }
 static int is_second(void) { return is_open("xor@second"); }
 static void at_version(void) {
-    CHECK(says(one()->title, "text", "xor@second") && has_focus(one()->back));
-    CHECK(!in_window(one()->cards[LAB_MODEL_VERSIONS].panel) && has(body(LAB_MODEL_ABOUT), "|Its last training|loss "));
-    check_structure("xor@second");
+    CHECK(says(one()->hero.title, "text", "xor@second") && has_focus(one()->back));
+    CHECK(same_text(texts(one()->way), "|Models|›|xor|›|@second"));
+    CHECK(!in_window(one()->tab[LAB_MODEL_VERSIONS]) && has(one()->hero.facts, " · loss ") &&
+          !strstr(texts(one()->hero.facts), "with its"));
+    check_layers("xor@second");
     /* it stays as it is, but for other models that are made of it */
     CHECK(in_window(action(LAB_MODEL_LOAD)) && in_window(action(LAB_MODEL_COPY)) && in_window(action(LAB_MODEL_GROW)));
     CHECK(in_window(action(LAB_MODEL_DOWNLOAD)) && in_window(action(LAB_MODEL_DELETE)));
     CHECK(!in_window(action(LAB_MODEL_RENAME)) && !in_window(action(LAB_MODEL_REINIT)));
-    CHECK(!in_window(action(LAB_MODEL_DELETE_LATEST)) && !in_window(one()->settings.view));
-    press(SDLK_RETURN); /* back to the model, */
+    CHECK(!in_window(action(LAB_MODEL_DELETE_LATEST)));
+    to_settings();
+}
+static void at_version_settings(void) {
+    check_settings("xor@second", 0);
+    activate(one()->to_model, SDLK_RETURN); /* back to the model, */
 }
 static void at_xor_again(void) {
+    CHECK(same_text(texts(one()->way), "|Models|›|xor") && in_window(one()->tab[LAB_MODEL_VERSIONS]));
+    CHECK(has_focus(one()->back));
     press(SDLK_RETURN); /* and to the list */
 }
 static void open_names(void) {
-    CHECK(has_focus(row("xor")));
-    click(row("names"));
+    CHECK(has_focus(link("xor")));
+    activate(link("names"), SDLK_RETURN);
 }
 static void at_names(void) {
-    const nodis_node *about = body(LAB_MODEL_ABOUT);
-    check_structure("names");
-    CHECK(has(about, "|Input|text: character ids, any number of them, one item per line|"));
-    CHECK(has(about, "|Vocabulary|96 characters|In one line|text 8 -> embed 8 -> block 8 -> block 8 -> out 96|"));
+    check_layers("names");
+    CHECK(has(one()->lines, "|Input|text: character ids, any number of them, one item per line|"));
+    CHECK(has(one()->lines,
+              "|Vocabulary|96 characters|In one line|text 8 -> embed 8 -> block 8 -> block 8 -> out 96|"));
     CHECK(cli_says("one item per line") && cli_says("96 characters") &&
           cli_says("text 8 -> embed 8 -> block 8 -> block 8 -> out 96"));
-    CHECK(has(body(LAB_MODEL_SETTINGS), "|length|none|temperature|none|end|-|chat-user|-|chat-agent|-"));
-    CHECK(has(body(LAB_MODEL_VERSIONS), "|No saved versions") && has(body(LAB_MODEL_JOBS), "|No jobs"));
-    CHECK(!in_window(action(LAB_MODEL_DELETE_LATEST)) && has(about, "|Made by|no job|"));
+    CHECK(!in_window(action(LAB_MODEL_DELETE_LATEST)) && has(one()->hero.facts, " · made by no job · "));
+    CHECK(!strstr(texts(one()->hero.facts), "with its"));
+        CHECK(says(one()->tab[LAB_MODEL_VERSIONS], "title", "Versions (0)"));
+    to_settings();
+}
+static void at_names_settings(void) {
+    static const char *const rows[] = {"length|none", "temperature|none", "end|-", "chat-user|-", "chat-agent|-"};
+    size_t i;
+    for (i = 0; i < COUNT(rows); i++) CHECK(has(one()->settings.rows, rows[i]));
+    to_versions();
+}
+static int is_no_version(void) { return is_laid_out(one()->versions.table.none); }
+static void at_no_version(void) {
+    CHECK(has(one()->versions.table.none, "|No saved versions"));
+    to_model_jobs();
+}
+static int is_no_job(void) { return is_laid_out(one()->jobs.none); }
+static void at_no_job(void) {
+    CHECK(has(one()->jobs.none, "|No jobs"));
     close_window();
 }
 
@@ -385,9 +686,8 @@ static int exists(const char *model) {
 static void load_xor(void) { click(action(LAB_MODEL_LOAD)); }
 static int is_loaded(void) { return said("xor is the loaded model now"); }
 static void at_loaded(void) {
-    CHECK(app->topbar.model && says(app->topbar.model, "text", "Model: xor") && has(one()->marks, "|loaded"));
+    CHECK(app->topbar.model && says(app->topbar.model, "text", "Model: xor") && has(one()->hero.marks, "|loaded"));
     CHECK(!in_window(action(LAB_MODEL_LOAD)) && in_window(action(LAB_MODEL_UNLOAD)));
-    CHECK(has(row("xor"), "|xor|loaded|"));
     click(action(LAB_MODEL_COPY));
 }
 static void type_copy(void) {
@@ -404,7 +704,7 @@ static void type_other(void) { /* (one of this name is there, and nobody said th
 static int is_copied(void) { return said("xor is copied as lab-copy"); }
 static void at_copied(void) {
     cli_in_music("models", "copy", "xor", "cli-copy");
-    CHECK(same_models("lab-copy", "cli-copy") && has(row("lab-copy"), "|13 parameters · 0 versions · sam"));
+    CHECK(same_models("lab-copy", "cli-copy") && stored("lab-copy") && !stored("lab-copy")->versions);
     click(action(LAB_MODEL_RENAME));
 }
 static void type_rename(void) {
@@ -414,7 +714,7 @@ static void type_rename(void) {
 }
 static int is_renamed(void) { return is_open("xor-2") && said("xor is renamed to xor-2"); }
 static void at_renamed(void) {
-    CHECK(says(app->topbar.model, "text", "Model: xor-2") && has(one()->marks, "|loaded"));
+    CHECK(says(app->topbar.model, "text", "Model: xor-2") && has(one()->hero.marks, "|loaded"));
     CHECK(exists("xor-2") && exists("xor-2@first") && exists("xor-2@second") && !exists("xor"));
     click(action(LAB_MODEL_REINIT));
 }
@@ -428,28 +728,47 @@ static void set_rate(void) {
     static const char *const same[] = {"-m", "cli-copy", "reinit", "7", NULL};
     run_in_music(same);
     CHECK(same_models("xor-2", "cli-copy"));
-    lab_str(one()->settings.key, "value", "lr");
-    lab_setform_reset(&one()->settings);
-    CHECK(is_wide_enough(one()->settings.value));
-    CHECK(says(one()->settings.value, "value", "0.5") && has(one()->settings.hint, "|A number"));
-    lab_str(one()->settings.value, "value", "much");
-    lab_focus(one()->settings.set);
+    to_settings();
+}
+static void edit_rate(void) { activate(nodis_node_last_child(row_in(&one()->settings, "lr")), SDLK_RETURN); }
+static void type_wrong_rate(void) {
+    CHECK(has(app->form.dialog, "|Edit lr|") && has(app->form.dialog, "|A number|"));
+    CHECK(says(app->form.fields[0], "value", "0.5") && has_focus(app->form.fields[0]) && can_send());
+    fill(0, "much");
     press(SDLK_RETURN);
 }
-static int is_set_refused(void) { return !one()->waiting && strstr(texts(one()->outcome), "lr") != NULL; }
+/* the dialog says why, and stays */
+static int is_set_refused(void) { return is_form() && !app->form.is_waiting && strstr(texts(app->form.note), "lr"); }
 static void set_right(void) {
-    CHECK(says(one()->settings.value, "value", "much"));
-    lab_str(one()->settings.value, "value", "0.25");
-    lab_focus(one()->settings.value);
+    const char *const same[] = {cli_program, "--profile", "gpu", "--project", "music", "-m", "cli-copy", "set",
+                                "lr", "much", NULL};
+    int code = 0;
+    char *text = run_program(same, NULL, &code);
+    CHECK(code != 0 && text && strstr(text, "lr"));
+    SDL_free(text);
+    CHECK(says(app->form.fields[0], "value", "much") && has(row_in(&one()->settings, "lr"), "|lr|0.5|Edit"));
+    fill(0, "0.25");
     press(SDLK_RETURN);
 }
-static int is_set(void) { return said("lr is changed"); }
+static int is_set(void) { return is_form_gone() && said("lr is changed"); }
 static void at_set(void) {
     static const char *const same[] = {"-m", "cli-copy", "set", "lr", "0.25", NULL};
     run_in_music(same);
-    CHECK(same_models("xor-2", "cli-copy") && has(body(LAB_MODEL_SETTINGS), "|lr|0.25|"));
-    lab_focus(action(LAB_MODEL_DELETE_LATEST)); /* (it is above what shows) */
+    CHECK(same_models("xor-2", "cli-copy") && has(row_in(&one()->settings, "lr"), "|lr|0.25|Edit"));
+    CHECK(are_settings()); /* (it is still this tab) */
+    activate(nodis_node_last_child(row_in(&one()->settings, "optimizer")), SDLK_RETURN);
+}
+static void type_optimizer(void) {
+    CHECK(has(app->form.dialog, "|Edit optimizer|") && has(app->form.dialog, "|sgd, adam or adamw|"));
+    fill(0, "adam");
     press(SDLK_RETURN);
+}
+static int is_optimizer(void) { return is_form_gone() && said("optimizer is changed"); }
+static void at_optimizer(void) {
+    static const char *const same[] = {"-m", "cli-copy", "set", "optimizer", "adam", NULL};
+    run_in_music(same);
+    CHECK(same_models("xor-2", "cli-copy"));
+    activate(action(LAB_MODEL_DELETE_LATEST), SDLK_RETURN);
 }
 static void at_latest_question(void) {
     CHECK(question_has("|Delete the latest state of xor-2?|xor-2 as it is now is deleted. It goes on from its newest "
@@ -461,7 +780,15 @@ static int is_latest_gone(void) {
 }
 static void at_latest_gone(void) {
     CHECK(same_models("xor-2", "xor-2@second") && exists("xor-2@first"));
-    click(lab_rows_find(&one()->versions, "xor-2@first"));
+    to_versions();
+}
+static void menu_first(void) {
+    open_menu(&one()->versions, "xor-2@first");
+}
+static void see_first(void) {
+    CHECK(same_text(menu_texts(), "|Load|Copy…|Grow…|Download…|Delete…"));
+    press(SDLK_ESCAPE);
+    activate(part_in(&one()->versions.table, "xor-2@first", 1), SDLK_RETURN);
 }
 static int is_first(void) { return is_open("xor-2@first"); }
 static void delete_version(void) { click(action(LAB_MODEL_DELETE)); }
@@ -470,11 +797,11 @@ static void at_version_question(void) {
                        "versions stay. This cannot be undone.|Cancel|Delete"));
     answer(1);
 }
-static int is_notice(const char *text) { return is_list() && !strcmp(texts(page()->notice), text); }
-static int is_version_gone(void) { return is_notice("|xor-2@first is deleted"); }
+static int is_notice(const char *text) { return is_list() && outcome_of(&page()->changer, text); }
+static int is_version_gone(void) { return is_notice("xor-2@first is deleted"); }
 static void open_last(void) {
-    CHECK(!exists("xor-2@first") && exists("xor-2@second") && exists("xor-2") && has(row("xor-2"), "1 version ·"));
-    click(row("xor-2"));
+    CHECK(!exists("xor-2@first") && exists("xor-2@second") && exists("xor-2") && has(row("xor-2"), "|1 version|"));
+    activate(link("xor-2"), SDLK_RETURN);
 }
 static int is_last(void) { return is_open("xor-2"); }
 static void delete_model(void) { click(action(LAB_MODEL_DELETE)); }
@@ -483,13 +810,12 @@ static void refuse(void) {
                        "Cancel|Delete"));
     answer(0);
 }
-static int is_not_asked(void) { return one()->asked == LAB_MODEL_ACTION_COUNT; }
 static void delete_again(void) {
-    CHECK(exists("xor-2") && !one()->waiting);
+    CHECK(exists("xor-2") && !one()->changer.waiting);
     delete_model();
 }
 static void agree(void) { answer(1); }
-static int is_model_gone(void) { return is_notice("|xor-2 is deleted"); }
+static int is_model_gone(void) { return is_notice("xor-2 is deleted"); }
 static void at_model_gone(void) {
     CHECK(!exists("xor-2") && !exists("xor-2@second") && app->topbar.model == NULL);
     close_window();
@@ -497,7 +823,7 @@ static void at_model_gone(void) {
 
 /* ----------------------------------------------------- steps: grow, versions */
 
-static void click_names(void) { click(row("names")); }
+static void click_names(void) { activate(link("names"), SDLK_RETURN); }
 static void click_grow(void) { click(action(LAB_MODEL_GROW)); }
 static void type_blocks(void) {
     CHECK(can_send());
@@ -521,28 +847,29 @@ static void at_made(void) {
 static void type_one(void) { press(SDLK_RETURN); }
 static int is_grown(void) { return said("names has more blocks now"); }
 static void at_grown(void) {
-    CHECK(has(body(LAB_MODEL_ABOUT), "|text 8 -> embed 8 -> block 8 x3 -> out 96|"));
+    CHECK(has(one()->lines, "|text 8 -> embed 8 -> block 8 x3 -> out 96|"));
     lab_models_page_open(page(), "xor");
 }
-static void click_second(void) { click(lab_rows_find(&one()->versions, "xor@second")); }
 static void load_version(void) { click(action(LAB_MODEL_LOAD)); }
 static int is_version_loaded(void) { return said("xor@second is the loaded model now"); }
 static void at_version_loaded(void) {
-    CHECK(says(app->topbar.model, "text", "Model: xor@second") && has(row("xor"), "|xor|loaded|"));
-    CHECK(!strstr(texts(row("names")), "loaded"));
+    CHECK(says(app->topbar.model, "text", "Model: xor@second"));
     click(action(LAB_MODEL_UNLOAD));
 }
 static int is_unloaded(void) { return said("No model is loaded now"); }
 static void at_unloaded(void) {
-    CHECK(app->topbar.model == NULL && !texts(one()->marks)[0]);
+    CHECK(app->topbar.model == NULL && !texts(one()->hero.marks)[0]);
     /* somebody else deletes what is open */
     cli_in_music("models", "delete", "xor", NULL);
     lab_backend_refresh(app->backend);
 }
-static int is_gone(void) { return strstr(texts(one()->outcome), "has no model named xor@second") != NULL; }
+static int is_gone(void) { return strstr(texts(one()->changer.outcome), "has no model named xor@second") != NULL; }
 static void at_gone(void) {
-    CHECK(!in_window(one()->cards[LAB_MODEL_ABOUT].panel) && !in_window(action(LAB_MODEL_LOAD)));
-    CHECK(nodis_node_child_count(page()->rows.box) == 3);
+    CHECK(!in_window(one()->known) && !in_window(action(LAB_MODEL_LOAD)));
+    click(one()->back);
+}
+static void at_without_xor(void) {
+    CHECK(same_text(rows_in(list()), " cli-big lab-big names"));
     close_window();
 }
 
@@ -574,7 +901,7 @@ static void type_path(void) {
     press(SDLK_RETURN);
 }
 static int is_downloaded(void) {
-    return is_form_gone() && !strncmp(texts(one()->outcome), "|names is downloaded to ", 24);
+    return is_form_gone() && !strncmp(texts(one()->changer.outcome), "|names is downloaded to ", 24);
 }
 static void at_downloaded(void) {
     char path[1024], *all;
@@ -591,7 +918,7 @@ static void at_downloaded(void) {
     click_download();
 }
 static void type_half(void) {
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     fill_path("half.nmz");
     press(SDLK_RETURN);
 }
@@ -602,7 +929,7 @@ static void at_half(void) {
 static void type_there(void) { fill_path("half.nmz"); }
 static int is_there(void) { return !can_send() && !strcmp(texts(app->form.note), "|This file is there already"); }
 static void replace(void) {
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     lab_focus(app->form.fields[1]);
     press(SDLK_SPACE);
     press(SDLK_TAB);
@@ -621,7 +948,7 @@ static void at_replaced(void) {
 }
 /* it is stopped at once */
 static void type_stopped(void) {
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     fill_path("stopped.nmz");
 }
 static int is_typed(void) {
@@ -634,7 +961,7 @@ static void stop(void) {
     click(app->form.cancel);
 }
 static void at_stopped(void) {
-    CHECK(!app->form.is_waiting && !texts(one()->outcome)[0] && !SDL_GetPathInfo(target, NULL));
+    CHECK(!app->form.is_waiting && !texts(one()->changer.outcome)[0] && !SDL_GetPathInfo(target, NULL));
     click_download();
 }
 static void type_nowhere(void) {
@@ -649,12 +976,17 @@ static void check_rights(int make, int change, int is_open_xor) {
     CHECK(in_window(action(LAB_MODEL_LOAD)) && in_window(action(LAB_MODEL_DOWNLOAD)));
     CHECK(in_window(action(LAB_MODEL_COPY)) == make && in_window(action(LAB_MODEL_GROW)) == make);
     CHECK(in_window(action(LAB_MODEL_RENAME)) == change && in_window(action(LAB_MODEL_REINIT)) == change);
-    CHECK(in_window(action(LAB_MODEL_DELETE)) == change && in_window(one()->settings.view) == change);
+    CHECK(in_window(action(LAB_MODEL_DELETE)) == change);
     CHECK(in_window(action(LAB_MODEL_DELETE_LATEST)) == (change && is_open_xor));
-    CHECK(in_window(page()->new_model) == make);
 }
 static void at_reader_list(void) {
     CHECK(says(app->topbar.role, "text", "reader · gpu") && !in_window(page()->new_model));
+    CHECK(!in_window(list()->all) && !strcmp(nodis_node_tag(part_in(list(), "xor", 0)), "none"));
+    open_menu(models(), "xor");
+}
+static void at_reader_menu(void) {
+    CHECK(same_text(menu_texts(), "|Load|Download…"));
+    press(SDLK_ESCAPE);
     click_xor();
 }
 static void at_reader(void) {
@@ -674,7 +1006,20 @@ static int program_is_refused(const char *a, const char *b, const char *c, const
 static void at_reader_loaded(void) {
     CHECK(program_is_refused("models", "copy", "xor", "mine") && program_is_refused("models", "rename", "xor", "mine"));
     CHECK(program_is_refused("models", "delete", "xor", NULL));
+    to_settings();
+}
+static void at_reader_settings(void) {
+    check_settings("xor", 0);
     close_window();
+}
+static void at_trainer_list(void) {
+    CHECK(in_window(page()->new_model) && !in_window(list()->all));
+    open_menu(models(), "xor");
+}
+static void at_trainer_menu(void) {
+    CHECK(same_text(menu_texts(), "|Load|Copy…|Grow…|Download…"));
+    press(SDLK_ESCAPE);
+    click_xor();
 }
 static void at_trainer(void) {
     check_rights(1, 0, 1);
@@ -737,36 +1082,58 @@ static void come_back(void) {
 
 static const scenario scenarios[] = {
     {"list", with_music, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, at_list}, {is_xor, go_back}, {is_list, at_list_again}, {is_names, use_default},
-      {is_empty, at_empty}}},
+     {{connected, go_to_page}, {is_list, at_list}, {is_names, go_back}, {is_list, at_list_again},
+      {is_names, use_default}, {is_empty, at_empty}}},
+    {"table", with_twins, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, by_params}, {is_by_params, at_by_params}, {is_by_total, again},
+      {is_by_total_down, at_by_total}, {is_found, at_found}, {is_version_there, at_version_there},
+      {is_old_first, close_window}}},
+    {"actions", with_twins, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, menu_old}, {is_menu, load_old}, {is_done, at_old_loaded},
+      {is_menu, unload_old}, {is_done, at_old_unloaded}, {is_menu, reinit_old}, {is_form, type_seven},
+      {is_done, at_old_reinit}, {is_menu, download_old}, {is_form, type_old_path}, {is_done, at_old_downloaded},
+      {is_version_there, menu_version}, {is_menu, at_version_menu}, {are_selected, latest_of_both},
+      {is_asked, agree_both}, {is_done, select_three}, {are_selected, delete_three}, {is_asked, agree_three},
+      {is_done, look}, {is_asked, at_three}}},
     {"many", with_many, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, start_measuring}, {are_written, start_refreshes}, {are_refreshed, at_measured},
-      {is_at_top, page_down}, {is_a_page_down, press_end}, {is_at_end, press_enter}, {is_xor, at_many_versions},
-      {are_refreshed, at_versions_measured}, {is_asked, at_long_question}}},
+     {{connected, go_to_page}, {is_list, at_many}, {list_acted, open_xor}, {is_xor, at_many_versions},
+      {are_versions, at_first_versions}, {model_acted, ask_to_delete}, {is_asked, at_long_question},
+      {is_not_asked, close_window}}},
+    {"menu", with_many, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_xor}, {is_xor, leave_by_menu}, {is_first_view, at_first_view},
+      {is_page_two, scroll_and_leave}, {is_first_view, open_version}, {is_first_version, go_home},
+      {is_home, leave_by_menu}, {is_first_view, close_window}}},
     {"details", with_music, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, click_xor}, {is_xor, at_xor}, {is_second, at_version}, {is_xor, at_xor_again},
-      {is_list, open_names}, {is_names, at_names}}},
+     {{connected, go_to_page}, {is_list, click_xor}, {is_xor, at_xor}, {are_versions, at_versions},
+      {are_model_jobs, at_model_jobs}, {is_by_job, at_by_job}, {are_settings, at_settings},
+      {are_versions, click_second_version}, {is_second, at_version}, {are_settings, at_version_settings},
+      {is_xor, at_xor_again}, {is_list, open_names}, {is_names, at_names}, {are_settings, at_names_settings},
+      {is_no_version, at_no_version}, {is_no_job, at_no_job}}},
     {"commands", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_xor}, {is_xor, load_xor}, {is_loaded, at_loaded}, {is_form, type_copy},
       {is_refused, type_other}, {is_copied, at_copied}, {is_form, type_rename}, {is_renamed, at_renamed},
-      {is_form, type_seed}, {is_reinit, set_rate}, {is_set_refused, set_right}, {is_set, at_set},
-      {is_asked, at_latest_question}, {is_latest_gone, at_latest_gone}, {is_first, delete_version},
-      {is_asked, at_version_question}, {is_version_gone, open_last}, {is_last, delete_model}, {is_asked, refuse},
-      {is_not_asked, delete_again}, {is_asked, agree}, {is_model_gone, at_model_gone}}},
+      {is_form, type_seed}, {is_reinit, set_rate}, {are_settings, edit_rate}, {is_form, type_wrong_rate},
+      {is_set_refused, set_right}, {is_set, at_set}, {is_form, type_optimizer}, {is_optimizer, at_optimizer},
+      {is_asked, at_latest_question}, {is_latest_gone, at_latest_gone}, {are_versions, menu_first},
+      {is_menu, see_first}, {is_first, delete_version}, {is_asked, at_version_question}, {is_version_gone, open_last},
+      {is_last, delete_model}, {is_asked, refuse}, {is_not_asked, delete_again}, {is_asked, agree},
+      {is_model_gone, at_model_gone}}},
     {"grow", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_names}, {is_names, click_grow}, {is_form, type_blocks},
-      {is_wrong, type_right}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, click_second},
-      {is_second, load_version}, {is_version_loaded, at_version_loaded}, {is_unloaded, at_unloaded},
-      {is_gone, at_gone}}},
+      {is_wrong, type_right}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, to_versions},
+      {are_versions, click_second_version}, {is_second, load_version}, {is_version_loaded, at_version_loaded},
+      {is_unloaded, at_unloaded}, {is_gone, at_gone}, {is_list, at_without_xor}}},
     {"download", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_names}, {is_names, click_download}, {is_form, type_path},
       {is_downloaded, at_downloaded}, {is_form, type_half}, {is_downloaded, at_half}, {is_form, type_there},
       {is_there, replace}, {is_downloaded, at_replaced}, {is_form, type_stopped}, {is_typed, stop},
       {is_form_gone, at_stopped}, {is_form, type_nowhere}, {is_not_written, close_window}}},
     {"reader", with_reader, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, at_reader_list}, {is_xor, at_reader}, {is_loaded, at_reader_loaded}}},
+     {{connected, go_to_page}, {is_list, at_reader_list}, {is_menu, at_reader_menu}, {is_xor, at_reader},
+      {is_loaded, at_reader_loaded}, {are_settings, at_reader_settings}}},
     {"trainer", with_trainer, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, click_xor}, {is_xor, at_trainer}, {is_form, type_mine},
+     {{connected, go_to_page}, {is_list, at_trainer_list}, {is_menu, at_trainer_menu}, {is_xor, at_trainer},
+      {is_form, type_mine},
       {is_mine_made, open_mine}, {is_mine, at_mine}, {is_names, grow_new}, {is_form, type_no_name},
       {is_bigger, close_window}}},
     {"lost", with_music, LONG_MS, LONG_MS,

@@ -158,6 +158,13 @@ void lab_projects_open(lab_projects *p, const char *name) {
     nodis_node_focus(p->one.back); /* (the row that had it is gone; an open dialog keeps it) */
 }
 
+void lab_projects_leave(lab_projects *p) {
+    if (!p->one.name[0]) return;
+    say(p, "", nodis_window_theme(p->app->win)->text_muted);
+    open_or_close(p, "");
+    choose_view(p, p->app->status);
+}
+
 void lab_projects_close(lab_projects *p, const char *notice) {
     char name[sizeof p->one.name];
     snprintf(name, sizeof name, "%s", p->one.name);

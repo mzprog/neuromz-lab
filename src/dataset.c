@@ -55,14 +55,14 @@ void lab_dataset_open(lab_app *app, const lab_stored *x) {
 enum { DERIVE_FILE = 0, DERIVE_NAME };
 
 static int check_derive(lab_form *f, char *why, size_t n) {
-    const lab_project_view *v = f->user;
+    const lab_items *x = f->user;
     const char *path = lab_form_value(f, DERIVE_FILE), *name = lab_form_value(f, DERIVE_NAME);
     SDL_PathInfo info;
     if (*path && (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)) {
         snprintf(why, n, "There is no such file");
         return -1;
     }
-    if (!strcmp(name, v->items.name)) {
+    if (!strcmp(name, x->name)) {
         snprintf(why, n, "The new one needs another name");
         return -1;
     }
@@ -71,30 +71,31 @@ static int check_derive(lab_form *f, char *why, size_t n) {
 
 static void on_derived(const char *error, void *user) {
     lab_form *f = user;
+    const lab_items *x = f->user;
     char text[300];
     snprintf(text, sizeof text, "%s is made", lab_form_value(f, DERIVE_NAME));
-    if (!error) lab_project_view_end(f->user, NULL, text);
+    if (!error) lab_changer_end(x->changer, NULL, text);
     lab_form_end(f, error);
 }
 
 static void derive(lab_form *f) {
-    const lab_project_view *v = f->user;
+    const lab_items *x = f->user;
     lab_change c = {LAB_CHANGE_DERIVE, NULL, NULL, NULL, 0, 0, NULL};
-    c.name = v->items.name;
+    c.name = x->name;
     c.other = lab_form_value(f, DERIVE_NAME);
     c.value = lab_form_value(f, DERIVE_FILE);
-    c.project = v->name;
+    c.project = x->project;
     lab_backend_change(f->app->backend, &c, on_derived, f);
 }
 
-void lab_dataset_derive(lab_project_view *v, const char *name) {
+void lab_dataset_derive(lab_items *x) {
     static const lab_form_kind kind = {"Derive a dataset", "Derive", "Deriving…", check_derive, derive, NULL};
-    lab_form *f = &v->app->form;
-    char text[400];
+    lab_form *f = &x->changer->app->form;
+    char text[600];
     snprintf(text, sizeof text, "Makes a new dataset from %s. The file is a CSV with a line of names and as many rows: "
                                 "a column of it takes the place of the one of its name, or is added. %s stays as it "
-                                "is.", name, name);
-    lab_form_begin(f, v->app, &kind, v);
+                                "is.", x->name, x->name);
+    lab_form_begin(f, x->changer->app, &kind, x);
     lab_form_say(f, text);
     lab_form_file(f, "File with the columns", "", 1);
     lab_form_input(f, "Name of the new dataset", "");

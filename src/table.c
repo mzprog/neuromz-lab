@@ -19,6 +19,8 @@
 #define SEARCH_WIDTH 220
 #define CHECK_WIDTH 32
 #define MENU_WIDTH 36
+#define BUTTON_WIDTH 64
+#define EDGE 8 /* where there is no checkbox, or no button */
 #define ROW_HEIGHT 36
 #define INDENT 20 /* of what is under another */
 #define FIRST_WIDTH 800 /* until the table is laid out */
@@ -34,10 +36,18 @@ static int is_group(const lab_table *t, size_t i) {
     return i + 1 < t->count && !is_under(t, i) && is_under(t, i + 1);
 }
 static const char *name_of(const lab_table *t, size_t i) { return t->kind->name(t->user, i); }
+static int may_select(const lab_table *t, size_t i) { return t->kind->may_select && t->kind->may_select(t->user, i); }
+static int has_menu(const lab_table *t, size_t i) { return t->kind->has_menu && t->kind->has_menu(t->user, i); }
+
+/* what is before the first column, and after the last */
+static double check_width(const lab_table *t) { return t->kind->may_select ? CHECK_WIDTH : EDGE; }
+static double menu_width(const lab_table *t) {
+    return !t->kind->has_menu ? EDGE : t->kind->button ? BUTTON_WIDTH + EDGE : MENU_WIDTH;
+}
 
 static void read_cell(const lab_table *t, size_t i, size_t column, char *out) {
     out[0] = '\0';
-    t->kind->cell(t->user, i, column, out, TEXT);
+    t->kind->cell(t->user, i, t->kind->columns[column].what, out, TEXT);
 }
 
 size_t lab_table_find(const lab_table *t, const char *name) {
@@ -124,7 +134,9 @@ static void add_entry(const lab_table *t, entry *x, size_t i, const entry *top) 
     x->direction = t->is_descending ? -1 : 1;
     x->number = 0;
     x->text[0] = '\0';
-    if (!t->kind->number(t->user, i, t->sort, &x->number)) read_cell(t, i, t->sort, x->text);
+    if (t->sort < t->kind->column_count &&
+        !t->kind->number(t->user, i, t->kind->columns[t->sort].what, &x->number))
+        read_cell(t, i, t->sort, x->text);
 }
 
 /* Those that the search finds, into `all`; returns how many. What is under a thing is there when that is open, and
@@ -175,7 +187,7 @@ static void arrange(lab_table *t) {
         qsort(sorted, t->shown, sizeof *sorted, in_order);
         for (i = 0; i < t->shown; i++) {
             order[i] = sorted[i]->i;
-            t->selectable += t->kind->may_select(t->user, order[i]) != 0;
+            t->selectable += may_select(t, order[i]) != 0;
         }
         free(t->order);
         t->order = order;
@@ -194,8 +206,8 @@ enum { HAS_CHECKBOX = 1, HAS_MENU = 2, IS_GROUP = 4, IS_UNDER = 8 };
 
 static int shape_of(const lab_table *t, size_t i) {
     int shape = 0;
-    if (t->kind->may_select(t->user, i)) shape |= HAS_CHECKBOX;
-    if (t->kind->has_menu(t->user, i)) shape |= HAS_MENU;
+    if (may_select(t, i)) shape |= HAS_CHECKBOX;
+    if (has_menu(t, i)) shape |= HAS_MENU;
     if (is_group(t, i)) shape |= IS_GROUP;
     if (is_under(t, i)) shape |= IS_UNDER;
     return shape;
@@ -291,21 +303,25 @@ static nodis_node *add_row(lab_table *t, nodis_node *next, size_t i, int shape) 
     lab_check(nodis_node_set_int(row, SHAPE_KEY, shape));
     if (t->kind->open) lab_on_click(row, on_row, t);
     n = lab_node(row, shape & HAS_CHECKBOX ? "checkbox" : "none");
-    lab_num(n, "width", CHECK_WIDTH);
+    lab_num(n, "width", check_width(t));
     lab_num(n, "padding_left", theme->spacing[2]);
     if (shape & HAS_CHECKBOX) lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_check, t));
     for (column = 0; column < t->kind->column_count; column++)
         if (t->widths[column] > 0) add_cell(t, row, column, shape);
     n = lab_node(row, shape & HAS_MENU ? "button" : "none");
-    lab_num(n, "width", MENU_WIDTH);
-    if (shape & HAS_MENU) {
-        lab_num(n, "padding", theme->spacing[1]);
+    lab_num(n, "width", t->kind->button ? BUTTON_WIDTH : menu_width(t));
+    if (shape & HAS_MENU) lab_num(n, "padding", theme->spacing[1]);
+    if (shape & HAS_MENU) lab_on_click(n, on_menu, t);
+    if ((shape & HAS_MENU) && t->kind->button) {
+        lab_str(n, "text", t->kind->button);
+        lab_color(n, "background", theme->surface_alt);
+        lab_color(n, "color", theme->text);
+    } else if (shape & HAS_MENU) {
         lab_num(n, "icon_size", theme->font_large);
         lab_color(n, "background", theme->surface);
         lab_color(n, "color", theme->text_muted);
         lab_str(n, "icon", "ellipsis");
         lab_str(n, "tooltip", "What can be done with it");
-        lab_on_click(n, on_menu, t);
     }
     lab_check(next ? nodis_node_insert_before(t->rows, row, next) : nodis_node_append(t->rows, row));
     return row;
@@ -422,12 +438,12 @@ static void show_selection(lab_table *t) {
     lab_str(t->select_all, "text", text);
     lab_place(t->tools, t->select_all, t->clear, page_count(t) > 1 && t->selected.count < t->selectable);
     lab_place(nodis_node_parent(t->search), t->tools, NULL, t->selected.count > 0);
-    t->kind->selected(t->user);
+    if (t->kind->selected) t->kind->selected(t->user);
 }
 
 static void select_range(lab_table *t, size_t from, size_t to, int on) {
     for (; from < to; from++)
-        if (t->kind->may_select(t->user, t->order[from])) lab_names_set(&t->selected, name_of(t, t->order[from]), on);
+        if (may_select(t, t->order[from])) lab_names_set(&t->selected, name_of(t, t->order[from]), on);
     show_selection(t);
 }
 
@@ -499,7 +515,7 @@ static void on_next(nodis_event *ev, void *user) {
 
 /* What each column gets of a table that is so wide; 1 = other columns show than before. */
 static int share_width(lab_table *t, double width) {
-    double rest = width - CHECK_WIDTH - MENU_WIDTH;
+    double rest = width - check_width(t) - menu_width(t);
     int grow = 0, others = 0;
     size_t i;
     for (i = 0; i < t->kind->column_count; i++) {
@@ -558,7 +574,7 @@ static void build_head(lab_table *t, const nodis_theme *theme) {
     t->head = lab_row(t->panel, "head");
     lab_num(t->head, "min_height", ROW_HEIGHT);
     n = lab_node(t->head, "none"); /* (the checkbox lies in it) */
-    lab_num(n, "width", CHECK_WIDTH);
+    lab_num(n, "width", check_width(t));
     lab_num(n, "padding_left", theme->spacing[2]);
     t->all = lab_node(n, "checkbox");
     lab_str(t->all, "tooltip", "All on this page");
@@ -638,6 +654,28 @@ void lab_table_show(lab_table *t, size_t count) {
     forget_gone(t, &t->opened);
     arrange(t);
     show_page(t);
+}
+
+void lab_table_first_page(lab_table *t) {
+    t->page = 0;
+    if (t->count) show_page(t);
+}
+
+void lab_table_focus(lab_table *t, const char *name) {
+    size_t i = lab_table_find(t, name), k = 0;
+    while (k < t->shown && t->order[k] != i) k++;
+    if (i == t->count || k == t->shown) return;
+    t->page = k / LAB_TABLE_PAGE;
+    show_page(t);
+    /* its name; (not while a dialog is in front: that is no failure) */
+    nodis_node_focus(nodis_node_next_sibling(nodis_node_first_child(lab_table_row(t, name))));
+}
+
+void lab_table_title(nodis_node *tab, const char *name, size_t count) {
+    char number[32], text[64];
+    lab_format_count((long long)count, number, sizeof number);
+    snprintf(text, sizeof text, "%s (%s)", name, number);
+    lab_str(tab, "title", text);
 }
 
 void lab_table_hold(lab_table *t) { t->count = 0; }

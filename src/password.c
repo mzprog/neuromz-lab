@@ -72,26 +72,36 @@ static void open_dialog(lab_password *p, const lab_status *s) {
     lab_focus(p->input);
 }
 
-/* the server took it */
-static void finish(lab_password *p) {
-    char err[1200], text[1300];
-    int save = 0;
-    nodis_node_get_bool(p->save, "checked", &save);
-    if (!save || !lab_backend_save_password(p->app->backend, err, sizeof err)) {
+static void on_saved(const char *error, void *user) {
+    lab_password *p = user;
+    char text[1300];
+    p->is_saving = 0;
+    set_waiting(p, 0);
+    if (!error) {
         close_dialog(p);
         return;
     }
-    snprintf(text, sizeof text, "It connected, but the password is not saved: %s", err);
+    snprintf(text, sizeof text, "It connected, but the password is not saved: %s", error);
     lab_str(p->error, "text", text);
+}
+
+/* the server took it */
+static void finish(lab_password *p) {
+    nodis_node_get_bool(p->save, "checked", &p->is_saving);
+    if (p->is_saving) lab_backend_save_password(p->app->backend, on_saved, p);
+    else close_dialog(p);
 }
 
 void lab_password_show(lab_password *p, struct lab_app *app, const lab_status *s) {
     p->app = app;
     if (!p->dialog) {
         if (s->ask_password) open_dialog(p, s);
-    } else if (p->waiting && s->connection != LAB_CONNECTION_CONNECTING) {
+    } else if (p->waiting && !p->is_saving && s->connection != LAB_CONNECTION_CONNECTING) {
+        if (s->connection == LAB_CONNECTION_CONNECTED) {
+            finish(p);
+            return;
+        }
         set_waiting(p, 0);
-        if (s->connection == LAB_CONNECTION_CONNECTED) finish(p);
-        else lab_str(p->error, "text", s->error);
+        lab_str(p->error, "text", s->error);
     }
 }

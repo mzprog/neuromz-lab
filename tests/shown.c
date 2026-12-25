@@ -1,5 +1,6 @@
 /* shown.c — what the window shows, and that the neuromz program says the same. */
 #include "shown.h"
+#include "ui.h"
 
 #include <SDL3/SDL_keycode.h>
 
@@ -95,14 +96,141 @@ int question_has(const char *want) {
     return 0;
 }
 
-/* ---------------------------------------------- the project that is open */
+/* ------------------------------------------------------------ the changes */
 
-static lab_project_view *project(void) { return &app->projects.one; }
-
-int outcome_is(const char *text) {
+int outcome_of(const lab_changer *c, const char *text) {
     const char *said_there = "";
-    nodis_node_get_string(project()->outcome, "text", &said_there);
-    return !project()->waiting && !project()->agreed && !strncmp(said_there, text, strlen(text)) && said_there[0];
+    nodis_node_get_string(c->outcome, "text", &said_there);
+    return !c->waiting && !c->agreed && !strncmp(said_there, text, strlen(text)) && said_there[0];
+}
+int outcome_is(const char *text) { return outcome_of(&app->projects.one.changer, text); }
+
+/* ------------------------------------------------------------- the tables */
+
+nodis_node *row_in(const lab_table *t, const char *name) {
+    nodis_node *n = lab_table_row(t, name);
+    CHECK(n != NULL);
+    return n;
+}
+
+nodis_node *part_in(const lab_table *t, const char *name, size_t i) {
+    nodis_node *n = nodis_node_first_child(row_in(t, name));
+    while (i--) n = nodis_node_next_sibling(n);
+    return n;
+}
+
+const char *rows_in(const lab_table *t) {
+    static char all[8192];
+    nodis_node *n = nodis_node_first_child(t->rows);
+    size_t used = 0;
+    all[0] = '\0';
+    for (; n && used < sizeof all; n = nodis_node_next_sibling(n))
+        used += (size_t)snprintf(all + used, sizeof all - used, " %s", lab_row_name(n));
+    return all;
+}
+
+void activate(nodis_node *n, SDL_Keycode key) {
+    CHECK(in_window(n));
+    lab_focus(n);
+    press(key);
+}
+
+/* (a key goes to what has the focus when it comes: so the next one waits for this) */
+static lab_table *select_in;
+static const char *const *to_select;
+static int pressed;
+void select_these(lab_table *t, const char *const *names) {
+    select_in = t;
+    to_select = names;
+    pressed = 0;
+}
+int are_selected(void) {
+    if (!*to_select) return 1;
+    if (lab_names_has(&select_in->selected, *to_select)) {
+        to_select++;
+        pressed = 0;
+    } else if (!pressed) {
+        activate(part_in(select_in, *to_select, 0), SDLK_SPACE);
+        pressed = 1;
+    }
+    return 0;
+}
+
+void search_in(lab_table *t, const char *text) {
+    lab_str(t->search, "value", "");
+    lab_focus(t->search);
+    type_text(text);
+}
+
+static int text_is(const nodis_node *n, const char *want) {
+    const char *text = "";
+    nodis_node_get_string(n, "text", &text);
+    return !strcmp(text, want);
+}
+int is_title(const lab_table *t, size_t column, const char *title) { return text_is(t->titles[column], title); }
+int total_has(const lab_table *t, const char *text) { return strstr(texts(t->total), text) != NULL; }
+int page_is(const lab_table *t, const char *text) { return in_window(t->pager) && text_is(t->page_text, text); }
+
+static lab_items *menu_of; /* the table with the open menu */
+void open_menu(lab_items *x, const char *name) {
+    menu_of = x;
+    activate(nodis_node_last_child(row_in(&x->table, name)), SDLK_RETURN);
+}
+int is_menu(void) { return (nodis_node_state(menu_of->menu) & NODIS_STATE_OPEN) != 0; }
+const char *menu_texts(void) { return texts(menu_of->menu); }
+void pick(const char *text) {
+    nodis_node *n = nodis_node_first_child(menu_of->menu);
+    press(SDLK_HOME);
+    for (; n && strcmp(texts(n) + 1, text); n = nodis_node_next_sibling(n)) press(SDLK_DOWN);
+    CHECK(n != NULL);
+    press(SDLK_RETURN);
+}
+
+const char *bulk_texts(const lab_items *x) {
+    static char all[400];
+    const char *after = x->table.selected.count ? strstr(texts(x->table.tools), "|Clear") : NULL;
+    snprintf(all, sizeof all, "%s", after ? after + strlen("|Clear") : "");
+    return all;
+}
+nodis_node *bulk_button(const lab_items *x, lab_change_kind change) {
+    const lab_item_action *a = lab_item_actions(x->kind);
+    size_t i = 0;
+    while (a[i].change != change) i++;
+    CHECK(in_window(x->bulk[i]));
+    return x->bulk[i];
+}
+
+/* --------------------------------- how long a pass of the window's loop takes */
+
+#define TIMES 8
+#define PASSES 25 /* until it is over */
+int all_done(const act *acts, size_t count) {
+    static const act *done; /* (a step asks once more) */
+    static size_t at;
+    static int i, waited;
+    static double least[2] = {1e9, 1e9}; /* there, and back */
+    if (acts == done) return 1;
+    if (waited) {
+        if (++waited < PASSES) return 0;
+        least[i % 2] = SDL_min(least[i % 2], longest_pass_ms());
+        i++;
+    }
+    if (i == TIMES) {
+        printf("  %-22s %5.1f ms, and back %5.1f ms\n", acts[at].what, least[0], least[1]);
+        CHECK(least[0] < SMOOTH_MS && least[1] < SMOOTH_MS);
+        least[0] = least[1] = 1e9;
+        i = 0;
+        at++;
+    }
+    waited = at < count;
+    if (at == count) {
+        at = 0;
+        done = acts;
+        return 1;
+    }
+    acts[at].act(i);
+    measure_passes();
+    return 0;
 }
 
 /* ----------------------------------------------------- the neuromz program */
@@ -126,6 +254,14 @@ const char *cli(const char *a, const char *b, const char *c, const char *d) {
 void cli_free(void) {
     SDL_free(said);
     said = NULL;
+}
+
+void run_in_music(const char *const *more) {
+    const char *args[24] = {cli_program, "--profile", "gpu", "--project", "music"};
+    size_t i;
+    for (i = 5; *more && i < COUNT(args) - 1; i++) args[i] = *more++;
+    args[i] = NULL;
+    cli_run(args);
 }
 
 const char *cli_in_music(const char *a, const char *b, const char *c, const char *d) {

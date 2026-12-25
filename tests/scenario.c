@@ -269,7 +269,8 @@ static int has_number(const char *text, int number) {
 
 /* the user chooses a file here, or is told where it is */
 static int is_about_file(const nodis_node *n) {
-    return n == app->models.one.outcome || (app->form.dialog && app->form.browse && n == app->form.fields[0]);
+    return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
+               (app->form.dialog && app->form.browse && n == app->form.fields[0]);
 }
 
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or

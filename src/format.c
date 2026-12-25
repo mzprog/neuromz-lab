@@ -99,6 +99,11 @@ const char *lab_setting_hint(const char *name) {
     return x ? x->hint : "";
 }
 
+void lab_format_loss(double loss, char *out, size_t n) {
+    if (isnan(loss)) *out = '\0';
+    else snprintf(out, n, "%.6g", loss);
+}
+
 void lab_format_count(long long count, char *out, size_t n) {
     char digits[32];
     size_t i, length = (size_t)snprintf(digits, sizeof digits, "%lld", count), used = 0;

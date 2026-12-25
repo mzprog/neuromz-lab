@@ -73,20 +73,21 @@ void lab_backend_test_profile(lab_backend *b, const lab_profile_values *was, con
 /* fn is not called any more (NULL is allowed). */
 void lab_backend_cancel_test(lab_backend *b);
 
-/* ---- These change the configuration, before they return. 0 = ok; -1 = err says why not. */
+/* ---- These change the configuration, one after the other, in the order they are asked for. That takes as long as the
+ * disk needs, seconds when it is busy; then fn is called. lab_backend_stop waits until all of them are written. */
 
 /* lab_profile_save; a profile in use is connected to again, with its new values. A status with the profiles that there
  * are now follows. */
-int lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now, char *err,
-                             size_t errn);
+void lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now,
+                              lab_done_fn fn, void *user);
 /* lab_profile_delete. When it was in use, what follows is what the neuromz program does without it: when it was the
  * default one, this computer; else it was chosen by its name, and there is no profile of this name. */
-int lab_backend_delete_profile(lab_backend *b, const char *name, char *err, size_t errn);
+void lab_backend_delete_profile(lab_backend *b, const char *name, lab_done_fn fn, void *user);
 /* lab_profile_correct. When the profile in use could not be used, or is this one, it is connected to again. */
-int lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fault *fault, const char *line, char *err,
-                                size_t errn);
+void lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fault *fault, const char *line,
+                                 lab_done_fn fn, void *user);
 /* Save the password that was given for the profile in use. */
-int lab_backend_save_password(lab_backend *b, char *err, size_t errn);
+void lab_backend_save_password(lab_backend *b, lab_done_fn fn, void *user);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);

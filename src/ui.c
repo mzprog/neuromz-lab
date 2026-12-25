@@ -115,11 +115,6 @@ void lab_attach(nodis_node *parent, nodis_node *n) {
     lab_check(nodis_node_append(parent, n));
 }
 
-void lab_pad_view(nodis_node *content, const nodis_theme *t) {
-    lab_num(content, "padding", t->spacing[5]);
-    lab_num(content, "padding_top", t->spacing[2]);
-}
-
 void lab_place(nodis_node *parent, nodis_node *n, nodis_node *next, int shown) {
     if (shown == (nodis_node_parent(n) != NULL)) return;
     if (!shown) lab_check(nodis_node_detach(n));

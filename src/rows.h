@@ -38,10 +38,6 @@ void lab_rows_build(lab_rows *r, nodis_window *win, nodis_node *parent, lab_row_
 void lab_rows_show(lab_rows *r, size_t count);
 /* Nothing is known of them now: the rows stay as they are, and `text` is not called. */
 void lab_rows_hold(lab_rows *r);
-/* None, at once: they are about something else. */
-void lab_rows_clear(lab_rows *r);
-/* every one shows what there is */
-int lab_rows_done(const lab_rows *r);
 
 const char *lab_row_name(nodis_node *row);
 void lab_row_set_name(nodis_node *row, const char *name);

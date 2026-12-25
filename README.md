@@ -43,7 +43,8 @@ asks before another profile takes its place.
 other keys and what others changed meanwhile stay, and so do the file's permissions. When the current profile was
 edited, Lab connects again. A value that the file cannot hold is refused: one with ` #` in it, or with a space at an
 end. Another name goes also into `default =`, and into `client.state`, where `neuromz project use` remembers a project
-for the profile.
+for the profile. The window does not wait for the disk: the page says "Saving…" until the files are written, and Lab
+closes only after that.
 
 When a line of the file has a mistake that keeps the chosen profile from being used, that line shows in place of the
 form. It is hidden, since it may have a token in it. "Save" puts the corrected line in its place, if nothing is wrong
@@ -127,11 +128,18 @@ comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is dele
 
 ## Models
 
-The models of the current project, as `neuromz models list` has them: size, parameters, saved versions, owner, time,
-and which one is loaded. Tab, Enter and Space work as on the Projects page, and Page Up, Page Down, Home and End
-scroll. An opened model shows what `show --full`, `models list` and `status MODEL` say: its layers, its settings, its
-saved versions (`NAME@LABEL`, the newest first) with the losses that their jobs ended with, and its jobs. A version
-opens the same way.
+The models of the current project, as `neuromz models list` has them, in the same table as on a project's page: name,
+parameters, saved versions, size, the size with all saved versions, owner, the job that made it, and time. Only the
+part under the line scrolls. Tab, Enter and Space work as on the Projects page, and Page Up, Page Down, Home and End
+scroll. "Models" in the side menu always opens this list at its top, as each entry there opens the first view of its
+page.
+
+A model's page has the way back at the top ("Models › xor"). Then come its name, what is known of it in one line, and
+what can be done with it. Under them are four tabs, each with a table: "Layers", "Versions" (`NAME@LABEL`, the newest
+first, with the losses that their jobs ended with), "Jobs" (the newest first) and "Settings". They show what
+`show --full`, `models list` and `status MODEL` say; the rest of it is under "Details", which opens with a click. A
+version opens the same way, and has no versions of its own. "Edit" beside a setting opens a dialog for that one, which
+says what it takes and does not close while the value is refused.
 
 | On the page | `neuromz` | Who |
 |---|---|---|
@@ -140,10 +148,13 @@ opens the same way.
 | "Grow…" | `models grow NAME --add N`, with `--as NEW` | who may change it; trainers into a new model |
 | "Rename…" | `models rename NAME NEW` | who may change it |
 | "Reinitialize…" | `reinit [SEED]` | who may change it |
-| "Set" under the settings | `set NAME VALUE` | who may change it |
-| "Delete latest…" | `models delete --latest NAME` | who may change it |
-| "Delete…" | `models delete NAME`, of a version `NAME@LABEL` | who may change it |
+| "Edit" beside a setting | `set NAME VALUE` | who may change it |
+| "Delete latest…" * | `models delete --latest NAME...` | who may change it |
+| "Delete…" * | `models delete NAME...`, of a version `NAME@LABEL` | who may change it |
 | "Download…" | `save FILE`, with `--no-optimizer` | everybody in the project |
+
+All but "Edit" are on the model's page and in the "⋯" menu of its row. Those with a * can be done with several at once,
+as on a project's page: models in the list, and versions in their tab.
 
 Who may change a model are its owner, the project's owners and the server's admins. A saved version never changes: it
 can be loaded, copied, grown into a new model, downloaded and deleted. The questions before something is deleted name
@@ -183,12 +194,13 @@ and share projects there, and compare the lists and `client.state` with those of
 projects with the keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of
 its tables, give each command there to one or several, and with `neuromz` to copies of them, also when one of several
 fails. With 1,000 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an
-optimized build). The models tests give each command on the Models page and with `neuromz` to a copy of the model, and
-compare the two files to the last byte. Both do it as an admin or owner and as users with fewer rights, and measure
-that a refresh with 1,000 models holds the window for less than 50 ms (in an optimized build). The switch tests go
+optimized build). The models tests do the same for the Models page and for each tab of a model, with 1,000 models and
+100 versions of one. They give each command there and with `neuromz` to a copy of the model, and compare the two files
+to the last byte. Both do it as an admin or owner and as users with fewer rights. The switch tests go
 from one profile to another, between two servers and this computer, and to servers that are down or never answer. The
 settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the dialog, and correct
-what keeps Lab from connecting. They count in the server's audit log how often a refused login is tried. The size
+what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write, which the window must
+not feel. They count in the server's audit log how often a refused login is tried. The size
 tests look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both
 programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
 `-DLAB_SERVER_PROGRAM=FILE`.
@@ -209,13 +221,14 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/pages.c` | the pages of the main area |
 | `src/home.c`, `src/newproject.c` | the Home page; the "New project" dialog |
 | `src/projects.c`, `src/project.c` | the Projects page; all about one project |
-| `src/items.c`, `src/itemactions.c` | the tabs with its models, datasets and jobs; what can be done with one or several |
+| `src/items.c`, `src/itemactions.c` | the tables of models, versions, datasets and jobs; what can be done with one or several |
+| `src/changer.c` | what pages with changes share: the question before one, the change, and what became of it |
 | `src/table.c`, `src/names.c` | a table with sorting, search, pages and a selection; a set of names |
 | `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
-| `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the cards, and what shows without a connection |
+| `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the cards and the top of a page about one thing, and what shows without a connection |
 | `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |
-| `src/form.c`, `src/setform.c` | a dialog with fields; the form that sets one of several settings |
+| `src/form.c`, `src/setform.c` | a dialog with fields; the form that sets one of a project's limits |
 | `src/settings.c` | the Settings page |
 | `src/password.c` | the dialog that asks for a password |
 | `src/statusbar.c` | the connection, at the bottom |

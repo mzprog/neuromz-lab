@@ -256,13 +256,13 @@ static void limit_music(void) {
 static void at_music(void) {
     const lab_details *d = app->status->details;
     char when[32], size[48], want[300];
-    CHECK(says(one()->title, "text", "music") && !texts(one()->marks)[0] && in_window(one()->use));
+    CHECK(says(one()->hero.title, "text", "music") && !texts(one()->hero.marks)[0] && in_window(one()->use));
     CHECK(in_window(one()->remove) && !in_window(one()->use_default)); /* (the user's default is the current one) */
     cli("project", "show", "music", NULL);
     lab_format_bytes(d->usage, size, sizeof size);
     lab_format_time(d->created, when, sizeof when);
     snprintf(want, sizeof want, "|%s stored · owner sam · your role owner · created %s", size, when);
-    CHECK(strlen(when) == 16 && same_text(texts(one()->facts), want));
+    CHECK(strlen(when) == 16 && same_text(texts(one()->hero.facts), want));
     snprintf(want, sizeof want, "  music                owner sam            %s ", size);
     CHECK(cli_says(want) && cli_says(" sam (owner)"));
     CHECK(has(one()->members_box, "|Members (1)|sam|owner|") && !in_window(one()->show_all));
@@ -287,7 +287,7 @@ static void use_it(void) {
     click(one()->use);
 }
 static void at_used(void) {
-    CHECK(has(one()->outcome, "|music is the current project now") && has(one()->marks, "|current"));
+    CHECK(has(one()->changer.outcome, "|music is the current project now") && has(one()->hero.marks, "|current"));
     CHECK(!in_window(one()->use) && home_says("|music|current|") && !home_says("|default|current|"));
     check_remembered("music", "gpu = music\n");
     CHECK(strstr(cli("project", "show", NULL, NULL), "  music  ")); /* (the program works in it, too) */
@@ -305,7 +305,7 @@ static void at_message(void) {
 }
 static int is_back(void) { return connected() && is_music(); }
 static void at_back(void) {
-    CHECK(!strcmp(app->status->role_project, "music") && has(one()->marks, "|current"));
+    CHECK(!strcmp(app->status->role_project, "music") && has(one()->hero.marks, "|current"));
     go_back();
 }
 static int offers_default(void) { return is_list() && is_laid_out(page()->use_default); }
@@ -330,7 +330,7 @@ static void at_gone(void) {
     char *state = remembered();
     CHECK(same_text(state ? state : "", ""));
     SDL_free(state);
-    CHECK(has(one()->outcome, "|no project named 'music' (or not yours)") && !in_window(one()->known));
+    CHECK(has(one()->changer.outcome, "|no project named 'music' (or not yours)") && !in_window(one()->known));
     CHECK(!strcmp(app->status->role_project, "default"));
     close_window();
 }
@@ -355,20 +355,20 @@ static void refuse(void) {
     CHECK(question_has("|Delete the project an-empty-one?|It is empty. This cannot be undone.|Cancel|Delete"));
     answer(0);
 }
-static int is_not_asked(void) { return !one()->agreed; }
+static int is_not_asked(void) { return !one()->changer.agreed; }
 static void at_kept(void) {
     /* something is in it since: then the server does not delete it, and says why; the page shows what is there */
     char path[1024];
     const char *const upload[] = {cli_program, "--profile", "gpu", "--project", "an-empty-one", "datasets", "upload",
                                   path, NULL};
-    CHECK(exists("an-empty-one") && !one()->waiting);
+    CHECK(exists("an-empty-one") && !one()->changer.waiting);
     in_dir(path, sizeof path, "songs.csv");
     cli_run(upload);
     click_delete();
 }
 static void at_refused(void) {
-    CHECK(same_text(texts(one()->outcome), "|project 'an-empty-one' holds models or datasets"));
-    CHECK(says(one()->items.tabs[LAB_ITEMS_DATASETS].tab, "title", "Datasets (1)") && exists("an-empty-one"));
+    CHECK(same_text(texts(one()->changer.outcome), "|project 'an-empty-one' holds models or datasets"));
+    CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (1)") && exists("an-empty-one"));
     click_delete();
 }
 /* the user goes on meanwhile: Home has a dialog open when the project is gone */
@@ -378,7 +378,7 @@ static void agree_all(void) {
     answer(1);
 }
 static int goes_on(void) { /* (at once: the server is quick) */
-    if (one()->waiting && !one()->agreed && app->pages.current == LAB_PAGE_PROJECTS) {
+    if (one()->changer.waiting && !one()->changer.agreed && app->pages.current == LAB_PAGE_PROJECTS) {
         lab_app_show(app, LAB_PAGE_HOME);
         lab_new_project_open(app);
     }
@@ -402,7 +402,7 @@ static void click_use(void) { click(one()->use); }
 
 /* the current project, with a model and datasets in it */
 static void at_current(void) {
-    CHECK(has(one()->outcome, "|music is the current project now"));
+    CHECK(has(one()->changer.outcome, "|music is the current project now"));
     click_delete();
 }
 static void agree_music(void) {
@@ -423,7 +423,7 @@ static int is_default(void) { return !strcmp(app->status->role_project, "default
 static void open_default(void) { click(row("default")); }
 static int is_default_open(void) { return is_open("default"); }
 static void at_default_project(void) { /* (no user can delete it: so it is not offered) */
-    CHECK(has(one()->marks, "|current|your default") && !in_window(one()->remove) && exists("default"));
+    CHECK(has(one()->hero.marks, "|current|your default") && !in_window(one()->remove) && exists("default"));
     close_window();
 }
 
@@ -431,7 +431,7 @@ static void at_default_project(void) { /* (no user can delete it: so it is not o
 
 static void click_give(void) { click(one()->give); }
 static void type_nobody(void) {
-    CHECK(has(one()->outcome, "|Type the name of a user first"));
+    CHECK(has(one()->changer.outcome, "|Type the name of a user first"));
     click(one()->user);
     type_text("nobody");
     press(SDLK_RETURN);
@@ -501,12 +501,12 @@ static int are_few(void) { return member_count() == 8; }
 
 /* the hero's buttons: the default project is offered while another one is current */
 static void at_in_use(void) {
-    CHECK(has(one()->marks, "|current") && !in_window(one()->use) && in_window(one()->use_default));
-    lab_str(one()->outcome, "text", "");
+    CHECK(has(one()->hero.marks, "|current") && !in_window(one()->use) && in_window(one()->use_default));
+    lab_str(one()->changer.outcome, "text", "");
     click(one()->use_default);
 }
 static void at_default_again(void) {
-    CHECK(has(one()->outcome, "|Your default project is the current one now") && !texts(one()->marks)[0]);
+    CHECK(has(one()->changer.outcome, "|Your default project is the current one now") && !texts(one()->hero.marks)[0]);
     CHECK(in_window(one()->use) && !in_window(one()->use_default));
     check_remembered("-", "");
     close_window();
@@ -530,14 +530,14 @@ static void click_in_home(void) {
 }
 static void at_from_home(void) {
     CHECK(app->pages.current == LAB_PAGE_PROJECTS && has_focus(one()->back));
-    CHECK(says(one()->items.tabs[LAB_ITEMS_DATASETS].tab, "title", "Datasets (2)"));
+    CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (2)"));
     lab_app_show(app, LAB_PAGE_HOME);
     lab_rows_focus(&app->home.projects.rows, "default");
     press(SDLK_RETURN);
 }
 static void at_default_open(void) {
-    CHECK(app->pages.current == LAB_PAGE_PROJECTS && has(one()->marks, "|current|your default"));
-    CHECK(says(one()->items.tabs[LAB_ITEMS_MODELS].tab, "title", "Models (0)") && has(one()->items.view, "|No models"));
+    CHECK(app->pages.current == LAB_PAGE_PROJECTS && has(one()->hero.marks, "|current|your default"));
+    CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (0)") && has(one()->tabs, "|No models"));
     /* a profile of another server, or none, closes it */
     lab_app_switch(app, "local");
 }
@@ -648,17 +648,17 @@ static void set_quota(void) { set_limit("quota_mb", "50"); }
 static void at_quota(void) {
     CHECK(is_limit("quota_mb", "50", "this project"));
     CHECK(says(one()->limits.value, "value", "50") && has(one()->limits.hint, "|In MiB: a whole number, or unlimited"));
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     set_limit("quota_mb", "unlimited");
 }
 static void at_unlimited(void) {
     CHECK(is_limit("quota_mb", "0", "this project"));
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     set_limit("model_retention", "downloaded,ttl:72");
 }
 static void at_retention(void) {
     CHECK(is_limit("model_retention", "downloaded,ttl:72", "this project"));
-    lab_str(one()->outcome, "text", "");
+    lab_str(one()->changer.outcome, "text", "");
     lab_focus(one()->limits.inherit);
     press(SDLK_RETURN);
 }
@@ -739,7 +739,8 @@ static const scenario scenarios[] = {
       {is_made, at_sams}, {is_dialog, type_own}, {is_own_made, open_sams}, {is_sams, at_sams_open}}},
     {"limits", with_server, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, open_limits}, {is_limits_form, at_limits},
-      {is_limit_refused, set_epochs}, {is_limit_set, at_epochs}, {is_limits_form, set_quota}, {is_limit_set, at_quota}, {is_limit_set, at_unlimited},
+      {is_limit_refused, set_epochs}, {is_limit_set, at_epochs}, {is_limits_form, set_quota},
+          {is_limit_set, at_quota}, {is_limit_set, at_unlimited},
       {is_limit_set, at_retention}, {is_limit_set, at_inherited}}},
     {"rights", with_ann, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_ann}, {is_music, at_ann_reads}, {is_rita, at_rita},

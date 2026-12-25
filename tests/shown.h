@@ -34,10 +34,51 @@ void answer(int yes);
 const char *question(void);
 int question_has(const char *want);
 
-/* ---------------------------------------------- the project that is open */
+/* ------------------------------------------------------------ the changes */
 
-/* a change has ended, and what the page says of it begins like this */
+/* no change or question is open, and what the page says of the last one begins like this */
+int outcome_of(const lab_changer *c, const char *text);
+/* the same of the project that is open */
 int outcome_is(const char *text);
+
+/* ------------------------------------------------------------- the tables */
+
+/* a row that is there, by the name of what it is about, and the i-th part of it */
+nodis_node *row_in(const lab_table *t, const char *name);
+nodis_node *part_in(const lab_table *t, const char *name, size_t i);
+/* the names of its rows, each after a space; valid until the next call */
+const char *rows_in(const lab_table *t);
+/* Give it the focus and press a key. (A row may be further down than the window shows.) */
+void activate(nodis_node *n, SDL_Keycode key);
+/* Select these (NULL: no more), one after the other; are_selected() is 1 when they are. The names must stay. */
+void select_these(lab_table *t, const char *const *names);
+int are_selected(void);
+/* Type into its search field, over what it has. */
+void search_in(lab_table *t, const char *text);
+/* the title of a column, with the arrow of the order */
+int is_title(const lab_table *t, size_t column, const char *title);
+int total_has(const lab_table *t, const char *text); /* as "|2 of 3 models" */
+int page_is(const lab_table *t, const char *text);   /* as "Page 1 of 20" */
+
+/* Open the menu of a row; it is open; what it offers; choose this. */
+void open_menu(lab_items *x, const char *name);
+int is_menu(void);
+const char *menu_texts(void);
+void pick(const char *text);
+/* the texts of the buttons for the selected ones, those that are there, and one of them */
+const char *bulk_texts(const lab_items *x);
+nodis_node *bulk_button(const lab_items *x, lab_change_kind change);
+
+/* --------------------------------- how long a pass of the window's loop takes */
+
+/* something to do, the i-th time: there, and (i is odd) back */
+typedef struct act {
+    const char *what;
+    void (*act)(int i);
+} act;
+/* Do each a few times, and say how long its longest pass took: it must be smooth. (What the computer does besides
+ * makes a pass longer now and then, so the best time counts.) 1 = all are done. */
+int all_done(const act *acts, size_t count);
 
 /* ----------------------------------------------------- the neuromz program */
 
@@ -45,6 +86,8 @@ int outcome_is(const char *text);
  * well. The output is valid until the next call. */
 const char *cli(const char *a, const char *b, const char *c, const char *d);
 const char *cli_run(const char *const *args);
+/* the arguments of a command (NULL: no more) in the project `music` of the profile `gpu`, whatever is current */
+void run_in_music(const char *const *more);
 /* the same in the project `music` of the profile `gpu`, whatever is current */
 const char *cli_in_music(const char *a, const char *b, const char *c, const char *d);
 /* n is laid out, and a text of some words can be read in it */

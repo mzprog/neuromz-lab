@@ -36,6 +36,15 @@ static void complain(const char *what, const nodis_node *n, nodis_rect r, nodis_
             r.h, other.x, other.y, other.w, other.h);
 }
 
+/* It is a tab that is not in front: it keeps the place that it had when it was. */
+static int is_behind(nodis_node *n) {
+    int64_t selected = 0;
+    if (strcmp(nodis_node_tag(n), "tab")) return 0;
+    nodis_node_get_int(nodis_node_parent(n), "selected", &selected);
+    while ((n = nodis_node_prev_sibling(n)) != NULL) selected--;
+    return selected != 0;
+}
+
 /* Nothing in n is outside it (what is higher than a scroll is not cut), and nothing covers what is beside it. */
 static void check_inside(const nodis_node *n) {
     nodis_rect in = nodis_node_rect(n);
@@ -43,12 +52,12 @@ static void check_inside(const nodis_node *n) {
     nodis_node *k, *other;
     for (k = nodis_node_first_child((nodis_node *)n); k; k = nodis_node_next_sibling(k)) {
         nodis_rect r = nodis_node_rect(k);
-        if (k == app->topbar.dot || r.w <= 0 || r.h <= 0) continue; /* (the dot lies on the avatar) */
+        if (k == app->topbar.dot || r.w <= 0 || r.h <= 0 || is_behind(k)) continue; /* (the dot lies on the avatar) */
         CHECK(is_in(in, r, scrolls));
         if (!is_in(in, r, scrolls)) complain("it is cut", k, r, in);
         for (other = nodis_node_next_sibling(k); other; other = nodis_node_next_sibling(other)) {
             nodis_rect o = nodis_node_rect(other);
-            if (other == app->topbar.dot || o.w <= 0 || o.h <= 0 || !overlap(r, o)) continue;
+            if (other == app->topbar.dot || o.w <= 0 || o.h <= 0 || is_behind(other) || !overlap(r, o)) continue;
             CHECK(!"it covers what is beside it");
             complain("they overlap", k, r, o);
         }
@@ -162,7 +171,9 @@ static void use_long(void) {
     check_inside(app->projects.page);
     click(app->projects.one.use);
 }
-static int is_long_used(void) { return !strcmp(app->status->role_project, LONG_PROJECT) && !app->projects.one.waiting; }
+static int is_long_used(void) {
+    return !strcmp(app->status->role_project, LONG_PROJECT) && !app->projects.one.changer.waiting;
+}
 static void narrow_menu(void) {
     check_inside(app->projects.page);
     lab_sidemenu_collapse(&app->sidemenu, 1);
@@ -182,7 +193,7 @@ static nodis_node *open_question(void) {
 }
 static int is_question(void) {
     static int laid_out;
-    return app->projects.one.agreed && laid_out++ > 2;
+    return app->projects.one.changer.agreed && laid_out++ > 2;
 }
 static void at_question(void) {
     CHECK(strstr(texts(open_question()), "Delete the project " LONG_PROJECT "?") != NULL);
@@ -200,25 +211,49 @@ static void at_narrow_list(void) {
 /* the Models page with names that are as long as can be: the list, a model, a version of it, the dialogs and the
  * question; beside the whole side menu, and beside the narrow one */
 static lab_model_view *model(void) { return &app->models.one; }
-static void show_models(void) { lab_app_show(app, LAB_PAGE_MODELS); }
+/* The columns fit in a table that is as wide as each of them asks for before it shows. */
+static void check_columns(const lab_table *t) {
+    const lab_table_kind *k = t->kind;
+    double ends = (k->may_select ? 32 : 8) + (!k->has_menu ? 8 : k->button ? 72 : 36), width;
+    size_t i, j;
+    for (i = 0; i < k->column_count; i++) {
+        width = ends;
+        for (j = 0; j < k->column_count; j++)
+            if (k->columns[j].from <= k->columns[i].from) width += k->columns[j].width;
+        CHECK(width <= SDL_max(k->columns[i].from, 418)); /* (none is narrower) */
+        if (width > SDL_max(k->columns[i].from, 418))
+            fprintf(stderr, "  %s, %s: %g\n", k->many, k->columns[i].title, width);
+    }
+}
+static void show_models(void) {
+    size_t i;
+    for (i = 0; i < LAB_PROJECT_TABS; i++) check_columns(&app->projects.one.items[i].table);
+    check_columns(&app->models.items.table);
+    check_columns(&model()->versions.table);
+    check_columns(&model()->layers);
+    check_columns(&model()->jobs);
+    check_columns(&model()->settings);
+    lab_app_show(app, LAB_PAGE_MODELS);
+}
 static int is_model_list(void) {
-    return is_laid_out(app->models.panel) && lab_rows_find(&app->models.rows, LONG_MODEL);
+    static int laid_out; /* (the columns are fitted once the table has its width) */
+    return is_laid_out(app->models.known) && lab_table_row(&app->models.items.table, LONG_MODEL) && laid_out++ > 2;
 }
 static void open_model(void) {
     check_inside(app->models.page);
     lab_models_page_open(&app->models, LONG_MODEL);
 }
 static int is_shown(const char *name) {
-    return !strcmp(model()->name, name) && is_laid_out(model()->cards[LAB_MODEL_ABOUT].panel);
+    return !strcmp(model()->name, name) && is_laid_out(model()->known);
 }
 static int is_model_open(void) { return is_shown(LONG_MODEL); }
 static void load_model(void) {
-    CHECK(in_window(model()->actions[LAB_MODEL_DELETE_LATEST]) && in_window(model()->settings.view));
+    CHECK(in_window(model()->actions[LAB_MODEL_DELETE_LATEST]));
     check_inside(app->models.page);
     lab_focus(model()->actions[LAB_MODEL_LOAD]);
     press(SDLK_RETURN);
 }
-static int is_model_loaded(void) { return !strcmp(app->status->loaded, LONG_MODEL) && !model()->waiting; }
+static int is_model_loaded(void) { return !strcmp(app->status->loaded, LONG_MODEL) && !model()->changer.waiting; }
 static void see_loaded(void) {
     CHECK(says(app->topbar.model, "text", "Model: a-model-with-a-name-so-lon…t-its-versions"));
     CHECK(says(app->topbar.model, "tooltip", LONG_MODEL));
@@ -226,6 +261,25 @@ static void see_loaded(void) {
     lab_sidemenu_collapse(&app->sidemenu, !app->sidemenu.collapsed);
 }
 static void look(void) { check_inside(nodis_window_root(app->win)); }
+/* each tab in turn, and the dialog of a setting, which is on the last */
+static int tabs_seen(void) {
+    static int passes;
+    int64_t tab = 0;
+    if (++passes % 4) return 0;
+    look();
+    nodis_node_get_int(model()->tabs, "selected", &tab);
+    if (passes > 4 * LAB_MODEL_TAB_COUNT && tab == LAB_MODEL_SETTINGS) {
+        passes = 0;
+        return 1;
+    }
+    lab_focus(model()->tabs);
+    press(tab == LAB_MODEL_SETTINGS ? SDLK_HOME : SDLK_RIGHT);
+    return 0;
+}
+static void edit_setting(void) {
+    lab_focus(nodis_node_last_child(nodis_node_first_child(model()->settings.rows)));
+    press(SDLK_RETURN);
+}
 static int asked; /* the dialogs in turn */
 static void next_dialog(void) {
     static const lab_model_action all[] = {LAB_MODEL_COPY, LAB_MODEL_GROW, LAB_MODEL_RENAME, LAB_MODEL_REINIT,
@@ -255,7 +309,7 @@ static void ask_about_model(void) {
 }
 static int is_model_question(void) {
     static int laid_out;
-    return model()->asked != LAB_MODEL_ACTION_COUNT && laid_out++ > 2;
+    return model()->changer.agreed && laid_out++ > 2;
 }
 static void at_model_question(void) {
     CHECK(strstr(texts(open_question()), "Delete the model " LONG_MODEL "?") != NULL);
@@ -370,7 +424,8 @@ static const scenario scenarios[] = {
       {is_default_offered, at_narrow_list}}},
     {"models", with_long_model, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, show_models}, {is_model_list, open_model}, {is_model_open, load_model},
-      {is_model_loaded, see_loaded}, {is_narrow, look}, {all_asked, ask_about_model},
+      {is_model_loaded, look}, {tabs_seen, edit_setting}, {is_form, at_form_open}, {is_dialog_gone, see_loaded},
+      {tabs_seen, edit_setting}, {is_form, at_form_open}, {all_asked, ask_about_model},
       {is_model_question, at_model_question}, {is_long_version, at_long_version}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},

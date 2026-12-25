@@ -1,4 +1,4 @@
-/* card.h — the cards of a page, and the lines in them (card.c). */
+/* card.h — the cards of a page, the lines in them, and the top of a page about one thing (card.c). */
 #ifndef LAB_CARD_H
 #define LAB_CARD_H
 
@@ -18,5 +18,13 @@ nodis_node *lab_cards(nodis_node *parent, const nodis_theme *t);
 void lab_line(nodis_node *parent, const char *name, const char *value, const nodis_theme *t);
 /* a word in a frame: "default", "current" */
 nodis_node *lab_mark(nodis_node *parent, const char *text, const nodis_theme *t);
+
+/* The top of a page about one thing: its name with marks beside it and at the right what can be done with it, and
+ * under these a line of facts. The buttons go under the name when there is no room beside it. */
+typedef struct lab_hero {
+    nodis_node *title, *marks, *facts, *buttons;
+} lab_hero;
+
+void lab_hero_build(lab_hero *h, nodis_node *parent, double title_min_width, const nodis_theme *t);
 
 #endif /* LAB_CARD_H */

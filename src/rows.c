@@ -155,10 +155,3 @@ void lab_rows_hold(lab_rows *r) {
     r->count = r->next = 0;
     r->at = NULL;
 }
-
-void lab_rows_clear(lab_rows *r) {
-    lab_rows_hold(r);
-    lab_clear(r->box);
-}
-
-int lab_rows_done(const lab_rows *r) { return r->next == r->count; }

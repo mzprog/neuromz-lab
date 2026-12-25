@@ -76,7 +76,7 @@ target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
-                           src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
+                           src/changer.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
                            src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
                            src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c)
@@ -180,7 +180,7 @@ foreach(s tabs table pages open models datasets jobs reader trainer smooth)
   add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
   list(APPEND LAB_TESTS items-${s})
 endforeach()
-foreach(s list many details commands grow download reader trainer lost local)
+foreach(s list table actions many menu details commands grow download reader trainer lost local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()
@@ -188,9 +188,12 @@ foreach(s all click job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})
   list(APPEND LAB_TESTS switch-${s})
 endforeach()
+if(NOT WIN32) # (they make the disk slow in the place of a function of the system)
+  set(_slow_disk busy-disk close-saving)
+endif()
 foreach(s edit add password save cancel login discard delete missing wrong-password wrong-ask
           refused refused-again refused-command refused-typed refused-token refused-creating
-          unreached broken no-host silent)
+          unreached broken no-host silent ${_slow_disk})
   add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
@@ -203,6 +206,8 @@ set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files
                      "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software;SDL_FRAMEBUFFER_ACCELERATION=0")
 # (it compares what two programs saw of a job at the same moments: others beside it make them miss each other)
 set_tests_properties(home-figures PROPERTIES RUN_SERIAL ON)
+# (they measure how long the window takes: with less beside them)
+set_tests_properties(items-smooth models-many PROPERTIES PROCESSORS 3)
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT
                "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")

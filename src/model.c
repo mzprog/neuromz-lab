@@ -1,6 +1,7 @@
-/* model.c — all about one model, or one saved version of it: what the server tells, in cards, as `show`, `models list`
- * and `status` of the neuromz program print it, and what that program can do with a model on a server. What the user
- * may not do is not offered; what the server refuses is said. */
+/* model.c — all about one model, or one saved version of it: what the server tells, as `show`, `models list` and
+ * `status` of the neuromz program print it, and what that program can do with a model on a server. The way back stays
+ * at the top; under it scroll the model's name with its facts and its actions, a tab for each of its layers, versions,
+ * jobs and settings, and what else is known. What the user may not do is not offered, and a refusal is said. */
 #include "model.h"
 
 #include "app.h"
@@ -12,24 +13,32 @@
 #include <stdio.h>
 #include <string.h>
 
-#define OUTCOME_HEIGHT 20 /* a line: the cards under it stay where they are when it comes and goes */
+#define TITLE_MIN_WIDTH 240
+#define DETAILS_WIDTH 560
+#define OUTCOME_MIN_WIDTH 200
 #define NAMED_VERSIONS 10 /* that the question before a deletion names */
 
 static const nodis_theme *theme_of(const lab_model_view *v) { return nodis_window_theme(v->app->win); }
 
-static void say(lab_model_view *v, const char *text, nodis_color color) {
-    v->is_asking = 0;
-    lab_str(v->outcome, "text", text);
-    lab_color(v->outcome, "color", color);
-}
-
-static void say_done(lab_model_view *v, const char *text) { say(v, text, theme_of(v)->success); }
-
 static int is_version(const lab_model_view *v) { return strchr(v->name, '@') != NULL; }
 
+/* what is known of the open model; NULL: nothing yet, or the server does not show it */
 static const lab_model *known(const lab_model_view *v) {
-    const lab_model *m = v->app->status ? v->app->status->model : NULL;
+    const lab_status *s = v->app->status;
+    const lab_model *m = s && s->connection == LAB_CONNECTION_CONNECTED ? s->model : NULL;
     return m && v->name[0] && !strcmp(m->name, v->name) && !m->error[0] ? m : NULL;
+}
+
+/* its versions, for their table */
+static const lab_details *known_versions(void *page) {
+    lab_model_view *v = page;
+    const lab_model *m = known(v);
+    if (!m) return NULL;
+    snprintf(v->list.name, sizeof v->list.name, "%s", v->app->status->role_project);
+    snprintf(v->list.role, sizeof v->list.role, "%s", v->app->status->role);
+    v->list.models = m->versions;
+    v->list.model_count = m->version_count;
+    return &v->list;
 }
 
 /* ----------------------------------------------------- what the user may do */
@@ -69,10 +78,11 @@ static int may(const lab_model_view *v, lab_model_action a) {
 }
 
 /* One change at a time, and none before the model is known. */
-static void allow_changes(lab_model_view *v) {
-    int allowed = !v->waiting && known(v), i;
+static void allow_changes(void *page, int allowed) {
+    lab_model_view *v = page;
+    int i;
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) lab_enable(v->actions[i], allowed);
-    lab_setform_enable(&v->settings, allowed);
+    lab_items_enable(&v->versions, allowed);
 }
 
 /* ------------------------------------------------------------ the changes */
@@ -80,48 +90,28 @@ static void allow_changes(lab_model_view *v) {
 static void on_changed(const char *error, void *user) {
     lab_model_view *v = user;
     char text[300];
-    v->waiting = 0;
-    allow_changes(v);
-    if (error) {
-        say(v, error, theme_of(v)->danger);
-        return;
-    }
     switch (v->doing) {
     case LAB_CHANGE_LOAD: snprintf(text, sizeof text, "%s is the loaded model now", v->name); break;
     case LAB_CHANGE_UNLOAD: snprintf(text, sizeof text, "No model is loaded now"); break;
-    case LAB_CHANGE_SET: snprintf(text, sizeof text, "%s is changed", v->other); break;
     case LAB_CHANGE_DELETE_LATEST:
         snprintf(text, sizeof text, "The latest state of %s is deleted: it is what its newest version was", v->name);
         break;
     default: snprintf(text, sizeof text, "%s is deleted", v->name); break;
     }
-    if (v->doing == LAB_CHANGE_DELETE_MODEL) lab_models_page_close(&v->app->models, text);
-    else say_done(v, text);
-    if (v->doing == LAB_CHANGE_SET) lab_setform_reset(&v->settings);
+    if (lab_changer_end(&v->changer, error, text) && !error && v->doing == LAB_CHANGE_DELETE_MODEL)
+        lab_models_page_close(&v->app->models, text);
 }
 
-static void change(lab_model_view *v, lab_change_kind kind, const char *other, const char *value) {
-    lab_change c = {LAB_CHANGE_LOAD, NULL, NULL, NULL, 0, 0, NULL};
+static void change(lab_model_view *v, lab_change_kind kind) {
+    lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
     c.kind = v->doing = kind;
     c.name = v->name;
-    c.other = other;
-    c.value = value;
     c.flag = kind == LAB_CHANGE_DELETE_LATEST;
-    snprintf(v->other, sizeof v->other, "%s", other);
-    v->waiting = 1;
-    allow_changes(v);
-    say(v, "Asking the server…", theme_of(v)->text_muted);
-    lab_backend_change(v->app->backend, &c, on_changed, v);
+    lab_changer_start(&v->changer, "Asking the server…", &c, 1, on_changed, v);
 }
 
-static void on_answer(nodis_window *win, nodis_dialog_result result, void *user) {
-    lab_model_view *v = user;
-    int latest = v->asked == LAB_MODEL_DELETE_LATEST;
-    (void)win;
-    v->asked = LAB_MODEL_ACTION_COUNT;
-    if (result == NODIS_DIALOG_RESULT_OK && !v->waiting && known(v))
-        change(v, latest ? LAB_CHANGE_DELETE_LATEST : LAB_CHANGE_DELETE_MODEL, "", "");
-}
+static void delete_model(void *user) { change(user, LAB_CHANGE_DELETE_MODEL); }
+static void delete_latest(void *user) { change(user, LAB_CHANGE_DELETE_LATEST); }
 
 /* "its 12 saved versions are deleted too: @stage101, @stage102, ... and 2 more" */
 static void list_versions(const lab_model *m, char *out, size_t n) {
@@ -155,15 +145,16 @@ static void ask_to_delete(lab_model_view *v, lab_model_action a) {
         snprintf(title, sizeof title, "Delete the model %s?", v->name);
         snprintf(text, sizeof text, "%s This cannot be undone.", versions);
     }
-    v->asked = a;
-    lab_check(nodis_window_confirm(v->app->win, title, text, "Delete", NULL, on_answer, v));
+    lab_changer_ask(&v->changer, title, text, "Delete", NULL,
+                    a == LAB_MODEL_DELETE_LATEST ? delete_latest : delete_model, v);
 }
 
 /* A dialog has done what it is for. */
 static void on_form_done(void *user, const char *text) {
     lab_model_view *v = user;
     if (v->target.action == LAB_MODEL_RENAME) lab_models_page_open(&v->app->models, v->target.other);
-    say_done(v, text);
+    v->is_asking = 0;
+    lab_changer_end(&v->changer, NULL, text);
 }
 
 static void open_form(lab_model_view *v, lab_model_action a) {
@@ -181,30 +172,28 @@ static void on_action(nodis_event *ev, void *user) {
     lab_model_view *v = user;
     lab_model_action a = 0;
     while (a < LAB_MODEL_ACTION_COUNT && v->actions[a] != ev->current) a++;
-    if (v->waiting || a == LAB_MODEL_ACTION_COUNT || !known(v)) return;
-    if (a == LAB_MODEL_LOAD) change(v, LAB_CHANGE_LOAD, "", "");
-    else if (a == LAB_MODEL_UNLOAD) change(v, LAB_CHANGE_UNLOAD, "", "");
+    if (v->changer.waiting || a == LAB_MODEL_ACTION_COUNT || !known(v)) return;
+    if (a == LAB_MODEL_LOAD) change(v, LAB_CHANGE_LOAD);
+    else if (a == LAB_MODEL_UNLOAD) change(v, LAB_CHANGE_UNLOAD);
     else if (a == LAB_MODEL_DELETE || a == LAB_MODEL_DELETE_LATEST) ask_to_delete(v, a);
     else open_form(v, a);
 }
 
 static void on_back(nodis_event *ev, void *user) {
     lab_model_view *v = user;
+    (void)ev;
+    lab_models_page_close(&v->app->models, "");
+}
+
+static void on_to_model(nodis_event *ev, void *user) {
+    lab_model_view *v = user;
     char name[sizeof v->name];
     (void)ev;
     snprintf(name, sizeof name, "%.*s", (int)strcspn(v->name, "@"), v->name);
-    if (is_version(v)) lab_models_page_open(&v->app->models, name);
-    else lab_models_page_close(&v->app->models, "");
-}
-
-static void on_version(nodis_event *ev, void *user) {
-    lab_model_view *v = user;
-    char name[sizeof v->name];
-    snprintf(name, sizeof name, "%s", lab_row_name(ev->current)); /* (the row goes) */
     lab_models_page_open(&v->app->models, name);
 }
 
-/* ----------------------------------------------------------- the settings */
+/* -------------------------------------------------------------- a setting */
 
 /* what may be typed; the others are numbers */
 static const char *hint_of(const char *name) {
@@ -234,82 +223,70 @@ static const char *hint_of(const char *name) {
     return "A number";
 }
 
-static int setting_at(void *user, size_t i, lab_set_choice *out) {
-    const lab_model *m = known(user);
-    if (!m || i >= m->setting_count) return 0;
-    snprintf(out->key, sizeof out->key, "%s", m->settings[i].name);
-    snprintf(out->label, sizeof out->label, "%s", m->settings[i].name);
-    snprintf(out->hint, sizeof out->hint, "%s", hint_of(out->key));
-    snprintf(out->value, sizeof out->value, "%s", m->settings[i].value);
+static int check_nothing(lab_form *f, char *why, size_t n) { /* (the server says what is wrong with a value) */
+    (void)f, (void)why, (void)n;
+    return 0;
+}
+
+static void on_set(const char *error, void *user) {
+    lab_form *f = user;
+    lab_model_view *v = f->user;
+    char text[64];
+    snprintf(text, sizeof text, "%s is changed", v->setting);
+    if (!error) lab_changer_end(&v->changer, NULL, text);
+    lab_form_end(f, error);
+}
+
+static void set(lab_form *f) {
+    lab_model_view *v = f->user;
+    lab_change c = {LAB_CHANGE_SET, NULL, NULL, NULL, 0, 0, NULL};
+    c.name = v->edited;
+    c.other = v->setting;
+    c.value = lab_form_value(f, 0);
+    lab_backend_change(f->app->backend, &c, on_set, f);
+}
+
+static void open_setting(void *user, size_t i, nodis_node *button) {
+    static const lab_form_kind kind = {NULL, "Save", "Saving…", check_nothing, set, NULL};
+    lab_model_view *v = user;
+    const lab_fact *x = &known(v)->settings[i];
+    lab_form *f = &v->app->form;
+    (void)button;
+    if (v->changer.waiting) return;
+    snprintf(v->edited, sizeof v->edited, "%s", v->name);
+    snprintf(v->setting, sizeof v->setting, "%s", x->name);
+    snprintf(v->edit_title, sizeof v->edit_title, "Edit %s", x->name);
+    v->edit = kind;
+    v->edit.title = v->edit_title;
+    lab_form_begin(f, v->app, &v->edit, v);
+    lab_form_input(f, x->name, x->value);
+    lab_form_say(f, hint_of(x->name));
+    lab_form_show(f);
+}
+
+/* ------------------------------------------------------------- the tables */
+
+enum { LAYER_NUMBER = 0, LAYER_TEXT, LAYER_PARAMS };
+enum { JOB_ID = 0, JOB_TYPE, JOB_STATE, JOB_PROGRESS, JOB_STAGE, JOB_DATASET, JOB_VERSION, JOB_CREATED };
+enum { SETTING_NAME = 0, SETTING_VALUE };
+
+static const char *layer_name(void *user, size_t i) {
+    lab_model_view *v = user;
+    snprintf(v->number, sizeof v->number, "%d", (int)i);
+    return v->number;
+}
+
+static void layer_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_layer *x = &known(user)->layers[i];
+    if (what == LAYER_NUMBER) snprintf(out, n, "%d", (int)i);
+    else if (what == LAYER_TEXT) snprintf(out, n, "%s", x->description);
+    else lab_format_count(x->params, out, n);
+}
+
+static int layer_number(void *user, size_t i, int what, long long *out) {
+    if (what == LAYER_TEXT) return 0;
+    *out = what == LAYER_NUMBER ? (long long)i : known(user)->layers[i].params;
     return 1;
-}
-
-static void set(void *user, const char *key, const char *value) { change(user, LAB_CHANGE_SET, key, value); }
-
-/* -------------------------------------------------------------- the cards */
-
-/* "loss 0.1234 · val loss 0.2345"; "": not known */
-static void format_losses(const lab_stored *x, char *out, size_t n) {
-    size_t used = 0;
-    *out = '\0';
-    if (!isnan(x->loss)) used = (size_t)snprintf(out, n, "loss %.6g", x->loss);
-    if (!isnan(x->val)) snprintf(out + used, n - used, "%sval loss %.6g", used ? " · " : "", x->val);
-}
-
-static void fill_about(lab_model_view *v, nodis_node *body, const lab_model *m) {
-    const nodis_theme *t = theme_of(v);
-    const lab_stored *x = &m->about;
-    char text[120];
-    size_t i;
-    lab_format_count(x->params, text, sizeof text);
-    lab_line(body, "Parameters", text, t);
-    lab_format_bytes(x->size, text, sizeof text);
-    lab_line(body, "Size", text, t);
-    for (i = 0; i < m->fact_count; i++) lab_line(body, m->facts[i].name, m->facts[i].value, t);
-    format_losses(x, text, sizeof text);
-    if (text[0]) lab_line(body, "Its last training", text, t);
-    lab_line(body, "Made by", x->made_by[0] ? x->made_by : "no job", t);
-    lab_line(body, "Owner", x->owner, t);
-    lab_line(body, "Kept", !strcmp(x->kind, "client") ? "until it is downloaded" : "on the server", t);
-    snprintf(text, sizeof text, "%lld", x->version);
-    lab_line(body, "Changes", text, t);
-    lab_format_time(x->created, text, sizeof text);
-    lab_line(body, "Created", text, t);
-    lab_format_time(x->changed, text, sizeof text);
-    lab_line(body, "Changed", text, t);
-    lab_format_time(x->expires, text, sizeof text);
-    if (x->expires) lab_line(body, "Deleted", text, t);
-}
-
-static int describe_layer(void *user, size_t i, lab_row_text *out) {
-    const lab_layer *l = &known(user)->layers[i];
-    snprintf(out->name, sizeof out->name, "%d  %s", (int)i, l->description);
-    lab_format_count(l->params, out->value, sizeof out->value);
-    return 1;
-}
-
-static void fill_layers(lab_model_view *v, nodis_node *body, const lab_model *m) {
-    (void)body;
-    lab_rows_show(&v->layers, m->layer_count);
-}
-
-static int describe_version(void *user, size_t i, lab_row_text *out) {
-    const lab_model_view *v = user;
-    const lab_stored *x = &known(v)->versions[i];
-    char when[32], losses[80];
-    lab_format_time(x->changed, when, sizeof when);
-    format_losses(x, losses, sizeof losses);
-    snprintf(out->name, sizeof out->name, "%s", x->name);
-    if (!strcmp(v->app->status->loaded, x->name)) snprintf(out->mark, sizeof out->mark, "loaded");
-    lab_format_bytes(x->size, out->value, sizeof out->value);
-    snprintf(out->more, sizeof out->more, "%s%s%s%s%s", losses[0] ? losses : "loss not known", " · ", when,
-             x->made_by[0] ? " · made by " : "", x->made_by);
-    return 1;
-}
-
-static void fill_versions(lab_model_view *v, nodis_node *body, const lab_model *m) {
-    lab_rows_show(&v->versions, m->version_count);
-    lab_place(body, v->no_versions, NULL, !m->version_count);
 }
 
 /* how far a job is, in a few words, as `status` */
@@ -333,44 +310,164 @@ static void format_progress(const lab_model_job *j, char *out, size_t n) {
     }
 }
 
-static int describe_job(void *user, size_t i, lab_row_text *out) {
-    const lab_model_job *j = &known(user)->jobs[i];
-    char progress[80];
-    format_progress(j, progress, sizeof progress);
-    snprintf(out->name, sizeof out->name, "%s", j->id);
-    snprintf(out->value, sizeof out->value, "%s", j->state);
-    snprintf(out->more, sizeof out->more, "%s%s%s%s%s%s%s%s%s", j->type, j->stage[0] ? " · stage " : "", j->stage,
-             j->dataset[0] ? " · " : "", j->dataset, j->version[0] ? " · saved " : "", j->version,
-             progress[0] ? " · " : "", progress);
-    return 1;
+static const char *job_name(void *user, size_t i) { return known(user)->jobs[i].id; }
+
+static void job_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_model_job *x = &known(user)->jobs[i];
+    switch (what) {
+    case JOB_ID: snprintf(out, n, "%s", x->id); break;
+    case JOB_TYPE: snprintf(out, n, "%s", x->type); break;
+    case JOB_STATE: snprintf(out, n, "%s", x->state); break;
+    case JOB_PROGRESS: format_progress(x, out, n); break;
+    case JOB_STAGE: snprintf(out, n, "%s", x->stage); break;
+    case JOB_DATASET: snprintf(out, n, "%s", x->dataset); break;
+    case JOB_VERSION: snprintf(out, n, "%s", x->version); break;
+    default: lab_format_time(x->created, out, n); break;
+    }
 }
 
-static void fill_jobs(lab_model_view *v, nodis_node *body, const lab_model *m) {
-    lab_rows_show(&v->jobs, m->job_count);
-    lab_place(body, v->no_jobs, NULL, !m->job_count);
+static int job_number(void *user, size_t i, int what, long long *out) {
+    if (what == JOB_CREATED) *out = known(user)->jobs[i].created;
+    return what == JOB_CREATED;
 }
 
-static void fill_settings(lab_model_view *v, nodis_node *body, const lab_model *m) {
+static const char *setting_name(void *user, size_t i) { return known(user)->settings[i].name; }
+
+static void setting_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_fact *x = &known(user)->settings[i];
+    snprintf(out, n, "%s", what == SETTING_NAME ? x->name : x->value[0] ? x->value : "-");
+}
+
+static int setting_number(void *user, size_t i, int what, long long *out) {
+    (void)user, (void)i, (void)what, (void)out;
+    return 0;
+}
+
+static int may_set(void *user, size_t i) {
+    (void)i;
+    return may_change(user);
+}
+
+static const lab_table_kind layers_kind = {
+    "layer", "layers",
+    {{"#", 56, 0, 0, 0, LAYER_NUMBER}, {"Layer", 200, 1, 0, 0, LAYER_TEXT}, {"Parameters", 130, 0, 1, 0, LAYER_PARAMS}},
+    3, 0, 0, NULL, -1, layer_name, NULL, layer_cell, layer_number, NULL, NULL, NULL, NULL, NULL};
+
+static const lab_table_kind jobs_kind = {
+    "job", "jobs",
+    {{"Job", 64, 0, 0, 0, JOB_ID},
+     {"Kind", 90, 0, 0, 560, JOB_TYPE},
+     {"State", 100, 0, 0, 0, JOB_STATE},
+     {"Progress", 130, 1, 0, 0, JOB_PROGRESS},
+     {"Stage", 70, 0, 0, 900, JOB_STAGE},
+     {"Data", 110, 1, 0, 460, JOB_DATASET},
+     {"Saved version", 130, 0, 0, 800, JOB_VERSION},
+     {"Created", 140, 0, 0, 660, JOB_CREATED}},
+    8, 8, 0, NULL, -1, job_name, NULL, job_cell, job_number, NULL, NULL, NULL, NULL, NULL};
+
+static const lab_table_kind settings_kind = {
+    "setting", "settings",
+    {{"Setting", 140, 0, 0, 0, SETTING_NAME}, {"Value", 160, 1, 0, 0, SETTING_VALUE}},
+    2, 2, 0, "Edit", -1, setting_name, NULL, setting_cell, setting_number, NULL, may_set, NULL, open_setting, NULL};
+
+/* ------------------------------------------------------------ what it says */
+
+/* "loss 0.1234 · val loss 0.2345"; "": not known */
+static void format_losses(const lab_stored *x, char *out, size_t n) {
+    size_t used = 0;
+    *out = '\0';
+    if (!isnan(x->loss)) used = (size_t)snprintf(out, n, "loss %.6g", x->loss);
+    if (!isnan(x->val)) snprintf(out + used, n - used, "%sval loss %.6g", used ? " · " : "", x->val);
+}
+
+static void show_hero(lab_model_view *v, const lab_model *m) {
+    const lab_stored *x = &m->about;
+    char params[32], size[48], total[48], all[120] = "", losses[80], when[48], text[600];
+    long long bytes = x->size;
     size_t i;
-    for (i = 0; i < m->setting_count; i++)
-        lab_line(body, m->settings[i].name, m->settings[i].value[0] ? m->settings[i].value : "-", theme_of(v));
+    for (i = 0; i < m->version_count; i++) bytes += m->versions[i].size;
+    lab_clear(v->hero.marks);
+    if (!strcmp(v->app->status->loaded, v->name)) lab_mark(v->hero.marks, "loaded", theme_of(v));
+    lab_format_count(x->params, params, sizeof params);
+    lab_format_bytes(x->size, size, sizeof size);
+    lab_format_bytes(bytes, total, sizeof total);
+    lab_format_time(x->changed, when, sizeof when);
+    format_losses(x, losses, sizeof losses);
+    if (m->version_count)
+        snprintf(all, sizeof all, " (%s with its %d version%s)", total, (int)m->version_count,
+                 m->version_count == 1 ? "" : "s");
+    snprintf(text, sizeof text, "%s parameter%s · %s%s%s%s · made by %s · owner %s · changed %s", params,
+             x->params == 1 ? "" : "s", size, all, losses[0] ? " · " : "", losses,
+             x->made_by[0] ? x->made_by : "no job", x->owner, when);
+    lab_str(v->hero.facts, "text", text);
 }
 
-static const struct {
-    const char *title;
-    void (*fill)(lab_model_view *v, nodis_node *body, const lab_model *m);
-    int stays; /* what is in it is not made anew each time */
-} cards[LAB_MODEL_CARD_COUNT] = {
-    [LAB_MODEL_ABOUT] = {"Model", fill_about, 0},
-    [LAB_MODEL_VERSIONS] = {"Saved versions", fill_versions, 1},
-    [LAB_MODEL_LAYERS] = {"Layers", fill_layers, 1},
-    [LAB_MODEL_SETTINGS] = {"Settings", fill_settings, 0},
-    [LAB_MODEL_JOBS] = {"Jobs", fill_jobs, 1},
-};
+static void show_details(lab_model_view *v, const lab_model *m) {
+    const nodis_theme *t = theme_of(v);
+    const lab_stored *x = &m->about;
+    char text[120];
+    size_t i;
+    lab_clear(v->lines);
+    for (i = 0; i < m->fact_count; i++) lab_line(v->lines, m->facts[i].name, m->facts[i].value, t);
+    lab_line(v->lines, "Kept", !strcmp(x->kind, "client") ? "until it is downloaded" : "on the server", t);
+    snprintf(text, sizeof text, "%lld", x->version);
+    lab_line(v->lines, "Changes", text, t);
+    lab_format_time(x->created, text, sizeof text);
+    lab_line(v->lines, "Created", text, t);
+    lab_format_time(x->expires, text, sizeof text);
+    if (x->expires) lab_line(v->lines, "Deleted", text, t);
+}
+
+static void hold_tables(lab_model_view *v) {
+    lab_table_hold(&v->layers);
+    lab_table_hold(&v->jobs);
+    lab_table_hold(&v->settings);
+    lab_table_hold(&v->versions.table);
+}
+
+/* The tab that is in front; the others are shown when they are chosen. */
+static void show_tabs(lab_model_view *v) {
+    const lab_model *m = known(v);
+    nodis_node *n = nodis_node_first_child(v->tabs);
+    int64_t selected = 0;
+    hold_tables(v);
+    if (!m) return;
+    lab_table_title(v->tab[LAB_MODEL_LAYERS], "Layers", m->layer_count);
+    lab_table_title(v->tab[LAB_MODEL_VERSIONS], "Versions", m->version_count);
+    lab_table_title(v->tab[LAB_MODEL_JOBS], "Jobs", m->job_count);
+    lab_table_title(v->tab[LAB_MODEL_SETTINGS], "Settings", m->setting_count);
+    nodis_node_get_int(v->tabs, "selected", &selected);
+    while (selected-- > 0) n = nodis_node_next_sibling(n);
+    if (n == v->tab[LAB_MODEL_LAYERS]) lab_table_show(&v->layers, m->layer_count);
+    else if (n == v->tab[LAB_MODEL_VERSIONS]) lab_items_show(&v->versions);
+    else if (n == v->tab[LAB_MODEL_JOBS]) lab_table_show(&v->jobs, m->job_count);
+    else lab_table_show(&v->settings, m->setting_count);
+}
+
+static void on_tab(nodis_event *ev, void *user) {
+    (void)ev;
+    show_tabs(user);
+}
 
 /* --------------------------------------------------------------- building */
 
-static void build_actions(lab_model_view *v, nodis_node *parent, const nodis_theme *t) {
+static void build_bar(lab_model_view *v, const nodis_theme *t) {
+    nodis_node *bar = lab_row(v->view, "bar");
+    lab_num(bar, "gap", t->spacing[4]);
+    lab_num(bar, "padding", t->spacing[5]);
+    lab_num(bar, "padding_top", t->spacing[4]);
+    lab_num(bar, "padding_bottom", t->spacing[4] + LAB_LINE);
+    lab_border(bar, "border_bottom", t);
+    lab_check(nodis_node_set_bool(bar, "flex_wrap", 1)); /* (names can be long) */
+    v->way = lab_row(bar, "way");
+    lab_check(nodis_node_set_bool(v->way, "flex_wrap", 1));
+    lab_num(v->way, "gap", t->spacing[2]);
+    v->changer.outcome = lab_paragraph(bar, "", t->text_muted);
+    lab_num(v->changer.outcome, "grow", 1);
+    lab_num(v->changer.outcome, "min_width", OUTCOME_MIN_WIDTH);
+}
+
+static void build_actions(lab_model_view *v, const nodis_theme *t) {
     static const char *const names[LAB_MODEL_ACTION_COUNT] = {
         [LAB_MODEL_LOAD] = "Load",           [LAB_MODEL_UNLOAD] = "Unload",
         [LAB_MODEL_COPY] = "Copy…",          [LAB_MODEL_GROW] = "Grow…",
@@ -379,146 +476,141 @@ static void build_actions(lab_model_view *v, nodis_node *parent, const nodis_the
         [LAB_MODEL_DELETE] = "Delete…",
     };
     int i;
-    v->buttons = lab_row(parent, "buttons");
-    lab_check(nodis_node_set_bool(v->buttons, "flex_wrap", 1));
-    lab_num(v->buttons, "gap", t->spacing[2]);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) {
-        nodis_node *n = v->actions[i] = lab_node(v->buttons, "button");
+        nodis_node *n = v->actions[i] = lab_node(v->hero.buttons, "button");
         lab_str(n, "text", names[i]);
         if (i != LAB_MODEL_LOAD) {
             int deletes = i == LAB_MODEL_DELETE || i == LAB_MODEL_DELETE_LATEST;
             lab_color(n, "background", t->surface_alt);
             lab_color(n, "color", deletes ? t->danger : t->text);
         }
+        lab_num(n, "padding_left", t->spacing[3]); /* (there are many) */
+        lab_num(n, "padding_right", t->spacing[3]);
         lab_on_click(n, on_action, v);
         lab_detach(n);
     }
     lab_str(v->actions[LAB_MODEL_DOWNLOAD], "tooltip", "To send the model elsewhere");
 }
 
-void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_theme *t) {
-    nodis_node *content, *line;
+static void build_tabs(lab_model_view *v, const nodis_theme *t) {
+    nodis_window *win = v->app->win;
     int i;
+    v->tabs = lab_node(v->known, "tabs");
+    for (i = 0; i < LAB_MODEL_TAB_COUNT; i++) v->tab[i] = lab_node(v->tabs, "tab");
+    lab_table_build(&v->layers, win, v->tab[LAB_MODEL_LAYERS], &layers_kind, v);
+    lab_items_build(&v->versions, LAB_ITEMS_VERSIONS, &v->changer, v->tab[LAB_MODEL_VERSIONS], t);
+    lab_table_build(&v->jobs, win, v->tab[LAB_MODEL_JOBS], &jobs_kind, v);
+    lab_table_build(&v->settings, win, v->tab[LAB_MODEL_SETTINGS], &settings_kind, v);
+    lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
+}
+
+void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_theme *t) {
     v->app = app;
-    v->asked = LAB_MODEL_ACTION_COUNT;
-    lab_check(nodis_node_create(&v->view, "scroll"));
+    v->changer.app = app;
+    v->changer.page = v;
+    v->changer.about = v->name;
+    v->changer.known = known_versions;
+    v->changer.allow = allow_changes;
+    lab_check(nodis_node_create(&v->view, "model"));
     lab_num(v->view, "grow", 1);
-    content = lab_node(v->view, "content");
-    lab_num(content, "gap", t->spacing[4]);
-    lab_pad_view(content, t);
-
-    line = lab_row(content, "line");
-    v->back = lab_quiet_button(line, "All models", t);
-    lab_on_click(v->back, on_back, v);
-    line = lab_row(content, "line"); /* the marks go under a long name */
-    lab_check(nodis_node_set_bool(line, "flex_wrap", 1));
-    lab_num(line, "gap", t->spacing[2]);
-    v->title = lab_wrap(lab_heading(line, "", t->font_large));
-    v->marks = lab_row(line, "marks");
-    lab_num(v->marks, "gap", t->spacing[2]);
-    build_actions(v, content, t);
-    v->outcome = lab_paragraph(content, "", t->text_muted);
-    lab_num(v->outcome, "min_height", OUTCOME_HEIGHT);
-
-    v->rows = lab_cards(content, t);
-    for (i = 0; i < LAB_MODEL_CARD_COUNT; i++) lab_card_build(&v->cards[i], cards[i].title, t);
-    lab_rows_build(&v->layers, app->win, v->cards[LAB_MODEL_LAYERS].body, describe_layer, NULL, v);
-    lab_rows_build(&v->versions, app->win, v->cards[LAB_MODEL_VERSIONS].body, describe_version, on_version, v);
-    lab_rows_build(&v->jobs, app->win, v->cards[LAB_MODEL_JOBS].body, describe_job, NULL, v);
-    v->no_versions = lab_muted(v->cards[LAB_MODEL_VERSIONS].body, "No saved versions", t);
-    v->no_jobs = lab_muted(v->cards[LAB_MODEL_JOBS].body, "No jobs", t);
-    lab_setform_build(&v->settings, v->cards[LAB_MODEL_SETTINGS].panel, 0, setting_at, set, v, t);
+    build_bar(v, t);
+    v->scroll = lab_node(v->view, "scroll");
+    lab_num(v->scroll, "grow", 1);
+    v->content = lab_node(v->scroll, "content");
+    lab_num(v->content, "padding", t->spacing[5]);
+    lab_num(v->content, "padding_top", t->spacing[4]);
+    lab_num(v->content, "gap", t->spacing[4]);
+    lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
+    build_actions(v, t);
+    v->known = lab_node(v->content, "known");
+    lab_num(v->known, "gap", t->spacing[4]);
+    build_tabs(v, t);
+    v->details = lab_node(v->known, "collapsible");
+    lab_str(v->details, "title", "Details");
+    v->lines = lab_node(v->details, "lines");
+    lab_num(v->lines, "max_width", DETAILS_WIDTH);
+    lab_num(v->lines, "gap", t->spacing[2]);
+    lab_detach(v->known);
 }
 
 void lab_model_view_free(lab_model_view *v) {
     int i;
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) nodis_node_free(v->actions[i]);
-    nodis_node_free(v->no_versions);
-    nodis_node_free(v->no_jobs);
-    lab_setform_free(&v->settings);
-    for (i = 0; i < LAB_MODEL_CARD_COUNT; i++) nodis_node_free(v->cards[i].panel);
+    lab_table_free(&v->layers);
+    lab_table_free(&v->jobs);
+    lab_table_free(&v->settings);
+    lab_items_free(&v->versions);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
+    nodis_node_free(v->known);
     nodis_node_free(v->view);
 }
 
 /* ---------------------------------------------------------------- showing */
 
-/* the cards, or none of them; a version has no versions */
-static void place_cards(lab_model_view *v, int shown) {
-    nodis_node *next = NULL;
-    int i;
-    for (i = LAB_MODEL_CARD_COUNT - 1; i >= 0; i--) {
-        lab_place(v->rows, v->cards[i].panel, next, shown && (i != LAB_MODEL_VERSIONS || !is_version(v)));
-        if (nodis_node_parent(v->cards[i].panel)) next = v->cards[i].panel;
-    }
-}
-
 static void place_actions(lab_model_view *v) {
     nodis_node *next = NULL;
     int i;
     for (i = LAB_MODEL_ACTION_COUNT - 1; i >= 0; i--) {
-        lab_place(v->buttons, v->actions[i], next, may(v, (lab_model_action)i));
+        lab_place(v->hero.buttons, v->actions[i], next, may(v, (lab_model_action)i));
         if (nodis_node_parent(v->actions[i])) next = v->actions[i];
     }
 }
 
-static void show_count(lab_model_view *v, lab_model_card c, size_t count) {
-    char text[64];
-    snprintf(text, sizeof text, count ? "%s (%d)" : "%s", cards[c].title, (int)count);
-    lab_str(v->cards[c].title, "text", text);
-}
-
-static void show_model(lab_model_view *v, const lab_model *m) {
-    int i;
-    lab_clear(v->marks);
-    if (!strcmp(v->app->status->loaded, v->name)) lab_mark(v->marks, "loaded", theme_of(v));
-    for (i = 0; i < LAB_MODEL_CARD_COUNT; i++) {
-        if (!cards[i].stays) lab_clear(v->cards[i].body);
-        cards[i].fill(v, v->cards[i].body, m);
-    }
-    lab_setform_show(&v->settings, may_change(v));
-    show_count(v, LAB_MODEL_VERSIONS, m->version_count);
-    show_count(v, LAB_MODEL_LAYERS, m->layer_count);
-    show_count(v, LAB_MODEL_JOBS, m->job_count);
-}
-
-static void hold_rows(lab_model_view *v) {
-    lab_rows_hold(&v->layers);
-    lab_rows_hold(&v->versions);
-    lab_rows_hold(&v->jobs);
-}
-
 void lab_model_view_show(lab_model_view *v, const lab_status *s) {
     const lab_model *m = known(v);
-    int was_known = nodis_node_first_child(v->rows) != NULL;
     int is_told = s->model && !strcmp(s->model->name, v->name); /* (not while the page is not in front) */
-    hold_rows(v);
-    if (s->connection == LAB_CONNECTION_CONNECTING) v->waiting = 0; /* (what was asked before has no answer) */
+    lab_changer_show(&v->changer, s);
+    show_tabs(v);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
-    place_cards(v, m != NULL);
+    lab_place(v->content, v->known, NULL, m != NULL);
     place_actions(v);
-    if (m) show_model(v, m);
-    if (m && !was_known) lab_setform_reset(&v->settings); /* (it had another model's) */
-    if (m && v->is_asking) say(v, "", theme_of(v)->text_muted);
-    if (!m) say(v, s->model->error, theme_of(v)->danger);
-    allow_changes(v);
+    if (m) {
+        show_hero(v, m);
+        show_details(v, m);
+    }
+    if (m && v->is_asking) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
+    if (!m) lab_changer_say(&v->changer, s->model->error, theme_of(v)->danger);
+    v->is_asking = 0;
+    lab_changer_allow(&v->changer);
+}
+
+static nodis_node *add_step(lab_model_view *v, const char *text, nodis_handler_fn fn) {
+    nodis_node *n = lab_quiet_button(v->way, text, theme_of(v));
+    lab_on_click(n, fn, v);
+    lab_muted(v->way, "›", theme_of(v));
+    return n;
+}
+
+/* "Models › xor", or for a version "Models › xor › @best" */
+static void show_way(lab_model_view *v) {
+    char name[sizeof v->name];
+    size_t n = strcspn(v->name, "@");
+    snprintf(name, sizeof name, "%.*s", (int)n, v->name);
+    lab_clear(v->way);
+    v->back = add_step(v, lab_page_title(LAB_PAGE_MODELS), on_back);
+    v->to_model = is_version(v) ? add_step(v, name, on_to_model) : NULL;
+    lab_wrap(lab_label(v->way, is_version(v) ? v->name + n : v->name));
 }
 
 void lab_model_view_open(lab_model_view *v, const char *name) {
     int i;
+    lab_num(v->scroll, "offset_y", 0);
     if (!strcmp(name, v->name)) return;
     snprintf(v->name, sizeof v->name, "%s", name);
-    v->waiting = 0;
-    lab_str(v->title, "text", name);
-    lab_str(v->back, "text", is_version(v) ? "Back to the model" : "All models");
-    lab_clear(v->marks);
-    hold_rows(v);
-    lab_rows_clear(&v->layers);
-    lab_rows_clear(&v->versions);
-    lab_rows_clear(&v->jobs);
-    place_cards(v, 0);
-    for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) lab_place(v->buttons, v->actions[i], NULL, 0);
-    say(v, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
+    lab_str(v->hero.title, "text", name);
+    lab_str(v->hero.facts, "text", "");
+    lab_clear(v->hero.marks);
+    show_way(v);
+    lab_table_reset(&v->layers);
+    lab_table_reset(&v->jobs);
+    lab_table_reset(&v->settings);
+    lab_table_reset(&v->versions.table);
+    lab_place(v->tabs, v->tab[LAB_MODEL_VERSIONS], v->tab[LAB_MODEL_JOBS], !is_version(v));
+    lab_check(nodis_node_set_int(v->tabs, "selected", 0));
+    lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
+    lab_detach(v->known);
+    for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) lab_detach(v->actions[i]);
     v->is_asking = 1;
-    allow_changes(v);
-    lab_num(v->view, "offset_y", 0);
+    lab_changer_say(&v->changer, name[0] ? "Asking the server…" : "", theme_of(v)->text_muted);
+    lab_changer_allow(&v->changer);
 }

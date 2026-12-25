@@ -165,21 +165,47 @@ static void load_wanted(lab_settings *s) {
 /* Show another profile, or a new one (""), in the form. */
 static void go_to(lab_settings *s, const char *name) {
     snprintf(s->wanted, sizeof s->wanted, "%s", name);
+    s->goes_on = s->is_saving;
+    if (s->is_saving) return; /* (it goes there when that is over) */
     if (is_changed(s)) ask(s, "Discard changes?", "The changes in the form are not saved.", "Discard", load_wanted);
     else load_wanted(s);
 }
 
-static void delete_profile(lab_settings *s) {
-    const nodis_theme *t = nodis_window_theme(s->app->win);
-    char name[64], text[100], err[1200];
-    if (lab_backend_delete_profile(s->app->backend, s->was.name, err, sizeof err)) {
-        say(s, err, t->danger);
-        return;
-    }
+/* The file is about to be written. Until that is over the page goes on, but nothing else is written. */
+static void begin_saving(lab_settings *s, const char *what) {
+    s->is_saving = 1;
+    say(s, what, nodis_window_theme(s->app->win)->text_muted);
+}
+
+/* It is over; 1 = it went well, else why not is said. */
+static int end_saving(lab_settings *s, const char *error) {
+    s->is_saving = 0;
+    if (error) say(s, error, nodis_window_theme(s->app->win)->danger);
+    return !error;
+}
+
+/* what the user wanted to see meanwhile */
+static void go_on(lab_settings *s) {
+    char name[sizeof s->wanted];
+    snprintf(name, sizeof name, "%s", s->wanted);
+    if (s->goes_on) go_to(s, name);
+}
+
+static void on_deleted(const char *error, void *user) {
+    lab_settings *s = user;
+    char name[64], text[100];
     snprintf(text, sizeof text, "%s is deleted", s->was.name);
-    lab_config_default(name, sizeof name);
-    load(s, name);
-    say(s, text, t->success);
+    if (end_saving(s, error)) {
+        lab_config_default(name, sizeof name);
+        load(s, name);
+        say(s, text, nodis_window_theme(s->app->win)->success);
+    }
+    go_on(s);
+}
+
+static void delete_profile(lab_settings *s) {
+    begin_saving(s, "Deleting…");
+    lab_backend_delete_profile(s->app->backend, s->was.name, on_deleted, s);
 }
 
 /* -------------------------------------------------------- what is clicked */
@@ -197,6 +223,7 @@ static void on_delete(nodis_event *ev, void *user) {
     lab_settings *s = user;
     char text[200];
     (void)ev;
+    if (s->is_saving) return;
     snprintf(text, sizeof text, "%s will be removed from client.conf. This cannot be undone.", s->was.name);
     ask(s, "Delete this profile?", text, "Delete", delete_profile);
 }
@@ -236,33 +263,47 @@ static void on_test(nodis_event *ev, void *user) {
     lab_backend_test_profile(s->app->backend, &s->was, &now, on_tested, s);
 }
 
+static void on_saved(const char *error, void *user) {
+    lab_settings *s = user;
+    if (end_saving(s, error)) {
+        memcpy(&s->was, &s->saved, sizeof s->was); /* (is_changed compares all of it) */
+        if (is_changed(s)) { /* (typed meanwhile: it stays, and is not saved) */
+            lab_str(s->title, "text", s->was.name);
+            lab_settings_show(s, s->app->status);
+        } else {
+            load(s, s->saved.name);
+        }
+        say(s, "Saved", nodis_window_theme(s->app->win)->success);
+    }
+    go_on(s);
+}
+
 static void on_save(nodis_event *ev, void *user) {
     lab_settings *s = user;
-    const nodis_theme *t = nodis_window_theme(s->app->win);
-    lab_profile_values now;
-    char err[1200];
     (void)ev;
-    if (read_form(s, &now)) return;
-    if (lab_backend_save_profile(s->app->backend, &s->was, &now, err, sizeof err)) {
-        say(s, err, t->danger);
-        return;
+    if (s->is_saving || read_form(s, &s->saved)) return;
+    s->was_with_password = with_password(s);
+    begin_saving(s, "Saving…");
+    lab_backend_save_profile(s->app->backend, &s->was, &s->saved, on_saved, s);
+}
+
+static void on_corrected(const char *error, void *user) {
+    lab_settings *s = user;
+    char name[64];
+    snprintf(name, sizeof name, "%s", s->was.name);
+    if (end_saving(s, error)) {
+        if (!*name) lab_config_default(name, sizeof name); /* (it was the whole file that could not be read) */
+        load(s, name);
+        if (!s->fault.why[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success);
     }
-    load(s, now.name);
-    say(s, "Saved", t->success);
+    go_on(s);
 }
 
 /* Put a text in the place of the faulty line, or take it out (""), and go on with what is there then. */
 static void correct_line(lab_settings *s, const char *line) {
-    const nodis_theme *t = nodis_window_theme(s->app->win);
-    char name[64], err[1200];
-    if (lab_backend_correct_profile(s->app->backend, s->was.name, &s->fault, line, err, sizeof err)) {
-        say(s, err, t->danger);
-        return;
-    }
-    snprintf(name, sizeof name, "%s", s->was.name);
-    if (!*name) lab_config_default(name, sizeof name); /* (it was the whole file that could not be read) */
-    load(s, name);
-    if (!s->fault.why[0]) say(s, "Saved", t->success);
+    if (s->is_saving) return;
+    begin_saving(s, "Saving…");
+    lab_backend_correct_profile(s->app->backend, s->was.name, &s->fault, line, on_corrected, s);
 }
 
 static void on_save_line(nodis_event *ev, void *user) {
@@ -452,7 +493,7 @@ void lab_settings_free(lab_settings *s) {
 /* --------------------------------------------------------------- the page */
 
 void lab_settings_open(lab_settings *s) {
-    if (!is_changed(s)) load(s, s->app->status ? s->app->status->profile : "");
+    if (!s->is_saving && !is_changed(s)) load(s, s->app->status ? s->app->status->profile : "");
 }
 
 /* the profile in use, or the default one when it is not in the file */

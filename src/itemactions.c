@@ -15,42 +15,84 @@
 
 #define NEVER_BACK " This cannot be undone."
 
-static const lab_item_action model_actions[] = {
-    {LAB_CHANGE_COPY, "Copy…", 0, 0, NULL, NULL, NULL, ""},
-    {LAB_CHANGE_GROW, "Grow…", 0, 0, NULL, NULL, NULL, ""},
-    {LAB_CHANGE_RENAME, "Rename…", 0, 0, NULL, NULL, NULL, ""},
-    {LAB_CHANGE_DELETE_LATEST, "Delete latest…", 1, 1, "Delete the latest state of %s?", "Delete",
-     "A model goes on from its newest saved version, which stays, as all the others." NEVER_BACK,
-     "back at the newest saved version"},
+static void open_copy(lab_items *x, size_t i);
+static void open_grow(lab_items *x, size_t i);
+static void open_rename(lab_items *x, size_t i);
+static void open_reinit(lab_items *x, size_t i);
+static void open_download(lab_items *x, size_t i);
+static void open_derive(lab_items *x, size_t i);
+static void open_move(lab_items *x, size_t i);
+
+/* one that opens a dialog */
+#define DIALOG(change, text, open) {change, text, 0, 0, NULL, NULL, NULL, NULL, open}
+
+#define COPY DIALOG(LAB_CHANGE_COPY, "Copy…", open_copy)
+#define GROW DIALOG(LAB_CHANGE_GROW, "Grow…", open_grow)
+#define RENAME DIALOG(LAB_CHANGE_RENAME, "Rename…", open_rename)
+#define DELETE_LATEST                                                                                \
+    {LAB_CHANGE_DELETE_LATEST, "Delete latest…", 1, 1, "Delete the latest state of %s?", "Delete",   \
+     "A model goes on from its newest saved version, which stays, as all the others." NEVER_BACK,    \
+     "back at the newest saved version", NULL}
+#define DELETE_MODEL                                                                                 \
+    {LAB_CHANGE_DELETE_MODEL, "Delete…", 1, 1, "Delete %s?", "Delete",                               \
+     "The saved versions of a model are deleted with it." NEVER_BACK, "deleted", NULL}
+
+static const lab_item_action model_actions[] = {COPY, GROW, RENAME, DELETE_LATEST, DELETE_MODEL, {0}};
+
+/* of the project in use: only its models can be loaded, and sent elsewhere */
+static const lab_item_action current_actions[] = {
+    {LAB_CHANGE_LOAD, "Load", 0, 0, NULL, NULL, NULL, "the loaded model now", NULL},
+    {LAB_CHANGE_UNLOAD, "Unload", 0, 0, NULL, NULL, NULL, "not loaded any more", NULL},
+    COPY,
+    GROW,
+    RENAME,
+    DIALOG(LAB_CHANGE_REINIT, "Reinitialize…", open_reinit),
+    DIALOG(LAB_CHANGE_COUNT, "Download…", open_download),
+    DELETE_LATEST,
+    DELETE_MODEL,
+    {0},
+};
+
+static const lab_item_action version_actions[] = {
+    {LAB_CHANGE_LOAD, "Load", 0, 0, NULL, NULL, NULL, "the loaded model now", NULL},
+    {LAB_CHANGE_UNLOAD, "Unload", 0, 0, NULL, NULL, NULL, "not loaded any more", NULL},
+    COPY,
+    GROW,
+    DIALOG(LAB_CHANGE_COUNT, "Download…", open_download),
     {LAB_CHANGE_DELETE_MODEL, "Delete…", 1, 1, "Delete %s?", "Delete",
-     "The saved versions of a model are deleted with it." NEVER_BACK, "deleted"},
+     "The model and its other versions stay." NEVER_BACK, "deleted", NULL},
     {0},
 };
 
 static const lab_item_action dataset_actions[] = {
-    {LAB_CHANGE_DERIVE, "Derive…", 0, 0, NULL, NULL, NULL, ""},
+    DIALOG(LAB_CHANGE_DERIVE, "Derive…", open_derive),
     {LAB_CHANGE_DELETE_DATASET, "Delete…", 1, 1, "Delete %s?", "Delete",
-     "No job can use a dataset that is deleted." NEVER_BACK, "deleted"},
+     "No job can use a dataset that is deleted." NEVER_BACK, "deleted", NULL},
     {0},
 };
 
 static const lab_item_action job_actions[] = {
-    {LAB_CHANGE_CANCEL, "Cancel…", 1, 1, "Cancel %s?", "Yes, cancel",
-     "A cancelled job can be retried.", "cancelled"},
-    {LAB_CHANGE_RETRY, "Retry", 1, 0, "Retry %s?", "Retry",
-     "A job is queued again, and runs once more.", "queued again"},
+    {LAB_CHANGE_CANCEL, "Cancel…", 1, 1, "Cancel %s?", "Yes, cancel", "A cancelled job can be retried.", "cancelled",
+     NULL},
+    {LAB_CHANGE_RETRY, "Retry", 1, 0, "Retry %s?", "Retry", "A job is queued again, and runs once more.",
+     "queued again", NULL},
     {LAB_CHANGE_PAUSE, "Pause", 1, 0, "Pause %s?", "Pause",
-     "A paused job stays in the queue, and does not start until it is resumed.", "paused"},
-    {LAB_CHANGE_RESUME, "Resume", 1, 0, "Resume %s?", "Resume", "A job starts when it is its turn.", "resumed"},
-    {LAB_CHANGE_MOVE, "Start first", 0, 0, NULL, NULL, NULL, "the first in the queue"},
-    {LAB_CHANGE_MOVE, "Start before…", 0, 0, NULL, NULL, NULL, ""},
+     "A paused job stays in the queue, and does not start until it is resumed.", "paused", NULL},
+    {LAB_CHANGE_RESUME, "Resume", 1, 0, "Resume %s?", "Resume",
+     "A job starts when it is its turn.", "resumed", NULL},
+    {LAB_CHANGE_MOVE, "Start first", 0, 0, NULL, NULL, NULL, "the first in the queue", NULL},
+    DIALOG(LAB_CHANGE_MOVE, "Start before…", open_move),
     {LAB_CHANGE_DELETE_JOB, "Delete…", 1, 1, "Delete %s?", "Delete",
-     "The model that a job trained stays; the output of a prediction is deleted." NEVER_BACK, "deleted"},
+     "The model that a job trained stays; the output of a prediction is deleted." NEVER_BACK, "deleted", NULL},
     {0},
 };
 
 const lab_item_action *lab_item_actions(lab_item_kind kind) {
-    return kind == LAB_ITEMS_JOBS ? job_actions : kind == LAB_ITEMS_MODELS ? model_actions : dataset_actions;
+    static const lab_item_action *const all[LAB_ITEMS_COUNT] = {
+        [LAB_ITEMS_MODELS] = model_actions, [LAB_ITEMS_DATASETS] = dataset_actions, [LAB_ITEMS_JOBS] = job_actions,
+        [LAB_ITEMS_CURRENT] = current_actions, [LAB_ITEMS_VERSIONS] = version_actions,
+    };
+    return all[kind];
 }
 
 /* ------------------------------------------------------- what may be done */
@@ -81,19 +123,23 @@ static int may_change_all(const lab_status *s, const lab_details *d, size_t i) {
     return 1;
 }
 
-int lab_item_fits(const lab_items *x, lab_item_kind kind, const lab_item_action *a, size_t i) {
-    const lab_status *s = x->project->app->status;
-    const lab_details *d = lab_project_view_known(x->project);
+int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
+    const lab_status *s = x->changer->app->status;
+    const lab_details *d = lab_items_known(x);
     switch (a->change) {
+    case LAB_CHANGE_COUNT: return 1; /* (who sees a model may download it) */
+    case LAB_CHANGE_LOAD: return strcmp(s->loaded, d->models[i].name) != 0;
+    case LAB_CHANGE_UNLOAD: return !strcmp(s->loaded, d->models[i].name);
     case LAB_CHANGE_COPY:
     case LAB_CHANGE_GROW: return lab_may_add(d->role);
     case LAB_CHANGE_DERIVE: return lab_may_add(d->role) && !strcmp(d->datasets[i].kind, "csv");
     case LAB_CHANGE_RENAME: return !strchr(d->models[i].name, '@') && may_change_all(s, d, i);
     case LAB_CHANGE_DELETE_MODEL: return may_change_all(s, d, i);
+    case LAB_CHANGE_REINIT: return !strchr(d->models[i].name, '@') && lab_may_change(s, d->role, d->models[i].owner);
     case LAB_CHANGE_DELETE_LATEST: return d->models[i].versions && lab_may_change(s, d->role, d->models[i].owner);
     default:
-        return lab_may_change(s, d->role, lab_item_owner(d, kind, i)) &&
-               (kind != LAB_ITEMS_JOBS || job_fits(&d->jobs[i], a->change));
+        return lab_may_change(s, d->role, lab_item_owner(d, x->kind, i)) &&
+               (x->kind != LAB_ITEMS_JOBS || job_fits(&d->jobs[i], a->change));
     }
 }
 
@@ -108,8 +154,7 @@ void lab_item_forget(lab_items *x) {
 }
 
 static const char *word_for(const lab_items *x, size_t count) {
-    const lab_table_kind *kind = x->tabs[x->kind].table.kind;
-    return count == 1 ? kind->one : kind->many;
+    return count == 1 ? x->table.kind->one : x->table.kind->many;
 }
 
 /* a text that grows; without memory it ends early */
@@ -138,13 +183,12 @@ static void say_failures(lab_items *x, const char *title) {
     for (i = 0; i < x->task_count; i++)
         if (x->tasks[i].error) add_line(&list, x->tasks[i].name, ": ", x->tasks[i].error);
     if (list.text) list.text[list.length - 1] = '\0';
-    lab_check(nodis_window_alert(x->project->app->win, title, list.text ? list.text : text, "Close", NULL, NULL));
+    lab_check(nodis_window_alert(x->changer->app->win, title, list.text ? list.text : text, "Close", NULL, NULL));
     free(list.text);
 }
 
 /* All have been tried, and the status after them has come. Those that failed stay selected. */
 static void finish(lab_items *x) {
-    lab_project_view *v = x->project;
     size_t done = x->task_count - x->failed, i;
     int is_one = x->task_count == 1;
     char text[400], some[32], all[32];
@@ -153,10 +197,10 @@ static void finish(lab_items *x) {
     if (is_one) snprintf(text, sizeof text, "%s is %s", x->tasks[0].name, x->doing->done);
     else if (!x->failed) snprintf(text, sizeof text, "%s %s are %s", all, word_for(x, done), x->doing->done);
     else snprintf(text, sizeof text, "%s of %s %s are %s", some, all, word_for(x, 2), x->doing->done);
-    if (lab_project_view_end(v, is_one ? x->tasks[0].error : x->failed ? text : NULL, text)) {
+    if (lab_changer_end(x->changer, is_one ? x->tasks[0].error : x->failed ? text : NULL, text)) {
         for (i = 0; i < x->task_count; i++)
-            if (!x->tasks[i].error) lab_names_set(&x->tabs[x->kind].table.selected, x->tasks[i].name, 0);
-        lab_items_show(x, lab_project_view_known(v));
+            if (!x->tasks[i].error) lab_names_set(&x->table.selected, x->tasks[i].name, 0);
+        lab_items_show(x);
     }
     if (x->failed && !is_one) say_failures(x, text);
 }
@@ -173,18 +217,18 @@ static void on_done(const char *error, void *user) {
     if (x->ended == x->task_count) finish(x);
 }
 
-static void run(lab_project_view *v) {
-    lab_items *x = &v->items;
+static void run(void *user) {
+    lab_items *x = user;
     lab_change *all = calloc(x->task_count, sizeof *all);
     size_t i;
     if (!all) return;
     for (i = 0; i < x->task_count; i++) {
         all[i].kind = x->doing->change;
         all[i].name = x->tasks[i].name;
-        all[i].project = v->name;
+        all[i].project = x->project;
         all[i].flag = x->doing->change == LAB_CHANGE_DELETE_LATEST;
     }
-    lab_project_view_change(v, "Asking the server…", all, x->task_count, on_done, x);
+    lab_changer_start(x->changer, "Asking the server…", all, x->task_count, on_done, x);
     free(all);
 }
 
@@ -192,10 +236,9 @@ static void run(lab_project_view *v) {
 
 /* the i-th item is a version whose model is selected, too: that takes it along */
 static int goes_with_its_model(const lab_items *x, const lab_details *d, const lab_item_action *a, size_t i) {
-    const lab_names *selected = &x->tabs[LAB_ITEMS_MODELS].table.selected;
-    if (a->change != LAB_CHANGE_DELETE_MODEL || !d->models[i].is_version) return 0;
+    if (a->change != LAB_CHANGE_DELETE_MODEL || x->kind == LAB_ITEMS_VERSIONS || !d->models[i].is_version) return 0;
     while (d->models[i].is_version) i--;
-    return lab_names_has(selected, d->models[i].name);
+    return lab_names_has(&x->table.selected, d->models[i].name);
 }
 
 /* what the question says of the i-th item, after its name */
@@ -209,8 +252,8 @@ static void describe(const lab_details *d, lab_item_kind kind, lab_change_kind c
 
 /* What it is done with: the oldest job first, and the others as in the project's list. */
 static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
-    const lab_details *d = lab_project_view_known(x->project);
-    const lab_names *selected = &x->tabs[x->kind].table.selected;
+    const lab_details *d = lab_items_known(x);
+    const lab_names *selected = &x->table.selected;
     size_t count = lab_item_count(d, x->kind), room = with_selected ? selected->count : 1, k;
     lab_item_forget(x);
     x->doing = a;
@@ -242,8 +285,8 @@ static void ask(lab_items *x) {
     for (i = 0; i < x->task_count; i++) add_line(&list, x->tasks[i].name, x->tasks[i].more, "");
     if (!list.text) return;
     list.text[list.length - 1] = '\0';
-    lab_project_view_ask(x->project, title, list.text, x->doing->yes,
-                         x->doing->change == LAB_CHANGE_CANCEL ? "No" : NULL, run);
+    lab_changer_ask(x->changer, title, list.text, x->doing->yes,
+                    x->doing->change == LAB_CHANGE_CANCEL ? "No" : NULL, run, x);
     free(list.text);
 }
 
@@ -261,7 +304,7 @@ static void on_moved(const char *error, void *user) {
     lab_items *x = f->user;
     char text[300];
     snprintf(text, sizeof text, "%s starts before %s", x->name, lab_form_value(f, 0));
-    if (!error) lab_project_view_end(x->project, NULL, text);
+    if (!error) lab_changer_end(x->changer, NULL, text);
     lab_form_end(f, error);
 }
 
@@ -273,55 +316,61 @@ static void move(lab_form *f) {
     lab_backend_change(f->app->backend, &c, on_moved, f);
 }
 
-static void open_move(lab_items *x) {
+static void open_move(lab_items *x, size_t i) {
     static const lab_form_kind kind = {"Start before another job", "Move", "Moving…", check_move, move, NULL};
-    lab_form *f = &x->project->app->form;
+    lab_form *f = &x->changer->app->form;
     char text[LAB_ITEM_NAME + 80];
+    (void)i;
     snprintf(text, sizeof text, "%s takes its place in the queue before this one, which waits too:", x->name);
-    lab_form_begin(f, x->project->app, &kind, x);
+    lab_form_begin(f, x->changer->app, &kind, x);
     lab_form_say(f, text);
     lab_form_input(f, "Job, as j12", "");
     lab_form_show(f);
 }
 
-/* ------------------------------------------------------------ what to do */
+/* ------------------------------------------------------- the other dialogs */
 
-/* a dialog has done what it is for */
-static void on_form_done(void *user, const char *text) { lab_project_view_end(user, NULL, text); }
+static void on_form_done(void *user, const char *text) { lab_changer_end(user, NULL, text); }
 
-static void open_form(lab_items *x, const lab_item_action *a) {
-    const lab_details *d = lab_project_view_known(x->project);
-    size_t i = lab_table_find(&x->tabs[x->kind].table, x->name);
+static void open_form(lab_items *x, size_t i, lab_model_action a) {
+    const lab_details *d = lab_items_known(x);
+    const lab_stored *model = &d->models[i];
     lab_model_target *m = &x->model;
-    if (i == x->tabs[x->kind].table.count) return; /* (it is gone meanwhile) */
-    if (a->change == LAB_CHANGE_DERIVE) {
-        lab_dataset_derive(x->project, x->name);
-        return;
-    }
-    if (a->change == LAB_CHANGE_MOVE) {
-        open_move(x);
-        return;
-    }
-    m->app = x->project->app;
-    snprintf(m->project, sizeof m->project, "%s", x->project->name);
+    m->app = x->changer->app;
+    snprintf(m->project, sizeof m->project, "%s", x->project);
     snprintf(m->name, sizeof m->name, "%s", x->name);
-    m->may_change = !strchr(x->name, '@') && lab_may_change(m->app->status, d->role, d->models[i].owner);
+    m->may_change = !strchr(x->name, '@') && lab_may_change(m->app->status, d->role, model->owner);
+    m->goes_when_loaded = model->goes_when_loaded;
     m->done = on_form_done;
-    m->user = x->project;
-    lab_model_form_open(m, a->change == LAB_CHANGE_COPY   ? LAB_MODEL_COPY
-                           : a->change == LAB_CHANGE_GROW ? LAB_MODEL_GROW
-                                                          : LAB_MODEL_RENAME);
+    m->user = x->changer;
+    lab_model_form_open(m, a);
 }
 
-void lab_item_do(lab_items *x, lab_item_kind kind, const lab_item_action *a, int with_selected) {
-    if (!lab_project_view_known(x->project)) return;
-    x->kind = kind;
-    if (!a->done[0]) {
-        open_form(x, a);
+static void open_copy(lab_items *x, size_t i) { open_form(x, i, LAB_MODEL_COPY); }
+static void open_grow(lab_items *x, size_t i) { open_form(x, i, LAB_MODEL_GROW); }
+static void open_rename(lab_items *x, size_t i) { open_form(x, i, LAB_MODEL_RENAME); }
+static void open_reinit(lab_items *x, size_t i) { open_form(x, i, LAB_MODEL_REINIT); }
+static void open_download(lab_items *x, size_t i) { open_form(x, i, LAB_MODEL_DOWNLOAD); }
+
+static void open_derive(lab_items *x, size_t i) {
+    (void)i;
+    lab_dataset_derive(x);
+}
+
+/* ------------------------------------------------------------ what to do */
+
+void lab_item_do(lab_items *x, const lab_item_action *a, int with_selected) {
+    const lab_details *d = lab_items_known(x);
+    size_t i;
+    if (!d) return;
+    snprintf(x->project, sizeof x->project, "%s", d->name);
+    if (a->open) {
+        i = lab_table_find(&x->table, x->name);
+        if (i < x->table.count) a->open(x, i); /* (else it is gone meanwhile) */
         return;
     }
     choose(x, a, with_selected);
     if (!x->task_count) return;
     if (a->asks || x->task_count > 1) ask(x);
-    else run(x->project);
+    else run(x);
 }

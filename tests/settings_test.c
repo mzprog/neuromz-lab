@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #define LONG_MS 600000 /* an interval that does not come */
 
@@ -842,6 +845,77 @@ static void at_form_without_host(void) {
     close_window();
 }
 
+/* A busy disk: the program that is tested is linked with this one in the place of the system's. */
+#define DISK_MS 1000
+static int is_disk_busy;
+#ifndef _WIN32
+int fsync(int fd) {
+    (void)fd;
+    if (is_disk_busy) SDL_Delay(DISK_MS);
+    return 0;
+}
+#endif
+
+/* the window goes on while a profile is saved, and what is clicked then comes after that */
+static void save_slowly(void) {
+    is_disk_busy = 1;
+    retype(form()->host, "localhost");
+    press(SDLK_RETURN);
+}
+static int is_saving(void) { return form()->is_saving && shows_outcome("Saving…"); }
+static void leave_while_saving(void) {
+    measure_passes();
+    CHECK(file_is_as_before());
+    choose("local");
+    click(app->sidemenu.toggle);
+}
+static int is_collapsed(void) { return app->sidemenu.collapsed; }
+static void at_collapsed(void) {
+    CHECK(form()->is_saving && file_is_as_before() && !strcmp(form()->was.name, "gpu"));
+}
+/* (the list is built anew for it) */
+static int is_local_shown(void) {
+    return is_local() && nodis_node_rect(nodis_node_first_child(form()->list)).w > 0;
+}
+static void at_saved_slowly(void) {
+    printf("the disk took %d ms, the longest pass of the window %.1f ms\n", DISK_MS, longest_pass_ms());
+    CHECK(longest_pass_ms() < DISK_MS / 2.0);
+    CHECK(file_has("[gpu]\nhost = localhost\n") && !asks());
+    choose("gpu");
+}
+static void rename_slowly(void) {
+    retype(form()->name, "main"); /* (two files are written) */
+    click(form()->save);
+}
+static void type_while_saving(void) { retype(form()->port, "7"); }
+static int is_saved(void) { return !form()->is_saving && !strcmp(form()->was.name, "main"); }
+static int is_saved_shown(void) {
+    return is_saved() && nodis_node_rect(nodis_node_first_child(form()->list)).w > 0;
+}
+static void at_typed(void) {
+    CHECK(shows_outcome("Saved") && says(form()->port, "value", "7") && state_is("other = x\nmain = music\n"));
+    CHECK(file_has("default = main\n[main]\nhost = localhost\n") && says(form()->title, "text", "main"));
+    choose("local"); /* what was typed meanwhile is not saved: it asks */
+}
+static void choose_main(void) { choose("main"); }
+static int is_main(void) { return !strcmp(form()->was.name, "main"); }
+static int is_deleting(void) { return form()->is_saving && shows_outcome("Deleting…"); }
+static void at_deleting(void) {
+    CHECK(file_has("[main]"));
+    measure_passes();
+}
+static int is_main_gone(void) { return shows_outcome("main is deleted"); }
+static void at_main_gone(void) {
+    CHECK(longest_pass_ms() < DISK_MS / 2.0 && !strcmp(form()->was.name, "local") && state_is("other = x\n"));
+    close_window();
+}
+
+/* the window is closed while a profile is saved: it is saved */
+static void close_while_saving(void) {
+    CHECK(file_is_as_before());
+    close_window();
+}
+
 /* -------------------------------------------------------------- scenarios */
 
 static void with_two(void) {
@@ -877,6 +951,15 @@ static const scenario scenarios[] = {
     {"login", with_server, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, to_password}, {has_account, test_without}, {lacks_password, test_with},
       {works, at_works_as_boss}, {is_boss, at_saved_login}}},
+#ifndef _WIN32
+    {"busy-disk", with_state, LONG_MS, LONG_MS,
+     {{connected, open_settings}, {is_open, save_slowly}, {is_saving, leave_while_saving},
+      {is_collapsed, at_collapsed}, {is_local_shown, at_saved_slowly}, {is_gpu, rename_slowly},
+      {is_saving, type_while_saving}, {is_saved_shown, at_typed}, {asks, agree}, {is_local_shown, choose_main},
+      {is_main, click_delete}, {asks, agree}, {is_deleting, at_deleting}, {is_main_gone, at_main_gone}}},
+    {"close-saving", with_server, LONG_MS, LONG_MS,
+     {{connected, open_settings}, {is_open, save_slowly}, {is_saving, close_while_saving}}},
+#endif
     {"discard", with_server, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, change_and_leave}, {asks, escape}, {is_kept, leave_again}, {asks, agree},
       {is_local, at_discarded}, {is_gpu, change_login}, {has_account, add_after_login}, {asks, agree},
@@ -926,6 +1009,7 @@ static const scenario scenarios[] = {
 
 int main(int argc, char **argv) {
     int code = run_scenario(argc, argv, scenarios, COUNT(scenarios));
+    if (argc > 1 && !strcmp(argv[1], "close-saving") && !file_has("[gpu]\nhost = localhost\n")) code = 1;
     cli_free();
     SDL_free(kept);
     return code;

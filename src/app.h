@@ -62,7 +62,7 @@ void lab_app_min_size(const lab_app *app, double *width, double *height);
 
 /* Go to a page. */
 void lab_app_show(lab_app *app, lab_page page);
-/* The same, and what scrolls in it is at its top: the side menu does it. */
+/* The same, and it is at its first view, at the top, whatever was open there: the side menu does it. */
 void lab_app_show_top(lab_app *app, lab_page page);
 /* Go to the Projects page, to all about this project. */
 void lab_app_open_project(lab_app *app, const char *name);
