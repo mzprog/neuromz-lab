@@ -390,6 +390,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   to find it (AddressSanitizer: heap-use-after-free in nodis__timer_stop).
 - **Steps:** nodis_window_set_timer with a second; focus an input, also one in a modal; close the window in that second.
 - **Blocking:** no. Lab cancels its timers before it frees the window.
+- **Fixed in Nodis:** 52f70bd, a window can be freed whatever is still going on in it. Resolved: Lab leaves its timers
+  to the window when that closes.
 
 ## 32. The theme has no colour for a red text
 
@@ -400,3 +402,5 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Actual:** "danger" is as dark as white text on it needs: as a text itself it has 4.1:1, 3.8:1, 3.4:1 and 2.9:1.
 - **Steps:** a "label" with the "color" of the theme's danger, on a "panel".
 - **Blocking:** no. Lab has a red of its own, #F87171, for texts and dots.
+- **Fixed in Nodis:** 3a14b20, the theme has "danger_text", "warning_text" and "success_text" for that. Lab does not use
+  them yet.

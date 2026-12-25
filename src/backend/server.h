@@ -95,8 +95,13 @@ int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_wr
                          nmzp_error *e);
 /* The same for an upload: these bytes follow the request. What the server answers then is not told. */
 int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t size, nmzp_error *e);
-/* The same for so many bytes that read(user, ...) gives, a piece each time; it may give up. */
-int lab_request_stream(lab_server *v, lab_request *r, long long size, nmzp_read_fn read, void *user, nmzp_error *e);
+/* So long the neuromz program waits for an answer that needs work: a server checks a large file, cuts it into parts, or
+ * trains a tokenizer. A connection that is lost shows sooner. */
+#define LAB_WORK_ANSWER_MS 600000
+/* The same for a file of `size` bytes, of which the last `count` come: read(user, ...) gives them, a piece each time;
+ * it may give up. level: how much they are compressed (the request says that they are); 0: not. */
+int lab_request_stream(lab_server *v, lab_request *r, long long size, long long count, int level, nmzp_read_fn read,
+                       void *user, nmzp_error *e);
 /* Connect, if it is not: from then on the server has said what it can do. */
 int lab_server_connect(lab_server *v, nmzp_error *e);
 /* The server can do this (a capability of the protocol). 0 = yes; -1 = *e says that it is too old, or not there. */

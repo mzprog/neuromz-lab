@@ -571,7 +571,6 @@ static void free_entry(lab_entry *e) {
 void lab_newmodel_free(lab_newmodel *p) {
     lab_entry *all[] = {&p->kind, &p->preset, &p->name, &p->folder, &p->size, &p->image, &p->first, &p->overwrite};
     size_t i;
-    if (p->timer) lab_check(nodis_window_cancel_timer(p->app->win, p->timer));
     for (i = 0; i < sizeof all / sizeof *all; i++) free_entry(all[i]);
     for (i = 0; i < LAB_OPTION_COUNT; i++) free_entry(&p->options[i]);
     lab_layerform_free(&p->layers);

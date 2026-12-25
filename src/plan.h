@@ -18,6 +18,8 @@ typedef struct lab_plan_view {
     lab_hero hero;
     nodis_node *loading; /* until the server told, in place of this: */
     nodis_node *known;   /* all below the hero */
+    lab_card told;       /* over that, while there is something to tell about how it was started */
+    nodis_node *told_text;
     lab_card live;       /* in it while a stage works */
     lab_card losses;     /* in it once two stages have ended with a loss */
     nodis_node *chart;
@@ -32,6 +34,8 @@ void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_them
 void lab_plan_view_free(lab_plan_view *v);
 /* Show another plan, or (NULL) none. `job` is the one that it is opened from; "": from no job. */
 void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *job);
+/* Tell how the open one was started, until another one is opened. */
+void lab_plan_view_tell(lab_plan_view *v, const char *text);
 void lab_plan_view_show(lab_plan_view *v, const lab_status *s);
 
 #endif /* LAB_PLAN_H */

@@ -61,7 +61,8 @@ static void on_need(int device, size_t need, size_t available, void *user) {
     if (!device) k->needs = need;
 }
 
-/* Have the library make the model of c with so much memory (0: all there is). The library is locked. */
+/* Have the library make the model of c with so much memory (0: all there is), besides what a training here has. The
+ * library is locked. */
 static nmz_status make(checker *k, const lab_command *c, size_t memory, nmz_net **net) {
     nmz_model_env env = {0};
     nmz_status s;
@@ -73,7 +74,7 @@ static nmz_status make(checker *k, const lab_command *c, size_t memory, nmz_net 
     k->error[0] = '\0';
     *net = NULL;
     nmz_memory_set_reclaim(on_need, k);
-    nmz_memory_limit(memory);
+    nmz_memory_limit(memory > NOTHING ? nmz_memory_used() + memory : memory);
     s = nmz_model_new((int)c->count, c->args, &env, net);
     nmz_memory_limit(0);
     nmz_memory_set_reclaim(NULL, NULL);

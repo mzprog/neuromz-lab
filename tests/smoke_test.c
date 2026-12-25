@@ -27,10 +27,10 @@ static void check_border(const nodis_node *n, const char *side);
  * highlighted (none for a page not in the menu) */
 static void check_page(lab_page page) {
     nodis_node *shown = nodis_node_first_child(app->pages.area), *title = shown; /* (what comes first in it) */
-    int i;
+    int i, has_way = page == LAB_PAGE_NEW_MODEL || page == LAB_PAGE_TRAIN;
     CHECK(shown == app->pages.pages[page] && nodis_node_child_count(app->pages.area) == 1);
     while (nodis_node_first_child(title)) title = nodis_node_first_child(title);
-    CHECK(says(title, "text", lab_page_title(page == LAB_PAGE_NEW_MODEL ? LAB_PAGE_MODELS : page))); /* (way back) */
+    CHECK(says(title, "text", lab_page_title(has_way ? LAB_PAGE_MODELS : page))); /* (the way back) */
     if (page != LAB_PAGE_HOME) check_border(nodis_node_first_child(shown), "border_bottom");
     for (i = 0; i < LAB_PAGE_MENU_COUNT; i++)
         CHECK(has_color(app->sidemenu.entries[i].button, i == (int)page ? theme->surface_alt : theme->surface));

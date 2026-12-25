@@ -132,6 +132,7 @@ static int take_structure(lab_model *m, const lab_model *before) {
     m->layers = lab_copy_of(before->layers, before->layer_count * sizeof *before->layers);
     m->settings = lab_copy_of(before->settings, before->setting_count * sizeof *before->settings);
     if (!m->facts || !m->layers || !m->settings) return 0;
+    m->traits = before->traits;
     m->fact_count = before->fact_count;
     m->layer_count = before->layer_count;
     m->setting_count = before->setting_count;

@@ -7,5 +7,7 @@
 int lab_library_init(void);
 void lab_library_lock(void);
 void lab_library_unlock(void);
+/* A long training has the library: let those that wait for it use it now, and go on when they are done. */
+void lab_library_yield(void);
 
 #endif /* LAB_LIBRARY_H */

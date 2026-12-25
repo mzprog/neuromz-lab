@@ -162,8 +162,25 @@ int lab_structure_settings(const nmz_net *net, lab_fact **settings, size_t *coun
 
 /* ---------------------------------------------------------- all of it */
 
+static lab_traits traits_of(nmz_net *net) {
+    lab_traits t = {0};
+    int in[3], out[3];
+    const nmz_layer *first = nmz_net_layer_count(net) ? nmz_net_layer(net, 0) : NULL;
+    t.is_sequence = nmz_net_is_sequence(net);
+    t.is_diffusion = nmz_net_diffusion(net, NULL);
+    t.draws_images = nmz_net_image_output(net, &out[0], &out[1], &out[2]);
+    t.reads_images = t.draws_images || nmz_net_image_input(net, &in[0], &in[1], &in[2], NULL);
+    t.can_denoise = t.draws_images && first && first->in_rank == 3 && first->in_shape[0] == out[0] &&
+                    first->in_shape[1] == out[1] && first->in_shape[2] == out[2];
+    t.writes_text = t.is_sequence && (nmz_net_vocab(net) || nmz_net_tokenizer(net)) &&
+                    nmz_net_generate_check(net) == NMZ_OK;
+    t.has_normalization = nmz_net_normalization(net, NULL, NULL, NULL, NULL) != NMZ_NORM_NONE;
+    return t;
+}
+
 static int read_net(nmz_net *net, lab_model *m) {
     int i, k, n = nmz_net_layer_count(net);
+    m->traits = traits_of(net);
     m->facts = calloc(MAX_FACTS, sizeof *m->facts);
     m->layers = calloc((size_t)n + 1, sizeof *m->layers);
     if (!m->facts || !m->layers) return -1;

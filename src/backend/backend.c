@@ -22,6 +22,8 @@
 #include "refusals.h"
 #include "server.h"
 #include "state.h"
+#include "submit.h"
+#include "trainer.h"
 
 #include <SDL3/SDL.h>
 
@@ -97,6 +99,25 @@ typedef struct making {
     int part;             /* or what was wrong with it */
 } making;
 
+/* a training */
+typedef enum attempt_kind {
+    ATTEMPT_CHECK = 0,
+    ATTEMPT_SUBMIT, /* a server does it */
+    ATTEMPT_RUN     /* here */
+} attempt_kind;
+
+typedef struct attempt {
+    attempt_kind kind;
+    lab_training *wish;
+    long long epochs;      /* the model's own */
+    int part;              /* what was wrong with it */
+    lab_startable checked; /* what came of it: one of these */
+    lab_started started;
+    lab_local_run run;     /* the thread's, */
+    lab_local_run run_now; /* and a copy; */
+    lab_sent sent_now;     /* the session's mutex guards both of them */
+} attempt;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -104,6 +125,7 @@ typedef struct errand {
     lab_config *login;      /* with this login, */
     writing *writing;       /* or write this, */
     making *making;         /* or make this, with that login if it is for a server */
+    attempt *attempt;       /* the same for a training */
 } errand;
 
 typedef struct session {
@@ -128,6 +150,7 @@ typedef struct session {
     int opened;              /* that was not read yet */
     pending *changes;        /* what is to change, in this order */
     pending *made;           /* what has changed, not delivered yet: it came with `next` */
+    int halt;                /* the training shall end, and the model be saved */
     int over, works;         /* the errand has ended, */
     char outcome[1200];      /* and what the test found, or why the others failed */
     long long done, size;    /* how far the download or the upload is, */
@@ -162,6 +185,10 @@ struct lab_backend {
     session *check;    /* the check of a new model that runs, */
     making *check_next; /* and what is to be checked after it; NULL: nothing */
     session *maker;    /* the model that is made */
+    session *trial;        /* the check of a training that runs, */
+    attempt *trial_next;   /* and what is to be checked after it; NULL: nothing */
+    session *sender;       /* the training that a server gets, */
+    session *trainer;      /* and the one that runs here */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -179,6 +206,14 @@ struct lab_backend {
     lab_progress_fn sent_fn;
     lab_made_fn made_fn;
     void *made_user;
+    lab_startable_fn startable_fn;
+    void *startable_user;
+    lab_sending_fn sending_fn;
+    lab_started_fn started_fn;
+    void *started_user;
+    lab_running_fn running_fn;
+    lab_trained_fn trained_fn;
+    void *trained_user;
 };
 
 unsigned long long lab_clock(void) { return SDL_GetTicks(); }
@@ -368,6 +403,7 @@ static void list_profiles(lab_status *s) {
     lab_config_path(path, sizeof path);
     free(s->profiles);
     s->profile_count = lab_config_profiles(path, &s->profiles);
+    lab_config_default(s->default_profile, sizeof s->default_profile);
 }
 
 /* Wait until something is to do; at the time `check` it is a check. busy: the jobs are looked at before. */
@@ -581,7 +617,7 @@ static void read_here(session *n, lab_status *s) {
     n->opened = 0;
     SDL_UnlockMutex(n->mutex);
     lab_model_free(s->model);
-    snprintf(path, sizeof path, "%s/%s.nmz", open.folder, open.model);
+    lab_trainer_find(open.folder, open.model, path, sizeof path);
     s->model = open.models && open.model[0] ? lab_model_of_file(path, open.model) : NULL;
 }
 
@@ -784,11 +820,12 @@ static void deliver_check(void *user);
 static void deliver_made(void *user);
 
 /* on the thread of an upload */
-static int report_sent(long long done, long long size, void *user) {
+static int report_sent(const lab_sent *s, void *user) {
     session *n = user;
     int stop;
+    long long size = s->state == LAB_SENT_ASKING ? 0 : s->size; /* (0: that is over) */
     SDL_LockMutex(n->mutex);
-    n->done = done;
+    n->done = s->done;
     n->size = size;
     stop = n->stop;
     if (!stop && (!size || lab_clock() >= n->reported + PROGRESS_MS)) {
@@ -806,6 +843,60 @@ static void run_making(session *n) {
     if (m->is_check) lab_check_run(&m->wish, &m->known, &m->checked);
     else works = !lab_create_run(n->errand.login, &m->wish, report_sent, n, m->name, &m->part, why, sizeof why);
     end_errand(n, works, why, m->is_check ? deliver_check : deliver_made);
+}
+
+static void deliver_startable(void *user);
+static void deliver_started(void *user);
+static void deliver_trained(void *user);
+
+/* on the thread of a training that a server gets */
+static int report_sending(const lab_sent *s, void *user) {
+    session *n = user;
+    attempt *x = n->errand.attempt;
+    int stop, is_other;
+    SDL_LockMutex(n->mutex);
+    is_other = s->state != x->sent_now.state;
+    x->sent_now = *s;
+    stop = n->stop;
+    if (!stop && (is_other || lab_clock() >= n->reported + PROGRESS_MS)) {
+        n->reported = lab_clock();
+        nodis_window_post(n->win, deliver_started, n->backend);
+    }
+    SDL_UnlockMutex(n->mutex);
+    return stop;
+}
+
+/* on the thread of a training here */
+static int report_running(const lab_local_run *run, void *user) {
+    session *n = user;
+    int stop;
+    SDL_LockMutex(n->mutex);
+    n->errand.attempt->run_now = *run;
+    stop = n->stop;
+    if (!stop && lab_clock() >= n->reported + PROGRESS_MS) {
+        n->reported = lab_clock();
+        nodis_window_post(n->win, deliver_trained, n->backend);
+    }
+    stop = stop || n->halt;
+    SDL_UnlockMutex(n->mutex);
+    return stop;
+}
+
+static void run_attempt(session *n) {
+    attempt *x = n->errand.attempt;
+    char why[sizeof n->outcome] = "";
+    int works = 1;
+    if (x->kind == ATTEMPT_CHECK) {
+        lab_training_check(x->wish, &x->checked);
+        end_errand(n, 1, "", deliver_startable);
+    } else if (x->kind == ATTEMPT_SUBMIT) {
+        works = !lab_submit_run(n->errand.login, x->wish, x->epochs, report_sending, n, &x->started, &x->part, why,
+                                sizeof why);
+        end_errand(n, works, why, deliver_started);
+    } else {
+        works = !lab_trainer_run(n->errand.login, x->wish, report_running, n, &x->run, &x->part, why, sizeof why);
+        end_errand(n, works, why, deliver_trained);
+    }
 }
 
 /* 0 = ok; -1 = why says why not */
@@ -876,8 +967,16 @@ static void making_free(making *m) {
     free(m);
 }
 
+static void attempt_free(attempt *x) {
+    if (!x) return;
+    if (x->wish) lab_training_free(x->wish);
+    free(x->wish);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
     making_free(e->making);
+    attempt_free(e->attempt);
     free(e->test);
     free(e->download);
     free(e->login);
@@ -917,6 +1016,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.download) run_download(n);
     else if (n->errand.writing) run_writing(n);
     else if (n->errand.making) run_making(n);
+    else if (n->errand.attempt) run_attempt(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1041,6 +1141,24 @@ static void finish_writing(lab_backend *b) {
     }
 }
 
+/* A training that has begun saves the model: that is waited for. (While it reads its data nothing has changed yet.) */
+static void finish_training(lab_backend *b) {
+    session *n = b->trainer;
+    int has_begun;
+    if (!n) return;
+    session_stop(n);
+    SDL_LockMutex(n->mutex);
+    has_begun = n->errand.attempt->run_now.live.epochs > 0;
+    SDL_UnlockMutex(n->mutex);
+    if (!has_begun) {
+        leave(b, &b->trainer);
+        return;
+    }
+    SDL_WaitThread(n->thread, NULL);
+    destroy(n);
+    b->trainer = NULL;
+}
+
 void lab_backend_stop(lab_backend *b) {
     unsigned long long end = lab_clock() + STOP_WAIT_MS;
     session *n;
@@ -1050,8 +1168,12 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->download);
     leave(b, &b->check);
     leave(b, &b->maker);
+    leave(b, &b->trial);
+    leave(b, &b->sender);
     making_free(b->check_next);
+    attempt_free(b->trial_next);
     finish_writing(b);
+    finish_training(b);
     while ((n = b->left) != NULL) {
         b->left = n->before;
         session_free(n, end);
@@ -1069,6 +1191,7 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     if (!n) return -1;
     leave(b, &b->now);
     leave(b, &b->maker);
+    leave(b, &b->sender);
     b->now = n;
     return 0;
 }
@@ -1101,6 +1224,7 @@ static void read_soon(lab_backend *b) {
 }
 
 void lab_backend_open_project(lab_backend *b, const char *name) {
+    if (!strcmp(b->open.project, name)) return;
     snprintf(b->open.project, sizeof b->open.project, "%s", name);
     read_soon(b);
 }
@@ -1348,6 +1472,173 @@ void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progr
     if (e.making) b->maker = session_start(b, "", &e);
     else free(login);
     if (!b->maker) fn("out of memory", LAB_PART_NONE, "", user);
+}
+
+/* ------------------------------------------------------------ a training */
+
+/* with a copy of the wish; NULL: no memory */
+static attempt *new_attempt(const lab_training *t, attempt_kind kind) {
+    attempt *x = calloc(1, sizeof *x);
+    if (!x) return NULL;
+    x->kind = kind;
+    x->wish = lab_training_copy(t);
+    if (x->wish) return x;
+    attempt_free(x);
+    return NULL;
+}
+
+/* what a session was to do, with what came of it, when that has ended; else NULL */
+static attempt *take_attempt(session *n) {
+    attempt *x = NULL;
+    SDL_LockMutex(n->mutex);
+    if (n->over) {
+        x = n->errand.attempt;
+        n->errand.attempt = NULL;
+    }
+    SDL_UnlockMutex(n->mutex);
+    return x;
+}
+
+static void refuse_trial(lab_backend *b) {
+    lab_startable c = {0};
+    c.part = LAB_PART_NONE;
+    snprintf(c.error, sizeof c.error, "Out of memory");
+    b->startable_fn(&c, b->startable_user);
+}
+
+/* Start with what waits. */
+static void try_next(lab_backend *b) {
+    errand e = {0};
+    e.attempt = b->trial_next;
+    b->trial_next = NULL;
+    b->trial = session_start(b, "", &e);
+    if (!b->trial) refuse_trial(b);
+}
+
+/* on the window's loop */
+static void deliver_startable(void *user) {
+    lab_backend *b = user;
+    attempt *x = b->trial ? take_attempt(b->trial) : NULL;
+    if (!x) return;
+    leave(b, &b->trial);
+    if (b->trial_next) try_next(b);
+    else b->startable_fn(&x->checked, b->startable_user);
+    attempt_free(x);
+}
+
+void lab_backend_check_training(lab_backend *b, const lab_training *t, lab_startable_fn fn, void *user) {
+    b->startable_fn = fn;
+    b->startable_user = user;
+    attempt_free(b->trial_next);
+    b->trial_next = new_attempt(t, ATTEMPT_CHECK);
+    if (!b->trial_next) refuse_trial(b);
+    else if (!b->trial) try_next(b);
+}
+
+/* Start one with this login (to free, NULL: there is none); NULL: there is no memory or thread for it. */
+static session *start_attempt(lab_backend *b, const lab_training *t, attempt_kind kind, long long epochs,
+                              lab_config *login) {
+    errand e = {0};
+    e.attempt = new_attempt(t, kind);
+    e.login = login;
+    if (e.attempt && login) {
+        e.attempt->epochs = epochs;
+        return session_start(b, "", &e);
+    }
+    errand_free(&e);
+    return NULL;
+}
+
+/* on the window's loop */
+static void deliver_started(void *user) {
+    lab_backend *b = user;
+    session *n = b->sender;
+    attempt *x;
+    lab_sent sent;
+    if (!n) return; /* it was stopped */
+    x = take_attempt(n);
+    if (x) {
+        char why[sizeof n->outcome];
+        int works = n->works;
+        memcpy(why, n->outcome, sizeof why);
+        leave(b, &b->sender);
+        b->started_fn(works ? NULL : why, x->part, &x->started, b->started_user);
+        attempt_free(x);
+        return;
+    }
+    SDL_LockMutex(n->mutex);
+    sent = n->errand.attempt->sent_now;
+    SDL_UnlockMutex(n->mutex);
+    b->sending_fn(&sent, b->started_user);
+}
+
+void lab_backend_start_training(lab_backend *b, const lab_training *t, long long epochs, lab_sending_fn progress,
+                                lab_started_fn fn, void *user) {
+    static const lab_started none;
+    lab_config *login = copy_login(b);
+    int has_login = login != NULL;
+    leave(b, &b->sender);
+    b->sending_fn = progress;
+    b->started_fn = fn;
+    b->started_user = user;
+    b->sender = start_attempt(b, t, ATTEMPT_SUBMIT, epochs, login);
+    if (!b->sender) fn(has_login ? "Out of memory" : "There is no connection to a server", LAB_PART_NONE, &none, user);
+}
+
+void lab_backend_stop_sending(lab_backend *b) { leave(b, &b->sender); }
+
+/* on the window's loop */
+static void deliver_trained(void *user) {
+    lab_backend *b = user;
+    session *n = b->trainer;
+    lab_local_run run;
+    attempt *x;
+    if (!n) return;
+    x = take_attempt(n);
+    if (x) {
+        char why[sizeof n->outcome];
+        int works = n->works;
+        memcpy(why, n->outcome, sizeof why);
+        leave(b, &b->trainer);
+        b->trained_fn(works ? NULL : why, x->part, &x->run, b->trained_user);
+        attempt_free(x);
+        return;
+    }
+    SDL_LockMutex(n->mutex);
+    run = n->errand.attempt->run_now;
+    SDL_UnlockMutex(n->mutex);
+    b->running_fn(&run, b->trained_user);
+}
+
+/* the preferences of the profile in use, for this computer */
+static lab_config *copy_preferences(void) {
+    char path[1024], ignored[64];
+    lab_message m = {ignored, sizeof ignored, NULL};
+    lab_config *c = calloc(1, sizeof *c);
+    lab_config_path(path, sizeof path);
+    if (c && lab_config_read(path, LAB_LOCAL_PROFILE, c, &m)) memset(c, 0, sizeof *c); /* (then the library's) */
+    return c;
+}
+
+void lab_backend_train_here(lab_backend *b, const lab_training *t, lab_running_fn progress, lab_trained_fn fn,
+                            void *user) {
+    static const lab_local_run none;
+    if (b->trainer) {
+        fn("Another model is trained here now", LAB_PART_NONE, &none, user);
+        return;
+    }
+    b->running_fn = progress;
+    b->trained_fn = fn;
+    b->trained_user = user;
+    b->trainer = start_attempt(b, t, ATTEMPT_RUN, 0, copy_preferences());
+    if (!b->trainer) fn("Out of memory", LAB_PART_NONE, &none, user);
+}
+
+void lab_backend_end_training(lab_backend *b) {
+    if (!b->trainer) return;
+    SDL_LockMutex(b->trainer->mutex);
+    b->trainer->halt = 1;
+    SDL_UnlockMutex(b->trainer->mutex);
 }
 
 /* the name of the profile in use; "" until it is known */

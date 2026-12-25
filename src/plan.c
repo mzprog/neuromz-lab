@@ -196,6 +196,9 @@ void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_them
     lab_num(v->scroll, "grow", 1);
     v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
+    lab_card_build(&v->told, "What the server has queued", t);
+    lab_num(v->told.panel, "grow", 0);
+    v->told_text = lab_paragraph(v->told.body, "", t->text);
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
     lab_live_build(&v->live, t);
@@ -208,6 +211,7 @@ void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_them
 
 void lab_plan_view_free(lab_plan_view *v) {
     lab_table_free(&v->stages);
+    nodis_node_free(v->told.panel);
     nodis_node_free(v->live.panel);
     nodis_node_free(v->losses.panel);
     nodis_node_free(v->known);
@@ -245,6 +249,11 @@ static void show_way(lab_plan_view *v, const char *job) {
     lab_wrap(lab_label(v->way, text));
 }
 
+void lab_plan_view_tell(lab_plan_view *v, const char *text) {
+    lab_str(v->told_text, "text", text);
+    lab_place(v->content, v->told.panel, nodis_node_parent(v->known) ? v->known : v->loading, *text != '\0');
+}
+
 void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *job) {
     static const lab_jobs_wanted nothing;
     lab_num(v->scroll, "offset_y", 0);
@@ -254,6 +263,7 @@ void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *
     lab_str(v->hero.facts, "text", "");
     lab_clear(v->hero.marks);
     lab_table_reset(&v->stages);
+    lab_detach(v->told.panel);
     lab_detach(v->known);
     lab_place(v->content, v->loading, NULL, v->wanted.model[0] != '\0');
     say(v, "", theme_of(v)->text_muted);

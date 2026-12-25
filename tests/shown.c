@@ -363,23 +363,47 @@ void search_in(lab_table *t, const char *text) {
     type_text(text);
 }
 
-static int option_index(const nodis_node *dropdown, const char *text) {
+/* the option whose `key`, "text" or "value", is this one; -1: none is */
+static int option_index(const nodis_node *dropdown, const char *key, const char *text) {
     nodis_node *n = nodis_node_first_child((nodis_node *)dropdown);
     const char *has = "";
     int i = 0;
     for (; n; n = nodis_node_next_sibling(n), i++)
-        if (nodis_node_get_string(n, "text", &has) == NODIS_OK && !strcmp(has, text)) return i;
-    CHECK(!"there is no such choice");
-    return 0;
+        if (nodis_node_get_string(n, key, &has) == NODIS_OK && !strcmp(has, text)) return i;
+    return -1;
 }
 void choose_in(nodis_node *dropdown, const char *text) {
     const char *now = "";
-    int moves;
+    int to = option_index(dropdown, "text", text), from, moves;
     nodis_node_get_string(dropdown, "value", &now);
-    moves = option_index(dropdown, text) - option_index(dropdown, now);
+    from = option_index(dropdown, "value", now);
+    if (from < 0) from = option_index(dropdown, "text", now); /* (an option without a value has its text as that) */
+    CHECK(to >= 0 && from >= 0);
+    moves = to - from;
     activate(dropdown, SDLK_RETURN);
     for (; moves; moves += moves > 0 ? -1 : 1) press(moves > 0 ? SDLK_DOWN : SDLK_UP);
     press(SDLK_RETURN);
+}
+
+void write_in(nodis_node *input, const char *text) {
+    lab_focus(input);
+    press_with(SDLK_A, SDL_KMOD_CTRL);
+    if (*text) type_text(text);
+    else press(SDLK_DELETE);
+}
+
+char copied[4096];
+void copy_text(nodis_node *view) {
+    SDL_SetClipboardText("");
+    lab_focus(view);
+    press_with(SDLK_A, SDL_KMOD_CTRL);
+    press_with(SDLK_C, SDL_KMOD_CTRL);
+}
+int is_text_copied(void) {
+    char *text = SDL_GetClipboardText();
+    snprintf(copied, sizeof copied, "%s", text ? text : "");
+    SDL_free(text);
+    return copied[0] != '\0';
 }
 
 static int text_is(const nodis_node *n, const char *want) {

@@ -19,8 +19,8 @@ static const char *server_program, *dir;
 
 /* ------------------------------------------------------------ the servers */
 
-test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, 0, NULL, 0, NULL};
-test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL, 0, NULL};
+test_server gpu = {"gpu", "users", "sam", "train", TOKEN, "music", 77, 0, NULL, NULL, 0, NULL};
+test_server studio = {"studio", "users", "mia", "read", "studio-" TOKEN, "chess", 33, 0, NULL, NULL, 0, NULL};
 static test_server *const servers[] = {&gpu, &studio};
 
 void in_dir(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", dir, name); }
@@ -45,9 +45,10 @@ static void prepare_server(const test_server *v) {
              "[auth]\nmode = %s\npassword_iterations = 4096\n"
              "accounts_file = %s/accounts.json\ntokens_file = %s/tokens\n"
              "[storage]\nmodels_dir = %s/models\ndatasets_dir = %s/datasets\n[jobs]\ndir = %s/jobs\n"
-             "max_concurrent = %d\n[limits]\nmax_epochs = %d\n"
+             "max_concurrent = %d\n[limits]\nmax_epochs = %d\n%s"
              "[logging]\nfile = %s/server.log\naudit_file = %s/audit.log\n",
-             v->mode, own, own, own, own, own, v->max_running ? v->max_running : 2, v->max_epochs, own, own);
+             v->mode, own, own, own, own, own, v->max_running ? v->max_running : 2, v->max_epochs,
+             v->more ? v->more : "", own, own);
     in_folder(v, path, sizeof path, "server.conf");
     CHECK(write_private(path, text) == 0);
     said = run_program(args, PASSWORD "\n", &code);
@@ -135,12 +136,15 @@ void copy_dataset(const char *from, const char *to) {
     static const char *const ends[] = {".data", ".meta.json"};
     copy_files("datasets", ends, from, to);
 }
-/* the file of j1, to free with SDL_free */
+char *load_job(int number) {
+    char path[1024], name[64];
+    snprintf(name, sizeof name, "jobs/j%d.json", number);
+    in_folder(&gpu, path, sizeof path, name);
+    return SDL_LoadFile(path, NULL);
+}
 static char *load_first_job(void) {
     static const char first[] = "{\"id\":\"j1\",\"type\":\"train\",\"seq\":1,";
-    char path[1024], *job;
-    in_folder(&gpu, path, sizeof path, "jobs/j1.json");
-    job = SDL_LoadFile(path, NULL);
+    char *job = load_job(1);
     CHECK(job && !strncmp(job, first, strlen(first)));
     return job;
 }
@@ -197,7 +201,9 @@ void copy_first_job_as_stage(int number, const char *batch, int k, int n, const 
 
 int silent_port;
 static nmzp_socket listener = NMZP_NO_SOCKET;
-static SDL_Thread *slow; /* relay */
+static SDL_Thread *slow, *relays[16]; /* relay_all, and a relay for each connection */
+static SDL_AtomicInt is_over;
+int upload_ms;
 
 void open_silent_port(void) {
     char err[200];
@@ -205,26 +211,39 @@ void open_silent_port(void) {
     CHECK(listener != NMZP_NO_SOCKET);
 }
 
-/* what comes from one socket, to the other: 0 = one of them is closed */
-static int pass_on(nmzp_socket from, nmzp_socket to, int delay_ms) {
+/* What comes from one socket, to the other; a piece takes each_ms, and a full one full_ms more. 0 = one of them is
+ * closed. */
+static int pass_on(nmzp_socket from, nmzp_socket to, int each_ms, int full_ms) {
     char bytes[65536];
     long n = nmzp_recv(from, bytes, sizeof bytes, 1);
     if (n == -2) return 1; /* (nothing came) */
-    if (n > 0) SDL_Delay((Uint32)delay_ms);
+    if (n > 0) SDL_Delay((Uint32)(each_ms + full_ms * n / (long)sizeof bytes));
     return n > 0 && !nmzp_send_all(to, bytes, (size_t)n);
 }
 
 /* one connection to the server `gpu`, by a slow way */
 static int SDLCALL relay(void *user) {
-    int timed_out;
-    char peer[80], err[200];
-    nmzp_socket client = nmzp_accept(listener, PORT_WAIT_MS, &timed_out, peer, sizeof peer);
-    nmzp_socket server = nmzp_connect(HOST, gpu.port, PORT_WAIT_MS, err, sizeof err);
-    (void)user;
-    while (pass_on(client, server, 0) && pass_on(server, client, SLOW_MS)) {
+    char err[200];
+    nmzp_socket *client = user, server = nmzp_connect(HOST, gpu.port, PORT_WAIT_MS, err, sizeof err);
+    while (pass_on(*client, server, 0, upload_ms) && pass_on(server, *client, SLOW_MS, 0)) {
     }
-    nmzp_close(client);
+    nmzp_close(*client);
     nmzp_close(server);
+    return 0;
+}
+/* all of them, until the test is over */
+static int SDLCALL relay_all(void *user) {
+    static nmzp_socket clients[COUNT(relays)];
+    size_t i = 0;
+    (void)user;
+    while (i < COUNT(relays) && !SDL_GetAtomicInt(&is_over)) {
+        int timed_out;
+        char peer[80];
+        clients[i] = nmzp_accept(listener, 200, &timed_out, peer, sizeof peer);
+        if (clients[i] == NMZP_NO_SOCKET) continue;
+        relays[i] = SDL_CreateThread(relay, "relay", &clients[i]);
+        i++;
+    }
     return 0;
 }
 
@@ -267,12 +286,16 @@ void with_server(void) {
     write_profile(gpu.port, "token = " TOKEN);
 }
 
-void with_slow_server(void) {
-    new_server(&gpu);
+void go_by_relay(void) {
     open_silent_port();
     write_profile(silent_port, "token = " TOKEN);
-    slow = SDL_CreateThread(relay, "relay", NULL);
+    slow = SDL_CreateThread(relay_all, "relays", NULL);
     CHECK(slow != NULL);
+}
+
+void with_slow_server(void) {
+    new_server(&gpu);
+    go_by_relay();
 }
 
 void with_silence(void) {
@@ -310,6 +333,11 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
+static int is_inside(const nodis_node *n, const nodis_node *outer) {
+    while (n && n != outer) n = nodis_node_parent((nodis_node *)n);
+    return n != NULL;
+}
+
 /* the user chooses a file here, or is told where it is */
 static int is_about_file(const nodis_node *n) {
     const lab_newmodel *p = &app->new_model;
@@ -317,6 +345,7 @@ static int is_about_file(const nodis_node *n) {
     if (n == p->folder.control || n == p->options[0].control || n == p->outcome || n == p->options[0].problem ||
         n == p->name.problem || (in && nodis_node_parent((nodis_node *)in) == app->models.one.lines))
         return 1;
+    if (is_inside(n, app->pages.pages[LAB_PAGE_TRAIN]) || n == app->jobs.plan.told_text) return 1;
     return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
            n == app->jobs.one.changer.outcome ||
            (app->form.dialog && app->form.browse && n == app->form.fields[0]);
@@ -455,7 +484,9 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
         all[i].prepare();
         run(&all[i]);
     }
+    SDL_SetAtomicInt(&is_over, 1);
     SDL_WaitThread(slow, NULL);
+    for (i = 0; i < COUNT(relays); i++) SDL_WaitThread(relays[i], NULL);
     for (i = 0; i < COUNT(servers); i++) stop_server(servers[i]);
     if (listener != NMZP_NO_SOCKET) nmzp_close(listener);
     return checks_done(argv[1]); /* (without SDL_Quit, as the program: a thread may still wait for a server) */

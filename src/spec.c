@@ -441,11 +441,15 @@ static void add_input(const lab_spec *s, lab_command *c, int *layers) {
     *layers = (int)(b->layers[LAB_LAYERS_IMAGE].count + b->layers[LAB_LAYERS_TEXT].count);
 }
 
+void lab_option_write(const lab_field *f, const lab_option_value *v, char *out, size_t n) {
+    write_value(f, v->text, v->more, out, n);
+}
+
 static void add_option(lab_command *c, size_t option, const lab_option_value *v) {
     const lab_field *f = &lab_options[option];
     int part = LAB_PART_OPTION + (int)option;
     char value[1100];
-    write_value(f, v->text, v->more, value, sizeof value);
+    lab_option_write(f, v, value, sizeof value);
     if (!value[0]) return;
     if (f->key[0]) lab_command_add(c, f->key, part);
     if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
@@ -471,7 +475,7 @@ static char *write_quoted(char *out, const char *text) {
     return out;
 }
 
-static char *write_word(char *out, const char *word) {
+char *lab_write_word(char *out, const char *word) {
     *out++ = ' ';
     if (*word && !strpbrk(word, " \t\"'\\#$&|;<>()*?[]{}!`")) return out + sprintf(out, "%s", word);
     *out++ = '\'';
@@ -505,9 +509,9 @@ char *lab_spec_line(const lab_wish *w) {
     out = line + sprintf(line, "new");
     for (i = 0; i < c->count;) {
         if (c->parts[i] < LAB_PART_OPTION && strchr(c->args[i], '(')) i = write_group(&out, c, i);
-        else out = write_word(out, c->args[i++]);
+        else out = lab_write_word(out, c->args[i++]);
     }
-    if (w->name[0]) out = write_word(out + sprintf(out, " --name"), w->name);
+    if (w->name[0]) out = lab_write_word(out + sprintf(out, " --name"), w->name);
     if (w->overwrite) out += sprintf(out, " --overwrite");
     *out = '\0';
     return line;

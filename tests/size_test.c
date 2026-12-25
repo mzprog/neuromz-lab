@@ -462,6 +462,28 @@ static void write_long(int port, const char *more) {
              port, more);
     CHECK(write_private(conf, text) == 0);
 }
+/* the Train page with all of it open, and a line of each list: beside the whole side menu, and beside the narrow one */
+static lab_train *trainer(void) { return &app->train; }
+static void show_trainer(void) {
+    size_t i;
+    lab_app_open_train(app, LONG_MODEL);
+    for (i = 0; i < COUNT(trainer()->sections); i++)
+        lab_check(nodis_node_set_state(trainer()->sections[i], NODIS_STATE_OPEN));
+    lab_sourcelist_add(&trainer()->data, "/a/folder/that/is/not/there/with-a-name-so-long-that-it-does-not-fit.csv");
+    lab_sourcelist_add(&trainer()->validation, "/a/folder/that/is/not/there/check.csv");
+}
+static int is_trainer(void) {
+    return app->pages.current == LAB_PAGE_TRAIN && trainer()->is_checked && in_window(trainer()->data.all[0]->problem);
+}
+static void at_trainer(void) {
+    look();
+    lab_sidemenu_collapse(&app->sidemenu, 1);
+}
+static int is_trainer_wide(void) {
+    static int laid_out;
+    return ++laid_out > 4;
+}
+
 static void with_long_name(void) {
     with_server();
     write_long(gpu.port, "");
@@ -543,6 +565,9 @@ static const scenario scenarios[] = {
       {is_dialog_gone, close_window}}},
     {"newmodel", with_long_name, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, show_maker}, {all_kinds_seen, close_window}}},
+    {"train", with_long_model, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, show_models}, {is_model_list, show_trainer}, {is_trainer, at_trainer},
+      {is_trainer_wide, look}, {is_trainer, close_window}}},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

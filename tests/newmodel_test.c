@@ -100,30 +100,6 @@ static lab_entry *field_of(const char *name) {
     return &p->name;
 }
 
-static void write_in(nodis_node *input, const char *text) {
-    lab_focus(input);
-    press_with(SDLK_A, SDL_KMOD_CTRL);
-    if (*text) type_text(text);
-    else press(SDLK_DELETE);
-}
-
-static void choose(nodis_node *dropdown, const char *text) {
-    nodis_node *n = nodis_node_first_child(dropdown);
-    const char *value = "", *now = "", *shown = "";
-    int i, from = 0, to = -1;
-    nodis_node_get_string(dropdown, "value", &now);
-    for (i = 0; n; n = nodis_node_next_sibling(n), i++) {
-        nodis_node_get_string(n, "value", &value);
-        nodis_node_get_string(n, "text", &shown);
-        if (!strcmp(value, now)) from = i;
-        if (!strcmp(shown, text)) to = i;
-    }
-    CHECK(to >= 0);
-    activate(dropdown, SDLK_RETURN);
-    for (; to >= 0 && from != to; from += from < to ? 1 : -1) press(from < to ? SDLK_DOWN : SDLK_UP);
-    press(SDLK_RETURN);
-}
-
 static void press_button(const char *text) {
     const lab_layerform *f = &page()->layers;
     nodis_node *const all[] = {f->up, f->down, f->repeat, f->remove, f->inside};
@@ -158,7 +134,7 @@ static void act_out(const deed *d) {
         write_in(e->control, e->field->type == LAB_FIELD_FILE && *d->value ? path : d->value);
         break;
     case MORE: write_in(field_of(d->where)->more, d->value); break;
-    case CHOOSE: choose(field_of(d->where)->control, d->value); break;
+    case CHOOSE: choose_in(field_of(d->where)->control, d->value); break;
     case TICK: activate(field_of(d->where)->control, SDLK_SPACE); break;
     case ROW: activate(nodis_node_first_child(row_of(d->where, d->value)), SDLK_RETURN); break;
     case ADD: activate(list_of(d->where)->add, SDLK_RETURN); break;
@@ -199,20 +175,7 @@ static int may_create(void) {
     return in_window(page()->create) && !(nodis_node_state(page()->create) & NODIS_STATE_DISABLED);
 }
 
-/* The command as the user copies it: it is in the clipboard a few passes after. */
-static void copy_command(void) {
-    SDL_SetClipboardText("");
-    lab_focus(page()->command);
-    press_with(SDLK_A, SDL_KMOD_CTRL);
-    press_with(SDLK_C, SDL_KMOD_CTRL);
-}
-static char copied[4096];
-static int is_copied(void) {
-    char *text = SDL_GetClipboardText();
-    snprintf(copied, sizeof copied, "%s", text ? text : "");
-    SDL_free(text);
-    return copied[0] != '\0';
-}
+static void copy_command(void) { copy_text(page()->command); }
 
 /* the parameters that the page says, as "17 " of "17 parameters", which the program says, too */
 static void read_count(char *out, size_t n) {
@@ -351,7 +314,7 @@ static void start_example(void) {
     CHECK(!lab_spec_init(&page()->spec));
     page()->layers.is_chosen = 0;
     lab_entry_set(&page()->kind, "0", ""); /* (as the spec has it) */
-    choose(page()->kind.control, "Text");
+    choose_in(page()->kind.control, "Text");
 }
 
 static int is_model_shown(const char *name) {
@@ -419,7 +382,7 @@ static int are_all_made(void) {
         break;
     case 2:
         if (page()->spec.kind != LAB_MODEL_TEXT || !is_checked()) return 0;
-        choose(page()->kind.control, x->kind);
+        choose_in(page()->kind.control, x->kind);
         break;
     case 3:
         if (strcmp(lab_model_kind_name(page()->spec.kind), x->kind) || !is_checked()) return 0;
@@ -441,7 +404,7 @@ static int are_all_made(void) {
         copy_command();
         break;
     case 6:
-        if (!is_copied()) return 0;
+        if (!is_text_copied()) return 0;
         activate(page()->create, SDLK_RETURN);
         break;
     default:
@@ -493,7 +456,7 @@ static int are_changes_done(void) {
         is_told = 1;
         return 0;
     }
-    if (!is_copied()) return 0;
+    if (!is_text_copied()) return 0;
     CHECK(same_text(copied, changes[at_change].command));
     is_told = 0;
     if (++at_change < change_count) do_these(changes[at_change].deeds);
@@ -668,7 +631,7 @@ static int are_all_wrong(void) {
     case 0: start_example(); break;
     case 1:
         if (page()->spec.kind != LAB_MODEL_TEXT || !is_checked()) return 0;
-        choose(page()->kind.control, "Numbers");
+        choose_in(page()->kind.control, "Numbers");
         break;
     case 2:
         if (page()->spec.kind != LAB_MODEL_NUMBERS || !is_checked()) return 0;
@@ -689,7 +652,7 @@ static int are_all_wrong(void) {
         copy_command();
         break;
     default:
-        if (!is_copied()) return 0;
+        if (!is_text_copied()) return 0;
         if (!m->is_only_here) CHECK(is_refused_by_program());
         phase = -1;
         at_mistake++;
@@ -812,7 +775,7 @@ static void at_first(void) {
     int code = -1;
     CHECK(same_text(copied, "new 4 8:relu 3:softmax --seed 7 --lr 0.01 --name first"));
     CHECK(has(v->hero.facts, "|67 parameters · ") && !strstr(texts(v->hero.facts), "owner"));
-    CHECK(!strcmp(texts(v->hero.buttons), "") && !in_window(v->tab[LAB_MODEL_JOBS]) &&
+    CHECK(!strcmp(texts(v->hero.buttons), "|Train") && !in_window(v->tab[LAB_MODEL_JOBS]) &&
           !in_window(v->tab[LAB_MODEL_VERSIONS]) && has(v->tab[LAB_MODEL_LAYERS], "relu"));
     in_dir(path, sizeof path, "models");
     snprintf(path + strlen(path), sizeof path - strlen(path), "/second.nmz");
@@ -849,16 +812,16 @@ int main(int argc, char **argv) {
          {{connected, open_page}, {is_page, start_moves}, {are_changes_done, make_thousand}, {is_done, edit_thousand},
           {is_done, at_thousand}}},
         {"vocabulary", with_text, LONG_MS, LONG_MS,
-         {{connected, open_page}, {is_page, type_file}, {is_done, create_unnamed}, {is_copied, create_it},
-          {is_random_shown, at_file_made}, {is_page, type_tokens}, {is_done, create_unnamed}, {is_copied, create_it},
-          {is_random_shown, at_tokens_made}}},
+         {{connected, open_page}, {is_page, type_file}, {is_done, create_unnamed},
+          {is_text_copied, create_it}, {is_random_shown, at_file_made}, {is_page, type_tokens},
+          {is_done, create_unnamed}, {is_text_copied, create_it}, {is_random_shown, at_tokens_made}}},
         {"reader", with_reader, LONG_MS, LONG_MS, {{connected, show_page}, {is_page, at_reader}}},
         {"refused", with_music, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_named}, {is_done, take_name}, {is_refused, at_refused},
           {is_refused, at_unreached}}},
         {"local", with_folder, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_preset}, {is_done, name_it}, {is_done, copy_command},
-          {is_copied, create_it}, {is_first_shown, at_first}, {is_page, name_it}, {is_done, at_taken},
+          {is_text_copied, create_it}, {is_first_shown, at_first}, {is_page, name_it}, {is_done, at_taken},
           {is_allowed, create_it}, {is_first_shown, at_overwritten}, {is_message, close_window}}},
     };
     int code = run_scenario(argc, argv, scenarios, COUNT(scenarios));

@@ -11,4 +11,7 @@ int lab_devices_init(void);
  * Several threads may call it. */
 void lab_devices_read(const lab_config *c, lab_status *s);
 
+/* Before the library computes here: where the GPU's modules are, as c says. */
+void lab_devices_prepare(const lab_config *c);
+
 #endif /* LAB_DEVICES_H */

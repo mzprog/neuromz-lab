@@ -9,6 +9,7 @@
 #include "command.h"
 #include "profile.h"
 #include "status.h"
+#include "training.h"
 
 #include <nodis/nodis.h>
 
@@ -77,6 +78,29 @@ void lab_backend_check(lab_backend *b, const lab_wish *w, lab_checked_fn fn, voi
 typedef void (*lab_made_fn)(const char *error, int part, const char *name, void *user);
 typedef void (*lab_progress_fn)(long long done, long long size, void *user);
 void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progress, lab_made_fn fn, void *user);
+
+/* Whether this training can be started, as lab_backend_check. */
+typedef void (*lab_startable_fn)(const lab_startable *c, void *user);
+void lab_backend_check_training(lab_backend *b, const lab_training *t, lab_startable_fn fn, void *user);
+/* Have the server do it, in the project in use, as the neuromz program's `train`, one at a time: the files that it does
+ * not have are sent first. epochs: the model's own ones. error is NULL when it is queued: then *s says what; else
+ * `part` is what in the training is wrong (a LAB_PART_...). When another profile is used meanwhile, neither is called
+ * any more. */
+typedef void (*lab_sending_fn)(const lab_sent *s, void *user);
+typedef void (*lab_started_fn)(const char *error, int part, const lab_started *s, void *user);
+void lab_backend_start_training(lab_backend *b, const lab_training *t, long long epochs, lab_sending_fn progress,
+                                lab_started_fn fn, void *user);
+/* Neither is called any more. Once the server is asked for the training (LAB_SENT_ASKING) it may be queued. */
+void lab_backend_stop_sending(lab_backend *b);
+/* Do it on this computer, one at a time, whatever profile is used meanwhile. error is NULL when the model is trained
+ * and saved, then also when it was stopped: *run says how it ended. lab_backend_stop ends it after its batch, and waits
+ * until the model is saved. */
+typedef void (*lab_running_fn)(const lab_local_run *run, void *user);
+typedef void (*lab_trained_fn)(const char *error, int part, const lab_local_run *run, void *user);
+void lab_backend_train_here(lab_backend *b, const lab_training *t, lab_running_fn progress, lab_trained_fn fn,
+                            void *user);
+/* End it after its batch, and save the model as it is then. */
+void lab_backend_end_training(lab_backend *b);
 
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */

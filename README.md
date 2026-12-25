@@ -3,8 +3,8 @@
 **The desktop program of [NeuroMZ](https://github.com/mzprog/neuromz)**, in C: what the `neuromz` command-line
 program does, in a window. Its interface is built on the Nodis library.
 
-This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models, Jobs and
-Settings pages; each other page only shows its title. The top of a page, with its title and buttons, stays while the
+This is 2.0.0 in development (branch `2.0.0-dev`). For now it connects, and has its Home, Projects, Models, Train, Jobs
+and Settings pages; each other page only shows its title. The top of a page, with its title and buttons, stays while the
 part under its line scrolls.
 
 A button or a field shows only when your role lets you do what it is for, by the server's own rules. What a server does
@@ -167,6 +167,7 @@ says what it takes and does not close while the value is refused.
 | "Delete latest…" * | `models delete --latest NAME...` | who may change it |
 | "Delete…" * | `models delete NAME...`, of a version `NAME@LABEL` | who may change it |
 | "Download…" | `save FILE`, with `--no-optimizer` | everybody in the project |
+| "Train" | `train`, on the Train page | trainers |
 
 All but "Edit" are on the model's page and in the "⋯" menu of its row. Those with a * can be done with several at once,
 as on a project's page: models in the list, and versions in their tab.
@@ -203,6 +204,33 @@ settings. "Start from a preset" is there when the folder `presets` beside your `
 
 Not on the page are `--explain`, `--device`, which is about the program's own work, and `-o`, for which there are the
 name and the folder.
+
+## Train
+
+"Train" in the side menu, and on a model's page, opens a form for what `neuromz train` takes. The model is the loaded
+one or another of the project, also one of its saved versions, which needs a name for the copy that is trained. The data
+are files of this computer, patterns, folders, `@LIST` and the datasets of the server, any number of them; and up to 16
+of them validate. Every option of `train` is a field, with the value that holds when it stays empty: the model's own
+settings, or what `neuromz` does without the option. Those that only a server knows are not there on this computer.
+
+The command under the form is the one to give to `neuromz` for the same training; it can be selected and copied. A
+moment after each change it is checked by the rules of `neuromz`: what is wrong shows beside its field, and "Start"
+waits until nothing is. A role that only reads has no "Start".
+
+On a server, "Start" sends the files that the server does not have, with the bytes, the percent and the time left.
+"Cancel" ends that, and nothing is trained; what the server got is kept, and the next time it goes on from there. Then
+the jobs are queued, and the monitor of the plan opens, or the page of the job when it is only one. What the program
+says of the plan is on top of the monitor: how many stages there are, how the server cut the files and which jobs they
+are. Nobody can say that before, since a server tells its limits for a stage only with its answer. What the server
+refuses shows in its words, beside the field if it is about one. To leave the page stops neither the files nor the
+training. With "Only queue it", `--detach`, the page stays open.
+
+On this computer Lab trains the model itself, one at a time, with the same library and to the same result: the file is
+the one that `neuromz` writes, to the last bit. It is written over the model, or into the file named for it. The page
+shows how far it is; "Stop" ends it after the batch that it is at, and keeps the model as it is then, and so does
+closing Lab. While it trains, checkpoints are written as by `neuromz`.
+
+Not on the page are `--every`, `--quiet`, `--verbose` and `--json`, which are about what the program prints.
 
 ## Jobs
 
@@ -274,14 +302,17 @@ jobs tests do it for the Jobs page: the list and each state, the commands, a job
 and a plan of three stages while `jobs wait` follows it too; and they measure the page with 1,200 jobs and a plan of 100
 stages. The new model tests build models of every kind in the form with the mouse and the keyboard, give the command
 that it shows to `neuromz`, and compare the two models to the last byte and the parameters that both say; make every
-kind of mistake, and look at where it is said. All of these do it as an admin or owner and as users with fewer rights.
-The switch tests go from one profile to another, between two servers and this computer, and to servers that are down or
-never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the
-dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write,
-which the window must not feel. They count in the server's audit log how often a refused login is tried. The size tests
-look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`). Both
-programs are built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
-`-DLAB_SERVER_PROGRAM=FILE`.
+kind of mistake, and look at where it is said. The train tests start a training of each kind on the Train page, give the
+command that it shows to `neuromz` for a model that is the same, and compare what both ask the server for, what they say
+of the plan and the two trained models, on this computer too; they cancel an upload over a slow connection and go on
+with it, and make every kind of mistake, which `neuromz` has to refuse as well. All of these do it as an admin or owner
+and as users with fewer rights. The switch tests go from one profile to another, between two servers and this computer,
+and to servers that are down or never answer. The settings tests edit, add, test and delete profiles in the Settings
+page, and give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that
+needs a second for each write, which the window must not feel. They count in the server's audit log how often a refused
+login is tried. The size tests look at every page in the window's least size, which Lab works out from its own parts
+(`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
+`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -305,6 +336,8 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
 | `src/newmodel.c`, `src/layerform.c`, `src/entry.c` | the New model page; its lists of layers; one of its fields |
+| `src/train.c`, `src/trainform.c` | the Train page; what `neuromz train` takes, and how the form is written as its command |
+| `src/sourcelist.c`, `src/chooser.c` | a list of files and datasets; a dropdown with names from the server |
 | `src/spec.c` | what `neuromz new` takes: the kinds, the layers and the options, and how a model is written as its command |
 | `src/jobs.c`, `src/job.c`, `src/plan.c`, `src/jobforms.c` | the Jobs page; all about one job; the monitor of a plan; the dialogs |
 | `src/jobcells.c` | what is said about a job wherever it shows, the colour of its state, and how far one is that works |
@@ -326,6 +359,9 @@ cmake --build build --target sanitize   # the same under AddressSanitizer and UB
 | `src/backend/projects.c` | the projects of a server, and all about one |
 | `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
 | `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it |
+| `src/backend/order.c`, `src/backend/sources.c` | the command of a training, by the rules of `neuromz`; the files and names that it takes as data |
+| `src/backend/submit.c`, `src/backend/upload.c` | a training on a server: its jobs or its plan; files as datasets of a server |
+| `src/backend/trainer.c` | a training on this computer |
 | `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |
 | `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
 | `src/backend/download.c` | downloads a model, or the output of a job, into a file |

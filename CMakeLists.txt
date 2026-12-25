@@ -66,15 +66,14 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # ----------------------------------------------------------------- the app
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
-add_library(lab_backend STATIC src/backend/backend.c src/backend/changes.c src/backend/check.c
-                               src/backend/command.c src/backend/conffile.c
-                               src/backend/config.c src/backend/create.c src/backend/devices.c src/backend/download.c
-                               src/backend/job.c src/backend/jobs.c src/backend/library.c src/backend/models.c
-                               src/backend/name.c
-                               src/backend/plan.c src/backend/platform.c src/backend/presets.c src/backend/profile.c
-                               src/backend/projects.c src/backend/refusals.c src/backend/rights.c
-                               src/backend/server.c src/backend/state.c src/backend/states.c
-                               src/backend/structure.c)
+add_library(lab_backend STATIC src/backend/backend.c src/backend/changes.c src/backend/check.c src/backend/command.c
+                               src/backend/conffile.c src/backend/config.c src/backend/create.c src/backend/devices.c
+                               src/backend/download.c src/backend/job.c src/backend/jobs.c src/backend/library.c
+                               src/backend/models.c src/backend/name.c src/backend/order.c src/backend/plan.c
+                               src/backend/platform.c src/backend/presets.c src/backend/profile.c src/backend/projects.c
+                               src/backend/refusals.c src/backend/rights.c src/backend/server.c src/backend/sources.c
+                               src/backend/state.c src/backend/states.c src/backend/structure.c src/backend/submit.c
+                               src/backend/trainer.c src/backend/upload.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
@@ -84,7 +83,8 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
                            src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
-                           src/entry.c src/layerform.c src/newmodel.c)
+                           src/entry.c src/layerform.c src/newmodel.c src/chooser.c
+                           src/sourcelist.c src/trainform.c src/train.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -109,6 +109,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   projects-*  the Projects page, and the same commands of the neuromz program
 #   models-*    the Models page, and the same commands of the neuromz program
 #   newmodel-*  the New model page: models of every kind, and those that `new` of the neuromz program makes
+#   train-*     the Train page: each kind of training, beside the same command of the neuromz program
 #   jobs-*      the Jobs page, one job's and the plan monitor, and the same commands of the neuromz program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
@@ -141,14 +142,14 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
-          newmodel_test jobs_test switch_test settings_test size_test)
+          newmodel_test train_test jobs_test switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
-                      models_test newmodel_test jobs_test switch_test size_test PROPERTIES
+                      models_test newmodel_test train_test jobs_test switch_test size_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -159,6 +160,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(items_test ${p}_program)
     add_dependencies(models_test ${p}_program)
     add_dependencies(newmodel_test ${p}_program)
+    add_dependencies(train_test ${p}_program)
     add_dependencies(jobs_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
@@ -198,6 +200,11 @@ foreach(s numbers image series text about drawing wrong layers vocabulary reader
                                       ${LAB_TEST_DIR}/newmodel-${s})
   list(APPEND LAB_TESTS newmodel-${s})
 endforeach()
+foreach(s files parts dataset validations copy names columns windows text version images digits choose upload wrong
+          refused memory quota reader others detach local stop)
+  add_test(NAME train-${s} COMMAND train_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/train-${s})
+  list(APPEND LAB_TESTS train-${s})
+endforeach()
 foreach(s list actions prune running output plan steps states many reader trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
@@ -216,7 +223,8 @@ foreach(s edit add password save cancel login discard delete missing wrong-passw
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
 endforeach()
-foreach(s connected projects models newmodel jobs connecting unreached refused wrong-password broken password local)
+foreach(s connected projects models newmodel train jobs connecting unreached refused wrong-password broken password
+          local)
   add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})
   list(APPEND LAB_TESTS size-${s})
 endforeach()

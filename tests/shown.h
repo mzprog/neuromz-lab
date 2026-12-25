@@ -91,6 +91,12 @@ int are_selected(void);
 void search_in(lab_table *t, const char *text);
 /* Choose this in a dropdown, with the keyboard. */
 void choose_in(nodis_node *dropdown, const char *text);
+/* Write this in an input, over what it has. */
+void write_in(nodis_node *input, const char *text);
+/* Copy all of a text view, as the user does: it is in `copied` when is_text_copied says so, a few passes after. */
+void copy_text(nodis_node *view);
+int is_text_copied(void);
+extern char copied[4096];
 /* its total is this, as "|2 of 3 models", and its rows show */
 int total_has(const lab_table *t, const char *text);
 int page_is(const lab_table *t, const char *text);   /* as "Page 1 of 20" */

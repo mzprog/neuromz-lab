@@ -147,6 +147,9 @@ void lab_spec_write_layer(const lab_spec_layer *x, char *out, size_t n);
 /* The command as a line for the neuromz program, "new 2 4 1 --name xor", as its own prompt takes it, and a shell, too,
  * after "neuromz". To free; NULL when there is no memory. */
 char *lab_spec_line(const lab_wish *w);
+/* A word of such a line, with a space before it, and in quotes if it needs them; returns where it ends. It takes up to
+ * five times its length, and 4 characters. */
+char *lab_write_word(char *out, const char *word);
 
 /* What is empty and must not be, or is no number where one belongs: that is said here in fewer words than by the
  * library. 0 = nothing; -1 = why says it about *part. */
@@ -158,6 +161,8 @@ int lab_layer_fits(const lab_spec *s, lab_layers_at at, lab_layer_kind kind, int
 int lab_option_fits(const lab_spec *s, size_t option);
 /* the name of an option without its dashes, which is also that of a model's setting: "lr", "shuffle" */
 const char *lab_option_name(size_t option);
+/* What a field's value is in the command; "": nothing. */
+void lab_option_write(const lab_field *f, const lab_option_value *v, char *out, size_t n);
 
 /* ------------------------------------------------------- changing the layers */
 

@@ -75,11 +75,16 @@ int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t s
     return end_send(v, r, nmzp_call_upload_mem(&v->client, &r->b, data, size, NULL, e), connected, e);
 }
 
-int lab_request_stream(lab_server *v, lab_request *r, long long size, nmzp_read_fn read, void *user, nmzp_error *e) {
-    int connected;
+int lab_request_stream(lab_server *v, lab_request *r, long long size, long long count, int level, nmzp_read_fn read,
+                       void *user, nmzp_error *e) {
+    int connected, status, timeout_ms = v->client.timeout_ms;
+    v->client.timeout_ms = LAB_WORK_ANSWER_MS;
     nmzp_mw_kint(&r->w, "size", size);
     connected = begin_send(v, r);
-    return end_send(v, r, nmzp_call_upload(&v->client, &r->b, (uint64_t)size, read, user, NULL, e), connected, e);
+    if (level) status = nmzp_call_upload_zstd(&v->client, &r->b, (uint64_t)count, level, read, user, NULL, e, NULL);
+    else status = nmzp_call_upload(&v->client, &r->b, (uint64_t)count, read, user, NULL, e);
+    v->client.timeout_ms = timeout_ms;
+    return end_send(v, r, status, connected, e);
 }
 
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {

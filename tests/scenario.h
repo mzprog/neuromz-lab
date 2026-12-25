@@ -32,12 +32,14 @@ typedef struct test_server {
     int max_epochs;
     int max_running; /* jobs at the same time; 0: as many as a server lets by itself */
     const char *others; /* more users, as the server's tokens file has them: "NAME SCOPE TOKEN\n"; NULL: none */
+    const char *more; /* more of its configuration, after the maximum of epochs; NULL: nothing */
     int port; /* 0: none yet */
     SDL_Process *process;
 } test_server;
 
 extern test_server gpu, studio;
 extern int silent_port; /* listen_silently's */
+extern int upload_ms;   /* with_slow_server: so long takes each piece that is sent to it, too; 0 at first */
 
 /* the path of a file in the test's folder */
 void in_dir(char *out, size_t n, const char *name);
@@ -48,6 +50,8 @@ void start_server(test_server *v);
 void stop_server(test_server *v);
 /* how many logins it has refused since it was made, as its audit log says */
 int logins_refused(const test_server *v);
+/* The file of a job of `gpu`, to free with SDL_free; NULL: there is no job of this number. */
+char *load_job(int number);
 /* Copy a model of the project `music` of `gpu`, in the server's folder: it must be stopped. (So a thousand models are
  * there in a moment.) */
 void copy_stored(const char *from, const char *to);
@@ -72,6 +76,8 @@ void write_table(const char *name, int rows, int first);
 void with_server(void);
 /* the same, but each answer takes SLOW_MS */
 void with_slow_server(void);
+/* the way to it is so from now on */
+void go_by_relay(void);
 /* a server that takes connections and says nothing */
 void with_silence(void);
 /* the profile is this computer, and the user sam */

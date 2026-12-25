@@ -30,6 +30,7 @@ static void show_status(const lab_status *s, void *user) {
     lab_projects_show(&app->projects, s);
     lab_models_page_show(&app->models, s);
     lab_newmodel_show(&app->new_model, s);
+    lab_train_show(&app->train, s);
     lab_jobs_page_show(&app->jobs, s);
     lab_app_set_model(app, s->loaded[0] ? s->loaded : NULL);
     lab_settings_show(&app->settings, s);
@@ -59,13 +60,21 @@ static void on_leave_connection(nodis_event *ev, void *user) {
 }
 
 /* The job that runs shows on the Home page only, and the models and the jobs on theirs. (A new model shall not have the
- * name of one that is there.) */
+ * name of one that is there, and one of them is trained on the project's datasets.) */
 void lab_app_follow(lab_app *app) {
     lab_jobs_wanted w = {0};
+    char model[130], folder[1024];
     if (!app->backend) return;
     if (app->pages.current == LAB_PAGE_JOBS) lab_jobs_page_wants(&app->jobs, &w);
     lab_backend_open_jobs(app->backend, &w);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
+    if (app->pages.current == LAB_PAGE_TRAIN) {
+        lab_train_wants(&app->train, model, sizeof model, folder, sizeof folder);
+        lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
+        lab_backend_open_models(app->backend, 1, model, folder);
+        return;
+    }
+    lab_backend_open_project(app->backend, app->projects.one.name);
     if (app->pages.current == LAB_PAGE_NEW_MODEL) lab_backend_open_models(app->backend, 1, "", "");
     else lab_backend_open_models(app->backend, app->pages.current == LAB_PAGE_MODELS, app->models.one.name,
                                  app->models.folder);
@@ -107,6 +116,7 @@ static void build(lab_app *app) {
     lab_projects_build(&app->projects, app, app->pages.pages[LAB_PAGE_PROJECTS], t);
     lab_models_page_build(&app->models, app, app->pages.pages[LAB_PAGE_MODELS], t);
     lab_newmodel_build(&app->new_model, app, app->pages.pages[LAB_PAGE_NEW_MODEL], t);
+    lab_train_build(&app->train, app, app->pages.pages[LAB_PAGE_TRAIN], t);
     lab_jobs_page_build(&app->jobs, app, app->pages.pages[LAB_PAGE_JOBS], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_statusbar_build(&app->statusbar, root, t);
@@ -147,11 +157,11 @@ nodis_status lab_app_run(lab_app *app) {
 void lab_app_free(lab_app *app) {
     if (!app) return;
     lab_backend_stop(app->backend);
-    if (app->seconds) lab_check(nodis_window_cancel_timer(app->win, app->seconds));
     lab_home_free(&app->home);
     lab_projects_free(&app->projects);
     lab_models_page_free(&app->models);
     lab_newmodel_free(&app->new_model);
+    lab_train_free(&app->train);
     lab_jobs_page_free(&app->jobs);
     lab_settings_free(&app->settings);
     lab_pages_free(&app->pages);
@@ -164,11 +174,13 @@ void lab_app_show(lab_app *app, lab_page page) {
     lab_sidemenu_select(&app->sidemenu, nodis_window_theme(app->win), page);
     lab_app_follow(app);
     if (page == LAB_PAGE_NEW_MODEL) lab_newmodel_open(&app->new_model);
+    if (page == LAB_PAGE_TRAIN) lab_train_open(&app->train);
 }
 
 void lab_app_show_top(lab_app *app, lab_page page) {
     if (page == LAB_PAGE_PROJECTS) lab_projects_leave(&app->projects);
     if (page == LAB_PAGE_MODELS) lab_models_page_leave(&app->models);
+    if (page == LAB_PAGE_TRAIN) lab_train_choose(&app->train, "");
     if (page == LAB_PAGE_JOBS) lab_jobs_page_leave(&app->jobs);
     lab_app_show(app, page);
     lab_scroll_to_top(app->pages.pages[page]);
@@ -182,6 +194,12 @@ void lab_app_open_model(lab_app *app, const char *name) {
 void lab_app_open_file(lab_app *app, const char *folder, const char *name) {
     snprintf(app->models.folder, sizeof app->models.folder, "%s", folder);
     lab_app_open_model(app, name);
+}
+
+void lab_app_open_train(lab_app *app, const char *model) {
+    lab_train_choose(&app->train, model);
+    lab_app_show(app, LAB_PAGE_TRAIN);
+    lab_scroll_to_top(app->pages.pages[LAB_PAGE_TRAIN]);
 }
 
 void lab_app_open_job(lab_app *app, const char *id) {

@@ -139,11 +139,20 @@ typedef struct lab_layer {
     long long params;
 } lab_layer;
 
+/* what a training asks of a model, for what it may be given */
+typedef struct lab_traits {
+    int is_sequence, is_diffusion;
+    int reads_images, draws_images; /* (a diffusion model does both) */
+    int can_denoise;                /* the image that it makes has the shape of the one that it reads */
+    int writes_text, has_normalization;
+} lab_traits;
+
 /* all that a server tells about one model, or one version of it, in the project in use */
 typedef struct lab_model {
     char name[130];
     char error[1200]; /* why the server does not show it, and then nothing else is known; "": it does */
     lab_stored about;
+    lab_traits traits;
     char told[800];        /* the settings as the server sums them up: the same while they are; "": to read again */
     lab_fact *facts;       /* what it is: its input, its vocabulary, ... */
     lab_layer *layers;
@@ -165,6 +174,38 @@ typedef struct lab_live {
     double last_val;            /* the validation loss that the plan's stage before it ended with; NAN: not known */
     double left_s, plan_left_s; /* the time left for it, and for its plan; -1: not known */
 } lab_live;
+
+/* what is done for a file on its way to a server */
+typedef enum lab_sent_state {
+    LAB_SENT_READING = 0, /* for its SHA-256: the server may have it already */
+    LAB_SENT_SENDING,
+    LAB_SENT_ASKING       /* all are there, and the server is asked to go on: that is not stopped any more */
+} lab_sent_state;
+
+/* how far the files are on their way */
+typedef struct lab_sent {
+    lab_sent_state state;
+    char file[200];        /* the one that it is about, */
+    int k, count;          /* the k-th of them */
+    long long done, size;  /* the bytes of all of them that are read or sent */
+    double left_s;         /* the time that the rest takes; -1: not known yet */
+} lab_sent;
+
+/* a training that a server has queued */
+typedef struct lab_started {
+    char model[130];  /* that is trained: the copy, if one was asked for */
+    char batch[32];   /* the plan's; "": it is one job */
+    char first[32], last[32]; /* its jobs */
+    int jobs;
+    char plan[2000];  /* what they are, line by line, as the neuromz program says it */
+} lab_started;
+
+/* a training on this computer */
+typedef struct lab_local_run {
+    lab_live live;
+    char log[4000];    /* what happened, line by line, the oldest ones left out: warnings, checkpoints, samples */
+    char outcome[1500]; /* how it ended */
+} lab_local_run;
 
 /* the jobs of the project in use */
 typedef struct lab_jobs {
@@ -248,6 +289,7 @@ typedef struct lab_status {
     lab_profile *profiles; /* all of them, in the file's order; none when the file could not be read */
     size_t profile_count;
     char profile[64]; /* the one in use */
+    char default_profile[64]; /* and the one that the neuromz program uses when none is named */
     char host[256];   /* LAB_THIS_COMPUTER for a local profile; "" when the config could not be read */
     int local;        /* the profile is this computer, not a server */
 
