@@ -4,7 +4,7 @@
  *
  *   run_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR        (see run_scenario) */
 #include "jsonread.h"
-#include "made.h"
+#include "runpage.h"
 #include "ui.h"
 
 #include <SDL3/SDL_keycode.h>
@@ -15,118 +15,6 @@
 
 #define LONG_MS 60000
 #define ANN_TOKEN "lab-test-token-of-ann-0123456789"
-
-static lab_run_page *page(void) { return &app->run; }
-
-/* ------------------------------------------------------- what the user does */
-
-typedef enum what {
-    END = 0,
-    WAY,     /* the radio with this name */
-    GIVEN,   /* the text or the numbers */
-    DATA,    /* a file of the test's folder, by its name; "=x": x as it is */
-    DATASET, /* chosen from the server's */
-    TYPE,    /* into the field with this name; one that is a path: of a file in the test's folder */
-    CHOOSE,  /* in the dropdown with this name */
-    MORE,    /* into the field beside a choice */
-    TICK     /* the checkbox */
-} what;
-
-typedef struct deed {
-    what what;
-    const char *where, *value;
-} deed;
-
-static const deed *deeds; /* those to do */
-static int at_deed, waited, is_typing;
-
-static lab_entry *field_of(const char *name) {
-    lab_run_page *p = page();
-    lab_entry *const model[] = {&p->subject.model, &p->subject.version, &p->subject.file};
-    size_t i;
-    for (i = 0; i < COUNT(model); i++)
-        if (in_window(model[i]->view) && !strcmp(model[i]->field->label, name)) return model[i];
-    for (i = 0; i < LAB_RUN_COUNT; i++)
-        if (in_window(p->options[i].view) && !strcmp(lab_run_field(i)->label, name)) return &p->options[i];
-    fprintf(stderr, "  there is no field \"%s\"\n", name);
-    CHECK(!"the field is there");
-    return &p->subject.model;
-}
-
-/* what a user types for it; valid until the next call */
-static const char *in_folder(const char *name) {
-    static char path[1024];
-    if (!*name || *name == '=') return *name ? name + 1 : name;
-    in_dir(path, sizeof path, name);
-    return path;
-}
-
-static void act_out(const deed *d) {
-    lab_sourcelist *l = &page()->data;
-    lab_entry *e;
-    int way = 0;
-    switch (d->what) {
-    case WAY:
-        while (way < LAB_WAY_COUNT - 1 && strcmp(lab_way_name((lab_way)way), d->value)) way++;
-        CHECK(in_window(page()->radios[way]));
-        click(page()->radios[way]);
-        break;
-    case GIVEN: write_in(page()->given, d->value); break;
-    case TYPE:
-        e = field_of(d->where);
-        write_in(e->control, e->field->type == LAB_FIELD_FILE || e->field->type == LAB_FIELD_SAVE ? in_folder(d->value)
-                                                                                                  : d->value);
-        break;
-    case CHOOSE: choose_in(field_of(d->where)->control, d->value); break;
-    case MORE: write_in(field_of(d->where)->more, d->value); break;
-    case TICK: activate(field_of(d->where)->control, SDLK_SPACE); break;
-    case DATASET: choose_in(l->datasets.dropdown, d->value); break;
-    default:
-        if (is_typing) type_text(in_folder(d->value)); /* (the new line has the focus) */
-        else activate(l->add_name, SDLK_RETURN);
-        is_typing = !is_typing;
-    }
-}
-
-/* Do them, one after the other, each when the window has shown what the one before did. */
-static void start_deeds(const deed *all) {
-    size_t i;
-    for (i = 0; i < LAB_RUN_SECTIONS; i++) lab_check(nodis_node_set_state(page()->sections[i], NODIS_STATE_OPEN));
-    lab_num(page()->scroll, "offset_y", 0); /* (what is clicked first is in the window) */
-    deeds = all;
-    at_deed = waited = is_typing = 0;
-}
-static int are_deeds_done(void) {
-    if (waited++ < 4) return 0;
-    if (deeds[at_deed].what == END) return 1;
-    waited = 0;
-    act_out(&deeds[at_deed]);
-    at_deed += !is_typing;
-    return 0;
-}
-
-/* ------------------------------------------------------- what the page says */
-
-static int is_checked(void) { return page()->is_checked && !page()->timer && !nodis_node_parent(page()->busy); }
-static int is_done(void) { return are_deeds_done() && is_checked(); }
-static int may_run(void) {
-    return in_window(page()->start) && !(nodis_node_state(page()->start) & NODIS_STATE_DISABLED);
-}
-static void copy_command(void) { copy_text(page()->command.text); }
-static void press_run(void) { activate(page()->start, SDLK_RETURN); }
-static int is_running(void) { return page()->running != NULL; }
-static int is_over(void) {
-    return !is_running() && page()->results.count > 0 && is_laid_out(page()->results.all[0]->card.panel);
-}
-static const lab_outcome *last(void) { return page()->results.all[0]; }
-
-/* the form is as at first */
-static void clear_form(void) {
-    size_t i;
-    lab_str(page()->given, "value", "");
-    lab_sourcelist_clear(&page()->data);
-    for (i = 0; i < LAB_RUN_COUNT; i++) lab_entry_set(&page()->options[i], "", "");
-}
 
 /* ------------------------------------------------------ a run of every kind */
 
@@ -140,7 +28,6 @@ typedef struct example {
     const char *json;         /* what its JSON has between the mode and the command, without the space around that */
 } example;
 
-#define MODEL(name, ...) static const char *const name[] = {__VA_ARGS__, "--seed", "3", NULL}
 MODEL(small, "2", "4", "1");
 MODEL(pairs, "2", "4", "2");
 MODEL(writer, "text", "16", "8:embed", "8:gru", "96:out", "--length", "50", "--temperature", "0.9");
@@ -153,7 +40,6 @@ MODEL(denoiser, "1x2x2", "res( 2:conv:k=1 1:conv:k=1 )", "1:out");
 MODEL(drawer, "join( text 8 8:embed + image 1x4x4 8:patch:k=2 )", "8:attn=full", "1:unpatch:k=2", "1:out",
       "--diffusion");
 
-#define DEEDS(name, ...) static const deed name[] = {__VA_ARGS__, {END, NULL, NULL}}
 DEEDS(write_deeds, {GIVEN, "", "it's a \\ line\nand \"one\" more"}, {TYPE, "Length", "80"},
       {TYPE, "Temperature", "1.1"},
       {TYPE, "Only the k likeliest", "50"}, {TYPE, "Only up to probability", "0.95"},
@@ -245,19 +131,6 @@ static const example examples[] = {
 static const example *now; /* the scenario's */
 static const char *scenario_name;
 
-static void with_files(void) {
-    char text[3000], *to = text;
-    int i;
-    write_table("day1.csv", 64, 0);
-    write_file("rows.txt", "0 1\n0.5, 0.25\n\n-1;2\n");
-    write_file("bad-rows.txt", "0 1\n0.5\n");
-    for (i = 0; i < 40; i++) to += sprintf(to, "The rain in Spain fell %d times in the plain.\n", i * 7 % 40);
-    write_file("rain.txt", text);
-    write_images();
-    write_digits();
-    write_letters();
-}
-
 static void with_music(void) {
     gpu.others = "ann train " ANN_TOKEN "\n";
     with_server();
@@ -322,12 +195,6 @@ void SDL_ShowFileDialogWithProperties(SDL_FileDialogType type, SDL_DialogFileCal
 static void folder_for_images(void) {
     in_dir(chosen, sizeof chosen, "saved");
     CHECK(SDL_CreateDirectory(chosen));
-}
-static nodis_node *button_of(nodis_node *row, const char *text) {
-    nodis_node *n = nodis_node_first_child(row);
-    while (n && strcmp(texts(n) + (*texts(n) == '|'), text)) n = nodis_node_next_sibling(n);
-    CHECK(n != NULL);
-    return n;
 }
 
 static char from_lab[4096], written[4096];
@@ -553,6 +420,7 @@ static void type_chat(void) { start_deeds(chat_deeds); }
 
 static const char *const lines[] = {"hello \"you\" \\n", "and now?", "/reset", "it's é 日"};
 static size_t at_line;
+static int waited;
 static void say_line(void) { write_in(page()->talk.input, lines[at_line]); }
 /* All are said, each with Enter once the one before is answered. */
 static int are_all_said(void) {
@@ -798,14 +666,6 @@ static void at_job(void) {
 
 /* --------------------------------------------------------- what is wrong */
 
-typedef struct mistake {
-    const char *model;
-    const deed *deeds;
-    const char *field;  /* it is said beside this one: "given", "data", or a field's name */
-    const char *why;    /* it begins or goes on like this */
-    int is_only_here;   /* the program is not asked */
-} mistake;
-
 DEEDS(no_length, {GIVEN, "", "The"});
 DEEDS(bad_length, {TYPE, "Length", "0"});
 DEEDS(bad_temperature, {TYPE, "Temperature", "0"});
@@ -889,16 +749,6 @@ static void with_all_models(void) {
     make_model("lab.short", brief);
     make_model("lab.d", drawer);
     make_model("lab.i", denoiser);
-}
-
-/* what is said beside it, where the user sees it */
-static const char *said_beside(const char *field) {
-    const lab_sourcelist *l = &page()->data;
-    const nodis_node *n = !strcmp(field, "given")  ? page()->given_problem
-                          : strcmp(field, "data") ? field_of(field)->problem
-                          : l->count              ? l->all[0]->problem
-                                                  : l->empty;
-    return in_window(n) ? texts(n) + 1 : "";
 }
 
 static size_t at_mistake;

@@ -69,8 +69,13 @@ int lab_subject_is_relative(const lab_subject *x, const char *text) {
 char *lab_subject_command(const lab_subject *x, const char *word, const lab_command *c, int is_relative, char *title,
                           size_t n) {
     const lab_status *s = x->app->status;
-    char model[1024], *here = SDL_GetCurrentDirectory();
+    char model[1024], words[5200], *here = SDL_GetCurrentDirectory();
     lab_subject_name(x, model, sizeof model);
+    if (!strcmp(word, "compare") && *model) { /* (it is the first of those that this compares) */
+        *lab_write_word(words + sprintf(words, "%s", word), model) = '\0';
+        *model = '\0';
+        word = words;
+    }
     snprintf(title, n, "The same command%s%s", here && is_relative ? ", in the folder " : "",
              here && is_relative ? here : "");
     SDL_free(here);

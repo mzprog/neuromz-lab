@@ -11,6 +11,7 @@ typedef struct lab_loading {
     int validates;            /* "mnist" is its test set, and the windows are those of the validation */
     int learns;               /* the model may learn the names of its classes from it */
     int inputs_only;          /* it needs no targets */
+    int wants_names;          /* those of the inputs, too */
     int limit;                /* so many samples at most; 0: all */
     unsigned long long seed;  /* of the noise */
 } lab_loading;

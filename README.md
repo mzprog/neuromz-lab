@@ -327,8 +327,22 @@ An option without a value is `true`, one that is given several times is a list.
 
 A role that only reads can run all of these, but cannot send files to a server: it has the server's datasets.
 
-Not on the page are the commands that look into a model rather than run it, `trace`, `step`, `gradcheck`, `compare` and
-most of `show`, and the options `--json`, `--quiet` and `--verbose`, which are about what the program prints.
+"Look inside" shows how a model works, line by line as `neuromz` writes it. Which of these there are depends on the
+model:
+
+| On the page | `neuromz` |
+|---|---|
+| "Rank its inputs" | `show importance`: by the server as a job, which "Only queue it" leaves alone |
+| "Trace a sample" | `trace`, also into a JSON file |
+| "Make one step of training" | `step`; the changed model goes into the file or the name that is given |
+| "Check its gradients" | `gradcheck` |
+| "Compare what models remember" | `compare`, up to four models |
+| "Show a row of data" | `show sample` |
+| "Weights", "Filters", "Vocabulary", "Parameters", "Gates", "Attention" | `show weights`, `filters`, `vocab`, `params`, `gates`, `attention` |
+
+They copy and export as the other results, with the text as "output".
+
+Not on the page are the options `--json`, `--quiet` and `--verbose`, which are about what the program prints.
 
 ## Build and run
 
@@ -370,8 +384,9 @@ command that it shows to `neuromz` for a model that is the same, and compare wha
 of the plan and the two trained models, on this computer too; they cancel an upload over a slow connection and go on
 with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run tests run a model in each way on
 the Run page, give the command that it shows to `neuromz` with the same server, and compare the texts, the numbers and
-the files to the last byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. All of
-these do it as an admin or owner and as users with fewer rights. The switch tests go from one profile to another,
+the files to the last byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. The look
+tests do the same for each view under "Look inside", for every kind of model, and compare its lines with those of
+`neuromz`. All of these do it as an admin or owner and as users with fewer rights. The switch tests go from one profile to another,
 between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add, test
 and delete profiles in the Settings page, and give passwords in the dialog, and correct what keeps Lab from connecting.
 Two of them do it with a disk that needs a second for each write, which the window must not feel. They count in the
@@ -437,6 +452,8 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/backend/trainer.c`, `src/backend/loader.c` | a training on this computer; data of this computer, read for a model |
 | `src/backend/asking.c`, `src/backend/runner.c` | the command of a run, by the rules of `neuromz`; a run |
 | `src/backend/runhere.c`, `src/backend/runthere.c` | a run on this computer; by a server |
+| `src/backend/look.c`, `src/backend/shows.c`, `src/backend/texts.c`, `src/backend/importance.c`, `src/backend/describe.c`, `src/backend/lookthere.c` | what "Look inside" shows: a sample's pass, the parts of a model, what it does with a text, its inputs, the model in a few lines; what a server computes of these |
+| `src/backend/record.c`, `src/backend/json.c` | a result as JSON |
 | `src/backend/talk.c` | a chat, here or by a server |
 | `src/backend/result.c`, `src/backend/text.c` | what came of a run; a text that grows |
 | `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |

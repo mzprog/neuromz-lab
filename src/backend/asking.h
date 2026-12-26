@@ -6,6 +6,7 @@
 #include "running.h"
 
 #define LAB_MOST_STOPS 16
+#define LAB_MOST_MODELS 6
 
 /* All texts stay for as long as it does. */
 typedef struct lab_ask {
@@ -24,8 +25,18 @@ typedef struct lab_ask {
     double temperature, top_p, repetition_penalty, guidance; /* 0 as well, but: */
     int has_guidance;
     int new_only, no_cache, continuation, escape, detach, no_out_header;
-    float *inputs; /* of LAB_WAY_NUMBERS */
+    float *inputs; /* of LAB_WAY_NUMBERS, or a sample's */
     int input_count;
+
+    /* what the commands that look inside a model have besides: */
+    char *const *targets;  /* the values of --target, */
+    int target_count;
+    const char *models[LAB_MOST_MODELS]; /* of compare, the first one is the run's */
+    int model_parts[LAB_MOST_MODELS], model_count; /* of the form */
+    const char *groups, *at;
+    int layer, head, unit, from, chars, repeats, drawn; /* 0: not given; `drawn`: importance's --sample */
+    int pos;                                            /* -1: not given */
+    int full, explain, ascii, verbose, no_weights;
 } lab_ask;
 
 /* Read it. 0 = ok; -1 = *out says what is wrong with it. Free it in any case. */

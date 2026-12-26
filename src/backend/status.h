@@ -149,7 +149,10 @@ typedef struct lab_traits {
     int writes_items, has_tokens;   /* a text model: names, one in each line; it reads tokens, not characters */
     int can_chat;                   /* it keeps how a chat's turns begin */
     int tells_classes;              /* its outputs are how likely each class is */
+    int names_classes;              /* each of its outputs has the name of a class */
     int length, context;            /* that it writes by itself, and that it sees at once; 0: none is set */
+    int has_units;                  /* its text is of units that have names: characters, or tokens; */
+    int has_gates, has_attention, is_recurrent, has_filters; /* and what is in its layers */
 } lab_traits;
 
 /* all that a server tells about one model, or one version of it, in the project in use */

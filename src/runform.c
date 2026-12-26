@@ -18,7 +18,22 @@
 #define M (1u << LAB_WAY_SAMPLE)
 #define F (1u << LAB_WAY_FILE)
 #define T (1u << LAB_WAY_TEST)
-#define EVERY (W | C | D | I | N | R | M | F | T)
+#define IM (1u << LAB_WAY_IMPORTANCE)
+#define TR (1u << LAB_WAY_TRACE)
+#define ST (1u << LAB_WAY_STEP)
+#define GR (1u << LAB_WAY_GRADCHECK)
+#define CO (1u << LAB_WAY_COMPARE)
+#define RO (1u << LAB_WAY_ROW)
+#define WE (1u << LAB_WAY_WEIGHTS)
+#define FI (1u << LAB_WAY_FILTERS)
+#define VO (1u << LAB_WAY_VOCAB)
+#define PA (1u << LAB_WAY_PARAMS)
+#define GA (1u << LAB_WAY_GATES)
+#define AT (1u << LAB_WAY_ATTENTION)
+#define PASS (TR | ST | GR)      /* one sample goes through the model */
+#define LONG_TEXT (CO | GA | AT) /* a text does */
+#define TABLE (F | T | IM | RO)
+#define COMPUTES (W | C | D | I | N | R | M | F | T | IM | PASS | RO | LONG_TEXT)
 #define S (1u << 30)
 #define H (1u << 31)
 #define ALL (S | H)
@@ -59,10 +74,16 @@ static const lab_choice kernels[] = {{"fast", "fast", NULL, NULL}, {"reference",
 
 static const lab_field all[] = {
     FILE_OF("--file", "Or the text of a file", "None: the text above", LAB_RUN_INPUT, W | ALL),
-    FILE_OF("--image", "Image that it reads", "A PNG file", LAB_RUN_INPUT, W | I | ALL),
+    FILE_OF("--image", "Image that it reads", "A PNG file", LAB_RUN_INPUT, W | I | PASS | ALL),
     FILE_OF("--rows", "File with the rows", "Numbers, a row in each line", LAB_RUN_INPUT, R | ALL),
-    TEXT("--sample", "Number of the row", "From 1 on", LAB_RUN_INPUT, M | ALL),
-    TEXT("--limit", "Only so many rows", "All", LAB_RUN_INPUT, F | T | ALL),
+    TEXT("--sample", "Number of the row", "From 1 on", LAB_RUN_INPUT, M | PASS | ALL),
+    TEXT("sample", "Number of the row", "From 1 on", LAB_RUN_INPUT, RO | ALL),
+    TEXT("--target", "What it shall answer", "", LAB_RUN_INPUT, PASS | ALL),
+    TEXT("--from", "Begin after so many characters", "0", LAB_RUN_INPUT, LONG_TEXT | ALL),
+    TEXT("--chars", "Only so many characters", "", LAB_RUN_INPUT, LONG_TEXT | ALL),
+    LINES(LAB_RUN_MODELS, "Models to compare it with, one in each line", "Up to 5", LAB_RUN_INPUT, CO | ALL),
+    TEXT("--limit", "Only so many rows", "All", LAB_RUN_INPUT, F | T | IM | ALL),
+    TEXT("--sample", "Only so many rows, at random", "All", LAB_RUN_INPUT, IM | ALL),
     TEXT("--noise", "Noise: sigma, 0 to 255", "None", LAB_RUN_INPUT, F | T | ALL),
     FLAG("--resize", "Resize the images", LAB_RUN_INPUT, W | I | M | F | T | ALL),
     TEXT("--batch", "Rows at once", "As many as fit", LAB_RUN_INPUT, T | ALL),
@@ -74,44 +95,60 @@ static const lab_field all[] = {
     TEXT("--repetition-penalty", "Repetition penalty", "1: off", LAB_RUN_WRITES, W | ALL),
     TEXT("--steps", "Steps", "", LAB_RUN_WRITES, D | ALL),
     TEXT("--guidance", "Guidance by the text", "", LAB_RUN_WRITES, D | ALL),
-    TEXT("--seed", "Seed", "", LAB_RUN_WRITES, W | C | D | I | F | T | ALL),
+    TEXT("--seed", "Seed", "", LAB_RUN_WRITES, W | C | D | I | F | T | IM | ALL),
     TEXT("--context", "Sees so much at once", "", LAB_RUN_WRITES, W | ALL),
     CHOICE("--end", "Ends at", "", ends, LAB_RUN_WRITES, W | ALL),
     FLAG("--no-cache", "Compute all anew", LAB_RUN_WRITES, W | ALL),
     LINES("--stop", "Also ends at these texts, one in each line", "None; \\n is a line break", LAB_RUN_WRITES,
           W | ALL),
+    TEXT("--groups", "Groups of inputs", "Each input alone", LAB_RUN_WRITES, IM | ALL),
+    TEXT("--repeats", "Shuffles of each group", "5", LAB_RUN_WRITES, IM | ALL),
+    TEXT("--layer", "Number of the layer", "The first one", LAB_RUN_WRITES, TR | ST | CO | AT | ALL),
+    TEXT("--head", "Number of the head", "", LAB_RUN_WRITES, TR | ST | AT | ALL),
+    TEXT("--unit", "Number of the unit", "", LAB_RUN_WRITES, TR | ST | ALL),
+    TEXT("--pos", "Position in the text, from 0 on", "", LAB_RUN_WRITES, TR | ST | ALL),
+    TEXT("--at", "Channel, row and column", "As 1,14,14", LAB_RUN_WRITES, TR | ST | ALL),
+    TEXT(LAB_RUN_TRAINING, "Options of the training", "The model's; or --lr 0.01", LAB_RUN_WRITES, TR | ST | ALL),
+    FLAG("--full", "All of it", LAB_RUN_WRITES, TR | ST | CO | WE | VO | GA | AT | ALL),
+    FLAG("--explain", "With explanations", LAB_RUN_WRITES, IM | PASS | CO | PA | GA | AT | ALL),
+    FLAG("--ascii", "Only plain characters", LAB_RUN_WRITES, TR | ST | CO | VO | PA | GA | AT | ALL),
+    FLAG("--verbose", "Show each value, too", LAB_RUN_WRITES, TR | ST | ALL),
 
     TEXT("--count", "How many", "", LAB_RUN_RESULTS, W | D | ALL),
     FLAG("--continuation", "Without the given text", LAB_RUN_RESULTS, W | ALL),
     FLAG("--escape", "Line breaks as \\n", LAB_RUN_RESULTS, W | ALL),
     FLAG("--new-only", "Only new names", LAB_RUN_RESULTS, W | ALL),
-    SAVE("--out", "Save to", "", LAB_RUN_RESULTS, W | D | I | F | T | ALL),
+    SAVE("--out", "Save to", "", LAB_RUN_RESULTS, W | D | I | F | T | TR | ST | WE | ALL),
     TEXT("--run", "Then run a command", "None", LAB_RUN_RESULTS, W | ALL),
     FLAG("--no-out-header", "No names of columns", LAB_RUN_RESULTS, F | H),
+    FLAG("--no-weights", "Without the weights", LAB_RUN_RESULTS, TR | ST | ALL),
+    SAVE("-o", "Save the model to", "None: the step is not kept", LAB_RUN_RESULTS, ST | H),
 
-    TEXT("--inputs", "Input columns", "As many as it reads", LAB_RUN_COLUMNS, F | T | ALL),
-    TEXT("--targets", "Target columns", "Those after them", LAB_RUN_COLUMNS, F | T | ALL),
-    CHOICE("", "The first row has", "Default: by its look", headers, LAB_RUN_COLUMNS, M | F | T | ALL),
+    TEXT("--inputs", "Input columns", "As many as it reads", LAB_RUN_COLUMNS, TABLE | ALL),
+    TEXT("--targets", "Target columns", "Those after them", LAB_RUN_COLUMNS, TABLE | ALL),
+    CHOICE("", "The first row has", "Default: by its look", headers, LAB_RUN_COLUMNS, M | PASS | TABLE | ALL),
 
-    TEXT("--window", "Rows in a window", "None: single rows", LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--stride", "Rows between windows", "1", LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--horizon", "Targets so many rows on", "0", LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--series", "Column of the series", "None: one series", LAB_RUN_WINDOWS, F | T | ALL),
-    CHOICE("--window-scale", "Scale each window", "Default: none", scales, LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--scale-columns", "Columns scaled together", "All inputs", LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--scale-ref", "Reference column (last)", "The last scaled one", LAB_RUN_WINDOWS, F | T | ALL),
-    CHOICE("--scale-targets", "Scale the targets", "Default: none", target_scales, LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--scale-only", "Scaled without a shift", "None", LAB_RUN_WINDOWS, F | T | ALL),
-    TEXT("--window-rows", "Column of window ends", "None: every row", LAB_RUN_WINDOWS, F | T | ALL),
+    TEXT("--window", "Rows in a window", "None: single rows", LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--stride", "Rows between windows", "1", LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--horizon", "Targets so many rows on", "0", LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--series", "Column of the series", "None: one series", LAB_RUN_WINDOWS, TABLE | ALL),
+    CHOICE("--window-scale", "Scale each window", "Default: none", scales, LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--scale-columns", "Columns scaled together", "All inputs", LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--scale-ref", "Reference column (last)", "The last scaled one", LAB_RUN_WINDOWS, TABLE | ALL),
+    CHOICE("--scale-targets", "Scale the targets", "Default: none", target_scales, LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--scale-only", "Scaled without a shift", "None", LAB_RUN_WINDOWS, TABLE | ALL),
+    TEXT("--window-rows", "Column of window ends", "None: every row", LAB_RUN_WINDOWS, TABLE | ALL),
 
-    CHOICE("--device", "Device", "Default: auto", devices, LAB_RUN_PROGRAM, EVERY | ALL),
-    CHOICE("--gpu-driver", "Driver of the GPU", "Default: the profile's", drivers, LAB_RUN_PROGRAM, EVERY | ALL),
-    CHOICE("--cpu-kernels", "Kernels of the CPU", "Default: the profile's", kernels, LAB_RUN_PROGRAM, EVERY | H),
-    TEXT("--keep-alive", "Keep the GPU after it", "As the server does: 10m", LAB_RUN_PROGRAM, N | R | M | F | T | S),
-    TEXT("--queue-batch", "Batch of the queue", "None", LAB_RUN_PROGRAM, F | T | S),
-    TEXT("--tag", "Tags: up to 4, with commas", "None", LAB_RUN_PROGRAM, F | T | S),
-    FLAG("--no-compress", "Send uncompressed", LAB_RUN_PROGRAM, W | M | F | T | S),
-    FLAG("--detach", "Only queue it", LAB_RUN_PROGRAM, F | T | S),
+    CHOICE("--device", "Device", "Default: auto", devices, LAB_RUN_PROGRAM, COMPUTES | ALL),
+    CHOICE("--gpu-driver", "Driver of the GPU", "Default: the profile's", drivers, LAB_RUN_PROGRAM, COMPUTES | ALL),
+    CHOICE("--cpu-kernels", "Kernels of the CPU", "Default: the profile's", kernels, LAB_RUN_PROGRAM,
+           (COMPUTES & ~(PASS | CO)) | H),
+    TEXT("--keep-alive", "Keep the GPU after it", "As the server does: 10m", LAB_RUN_PROGRAM,
+         N | R | M | TABLE | GA | AT | S),
+    TEXT("--queue-batch", "Batch of the queue", "None", LAB_RUN_PROGRAM, F | T | IM | S),
+    TEXT("--tag", "Tags: up to 4, with commas", "None", LAB_RUN_PROGRAM, F | T | IM | S),
+    FLAG("--no-compress", "Send uncompressed", LAB_RUN_PROGRAM, W | M | F | T | IM | PASS | S),
+    FLAG("--detach", "Only queue it", LAB_RUN_PROGRAM, F | T | IM | S),
 };
 
 _Static_assert(COUNT(all) == LAB_RUN_COUNT, "LAB_RUN_COUNT is how many options there are");
@@ -128,24 +165,31 @@ size_t lab_run_find(const char *key) {
 
 int lab_run_takes_data(lab_way way, const lab_traits *t) {
     if (way == LAB_WAY_WRITE) return t->writes_items && !t->has_tokens;
-    return way == LAB_WAY_SAMPLE || way == LAB_WAY_FILE || way == LAB_WAY_TEST;
+    return ((1u << way) & (M | F | T | IM | RO | PASS | LONG_TEXT)) != 0;
 }
 
 /* what the model has to be for an option that its way has */
 static int suits(const lab_field *f, lab_way way, int is_local, const lab_traits *t) {
-    int is_table = way == LAB_WAY_FILE || way == LAB_WAY_TEST;
+    int is_table = ((1u << way) & TABLE) != 0, is_pass = lab_way_takes_sample(way);
     int has_images = t->reads_images || t->draws_images, has_numbers = !t->is_sequence && !t->draws_images;
-    if (!strcmp(f->key, "--image")) return way == LAB_WAY_IMAGE || t->reads_images;
+    if (!strcmp(f->key, "--image"))
+        return way == LAB_WAY_IMAGE || (t->reads_images && (!is_pass || t->is_sequence) &&
+                                        (is_local || way != LAB_WAY_GRADCHECK));
     if (!strcmp(f->key, "--resize")) return has_images;
     if (!strcmp(f->key, "--new-only")) return lab_run_takes_data(way, t);
     if (!strcmp(f->key, "--no-compress")) return lab_run_takes_data(way, t);
     if (!strcmp(f->key, "--noise")) return t->draws_images && !t->is_diffusion;
-    if (way == LAB_WAY_SAMPLE && !f->key[0]) return is_local;
+    if ((way == LAB_WAY_SAMPLE || is_pass) && !f->key[0]) return is_local && has_numbers;
+    if (!strcmp(f->key, "--target")) return has_numbers;
+    if (!strcmp(f->key, "--at")) return t->has_filters && !t->is_sequence;
+    if (!strcmp(f->key, "--unit")) return t->is_sequence;
+    if (!strcmp(f->key, "--head") || !strcmp(f->key, "--pos")) return t->has_attention;
+    if (!strcmp(f->key, "--layer") && is_pass) return t->is_sequence && (t->has_attention || t->is_recurrent);
     if (!is_table) return 1;
-    if (!strcmp(f->key, "--seed")) return t->draws_images; /* (it draws the noise) */
+    if (!strcmp(f->key, "--seed")) return t->draws_images || way == LAB_WAY_IMPORTANCE; /* (it draws the noise) */
     if (!strcmp(f->group, LAB_RUN_COLUMNS)) return *f->key ? !t->is_diffusion : has_numbers;
     if (!strcmp(f->group, LAB_RUN_WINDOWS)) return has_numbers;
-    if (way == LAB_WAY_FILE) return 1;
+    if (way != LAB_WAY_TEST) return 1;
     if (!strcmp(f->key, "--out") || !strcmp(f->key, "--detach") || !strcmp(f->key, "--queue-batch") ||
         !strcmp(f->key, "--tag"))
         return has_numbers;
@@ -168,6 +212,18 @@ const char *lab_way_name(lab_way way) {
         [LAB_WAY_SAMPLE] = "Predict one row of data",
         [LAB_WAY_FILE] = "Predict all rows of data",
         [LAB_WAY_TEST] = "Test it on data",
+        [LAB_WAY_IMPORTANCE] = "Rank its inputs",
+        [LAB_WAY_TRACE] = "Trace a sample",
+        [LAB_WAY_STEP] = "Make one step of training",
+        [LAB_WAY_GRADCHECK] = "Check its gradients",
+        [LAB_WAY_COMPARE] = "Compare what models remember",
+        [LAB_WAY_ROW] = "Show a row of data",
+        [LAB_WAY_WEIGHTS] = "Weights",
+        [LAB_WAY_FILTERS] = "Filters",
+        [LAB_WAY_VOCAB] = "Vocabulary",
+        [LAB_WAY_PARAMS] = "Parameters",
+        [LAB_WAY_GATES] = "Gates",
+        [LAB_WAY_ATTENTION] = "Attention",
     };
     return names[way];
 }
@@ -199,6 +255,14 @@ void lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model
     else if (!strcmp(key, "--context")) snprintf(out, n, "All of the text");
     else if (!strcmp(key, "--out") && (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE)) snprintf(out, n, "image.png");
     else if (!strcmp(key, "--out")) snprintf(out, n, "None: it only shows here");
+    else if (!strcmp(key, "--sample") && lab_way_takes_sample(way)) snprintf(out, n, "None: the one above");
+    else if (!strcmp(key, "--target") && t->names_classes) snprintf(out, n, "A class; default: the row's");
+    else if (!strcmp(key, "--target")) snprintf(out, n, "Numbers; default: the row's");
+    else if (!strcmp(key, "--chars"))
+        snprintf(out, n, way == LAB_WAY_COMPARE ? "65" : way == LAB_WAY_GATES ? "20000" : "4000");
+    else if (!strcmp(key, "--head")) snprintf(out, n, way == LAB_WAY_ATTENTION ? "The first one" : "The strongest");
+    else if (!strcmp(key, "--unit")) snprintf(out, n, "The strongest");
+    else if (!strcmp(key, "--pos")) snprintf(out, n, "The last one");
 }
 
 /* ----------------------------------------------------------- the command */
@@ -246,10 +310,13 @@ static void add_split(lab_command *c, const char *text, const char *between, con
     free(copy);
 }
 
-static void add_given(const lab_runform *f, lab_way way, lab_command *c) {
+static void add_given(const lab_runform *f, lab_way way, const lab_traits *t, lab_command *c) {
     const char *given = f->given ? f->given : "";
-    if (way == LAB_WAY_DRAW || (way == LAB_WAY_WRITE && *given)) add_text(c, given, LAB_PART_GIVEN);
-    else if (way == LAB_WAY_NUMBERS) add_split(c, given, " \t\r\n,;", NULL, LAB_PART_GIVEN);
+    int is_text = t->is_sequence && (lab_way_takes_sample(way) || ((1u << way) & LONG_TEXT));
+    if (is_text && *given) lab_command_add(c, "--text", LAB_PART_GIVEN);
+    if (way == LAB_WAY_DRAW || ((way == LAB_WAY_WRITE || is_text) && *given)) add_text(c, given, LAB_PART_GIVEN);
+    else if (way == LAB_WAY_NUMBERS || (lab_way_takes_sample(way) && !is_text))
+        add_split(c, given, " \t\r\n,;", NULL, LAB_PART_GIVEN);
 }
 
 static void add_data(const lab_runform *f, lab_way way, const lab_traits *t, lab_command *c) {
@@ -258,12 +325,23 @@ static void add_data(const lab_runform *f, lab_way way, const lab_traits *t, lab
     lab_command_add(c, f->data, way == LAB_WAY_TEST ? LAB_PART_GIVEN : LAB_PART_DATA);
 }
 
+static int is_number_text(const char *text) { return text[strspn(text, "0123456789+-.eE \t,;")] == '\0'; }
+
 static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
     const lab_field *f = &all[i];
     int part = LAB_PART_OPTION + (int)i, is_end = !strcmp(f->key, "--end");
     char value[1500];
     if (!strcmp(f->key, "--stop")) {
         add_split(c, v->text, "\n", "--stop", part);
+        return;
+    }
+    if (!strcmp(f->key, LAB_RUN_MODELS) || !strcmp(f->key, LAB_RUN_TRAINING)) {
+        add_split(c, v->text, *f->key == *LAB_RUN_MODELS ? "\r\n" : " \t", NULL, part);
+        return;
+    }
+    if (!strcmp(f->key, "--target") && v->text[0]) { /* (they may be many) */
+        lab_command_add(c, f->key, part);
+        add_split(c, v->text, is_number_text(v->text) ? " \t,;" : "\n", NULL, part);
         return;
     }
     lab_option_write(f, v, value, sizeof value);
@@ -279,11 +357,14 @@ static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
 }
 
 void lab_runform_command(const lab_runform *f, lab_way way, int is_local, const lab_traits *t, lab_command *c) {
-    size_t i;
-    add_given(f, way, c);
+    size_t i, row = lab_run_find("sample");
+    if (way == LAB_WAY_COMPARE) add_option(c, lab_run_find(LAB_RUN_MODELS), &f->options[lab_run_find(LAB_RUN_MODELS)]);
+    if (way == LAB_WAY_ROW) add_option(c, row, &f->options[row]); /* (it is the view: `show sample 3`) */
+    add_given(f, way, t, c);
     add_data(f, way, t, c);
     for (i = 0; i < LAB_RUN_COUNT; i++)
-        if (lab_run_fits(i, way, is_local, t)) add_option(c, i, &f->options[i]);
+        if (i != row && strcmp(all[i].key, LAB_RUN_MODELS) && lab_run_fits(i, way, is_local, t))
+            add_option(c, i, &f->options[i]);
     for (i = 0; way == LAB_WAY_CHAT && i < f->said.count; i++) {
         lab_command_add(c, "--say", LAB_PART_GIVEN);
         add_text(c, f->said.args[i], LAB_PART_GIVEN);

@@ -1,5 +1,6 @@
-/* asking.c — the command of a run, read as the neuromz program reads its `generate`, `chat`, `predict` and `test`. What
- * they have in common with `train`, the data and the device, order.c reads. */
+/* asking.c — the command of a run, read as the neuromz program reads its `generate`, `chat`, `predict` and `test`, and
+ * those that look inside a model: `trace`, `step`, `gradcheck`, `compare` and the views of `show`. What they have in
+ * common with `train`, the data and the device, order.c reads. */
 #include "asking.h"
 
 #include "text.h"
@@ -22,8 +23,21 @@ const char *lab_way_command(lab_way way) {
         [LAB_WAY_WRITE] = "generate",  [LAB_WAY_CHAT] = "chat",    [LAB_WAY_DRAW] = "generate",
         [LAB_WAY_IMAGE] = "generate",  [LAB_WAY_NUMBERS] = "predict", [LAB_WAY_ROWS] = "predict",
         [LAB_WAY_SAMPLE] = "predict",  [LAB_WAY_FILE] = "predict", [LAB_WAY_TEST] = "test",
+        [LAB_WAY_IMPORTANCE] = "show importance", [LAB_WAY_TRACE] = "trace",   [LAB_WAY_STEP] = "step",
+        [LAB_WAY_GRADCHECK] = "gradcheck",        [LAB_WAY_COMPARE] = "compare", [LAB_WAY_ROW] = "show",
+        [LAB_WAY_WEIGHTS] = "show weights",       [LAB_WAY_FILTERS] = "show filters", [LAB_WAY_VOCAB] = "show vocab",
+        [LAB_WAY_PARAMS] = "show params",         [LAB_WAY_GATES] = "show gates",
+        [LAB_WAY_ATTENTION] = "show attention",
     };
     return names[way];
+}
+
+const char *lab_way_mode(lab_way way) { return way == LAB_WAY_ROW ? "show sample" : lab_way_command(way); }
+
+int lab_way_looks(lab_way way) { return way >= LAB_WAY_IMPORTANCE; }
+
+int lab_way_takes_sample(lab_way way) {
+    return way == LAB_WAY_TRACE || way == LAB_WAY_STEP || way == LAB_WAY_GRADCHECK;
 }
 
 int lab_way_fits(lab_way way, const lab_traits *t) {
@@ -36,13 +50,23 @@ int lab_way_fits(lab_way way, const lab_traits *t) {
     case LAB_WAY_NUMBERS:
     case LAB_WAY_ROWS:
     case LAB_WAY_FILE: return reads_numbers;
-    case LAB_WAY_SAMPLE: return reads_numbers && !t->draws_images;
+    case LAB_WAY_SAMPLE:
+    case LAB_WAY_ROW:
+    case LAB_WAY_IMPORTANCE: return reads_numbers && !t->draws_images;
+    case LAB_WAY_TRACE:
+    case LAB_WAY_STEP:
+    case LAB_WAY_GRADCHECK: return reads_numbers ? t->inputs > 0 : t->has_units && !t->is_diffusion;
+    case LAB_WAY_COMPARE: return t->has_units && !t->is_diffusion && (t->has_attention || t->is_recurrent);
+    case LAB_WAY_FILTERS: return t->has_filters;
+    case LAB_WAY_VOCAB: return t->has_units;
+    case LAB_WAY_GATES: return t->has_units && t->has_gates;
+    case LAB_WAY_ATTENTION: return t->has_units && t->has_attention && !t->is_diffusion;
     default: return 1;
     }
 }
 
 int lab_way_can_stop(lab_way way, int is_local, int writes_file) {
-    if (way == LAB_WAY_WRITE) return 1;
+    if (way == LAB_WAY_WRITE || way == LAB_WAY_IMPORTANCE) return 1;
     return !is_local && (way == LAB_WAY_FILE || (way == LAB_WAY_TEST && writes_file));
 }
 
@@ -100,7 +124,10 @@ static int *flag_of(lab_ask *a, const char *key) {
         int *to;
     } flags[] = {{"--new-only", &a->new_only},         {"--no-cache", &a->no_cache},
                  {"--continuation", &a->continuation}, {"--escape", &a->escape},
-                 {"--detach", &a->detach},             {"--no-out-header", &a->no_out_header}};
+                 {"--detach", &a->detach},             {"--no-out-header", &a->no_out_header},
+                 {"--full", &a->full},                 {"--explain", &a->explain},
+                 {"--ascii", &a->ascii},               {"--verbose", &a->verbose},
+                 {"--no-weights", &a->no_weights}};
     size_t i;
     for (i = 0; i < COUNT(flags); i++)
         if (!strcmp(key, flags[i].key)) return flags[i].to;
@@ -111,7 +138,8 @@ static const char **text_of(lab_ask *a, const char *key) {
     const struct {
         const char *key, **to;
     } texts[] = {{"--file", &a->text_file}, {"--image", &a->image}, {"--out", &a->out},
-                 {"--run", &a->run},        {"--rows", &a->rows},   {"--end", &a->end}};
+                 {"--run", &a->run},        {"--rows", &a->rows},   {"--end", &a->end},
+                 {"--groups", &a->groups},  {"--at", &a->at},      {"--text", &a->text}};
     size_t i;
     for (i = 0; i < COUNT(texts); i++)
         if (!strcmp(key, texts[i].key)) return texts[i].to;
@@ -122,6 +150,7 @@ static const char **text_of(lab_ask *a, const char *key) {
 static int read_whole(reading *g, const char *key, const char *value, int part) {
     lab_ask *a = g->a;
     const int is_chat = g->r->way == LAB_WAY_CHAT, draws = g->r->way == LAB_WAY_DRAW;
+    const int ranks = g->r->way == LAB_WAY_IMPORTANCE;
     const struct {
         const char *key;
         int *to;
@@ -135,7 +164,16 @@ static int read_whole(reading *g, const char *key, const char *value, int part) 
         {"--context", &a->context, 1, 100000, "It needs a whole number, 1 to 100000"},
         {"--steps", &a->steps, 1, 100000, "It needs a whole number, 1 or more"},
         {"--batch", &a->batch, 1, 1000000, "It needs a whole number of rows, 1 to 1000000"},
-        {"--sample", &a->sample, 1, 1000000000L, "It needs the number of a row, 1 for the first one"},
+        {"--sample", ranks ? &a->drawn : &a->sample, ranks ? 2 : 1, 1000000000L,
+         ranks ? "It needs a whole number of rows, 2 or more" : "It needs the number of a row, 1 for the first one"},
+        {"sample", &a->sample, 1, 1000000000L, "It needs the number of a row, 1 for the first one"},
+        {"--layer", &a->layer, 1, 1000, "It needs the number of a layer, 1 for the first one"},
+        {"--head", &a->head, 1, 100000, "It needs the number of a head, 1 for the first one"},
+        {"--unit", &a->unit, 1, 100000, "It needs the number of a unit, 1 for the first one"},
+        {"--pos", &a->pos, 0, 1000000, "It needs a position, 0 for the first one"},
+        {"--from", &a->from, 0, 2000000000L, "It needs a whole number of characters, 0 or more"},
+        {"--chars", &a->chars, 2, 10000000L, "It needs a whole number of characters, 2 or more"},
+        {"--repeats", &a->repeats, 1, 1000, "It needs a whole number, 1 to 1000"},
     };
     size_t i;
     for (i = 0; i < COUNT(all); i++) {
@@ -194,6 +232,26 @@ static int read_stop(reading *g, const char *value, int part) {
     return 0;
 }
 
+/* The model of a comparison, or the values of a target, which are as many as come from its field. 1 = it is neither. */
+static int read_many(reading *g, size_t i, size_t *used) {
+    lab_ask *a = g->a;
+    const lab_command *c = &a->own;
+    size_t end = i + 1;
+    if (g->r->way == LAB_WAY_COMPARE && strncmp(c->args[i], "--", 2)) {
+        if (a->model_count == LAB_MOST_MODELS)
+            return wrong(g->out, c->parts[i], "At most %d models are compared, this one among them", LAB_MOST_MODELS);
+        a->model_parts[a->model_count] = c->parts[i];
+        a->models[a->model_count++] = c->args[i];
+        return 0;
+    }
+    if (strcmp(c->args[i], "--target")) return 1;
+    while (end < c->count && c->parts[end] == c->parts[i]) end++;
+    a->targets = c->args + i + 1;
+    a->target_count = (int)(end - i - 1);
+    *used = end - i;
+    return 0;
+}
+
 /* Read the option at i; *used: how many arguments it has. */
 static int read_option(reading *g, size_t i, size_t *used) {
     lab_ask *a = g->a;
@@ -201,16 +259,23 @@ static int read_option(reading *g, size_t i, size_t *used) {
     const char *key = c->args[i], *value = i + 1 < c->count ? c->args[i + 1] : NULL, **text = text_of(a, key);
     int part = c->parts[i], *flag = flag_of(a, key), read;
     *used = 1;
+    if ((read = read_many(g, i, used)) <= 0) return read;
     if (flag) {
         *flag = 1;
         return 0;
     }
-    if (value && c->parts[i + 1] == part) *used = 2;
+    /* (several options of training may come from one field) */
+    if (value && c->parts[i + 1] == part &&
+        !(lab_way_takes_sample(g->r->way) && part != LAB_PART_GIVEN && !strncmp(value, "--", 2)))
+        *used = 2;
     if (*used == 2) {
         if (!strcmp(key, "--data")) take_data(g, value, part);
         else if (!strcmp(key, "--stop")) return read_stop(g, value, part);
         else if (text) *text = value;
-        else if ((read = read_whole(g, key, value, part)) <= 0) return read;
+        else if (lab_way_takes_sample(g->r->way) && !strcmp(key, "--batch")) { /* (of the training that it steps) */
+            lab_command_add(&a->rest.command, key, part);
+            lab_command_add(&a->rest.command, value, part);
+        } else if ((read = read_whole(g, key, value, part)) <= 0) return read;
         else if ((read = read_fraction(g, key, value, part)) <= 0) return read;
         else {
             lab_command_add(&a->rest.command, key, part);
@@ -245,7 +310,7 @@ static int looks_like_option(const char *text) {
 /* the text that the model goes on with, or draws */
 static int check_text(reading *g) {
     lab_ask *a = g->a;
-    a->text = g->text;
+    if (g->text) a->text = g->text;
     if (a->text && a->text_file)
         return wrong(g->out, part_of(g, "--file"), "The text is given above already: it is one or the other");
     if (a->text && looks_like_option(a->text))
@@ -349,7 +414,108 @@ static int check_data(reading *g) {
     return 0;
 }
 
+/* ---- the commands that look inside a model */
+
+/* numbers, or one of the classes */
+static int check_target(reading *g) {
+    const lab_ask *a = g->a;
+    double value;
+    int i;
+    if (a->target_count == 1 && g->r->base.traits.names_classes) return 0; /* (the names are the library's) */
+    for (i = 0; i < a->target_count; i++)
+        if (read_number(a->targets[i], &value))
+            return wrong(g->out, part_of(g, "--target"), "'%s' is not a number", a->targets[i]);
+    return 0;
+}
+
+static int check_at(reading *g) {
+    const char *at = g->a->at;
+    int c, y, x;
+    char more;
+    if (!at || (sscanf(at, "%d,%d,%d%c", &c, &y, &x, &more) == 3 && c > 0 && y > 0 && x > 0)) return 0;
+    return wrong(g->out, part_of(g, "--at"), "It needs three numbers from 1 on: channel, row and column, as 1,14,14");
+}
+
+/* The text, the numbers or the row that goes through it. */
+static int check_sample(reading *g) {
+    lab_ask *a = g->a;
+    const lab_running *r = g->r;
+    const lab_traits *t = &r->base.traits;
+    /* (the server makes a view of a sample that is read here; what else it does, it does with its own data) */
+    int is_view = !a->out && (r->way == LAB_WAY_TRACE || (r->way == LAB_WAY_STEP && (a->verbose || a->full)));
+    int has_given = t->is_sequence ? a->text && *a->text : g->text && g->text[strspn(g->text, SEPARATORS)];
+    int is_there = !r->base.is_local, sample_part = part_of(g, "--sample");
+    if (r->way == LAB_WAY_STEP && is_there && strchr(r->base.model, '@'))
+        return wrong(g->out, LAB_PART_MODEL, "A saved version stays as it is: choose the model itself");
+    if (r->way == LAB_WAY_STEP && is_there && !r->may_upload)
+        return wrong(g->out, LAB_PART_MODEL, "Your role in this project only reads, so the model cannot be changed");
+    if (has_given && a->sample)
+        return wrong(g->out, sample_part, "The sample is given above already: it is one or the other");
+    if (!has_given && !a->sample)
+        return t->is_sequence ? wrong(g->out, LAB_PART_GIVEN, "Write a text of two characters or more%s",
+                                      is_there && !is_view ? "" : ", or choose a row of data")
+                              : wrong(g->out, LAB_PART_GIVEN, "Write the %d number%s that the model reads, or choose a "
+                                                              "row of data", t->inputs, t->inputs == 1 ? "" : "s");
+    if (t->is_sequence && is_there && !is_view && a->sample)
+        return wrong(g->out, sample_part, "The server takes a text for this, not a row of data");
+    if (t->is_sequence && a->sample && !a->o.data.count)
+        return wrong(g->out, part_of(g, "--data"), "Choose the data that the row is of");
+    if (t->is_sequence && t->reads_images && has_given && !a->image)
+        return wrong(g->out, part_of(g, "--image"), "The text is about an image: choose it");
+    if (check_there(g, "--image", a->image)) return -1;
+    if (!t->is_sequence && has_given && check_numbers(g)) return -1;
+    if (check_target(g) || check_at(g)) return -1;
+    if (!t->is_sequence && !a->sample && !a->target_count)
+        return wrong(g->out, part_of(g, "--target"), "Say what the model shall answer: the loss is measured by that");
+    if (is_there && is_view && a->sample && a->o.data.count && !lab_source_is_file(a->o.data.all[0]) &&
+        lab_source_kind_of(a->o.data.all[0]) == LAB_SOURCE_FILE)
+        return wrong(g->out, a->data_part, "The row is read on this computer: choose a file");
+    return is_there && !is_view && a->sample ? check_data(g) : 0;
+}
+
+/* the text that goes through a text model: one that is written, or a part of a file */
+static int check_long_text(reading *g) {
+    lab_ask *a = g->a;
+    if (check_text(g)) return -1;
+    if (a->text && *a->text && a->o.data.count)
+        return wrong(g->out, a->data_part, "The text is given above already: it is one or the other");
+    if (g->r->way == LAB_WAY_COMPARE && !(a->text && *a->text) && !a->o.data.count)
+        return wrong(g->out, LAB_PART_GIVEN, "Write a text that all of them read, or choose a file with one");
+    if (a->o.data.count && !lab_source_is_file(a->o.data.all[0]))
+        return wrong(g->out, a->data_part, "The text is read on this computer: choose a file");
+    return 0;
+}
+
+static int check_file_name(reading *g, const char *ending, const char *why) {
+    const char *out = g->a->out;
+    size_t n = out ? strlen(out) : 0, m = strlen(ending);
+    return !out || (n > m && !SDL_strcasecmp(out + n - m, ending)) ? 0 : wrong(g->out, part_of(g, "--out"), "%s", why);
+}
+
+static int check_look(reading *g) {
+    switch (g->r->way) {
+    case LAB_WAY_TRACE:
+    case LAB_WAY_STEP:
+    case LAB_WAY_GRADCHECK: return (g->r->base.traits.is_sequence && check_text(g)) || check_sample(g) ? -1 : 0;
+    case LAB_WAY_COMPARE:
+    case LAB_WAY_GATES:
+    case LAB_WAY_ATTENTION: return check_long_text(g);
+    case LAB_WAY_IMPORTANCE:
+        return g->a->groups && g->a->groups[0] == '@' && !is_file(g->a->groups + 1)
+                   ? wrong(g->out, part_of(g, "--groups"), "There is no file %s", g->a->groups + 1)
+                   : check_data(g);
+    case LAB_WAY_ROW:
+        if (!g->a->sample) return wrong(g->out, part_of(g, "sample"), "Say which row it is: 1 is the first one");
+        return lab_source_is_file(g->a->o.data.all[0]) || lab_source_kind_of(g->a->o.data.all[0]) != LAB_SOURCE_FILE
+                   ? 0
+                   : wrong(g->out, g->a->data_part, "The row is read on this computer: choose a file");
+    case LAB_WAY_WEIGHTS: return check_file_name(g, ".csv", "The weights are written as a CSV: weights.csv");
+    default: return 0;
+    }
+}
+
 static int check(reading *g) {
+    if (lab_way_looks(g->r->way)) return check_look(g);
     switch (g->r->way) {
     case LAB_WAY_WRITE: return check_writing(g) || check_data(g) ? -1 : 0;
     case LAB_WAY_CHAT:
@@ -368,8 +534,8 @@ static int check(reading *g) {
 /* ------------------------------------------------------------- all of it */
 
 static lab_use use_of(lab_way way) {
-    if (way == LAB_WAY_TEST) return LAB_USE_TEST;
-    return way == LAB_WAY_FILE || way == LAB_WAY_SAMPLE ? LAB_USE_PREDICT : LAB_USE_OTHER;
+    if (way == LAB_WAY_TEST || way == LAB_WAY_IMPORTANCE) return LAB_USE_TEST;
+    return way == LAB_WAY_FILE || way == LAB_WAY_SAMPLE || way == LAB_WAY_ROW ? LAB_USE_PREDICT : LAB_USE_OTHER;
 }
 
 /* The command with its texts as they are meant. */
@@ -377,7 +543,8 @@ static void read_texts(lab_command *c, lab_way way) {
     size_t i;
     for (i = 0; i < c->count; i++) {
         int is_text = c->parts[i] == LAB_PART_GIVEN && (way == LAB_WAY_WRITE || way == LAB_WAY_DRAW);
-        int is_value = i && (!strcmp(c->args[i - 1], "--stop") || !strcmp(c->args[i - 1], "--end"));
+        int is_value = i && (!strcmp(c->args[i - 1], "--stop") || !strcmp(c->args[i - 1], "--end") ||
+                             !strcmp(c->args[i - 1], "--text"));
         if (is_text || (is_value && c->parts[i] == c->parts[i - 1])) lab_text_unescape(c->args[i]);
     }
 }
@@ -386,7 +553,9 @@ static void read_texts(lab_command *c, lab_way way) {
 static int read_rest(reading *g) {
     lab_ask *a = g->a;
     if (a->rest.command.is_broken || a->own.is_broken) return wrong(g->out, LAB_PART_NONE, "Out of memory");
-    if (g->r->way == LAB_WAY_SAMPLE && !a->data_part) take_data(g, "mnist:test", part_of(g, "--sample"));
+    if (!a->data_part && (g->r->way == LAB_WAY_SAMPLE || g->r->way == LAB_WAY_ROW ||
+                          (a->sample && lab_way_takes_sample(g->r->way) && !g->r->base.traits.is_sequence)))
+        take_data(g, "mnist:test", part_of(g, g->r->way == LAB_WAY_ROW ? "sample" : "--sample"));
     if (!lab_order_read(&a->o, &a->rest, NULL, g->out)) return 0;
     if (g->out->part == 0) g->out->part = a->data_part;
     if (g->out->part == LAB_PART_DATA) g->out->part = g->r->way == LAB_WAY_TEST ? LAB_PART_GIVEN : part_of(g, "--data");
@@ -414,6 +583,11 @@ int lab_ask_read(lab_ask *a, const lab_running *r, lab_startable *out) {
     memset(a, 0, sizeof *a);
     memset(out, 0, sizeof *out);
     out->part = LAB_PART_NONE;
+    a->pos = -1;
+    if (r->way == LAB_WAY_COMPARE) { /* (the others are in the command) */
+        a->model_parts[0] = LAB_PART_MODEL;
+        a->models[a->model_count++] = r->base.model;
+    }
     g.a = a;
     g.r = r;
     g.out = out;
@@ -424,7 +598,8 @@ int lab_ask_read(lab_ask *a, const lab_running *r, lab_startable *out) {
     a->rest.use = use_of(r->way);
     for (i = 0; i < a->own.count; i += used) {
         used = 1;
-        if (a->own.parts[i] != LAB_PART_GIVEN) {
+        if (a->own.parts[i] != LAB_PART_GIVEN ||
+            (lab_way_looks(r->way) && !strcmp(a->own.args[i], "--text") && i + 1 < a->own.count)) {
             if (read_option(&g, i, &used)) return -1;
         } else if (r->way == LAB_WAY_TEST) {
             take_data(&g, a->own.args[i], LAB_PART_GIVEN);
@@ -432,7 +607,9 @@ int lab_ask_read(lab_ask *a, const lab_running *r, lab_startable *out) {
             g.text = a->own.args[i];
         }
     }
-    if (r->way == LAB_WAY_NUMBERS && join_numbers(&g)) return -1;
+    if ((r->way == LAB_WAY_NUMBERS || (lab_way_takes_sample(r->way) && !r->base.traits.is_sequence)) &&
+        join_numbers(&g))
+        return -1;
     if (read_rest(&g)) return -1;
     out->is_valid = !check(&g);
     return out->is_valid ? 0 : -1;

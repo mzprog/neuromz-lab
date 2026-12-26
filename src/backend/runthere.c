@@ -1,7 +1,8 @@
 /* runthere.c — a run of a model by a server: the requests of the neuromz program's `generate`, `predict` and `test`. */
-#include "runner.h"
+#include "look.h"
 #include "sending.h"
 #include "states.h"
+#include "there.h"
 
 #include <SDL3/SDL.h>
 
@@ -15,16 +16,6 @@
 #define MOST_ROWS 100000     /* in one request */
 #define MOST_TARGETS 64      /* of a sample, that are told one by one */
 
-/* a request, and what is needed for it */
-typedef struct calling {
-    lab_run *x;
-    lab_server *v;
-    const lab_config *c;
-    lab_upload *u;
-    char data[200]; /* the dataset */
-    nmzp_error *e;
-} calling;
-
 static int sent(const lab_sent *s, void *user) {
     char phase[64];
     int percent = s->size > 0 ? (int)(100 * s->done / s->size) : 0;
@@ -34,7 +25,7 @@ static int sent(const lab_sent *s, void *user) {
 }
 
 /* The data, sent if the server does not have it. */
-static int bring(calling *k, int validates) {
+int lab_call_bring(lab_calling *k, int validates) {
     const lab_order *o = &k->x->ask.o;
     if (lab_check_order(k->v, o, k->x->t, k->e)) return -1;
     if (!o->data.count) return 0;
@@ -45,13 +36,13 @@ static int bring(calling *k, int validates) {
     return 0;
 }
 
-static void begin(const calling *k, lab_request *r, const char *op) {
+void lab_call_begin(const lab_calling *k, lab_request *r, const char *op) {
     lab_request_begin(r, op, k->v->project);
     nmzp_mw_kstr(&r->w, "name", k->x->r->base.model);
 }
 
 /* What all requests end with. */
-static int ask(const calling *k, lab_request *r, nmzp_val **a) {
+int lab_call_ask(const lab_calling *k, lab_request *r, nmzp_val **a) {
     k->v->client.timeout_ms = LAB_WORK_ANSWER_MS;
     return lab_request_send(k->v, r, a, k->e);
 }
@@ -77,7 +68,7 @@ static float *floats_of(const nmzp_val *bytes, size_t count) {
 /* ------------------------------------------------------------- generate */
 
 /* A file's bytes go into the request. */
-static int put_image(const calling *k, lab_request *r) {
+static int put_image(const lab_calling *k, lab_request *r) {
     size_t n;
     void *bytes = SDL_LoadFile(k->x->ask.image, &n);
     if (!bytes)
@@ -89,7 +80,7 @@ static int put_image(const calling *k, lab_request *r) {
     return 0;
 }
 
-static int put_settings(const calling *k, lab_request *r) {
+static int put_settings(const lab_calling *k, lab_request *r) {
     const lab_ask *a = &k->x->ask;
     nmzp_mw *w = &r->w;
     int i;
@@ -143,12 +134,12 @@ static int on_piece(void *user, const void *p, size_t n) {
 }
 
 /* 0 = ok; -1 = it failed; 1 = this model writes names: they come at once */
-static int write_stream(const calling *k) {
+static int write_stream(const lab_calling *k) {
     stream s = {0};
     lab_request r;
     int failed, is_items;
     s.x = k->x;
-    begin(k, &r, "models.generate_stream");
+    lab_call_begin(k, &r, "models.generate_stream");
     if (put_settings(k, &r)) {
         nmzp_buf_free(&r.b);
         return -1;
@@ -205,17 +196,17 @@ static int take_texts(lab_run *x, const nmzp_val *texts) {
 }
 
 /* all of it in one answer */
-static int write_whole(const calling *k) {
+static int write_whole(const lab_calling *k) {
     lab_request r;
     nmzp_val *a = NULL;
     const char *kind;
     int failed;
-    begin(k, &r, "models.generate");
+    lab_call_begin(k, &r, "models.generate");
     if (put_settings(k, &r)) {
         nmzp_buf_free(&r.b);
         return -1;
     }
-    if (ask(k, &r, &a)) return -1;
+    if (lab_call_ask(k, &r, &a)) return -1;
     kind = nmzp_get_str(a, "kind");
     lab_run_window(k->x, lab_get_int(a, "window", 0));
     failed = kind && !strcmp(kind, "items") ? take_items(k->x, nmzp_get(a, "items"))
@@ -224,14 +215,14 @@ static int write_whole(const calling *k) {
     return failed;
 }
 
-static int generate(calling *k) {
+static int generate(lab_calling *k) {
     const lab_ask *a = &k->x->ask;
     int streams, status = 1;
     if (lab_server_can(k->v, "generate-settings", k->e)) return -1;
     if ((a->top_p > 0 || a->repetition_penalty > 0 || a->stop_count) && lab_server_can(k->v, "generate-2", k->e))
         return -1;
     if (a->image && lab_server_can(k->v, "image-text", k->e)) return -1;
-    if (bring(k, 0)) return -1;
+    if (lab_call_bring(k, 0)) return -1;
     streams = nmzp_client_has(&k->v->client, "generate-stream") && a->count <= 1 && !a->out;
     lab_run_tell(k->x, "writing");
     k->v->client.interrupt = k->x->stop;
@@ -246,13 +237,13 @@ static int generate(calling *k) {
 }
 
 /* the images' shape, "3x32x32" */
-static void ask_shape(const calling *k, char *out, size_t n) {
+static void ask_shape(const lab_calling *k, char *out, size_t n) {
     lab_request r;
     nmzp_val *a = NULL;
     const nmzp_val *shape;
     long long c = 0, h = 0, w = 0;
-    begin(k, &r, "models.describe");
-    if (!ask(k, &r, &a)) {
+    lab_call_begin(k, &r, "models.describe");
+    if (!lab_call_ask(k, &r, &a)) {
         shape = nmzp_get(a, "image_output");
         nmzp_int(nmzp_at(shape, 0), &c);
         nmzp_int(nmzp_at(shape, 1), &h);
@@ -262,7 +253,7 @@ static void ask_shape(const calling *k, char *out, size_t n) {
     snprintf(out, n, "%lldx%lldx%lld", c, h, w);
 }
 
-static int save_image(const calling *k, const nmzp_val *image, int n, const char *shape, const char *more) {
+static int save_image(const lab_calling *k, const nmzp_val *image, int n, const char *shape, const char *more) {
     char path[1024];
     size_t size = 0;
     const unsigned char *bytes = nmzp_bin(image, &size);
@@ -274,7 +265,7 @@ static int save_image(const calling *k, const nmzp_val *image, int n, const char
     return 0;
 }
 
-static int draw(calling *k) {
+static int draw(lab_calling *k) {
     const lab_ask *a = &k->x->ask;
     const nmz_diffuse_opts usual = nmz_diffuse_defaults();
     int steps = a->steps ? a->steps : usual.steps, count = a->count ? a->count : 1, i, failed;
@@ -286,14 +277,14 @@ static int draw(calling *k) {
     if (lab_server_can(k->v, "diffusion", k->e)) return -1;
     ask_shape(k, shape, sizeof shape);
     lab_run_tell(k->x, "drawing");
-    begin(k, &r, "models.generate");
+    lab_call_begin(k, &r, "models.generate");
     if (k->x->prime) nmzp_mw_kstr(&r.w, "prime", k->x->prime);
     nmzp_mw_kint(&r.w, "steps", steps);
     nmzp_mw_kfloat(&r.w, "guidance", guidance);
     nmzp_mw_kint(&r.w, "seed", (long long)k->x->seed);
     nmzp_mw_kint(&r.w, "count", count);
     lab_put_device(&r.w, k->v, k->c, &a->o);
-    if (ask(k, &r, &answer)) return -1;
+    if (lab_call_ask(k, &r, &answer)) return -1;
     images = nmzp_get(answer, "images");
     snprintf(more, sizeof more, ", seed %llu, %d steps, guidance %g", k->x->seed, steps, guidance);
     failed = images && images->type == NMZP_ARRAY && images->n == (size_t)count
@@ -303,7 +294,7 @@ static int draw(calling *k) {
     return failed;
 }
 
-static int draw_from_image(calling *k) {
+static int draw_from_image(lab_calling *k) {
     lab_request r;
     nmzp_val *a = NULL;
     char shape[80];
@@ -311,13 +302,13 @@ static int draw_from_image(calling *k) {
     if (lab_server_can(k->v, "image-output", k->e)) return -1;
     ask_shape(k, shape, sizeof shape);
     lab_run_tell(k->x, "computing");
-    begin(k, &r, "models.generate");
+    lab_call_begin(k, &r, "models.generate");
     if (put_image(k, &r)) {
         nmzp_buf_free(&r.b);
         return -1;
     }
     lab_put_device(&r.w, k->v, k->c, &k->x->ask.o);
-    if (ask(k, &r, &a)) return -1;
+    if (lab_call_ask(k, &r, &a)) return -1;
     failed = save_image(k, nmzp_get(a, "image"), 1, shape, "");
     nmzp_val_free(a);
     return failed;
@@ -325,13 +316,13 @@ static int draw_from_image(calling *k) {
 
 /* -------------------------------------------------------------- predict */
 
-static void begin_predict(const calling *k, lab_request *r) {
-    begin(k, r, "models.predict");
+static void begin_predict(const lab_calling *k, lab_request *r) {
+    lab_call_begin(k, r, "models.predict");
     if (k->x->ask.o.keep_alive) nmzp_mw_kstr(&r->w, "keep_alive", k->x->ask.o.keep_alive);
 }
 
 /* Show the outputs of an answer: of `rows` samples, or of the one that was asked for. */
-static int take_outputs(const calling *k, const nmzp_val *a, int rows, int is_one) {
+static int take_outputs(const lab_calling *k, const nmzp_val *a, int rows, int is_one) {
     long long width = 0;
     const char **names;
     float *y, *targets = NULL;
@@ -354,12 +345,12 @@ static int take_outputs(const calling *k, const nmzp_val *a, int rows, int is_on
     return 0;
 }
 
-static int predict_one(calling *k) {
+static int predict_one(lab_calling *k) {
     const lab_ask *a = &k->x->ask;
     lab_request r;
     nmzp_val *answer = NULL;
     int i, failed;
-    if (k->x->r->way == LAB_WAY_SAMPLE && bring(k, 1)) return -1;
+    if (k->x->r->way == LAB_WAY_SAMPLE && lab_call_bring(k, 1)) return -1;
     lab_run_tell(k->x, "computing");
     begin_predict(k, &r);
     if (k->x->r->way == LAB_WAY_SAMPLE) {
@@ -372,7 +363,7 @@ static int predict_one(calling *k) {
         nmzp_mw_end_arr(&r.w);
     }
     lab_put_device(&r.w, k->v, k->c, &a->o);
-    failed = ask(k, &r, &answer) || take_outputs(k, answer, 1, 1);
+    failed = lab_call_ask(k, &r, &answer) || take_outputs(k, answer, 1, 1);
     nmzp_val_free(answer);
     return failed ? -1 : 0;
 }
@@ -386,7 +377,7 @@ static int rows_at_once(const nmzp_client *c, long long inputs, long long output
     return n < 1 ? c->max_message > 0 : (int)n;
 }
 
-static int predict_rows(calling *k) {
+static int predict_rows(lab_calling *k) {
     int inputs = k->x->t->inputs, outputs = k->x->t->outputs, rows, at, some, failed = 0;
     float *all;
     if (lab_read_rows(k->x->ask.rows, inputs, &all, &rows, k->x->err, k->x->errn)) {
@@ -404,7 +395,7 @@ static int predict_rows(calling *k) {
         nmzp_mw_key(&r.w, "inputs");
         nmzp_mw_f32(&r.w, all + (size_t)at * (size_t)inputs, (size_t)n * (size_t)inputs);
         lab_put_device(&r.w, k->v, k->c, &k->x->ask.o);
-        failed = ask(k, &r, &a) || take_outputs(k, a, n, 0) ? -1 : 0;
+        failed = lab_call_ask(k, &r, &a) || take_outputs(k, a, n, 0) ? -1 : 0;
         nmzp_val_free(a);
     }
     free(all);
@@ -414,7 +405,7 @@ static int predict_rows(calling *k) {
 /* ---------------------------------------------- the rows of a job */
 
 /* Ask how the job is. It can also be told why it failed. */
-static int look(const calling *k, nmzp_val **job, char *state, size_t n) {
+static int look(const lab_calling *k, nmzp_val **job, char *state, size_t n) {
     lab_live live = {0};
     char phase[100];
     if (lab_server_ask_job(k->v, k->x->out->job, job, k->e)) return -1;
@@ -431,7 +422,7 @@ static int look(const calling *k, nmzp_val **job, char *state, size_t n) {
 }
 
 /* Until the job ends, or the user does not wait for it any more. With --detach only until it starts. */
-static int follow(const calling *k, nmzp_val **job) {
+int lab_call_follow(const lab_calling *k, nmzp_val **job) {
     unsigned long long since = SDL_GetTicks();
     char state[24];
     for (;;) {
@@ -441,8 +432,8 @@ static int follow(const calling *k, nmzp_val **job) {
         starts = !strcmp(state, "preparing") ||
                  (!strcmp(state, "queued") && !nmzp_get_str(*job, "waiting") && SDL_GetTicks() - since < START_MS);
         if (k->x->stopped || (k->x->ask.detach && !starts)) {
-            lab_text_say(&k->x->notes, "Job %s goes on, on the server: its page has the rows when it is done\n",
-                         k->x->out->job);
+            lab_text_say(&k->x->notes, "Job %s goes on, on the server: its page has the %s when it is done\n",
+                         k->x->out->job, k->x->r->way == LAB_WAY_IMPORTANCE ? "ranking" : "rows");
             return 1;
         }
         nmzp_val_free(*job);
@@ -452,7 +443,7 @@ static int follow(const calling *k, nmzp_val **job) {
 }
 
 /* Its rows, into the file or the result. */
-static int fetch_rows(const calling *k) {
+static int fetch_rows(const lab_calling *k) {
     lab_run *x = k->x;
     lab_request r;
     nmzp_val *head = NULL;
@@ -480,13 +471,13 @@ static int fetch_rows(const calling *k) {
 }
 
 /* The predictions for all of the data as a job, and what its result says (*result, to free; NULL: it goes on). */
-static int run_job(calling *k, int with_targets, nmzp_val **result) {
+static int run_job(lab_calling *k, int with_targets, nmzp_val **result) {
     const lab_order *o = &k->x->ask.o;
     lab_request r;
     nmzp_val *a = NULL;
     int status;
     *result = NULL;
-    if (lab_server_can(k->v, "predict-jobs", k->e) || bring(k, 1)) return -1;
+    if (lab_server_can(k->v, "predict-jobs", k->e) || lab_call_bring(k, 1)) return -1;
     lab_request_begin(&r, "jobs.predict", k->v->project);
     nmzp_mw_kstr(&r.w, "model", k->x->r->base.model);
     nmzp_mw_kstr(&r.w, "dataset", k->data);
@@ -497,18 +488,18 @@ static int run_job(calling *k, int with_targets, nmzp_val **result) {
     lab_put_device(&r.w, k->v, k->c, o);
     if (o->keep_alive) nmzp_mw_kstr(&r.w, "keep_alive", o->keep_alive);
     lab_put_queue(&r.w, o);
-    if (ask(k, &r, &a)) return -1;
+    if (lab_call_ask(k, &r, &a)) return -1;
     lab_get_text(a, "id", k->x->out->job, sizeof k->x->out->job);
     nmzp_val_free(a);
     a = NULL;
-    status = follow(k, &a);
+    status = lab_call_follow(k, &a);
     if (!status) status = fetch_rows(k);
     if (status) nmzp_val_free(a);
     else *result = a;
     return status < 0 ? -1 : 0;
 }
 
-static int predict_file(calling *k) {
+static int predict_file(lab_calling *k) {
     nmzp_val *job;
     int failed = run_job(k, 0, &job);
     nmzp_val_free(job);
@@ -517,7 +508,7 @@ static int predict_file(calling *k) {
 
 /* ----------------------------------------------------------------- test */
 
-static int test_with_rows(calling *k) {
+static int test_with_rows(lab_calling *k) {
     nmzp_val *job;
     const nmzp_val *result;
     int failed = run_job(k, 1, &job);
@@ -567,16 +558,16 @@ static int take_figures(lab_run *x, const nmzp_val *a) {
                : 0;
 }
 
-static int test(calling *k) {
+static int test(lab_calling *k) {
     const lab_ask *a = &k->x->ask;
     lab_request r;
     nmzp_val *answer = NULL;
     int failed;
     if (a->batch && lab_server_can(k->v, "test-batch", k->e)) return -1;
     if (a->out || a->detach) return test_with_rows(k);
-    if (bring(k, 1)) return -1;
+    if (lab_call_bring(k, 1)) return -1;
     lab_run_tell(k->x, "computing");
-    begin(k, &r, "models.test");
+    lab_call_begin(k, &r, "models.test");
     lab_put_selection(&r.w, &a->o, k->x->t->is_diffusion);
     if (a->o.keep_alive) nmzp_mw_kstr(&r.w, "keep_alive", a->o.keep_alive);
     nmzp_mw_kstr(&r.w, "dataset", k->data);
@@ -584,7 +575,7 @@ static int test(calling *k) {
     if (a->batch) nmzp_mw_kint(&r.w, "batch", a->batch);
     if (a->o.header >= 0) nmzp_mw_kbool(&r.w, "header", a->o.header);
     lab_put_device(&r.w, k->v, k->c, &a->o);
-    if (ask(k, &r, &answer)) return -1;
+    if (lab_call_ask(k, &r, &answer)) return -1;
     failed = take_figures(k->x, answer);
     nmzp_val_free(answer);
     return failed;
@@ -592,7 +583,7 @@ static int test(calling *k) {
 
 /* ------------------------------------------------------------- all of it */
 
-static int run(calling *k) {
+static int run(lab_calling *k) {
     lab_run_tell(k->x, "connecting");
     if (lab_server_connect(k->v, k->e)) return -1;
     switch (k->x->r->way) {
@@ -603,7 +594,8 @@ static int run(calling *k) {
     case LAB_WAY_SAMPLE: return predict_one(k);
     case LAB_WAY_ROWS: return predict_rows(k);
     case LAB_WAY_FILE: return predict_file(k);
-    default: return test(k);
+    case LAB_WAY_TEST: return test(k);
+    default: return lab_look_there(k);
     }
 }
 
@@ -628,7 +620,7 @@ int lab_run_there(lab_run *x) {
     lab_config with = *x->c; /* what the run itself says goes before the profile */
     lab_upload u;
     nmzp_error e;
-    calling k = {0};
+    lab_calling k = {0};
     int failed;
     memset(&e, 0, sizeof e);
     if (!v) return lab_run_fail(x, LAB_PART_NONE, "Out of memory");

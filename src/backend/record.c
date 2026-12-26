@@ -45,32 +45,56 @@ static int is_number_option(const char *key) {
     static const char *const all[] = {"--length", "--temperature", "--top-k",  "--top-p",  "--repetition-penalty",
                                       "--steps",  "--guidance",    "--seed",   "--count",  "--context",
                                       "--sample", "--limit",       "--noise",  "--batch",  "--window",
-                                      "--stride", "--horizon"};
+                                      "--stride", "--horizon",     "sample",   "--from",   "--chars",
+                                      "--layer",  "--head",        "--unit",   "--pos",    "--repeats"};
     size_t i;
     for (i = 0; i < COUNT(all); i++)
         if (!strcmp(key, all[i])) return 1;
     return 0;
 }
 
-/* The argument at i is an option: whether its value follows it. */
-static int has_value(const lab_command *c, size_t i) { return i + 1 < c->count && c->parts[i + 1] == c->parts[i]; }
+/* The argument at i is an option: whether its value follows it. (Several options of training may be of one part.) */
+static int has_value(const lab_command *c, size_t i) {
+    return i + 1 < c->count && c->parts[i + 1] == c->parts[i] && strncmp(c->args[i + 1], "--", 2);
+}
+
+/* So many arguments that belong to it are its values: of a target there are as many as the model answers. */
+static size_t count_values(const lab_command *c, size_t i) {
+    size_t n = 0;
+    if (strcmp(c->args[i], "--target")) return (size_t)has_value(c, i);
+    while (i + n + 1 < c->count && c->parts[i + n + 1] == c->parts[i]) n++;
+    return n;
+}
+
+/* It is no option, but another model that is compared. (These come first.) */
+static int is_model(const lab_command *c, size_t i) {
+    return i < c->count && c->parts[i] >= LAB_PART_OPTION && c->args[i][0] != '-' && strcmp(c->args[i], "sample") &&
+           (!i || is_model(c, i - 1));
+}
 
 /* the first option from i on; c->count: there is none */
 static size_t next_option(const lab_command *c, size_t i) {
-    while (i < c->count && c->parts[i] == LAB_PART_GIVEN) i++;
+    while (i < c->count && (c->parts[i] == LAB_PART_GIVEN || is_model(c, i))) i++;
     return i;
 }
 
-static size_t after_option(const lab_command *c, size_t i) { return next_option(c, i + 1 + (size_t)has_value(c, i)); }
+static size_t after_option(const lab_command *c, size_t i) { return next_option(c, i + 1 + count_values(c, i)); }
 
-static void write_value(lab_json *j, const lab_command *c, size_t i) {
-    if (!has_value(c, i)) lab_json_bool(j, 1);
+static void write_value(lab_json *j, const lab_command *c, size_t i, int is_training) {
+    size_t k, n = count_values(c, i);
+    const int is_target = !strcmp(c->args[i], "--target");
+    if (!n) lab_json_bool(j, 1);
+    else if (is_target) {
+        if (n > 1) lab_json_open(j, '[');
+        for (k = 1; k <= n; k++) lab_json_number(j, c->args[i + k]);
+        if (n > 1) lab_json_close(j, ']');
+    } else if (is_training) lab_json_number(j, c->args[i + 1]);
     else if (is_number_option(c->args[i])) lab_json_number(j, c->args[i + 1]);
     else lab_json_string(j, c->args[i + 1]);
 }
 
 /* the option at i; when it is given several times, all its values in a list where the first one is */
-static void write_option(lab_json *j, const lab_command *c, size_t i) {
+static void write_option(lab_json *j, const lab_command *c, size_t i, int is_training) {
     size_t k, count = 0;
     for (k = next_option(c, 0); k < i; k = after_option(c, k))
         if (!strcmp(c->args[k], c->args[i])) return;
@@ -78,20 +102,37 @@ static void write_option(lab_json *j, const lab_command *c, size_t i) {
     lab_json_key(j, c->args[i] + strspn(c->args[i], "-"));
     if (count > 1) lab_json_open(j, '[');
     for (k = i; k < c->count; k = after_option(c, k))
-        if (!strcmp(c->args[k], c->args[i])) write_value(j, c, k);
+        if (!strcmp(c->args[k], c->args[i])) write_value(j, c, k, is_training);
     if (count > 1) lab_json_close(j, ']');
 }
 
-/* The seed has a place of its own. */
-static char *read_options(const lab_command *c) {
+/* The step of training that a pass is shown with has options of the library's, which are not known here. */
+static int is_of_training(const lab_running *r, const char *key) {
+    static const char *const others[] = {"--out", "-o", "--data", "--at", "--image", "--device", "--gpu-driver",
+                                         "--cpu-kernels"};
+    size_t i;
+    for (i = 0; i < COUNT(others); i++)
+        if (!strcmp(key, others[i])) return 0;
+    return lab_way_takes_sample(r->way);
+}
+
+/* The seed has a place of its own, and what is compared a name that the program has none for. */
+static char *read_options(const lab_running *r) {
+    const lab_command *c = &r->base.command;
     lab_json j;
     size_t i;
     lab_json_begin_value(&j, VALUE_DEPTH);
     j.is_value = 0;
     j.has_one = 1; /* (the ones before it) */
     lab_text_add(&j.out, "", 0);
+    if (r->way == LAB_WAY_COMPARE && is_model(c, 0)) {
+        lab_json_key(&j, "models");
+        lab_json_open(&j, '[');
+        for (i = 0; is_model(c, i); i++) lab_json_string(&j, c->args[i]);
+        lab_json_close(&j, ']');
+    }
     for (i = next_option(c, 0); i < c->count; i = after_option(c, i))
-        if (strcmp(c->args[i], "--seed")) write_option(&j, c, i);
+        if (strcmp(c->args[i], "--seed")) write_option(&j, c, i, is_of_training(r, c->args[i]));
     return finish(&j);
 }
 
@@ -115,21 +156,27 @@ static void write_text(lab_json *j, const char *text) {
 static char *read_input(const lab_running *r) {
     const lab_command *c = &r->base.command;
     const char *given = NULL, *file = NULL;
+    const int has_numbers = r->way == LAB_WAY_NUMBERS || lab_way_takes_sample(r->way);
+    int is_list = 0;
     lab_json j;
     size_t i;
     lab_json_begin_value(&j, VALUE_DEPTH);
-    if (r->way == LAB_WAY_NUMBERS) lab_json_open(&j, '[');
     for (i = 0; i < c->count; i++) {
         if (c->parts[i] != LAB_PART_GIVEN) continue;
-        if (r->way == LAB_WAY_NUMBERS) lab_json_number(&j, c->args[i]);
-        else given = c->args[i];
+        given = c->args[i];
+        if (!has_numbers || r->base.traits.is_sequence) continue;
+        if (!is_list) lab_json_open(&j, '[');
+        is_list = 1;
+        lab_json_number(&j, given);
     }
     if (r->way == LAB_WAY_IMAGE) file = value_of(c, "--image");
     if (r->way == LAB_WAY_ROWS) file = value_of(c, "--rows");
     if (r->way == LAB_WAY_SAMPLE || r->way == LAB_WAY_FILE) file = value_of(c, "--data");
+    if (lab_way_looks(r->way) && !given) file = value_of(c, "--data");
     if (r->way == LAB_WAY_TEST) file = given;
-    if (r->way == LAB_WAY_NUMBERS) lab_json_close(&j, ']');
-    else if (r->way == LAB_WAY_WRITE || r->way == LAB_WAY_DRAW) write_text(&j, given ? given : "");
+    if (is_list) lab_json_close(&j, ']');
+    else if (r->way == LAB_WAY_WRITE || r->way == LAB_WAY_DRAW || (lab_way_looks(r->way) && given))
+        write_text(&j, given ? given : "");
     else if (file) lab_json_string(&j, file);
     else lab_json_null(&j);
     return finish(&j);
@@ -151,7 +198,7 @@ lab_record *lab_record_new(const lab_running *r, const char *line) {
     }
     k->line = copy_of(line);
     k->input = read_input(r);
-    k->options = read_options(&r->base.command);
+    k->options = read_options(r);
     if (k->line && k->input && k->options) return k;
     lab_record_free(k);
     return NULL;
@@ -317,7 +364,7 @@ static void write_record(lab_json *j, const lab_record *k, char *const *images) 
     if (k->version[0]) lab_json_string(j, k->version);
     else lab_json_null(j);
     lab_json_key(j, "mode");
-    lab_json_string(j, lab_way_command(k->way));
+    lab_json_string(j, lab_way_mode(k->way));
     lab_json_key(j, "input");
     if (r->given) lab_json_string(j, r->given);
     else lab_json_raw(j, k->input ? k->input : "null");

@@ -164,7 +164,7 @@ int lab_structure_settings(const nmz_net *net, lab_fact **settings, size_t *coun
 
 static lab_traits traits_of(nmz_net *net) {
     lab_traits t = {0};
-    int in[3], out[3];
+    int in[3], out[3], i;
     const nmz_layer *first = nmz_net_layer_count(net) ? nmz_net_layer(net, 0) : NULL;
     t.is_sequence = nmz_net_is_sequence(net);
     t.is_diffusion = nmz_net_diffusion(net, NULL);
@@ -180,9 +180,19 @@ static lab_traits traits_of(nmz_net *net) {
     t.writes_items = nmz_net_vocab(net) && nmz_net_vocab(net)->items;
     t.has_tokens = nmz_net_tokenizer(net) != NULL;
     t.can_chat = t.writes_text && nmz_net_chat_user(net) && nmz_net_chat_agent(net);
+    t.names_classes = !t.is_sequence && t.outputs > 1 && nmz_net_class_count(net) == t.outputs;
     t.tells_classes = !t.is_sequence && t.outputs > 1 && nmz_net_loss_kind(net) == NMZ_LOSS_CROSS_ENTROPY;
     t.length = t.writes_text ? nmz_net_gen_length(net) : 0;
     t.context = t.is_sequence ? nmz_net_context_length(net) : 0;
+    t.has_units = t.is_sequence && nmz_net_unit_count(net) > 0;
+    for (i = 0; i < nmz_net_layer_count(net); i++) {
+        const nmz_layer *l = nmz_net_layer(net, i);
+        const char *type = nmz_layer_type(l);
+        t.has_gates |= !strcmp(type, "lstm") || !strcmp(type, "gru");
+        t.has_filters |= !strcmp(type, "conv2d");
+        t.has_attention |= nmz_layer_has_attention(l) != 0;
+        t.is_recurrent |= nmz_layer_is_recurrent(l) != 0;
+    }
     return t;
 }
 

@@ -85,7 +85,7 @@ static nmz_status load_rows(const loader *l, const char *spec, nmz_dataset **d) 
     nmz_window_opts w = o->window;
     nmz_table *table = NULL;
     nmz_status s;
-    if (!has_columns && !l->how->inputs_only && !lab_source_nmzd(spec)) {
+    if (!has_columns && !l->how->inputs_only && !l->how->wants_names && !lab_source_nmzd(spec)) {
         nmz_csv_opts csv = nmz_csv_defaults();
         csv.n_inputs = inputs;
         csv.header = o->header;

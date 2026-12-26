@@ -160,6 +160,20 @@ static int is_absolute(const char *path) {
 #endif
 }
 
+FILE *lab_platform_open(const char *path, const char *mode) {
+#if defined(_WIN32)
+    wchar_t *wide = (wchar_t *)SDL_iconv_string("UTF-16LE", "UTF-8", path, strlen(path) + 1), how[8] = {0};
+    FILE *f = NULL;
+    size_t i;
+    for (i = 0; mode[i] && i < 7; i++) how[i] = (wchar_t)mode[i];
+    if (wide) f = _wfopen(wide, how);
+    SDL_free(wide);
+    return f;
+#else
+    return fopen(path, mode);
+#endif
+}
+
 void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n) {
 #if defined(_WIN32)
     const char *home = env_or("USERPROFILE", "");

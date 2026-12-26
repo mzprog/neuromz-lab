@@ -1,11 +1,12 @@
 /* running.h — a run of a model as the user asks for it, whether it can be done, by the rules of the neuromz program's
- * `generate`, `chat`, `predict` and `test` (asking.c), and what comes of it (result.c). */
+ * `generate`, `chat`, `predict` and `test`, and of the commands that look inside a model (asking.c), and what comes of
+ * it (result.c). */
 #ifndef LAB_RUNNING_H
 #define LAB_RUNNING_H
 
 #include "training.h"
 
-/* the ways that the program has to run a model */
+/* the ways that the program has to run a model, and to look inside it */
 typedef enum lab_way {
     LAB_WAY_WRITE = 0, /* generate: a text model goes on with a text */
     LAB_WAY_CHAT,
@@ -16,11 +17,29 @@ typedef enum lab_way {
     LAB_WAY_SAMPLE,    /* predict --sample */
     LAB_WAY_FILE,      /* predict --data */
     LAB_WAY_TEST,
+    LAB_WAY_IMPORTANCE, /* show importance */
+    LAB_WAY_TRACE,
+    LAB_WAY_STEP,
+    LAB_WAY_GRADCHECK,
+    LAB_WAY_COMPARE,
+    LAB_WAY_ROW,       /* show sample N */
+    LAB_WAY_WEIGHTS,   /* and the other views of `show` */
+    LAB_WAY_FILTERS,
+    LAB_WAY_VOCAB,
+    LAB_WAY_PARAMS,
+    LAB_WAY_GATES,
+    LAB_WAY_ATTENTION,
     LAB_WAY_COUNT
 } lab_way;
 
 /* the command: "generate" */
 const char *lab_way_command(lab_way way);
+/* what it is called in the JSON of a run: the command, too, but "show sample" with its view */
+const char *lab_way_mode(lab_way way);
+/* It looks inside the model: its text is a table, whose lines are not broken. */
+int lab_way_looks(lab_way way);
+/* It takes one sample: numbers, a text, or a row of data. */
+int lab_way_takes_sample(lab_way way);
 /* The program runs such a model this way. */
 int lab_way_fits(lab_way way, const lab_traits *t);
 
@@ -35,7 +54,7 @@ typedef struct lab_running {
     lab_way way;
     lab_training base; /* the model, what is known of it and of the data on the server; and what follows the command's
                           name: its texts have their escapes, \n and \\ */
-    int may_upload;    /* the user's role lets files be sent to the server */
+    int may_upload;    /* the user's role lets files be sent to the server, and models be changed there */
 } lab_running;
 
 /* It is empty then. */

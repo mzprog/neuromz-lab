@@ -3,6 +3,7 @@
 #define LAB_PLATFORM_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 /* the client configuration when NEUROMZ_CLIENT_CONFIG is not set: %APPDATA%\NeuroMZ\client.conf,
  * $XDG_CONFIG_HOME/neuromz/client.conf or ~/.config/neuromz/client.conf */
@@ -18,6 +19,8 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
 /* Write a new file that only the user may read, in the system's folder for temporary ones; its path into `path`.
  * 0 = ok; -1 = SDL_GetError says why. */
 int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n);
+/* Open it as fopen does. */
+FILE *lab_platform_open(const char *path, const char *mode);
 /* The file that a path of the neuromz program names: `~/` at its start is the home folder, and another one that does
  * not start at a root starts in `folder` ("": where Lab runs). */
 void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n);

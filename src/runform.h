@@ -1,13 +1,13 @@
 /* runform.h — a run of a model as the user writes it in the form, and the command of the neuromz program that says the
- * same: `generate`, `chat`, `predict` or `test` (runform.c). The options are in a table, which the form is made of:
- * every one that these commands take. */
+ * same: `generate`, `chat`, `predict` or `test`, or one that looks inside the model (runform.c). The options are in a
+ * table, which the form is made of: every one that these commands take. */
 #ifndef LAB_RUNFORM_H
 #define LAB_RUNFORM_H
 
 #include "backend/running.h"
 #include "spec.h"
 
-#define LAB_RUN_COUNT 48
+#define LAB_RUN_COUNT 68
 
 /* the groups, in the order of the form */
 #define LAB_RUN_INPUT "Input"
@@ -17,12 +17,17 @@
 #define LAB_RUN_WINDOWS "Windows of rows"
 #define LAB_RUN_PROGRAM "How it runs"
 
+/* two of the fields are no options: what is written into them is several arguments */
+#define LAB_RUN_MODELS "models"
+#define LAB_RUN_TRAINING "training"
+
 const lab_field *lab_run_field(size_t i);
 /* the option of this key: "--length" */
 size_t lab_run_find(const char *key);
 /* The program takes it for such a model, run this way. */
 int lab_run_fits(size_t i, lab_way way, int is_local, const lab_traits *t);
-/* It names data: the names that a model shall not write again, or what is predicted or tested; not the given one. */
+/* It names data: the names that a model shall not write again, what is predicted or tested, or a text or a row that
+ * goes through the model; not the given one. */
 int lab_run_takes_data(lab_way way, const lab_traits *t);
 /* What holds while it is empty, as the program does it: the model's own setting, or a number of the program. */
 void lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model *m, char *out, size_t n);

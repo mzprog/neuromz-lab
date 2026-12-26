@@ -176,7 +176,9 @@ static const char *part_name(const lab_run_page *p, int part) {
     if (option < LAB_RUN_COUNT) return lab_run_field(option)->label;
     if (part == LAB_PART_MODEL) return p->subject.is_local ? "Model file" : "Model";
     if (is_data(p, part)) return "Data";
-    return !is_given(p, part) ? "" : p->way == LAB_WAY_NUMBERS ? "Numbers" : "Text";
+    if (!is_given(p, part)) return "";
+    return p->way == LAB_WAY_NUMBERS || (lab_way_takes_sample(p->way) && !p->subject.traits.is_sequence) ? "Numbers"
+                                                                                                         : "Text";
 }
 
 static void say_problem(lab_run_page *p) {
@@ -280,20 +282,32 @@ static void check_soon(lab_run_page *p) {
 static const char *writes_title(lab_way way) {
     if (way == LAB_WAY_CHAT) return "How it answers";
     if (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE) return "How it draws";
+    if (way == LAB_WAY_IMPORTANCE) return "How it ranks them";
+    if (lab_way_looks(way)) return "What it shows";
     return way == LAB_WAY_WRITE ? "How it writes" : "The noise";
 }
 
+/* A text goes through the model; else it writes one, or reads numbers. */
+static int reads_text(const lab_run_page *p) { return lab_way_looks(p->way) && p->subject.traits.is_sequence; }
+
 /* the text field, by what is written into it */
 static void show_given(lab_run_page *p) {
-    int inputs = p->subject.traits.inputs;
+    int inputs = p->subject.traits.inputs, is_pass = lab_way_takes_sample(p->way);
+    int has_numbers = p->way == LAB_WAY_NUMBERS || (is_pass && !reads_text(p));
     char title[120];
-    if (p->way == LAB_WAY_NUMBERS)
+    if (reads_text(p))
+        snprintf(title, sizeof title, p->way == LAB_WAY_COMPARE ? "The text that they read"
+                                                                 : "The text that goes through it");
+    else if (has_numbers)
         snprintf(title, sizeof title, "The %d number%s that it reads, with spaces or commas between them", inputs,
                  inputs == 1 ? "" : "s");
     else if (p->way == LAB_WAY_DRAW) snprintf(title, sizeof title, "What it draws, in words");
     else snprintf(title, sizeof title, "The text that it goes on with");
     lab_str(p->given_title, "text", title);
-    lab_str(p->given, "placeholder", p->way == LAB_WAY_NUMBERS ? "0.5, -1.2" :
+    lab_str(p->given, "placeholder", has_numbers ? is_pass ? "0.5, -1.2; or a row of data" : "0.5, -1.2" :
+                                     is_pass ? "Or a row of data" :
+                                     p->way == LAB_WAY_COMPARE ? "Or a part of a file" :
+                                     reads_text(p) ? "A part of its training data, or of a file" :
                                      p->way == LAB_WAY_DRAW ? "Any image, without a text" : "It begins by itself");
 }
 
@@ -315,16 +329,20 @@ static void arrange(lab_run_page *p) {
     const lab_traits *t = &x->traits;
     int counts[LAB_RUN_GROUPS] = {0}, way, g, s;
     nodis_node *next[LAB_RUN_GROUPS] = {NULL}, *after = NULL;
-    int has_given = p->way == LAB_WAY_WRITE || p->way == LAB_WAY_DRAW || p->way == LAB_WAY_NUMBERS;
+    int has_given = p->way == LAB_WAY_WRITE || p->way == LAB_WAY_DRAW || p->way == LAB_WAY_NUMBERS ||
+                    lab_way_takes_sample(p->way) || p->way == LAB_WAY_COMPARE || p->way == LAB_WAY_GATES ||
+                    p->way == LAB_WAY_ATTENTION;
     int has_data = x->knows_model && lab_run_takes_data(p->way, t);
     size_t i;
     lab_place(p->model.body, p->choice, NULL, x->knows_model);
     for (way = LAB_WAY_COUNT; way-- > 0;) {
         int fits = x->knows_model && lab_way_fits((lab_way)way, t);
-        lab_place(p->ways, p->radios[way], after, fits);
+        if (way == LAB_WAY_IMPORTANCE - 1) after = NULL; /* (the ones after it are in the other group) */
+        lab_place(lab_way_looks((lab_way)way) ? p->looks : p->ways, p->radios[way], after, fits);
         if (fits) after = p->radios[way];
     }
-    lab_str(p->ways, "value", lab_way_name(p->way));
+    lab_str(p->ways, "value", lab_way_looks(p->way) ? "" : lab_way_name(p->way));
+    lab_str(p->looks, "value", lab_way_looks(p->way) ? lab_way_name(p->way) : "");
     for (i = LAB_RUN_COUNT; i-- > 0;) {
         int fits = is_there(p, i);
         for (g = 0; strcmp(groups[g], lab_run_field(i)->group);) g++;
@@ -572,6 +590,16 @@ static void build_card(lab_card *c, const char *title, const nodis_theme *t) {
     lab_num(c->panel, "grow", 0);
 }
 
+static nodis_node *build_ways(lab_run_page *p, const char *title, const nodis_theme *t) {
+    nodis_node *n;
+    lab_muted(p->choice, title, t);
+    n = lab_node(p->choice, "radiogroup");
+    lab_str(n, "direction", "row");
+    lab_check(nodis_node_set_bool(n, "flex_wrap", 1));
+    lab_check(nodis_node_add_handler(n, NODIS_EVENT_TYPE_CHANGE, on_way, p));
+    return n;
+}
+
 static void build_model(lab_run_page *p, nodis_node *head, const nodis_theme *t) {
     int way;
     build_card(&p->model, "Model", t);
@@ -582,16 +610,13 @@ static void build_model(lab_run_page *p, nodis_node *head, const nodis_theme *t)
     lab_subject_build(&p->subject, p->app, LAB_PAGE_RUN, head, lab_entries(p->model.body, t));
     p->choice = lab_node(p->model.body, "choice");
     lab_num(p->choice, "gap", t->spacing[1]);
-    lab_muted(p->choice, "What it does", t);
-    p->ways = lab_node(p->choice, "radiogroup");
-    lab_str(p->ways, "direction", "row");
-    lab_check(nodis_node_set_bool(p->ways, "flex_wrap", 1));
+    p->ways = build_ways(p, "What it does", t);
+    p->looks = build_ways(p, "Look inside", t);
     for (way = 0; way < LAB_WAY_COUNT; way++) {
-        nodis_node *n = p->radios[way] = lab_node(p->ways, "radio");
+        nodis_node *n = p->radios[way] = lab_node(lab_way_looks((lab_way)way) ? p->looks : p->ways, "radio");
         lab_str(n, "text", lab_way_name((lab_way)way));
         lab_str(n, "value", lab_way_name((lab_way)way));
     }
-    lab_check(nodis_node_add_handler(p->ways, NODIS_EVENT_TYPE_CHANGE, on_way, p));
 }
 
 /* the options of a group, in a row that wraps; not in the tree yet */

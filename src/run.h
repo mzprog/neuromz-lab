@@ -1,5 +1,6 @@
 /* run.h — the Run page: every way in which the neuromz program runs a trained model, `generate`, `chat`, `predict` and
- * `test`, as a form with the same command under it; and what came of the runs, under that (run.c). */
+ * `test`, and what it shows of the inside of a model, as a form with the same command under it; and what came of the
+ * runs, under that (run.c). */
 #ifndef LAB_RUN_H
 #define LAB_RUN_H
 
@@ -26,6 +27,7 @@ typedef struct lab_run_page {
     lab_card model;
     nodis_node *choice;   /* the ways that the program runs it, while the model is known: */
     nodis_node *ways;     /* one radio for each, */
+    nodis_node *looks;    /* and for those that look inside it, */
     nodis_node *radios[LAB_WAY_COUNT];
     lab_way way;          /* and the one that is chosen */
 

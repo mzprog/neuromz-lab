@@ -1,6 +1,7 @@
 /* runhere.c — a run of a model on this computer, with the NeuroMZ library. */
 #include "library.h"
 #include "loader.h"
+#include "look.h"
 #include "platform.h"
 #include "runner.h"
 #include "trainer.h"
@@ -533,7 +534,8 @@ static int run(lab_run *x, nmz_net *net) {
     case LAB_WAY_SAMPLE: return predict_sample(x, net);
     case LAB_WAY_FILE: return predict_file(x, net);
     case LAB_WAY_TEST: return test(x, net);
-    default: break;
+    case LAB_WAY_ROWS: break;
+    default: return lab_look_here(x, net);
     }
     if (lab_read_rows(x->ask.rows, x->t->inputs, &rows, &count, x->err, x->errn)) {
         *x->part = lab_run_part(x, "--rows");
@@ -556,7 +558,12 @@ int lab_run_here(lab_run *x) {
     if (nmz_net_load(&net, path) != NMZ_OK) failed = library_failed(x, LAB_PART_MODEL);
     else if (lab_choose_device(x->c, o->device, o->gpu_driver, o->cpu_kernels))
         failed = library_failed(x, lab_run_part(x, "--device"));
-    else failed = run(x, net);
+    else {
+        /* (the program computes what it explains with the reference kernels, whichever are chosen) */
+        if (lab_way_takes_sample(x->r->way) || x->r->way == LAB_WAY_COMPARE)
+            nmz_cpu_kernels_set_thread(NMZ_CPU_REFERENCE);
+        failed = run(x, net);
+    }
     nmz_net_free(net);
     nmz_backend_select_thread(NULL);
     lab_library_unlock();
