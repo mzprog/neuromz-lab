@@ -488,11 +488,28 @@ static void start_large(void) {
 static int is_sending(const char *text) {
     return page()->is_sending && in_window(page()->bar) && strstr(texts(page()->outcome), text);
 }
+/* what the server has kept of the file, in bytes */
+static long long kept_part(void) {
+    char folder[1024], path[2048];
+    SDL_PathInfo info;
+    long long size = 0;
+    int i, count = 0;
+    char **files;
+    in_dir(folder, sizeof folder, "gpu");
+    files = SDL_GlobDirectory(folder, NULL, 0, &count);
+    for (i = 0; i < count; i++) {
+        if (!strstr(files[i], ".part") || strstr(files[i], ".part/")) continue;
+        snprintf(path, sizeof path, "%s/%s", folder, files[i]);
+        if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE) size = (long long)info.size;
+    }
+    SDL_free(files);
+    return size;
+}
 static int is_half_sent(void) {
     if (!is_sending("Sending large.csv: ")) return 0;
     if (bar() > seen) moves++;
     seen = bar();
-    return bar() > 0.4 && strstr(texts(page()->outcome), "time left");
+    return bar() > 0.4 && strstr(texts(page()->outcome), "time left") && kept_part() > 0;
 }
 static void at_half(void) {
     const char *text = texts(page()->outcome);
@@ -501,17 +518,24 @@ static void at_half(void) {
     CHECK(!in_window(page()->start) && in_window(page()->cancel));
     activate(page()->cancel, SDLK_RETURN);
 }
+static long long kept;
 static int is_cancelled(void) { return !page()->is_sending && is_checked(); }
 static void at_cancelled(void) {
     CHECK(has(page()->outcome, "The upload is stopped, and no training was started"));
     CHECK(!in_window(page()->bar) && !in_window(page()->cancel) && may_start() && !count_jobs());
+    kept = kept_part();
+    CHECK(kept > 0);
     start_large();
 }
-/* It goes on from what the server has kept; also while the user is on another page. */
+/* It goes on from what the server has kept (more of it may have come since); also while the user is on another page. */
 static int is_resumed(void) { return is_sending("Sending large.csv: "); }
 static void leave_and_return(void) {
-    printf("%s\n", texts(page()->outcome));
-    CHECK(bar() > 0.1);
+    char path[1024];
+    SDL_PathInfo info;
+    in_dir(path, sizeof path, "large.csv");
+    CHECK(SDL_GetPathInfo(path, &info));
+    printf("%s; it had %lld bytes\n", texts(page()->outcome), kept);
+    CHECK(bar() * (double)info.size >= (double)kept - 1);
     seen = bar();
     lab_app_show(app, LAB_PAGE_HOME);
 }
