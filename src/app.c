@@ -36,6 +36,7 @@ static void show_status(const lab_status *s, void *user) {
     lab_train_show(&app->train, s);
     lab_run_show(&app->run, s);
     lab_jobs_page_show(&app->jobs, s);
+    lab_server_page_show(&app->server, s);
     lab_app_set_model(app, s->loaded[0] ? s->loaded : NULL);
     lab_settings_show(&app->settings, s);
     lab_password_show(&app->password, app, s);
@@ -71,6 +72,7 @@ void lab_app_follow(lab_app *app) {
     if (!app->backend) return;
     if (app->pages.current == LAB_PAGE_JOBS) lab_jobs_page_wants(&app->jobs, &w);
     lab_backend_open_jobs(app->backend, &w);
+    lab_backend_open_site(app->backend, app->pages.current == LAB_PAGE_SERVER, app->server.wanted);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
     if (app->pages.current == LAB_PAGE_TRAIN) {
         lab_subject_wants(&app->train.subject, model, sizeof model, folder, sizeof folder);
@@ -157,6 +159,7 @@ static void build(lab_app *app) {
     lab_train_build(&app->train, app, app->pages.pages[LAB_PAGE_TRAIN], t);
     lab_run_build(&app->run, app, app->pages.pages[LAB_PAGE_RUN], t);
     lab_jobs_page_build(&app->jobs, app, app->pages.pages[LAB_PAGE_JOBS], t);
+    lab_server_page_build(&app->server, app, app->pages.pages[LAB_PAGE_SERVER], t);
     lab_settings_build(&app->settings, app, app->pages.pages[LAB_PAGE_SETTINGS], t);
     lab_statusbar_build(&app->statusbar, root, t);
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_ENTER, on_enter_connection,
@@ -203,6 +206,7 @@ void lab_app_free(lab_app *app) {
     lab_train_free(&app->train);
     lab_run_free(&app->run);
     lab_jobs_page_free(&app->jobs);
+    lab_server_page_free(&app->server);
     lab_settings_free(&app->settings);
     lab_form_free(&app->form);
     lab_pages_free(&app->pages);
@@ -225,6 +229,7 @@ void lab_app_show_top(lab_app *app, lab_page page) {
     if (page == LAB_PAGE_TRAIN) lab_train_choose(&app->train, "");
     if (page == LAB_PAGE_RUN) lab_run_choose(&app->run, "");
     if (page == LAB_PAGE_JOBS) lab_jobs_page_leave(&app->jobs);
+    if (page == LAB_PAGE_SERVER) lab_server_page_leave(&app->server);
     lab_app_show(app, page);
     lab_scroll_to_top(app->pages.pages[page]);
 }

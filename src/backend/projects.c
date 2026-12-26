@@ -135,21 +135,24 @@ static void read_value(const nmzp_val *map, const char *key, char *out, size_t n
     else lab_get_text(map, key, out, n);
 }
 
-static int read_settings(lab_server *v, lab_details *d, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *all;
+size_t lab_read_settings(const nmzp_val *all, lab_setting out[LAB_MAX_SETTINGS]) {
     size_t i;
-    lab_request_begin(&r, "settings.show", d->name);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    all = nmzp_get(a, "settings");
     for (i = 0; all && i < all->n && i < LAB_MAX_SETTINGS; i++) {
-        lab_setting *x = &d->settings[d->setting_count++];
+        lab_setting *x = &out[i];
         snprintf(x->name, sizeof x->name, "%s", all->items[i]->key);
         read_value(all->items[i], "value", x->value, sizeof x->value);
         read_value(all->items[i], "set", x->own, sizeof x->own);
         lab_get_text(all->items[i], "source", x->source, sizeof x->source);
     }
+    return i;
+}
+
+static int read_settings(lab_server *v, lab_details *d, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    lab_request_begin(&r, "settings.show", d->name);
+    if (lab_request_send(v, &r, &a, e)) return -1;
+    d->setting_count = lab_read_settings(nmzp_get(a, "settings"), d->settings);
     nmzp_val_free(a);
     return 0;
 }

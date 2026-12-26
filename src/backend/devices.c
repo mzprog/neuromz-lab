@@ -36,6 +36,32 @@ void lab_devices_prepare(const lab_config *c) {
 
 static double mib(size_t bytes) { return (double)bytes / 1048576.0; }
 
+void lab_devices_describe(const lab_config *c, void (*say)(void *user, const char *name, const char *value),
+                          void *user) {
+    nmz_device_info gpu;
+    char text[600];
+    int is_fast, is_cudnn, threads;
+    SDL_LockMutex(mutex);
+    set_up(c);
+    is_fast = nmz_cpu_kernels_get() == NMZ_CPU_FAST;
+    is_cudnn = nmz_gpu_driver_get() == NMZ_GPU_CUDNN;
+    threads = nmz_threads();
+    memset(&gpu, 0, sizeof gpu);
+    snprintf(text, sizeof text, "%s (%s, %d thread%s)", is_fast ? "fast" : "reference",
+             is_fast ? nmz_cpu_fast_isa() : "the reference loops, bit for bit", threads, threads == 1 ? "" : "s");
+    say(user, "CPU kernels", text);
+    if (nmz_backend_query("cuda", &gpu) == NMZ_OK) {
+        if (gpu.cudnn[0]) snprintf(text, sizeof text, "%s (cuDNN %s)", is_cudnn ? "cudnn" : "native", gpu.cudnn);
+        else snprintf(text, sizeof text, "%s (cuDNN: %s)", is_cudnn ? "cudnn, but it is not available" : "native",
+                      gpu.cudnn_reason);
+        say(user, "GPU driver", text);
+        snprintf(text, sizeof text, "%.1f MiB now, %.1f MiB at most; it may hold %.0f MiB", mib(gpu.mem_used),
+                 mib(gpu.mem_peak), mib(gpu.mem_limit));
+        say(user, "GPU memory held by Lab", text);
+    }
+    SDL_UnlockMutex(mutex);
+}
+
 void lab_devices_read(const lab_config *c, lab_status *s) {
     static const char *const names[] = {"cpu", "cuda"};
     nmz_device_info info;

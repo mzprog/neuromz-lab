@@ -23,6 +23,7 @@ static void open_reinit(lab_items *x, size_t i);
 static void open_download(lab_items *x, size_t i);
 static void open_derive(lab_items *x, size_t i);
 static void open_move(lab_items *x, size_t i);
+static void open_password(lab_items *x, size_t i);
 
 /* one that opens a dialog */
 #define DIALOG(change, text, open) {change, text, 0, 0, NULL, NULL, NULL, NULL, open}
@@ -98,12 +99,29 @@ static const lab_item_action batch_actions[] = {
     {0},
 };
 
+static const lab_item_action user_actions[] = {
+    DIALOG(LAB_CHANGE_PASSWORD, "Set password…", open_password),
+    {LAB_CHANGE_DELETE_USER, "Delete…", 1, 1, "Delete %s?", "Delete",
+     "Their tokens are deleted, too. Their projects, with all that is in them, become yours." NEVER_BACK, "deleted",
+     NULL},
+    {0},
+};
+
+static const lab_item_action token_actions[] = {
+    {LAB_CHANGE_DELETE_TOKEN, "Delete…", 1, 1, "Delete %s?", "Delete",
+     "Who signs in with it can do so no more." NEVER_BACK, "deleted", NULL},
+    {0},
+};
+
+static const lab_item_action no_actions[] = {{0}};
+
 const lab_item_action *lab_item_actions(lab_item_kind kind) {
     static const lab_item_action *const all[LAB_ITEMS_COUNT] = {
         [LAB_ITEMS_MODELS] = model_actions, [LAB_ITEMS_DATASETS] = dataset_actions, [LAB_ITEMS_JOBS] = job_actions,
         [LAB_ITEMS_CURRENT] = current_actions, [LAB_ITEMS_VERSIONS] = version_actions,
         [LAB_ITEMS_QUEUE] = job_actions, [LAB_ITEMS_JOB] = job_actions,
-        [LAB_ITEMS_BATCHES] = batch_actions,
+        [LAB_ITEMS_BATCHES] = batch_actions, [LAB_ITEMS_USERS] = user_actions, [LAB_ITEMS_TOKENS] = token_actions,
+        [LAB_ITEMS_KEPT] = no_actions,
     };
     return all[kind];
 }
@@ -111,7 +129,8 @@ const lab_item_action *lab_item_actions(lab_item_kind kind) {
 static int deletes(const lab_item_action *a) {
     return a->change == LAB_CHANGE_DELETE_MODEL || a->change == LAB_CHANGE_DELETE_LATEST ||
            a->change == LAB_CHANGE_DELETE_DATASET || a->change == LAB_CHANGE_DELETE_JOB ||
-           a->change == LAB_CHANGE_DELETE_BATCH;
+           a->change == LAB_CHANGE_DELETE_BATCH || a->change == LAB_CHANGE_DELETE_USER ||
+           a->change == LAB_CHANGE_DELETE_TOKEN;
 }
 
 nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a) {
@@ -146,6 +165,13 @@ static int batch_fits(const lab_status *s, const lab_batch *b, const char *role,
     return !is_cancel;
 }
 
+/* (the last one stays) */
+static size_t count_admins(const lab_details *d) {
+    size_t i, count = 0;
+    for (i = 0; i < d->user_count; i++) count += d->users[i].is_admin != 0;
+    return count;
+}
+
 /* the user may change the i-th model and all its versions */
 static int may_change_all(const lab_status *s, const lab_details *d, size_t i) {
     size_t k;
@@ -174,6 +200,9 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_RESUME:
     case LAB_CHANGE_MOVE:
         return lab_may_steer(s, lab_item_role(d, x->kind, i), d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
+    case LAB_CHANGE_PASSWORD: return lab_may_set_password(s, d->users[i].name);
+    case LAB_CHANGE_DELETE_USER: return s->is_admin && !(d->users[i].is_admin && count_admins(d) == 1);
+    case LAB_CHANGE_DELETE_TOKEN: return s->is_admin || !strcmp(d->tokens[i].user, s->user);
     case LAB_CHANGE_CANCEL_BATCH:
     case LAB_CHANGE_DELETE_BATCH:
         return batch_fits(s, &d->batches[i], d->role, a->change == LAB_CHANGE_CANCEL_BATCH);
@@ -338,6 +367,10 @@ static void ask(lab_items *x) {
                     deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
                     run, x);
     free(list.text);
+}
+
+static void open_password(lab_items *x, size_t i) {
+    x->open_password(x->changer->page, lab_items_known(x)->users[i].name);
 }
 
 /* ----------------------------------------------- a job's place in the queue */

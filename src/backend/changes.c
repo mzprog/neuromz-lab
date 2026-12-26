@@ -111,6 +111,13 @@ static const struct {
     [LAB_CHANGE_CREATE_BATCH] = {"batches.create", NULL, NULL, NULL, "batches", 1},
     [LAB_CHANGE_CANCEL_BATCH] = {"batches.cancel", NULL, NULL, NULL, "batches", 0},
     [LAB_CHANGE_DELETE_BATCH] = {"batches.delete", NULL, NULL, NULL, "jobs-delete", 0},
+    [LAB_CHANGE_CREATE_USER] = {"users.create", NULL, NULL, "admin", NULL, 0},
+    [LAB_CHANGE_PASSWORD] = {"users.passwd", NULL, NULL, NULL, NULL, 0},
+    [LAB_CHANGE_DELETE_USER] = {"users.delete", NULL, NULL, NULL, NULL, 0},
+    [LAB_CHANGE_USER_LIMIT] = {"settings.set", "key", NULL, NULL, NULL, 0},
+    [LAB_CHANGE_CREATE_TOKEN] = {"tokens.create", "user", "scope", NULL, NULL, 0},
+    [LAB_CHANGE_DELETE_TOKEN] = {"tokens.delete", NULL, NULL, NULL, NULL, 0},
+    [LAB_CHANGE_RELEASE] = {"server.release", NULL, NULL, NULL, "gpu-release", 0},
 };
 
 /* the arguments of c, after its name */
@@ -121,7 +128,7 @@ static int put_arguments(lab_server *v, nmzp_mw *w, const lab_change *c, nmzp_er
     if (asks[c->kind].in_project && asks[c->kind].other && c->other[0])
         nmzp_mw_kstr(w, "save", "server"); /* (a model that the user names is the server's) */
     if (c->kind == LAB_CHANGE_MOVE && !c->other[0]) nmzp_mw_kbool(w, "first", 1);
-    if (c->kind == LAB_CHANGE_LIMIT) put_limit(w, c->value);
+    if (c->kind == LAB_CHANGE_LIMIT || c->kind == LAB_CHANGE_USER_LIMIT) put_limit(w, c->value);
     if (c->kind == LAB_CHANGE_GROW) nmzp_mw_kint(w, "add", c->number);
     if (c->kind == LAB_CHANGE_REINIT)
         nmzp_mw_kint(w, "seed", c->number >= 0 ? c->number : (long long)nmz_random_seed());
@@ -131,6 +138,7 @@ static int put_arguments(lab_server *v, nmzp_mw *w, const lab_change *c, nmzp_er
 /* the argument that says what the change is about */
 static const char *name_key(lab_change_kind kind) {
     if (kind == LAB_CHANGE_LIMIT) return "project";
+    if (kind == LAB_CHANGE_USER_LIMIT) return "user";
     return kind >= LAB_CHANGE_CANCEL && kind <= LAB_CHANGE_DELETE_BATCH ? "id" : "name";
 }
 
@@ -196,6 +204,86 @@ static int create_batch(lab_server *v, const lab_change *c, nmzp_error *e) {
     return 0;
 }
 
+/* the rounds of PBKDF2 that the server wants for a new password */
+static int ask_iterations(lab_server *v, long long *out, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    lab_request_begin(&r, "server.capabilities", "");
+    if (lab_request_send(v, &r, &a, e)) return -1;
+    *out = lab_get_int(nmzp_get(a, "authentication"), "password_iterations", 600000);
+    if (*out < (long long)NMZP_PW_MIN_ITERATIONS) *out = NMZP_PW_MIN_ITERATIONS;
+    nmzp_val_free(a);
+    return 0;
+}
+
+/* `user create` and `user passwd`: the password stays here, and what the server checks it with is sent. */
+static int change_user(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    unsigned char salt[16];
+    nmzp_pw_key k;
+    long long iterations = 0;
+    if (c->value[0] && ask_iterations(v, &iterations, e)) return -1;
+    if (c->value[0] && nmzp_random(salt, sizeof salt))
+        return lab_refuse(e, "The random generator of the system failed");
+    lab_request_begin(&r, asks[c->kind].op, "");
+    if (c->name[0]) nmzp_mw_kstr(&r.w, "name", c->name);
+    if (put_arguments(v, &r.w, c, e)) return -1;
+    if (c->value[0]) {
+        nmzp_pw_keys(c->value, strlen(c->value), salt, sizeof salt, (unsigned long)iterations, &k);
+        nmzp_mw_kbin(&r.w, "salt", salt, sizeof salt);
+        nmzp_mw_kint(&r.w, "iterations", iterations);
+        nmzp_mw_kbin(&r.w, "stored_key", k.stored_key, sizeof k.stored_key);
+        nmzp_mw_kbin(&r.w, "server_key", k.server_key, sizeof k.server_key);
+        memset(&k, 0, sizeof k);
+    }
+    return lab_request_send(v, &r, NULL, e);
+}
+
+/* `token create`: it is made here, and only its SHA-256 is sent. */
+static int create_token(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    unsigned char random[24], key[32];
+    char hex[49], token[sizeof v->secret];
+    int failed;
+    if (nmzp_random(random, sizeof random)) return lab_refuse(e, "The random generator of the system failed");
+    nmzp_hex(random, sizeof random, hex);
+    snprintf(token, sizeof token, "nmz_%s", hex);
+    nmzp_auth_key(token, strlen(token), key);
+    lab_request_begin(&r, asks[c->kind].op, "");
+    nmzp_mw_kstr(&r.w, "name", c->name);
+    nmzp_mw_kbin(&r.w, "key", key, sizeof key);
+    if (c->number > 0) nmzp_mw_kint(&r.w, "expires_hours", c->number);
+    failed = put_arguments(v, &r.w, c, e) || lab_request_send(v, &r, NULL, e);
+    if (!failed) memcpy(v->secret, token, sizeof token);
+    memset(token, 0, sizeof token);
+    return failed ? -1 : 0;
+}
+
+static int delete_token(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    const char *name = strchr(c->name, '/');
+    char user[65];
+    if (!name) return lab_refuse(e, "A token has a user");
+    snprintf(user, sizeof user, "%.*s", (int)(name - c->name), c->name);
+    lab_request_begin(&r, asks[c->kind].op, "");
+    nmzp_mw_kstr(&r.w, "name", name + 1);
+    nmzp_mw_kstr(&r.w, "user", user);
+    return lab_request_send(v, &r, NULL, e);
+}
+
+static int release(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    lab_request_begin(&r, asks[c->kind].op, "");
+    if (lab_request_send(v, &r, &a, e)) return -1;
+    memset(&v->released, 0, sizeof v->released);
+    nmzp_get_num(a, "freed_mb", &v->released.freed_mb);
+    nmzp_get_num(a, "held_mb", &v->released.held_mb);
+    nmzp_get_bool(a, "context_released", &v->released.has_ended);
+    nmzp_val_free(a);
+    return 0;
+}
+
 /* The job was cancelled before, as by the cancelling of one that it waited for: that is what is wanted. */
 static int is_cancelled(lab_server *v, const char *id) {
     nmzp_val *a;
@@ -213,6 +301,10 @@ int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e) {
     if (c->kind == LAB_CHANGE_DERIVE) failed = derive(v, c, e);
     else if (c->kind == LAB_CHANGE_PRUNE) failed = prune(v, c, e);
     else if (c->kind == LAB_CHANGE_CREATE_BATCH) failed = create_batch(v, c, e);
+    else if (c->kind == LAB_CHANGE_CREATE_USER || c->kind == LAB_CHANGE_PASSWORD) failed = change_user(v, c, e);
+    else if (c->kind == LAB_CHANGE_CREATE_TOKEN) failed = create_token(v, c, e);
+    else if (c->kind == LAB_CHANGE_DELETE_TOKEN) failed = delete_token(v, c, e);
+    else if (c->kind == LAB_CHANGE_RELEASE) failed = release(v, c, e);
     else if (c->name[0]) failed = request_change(v, c, e); /* (the user's default project is always there) */
     if (failed && c->kind == LAB_CHANGE_CANCEL && e->code == NMZP_E_CONFLICT) failed = !is_cancelled(v, c->name);
     if (failed) return -1;

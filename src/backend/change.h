@@ -40,6 +40,16 @@ typedef enum lab_change_kind {
     LAB_CHANGE_CREATE_BATCH, /* batch create [NAME] [--jobs NUMBER, when it is not 0]; the status has its id: made */
     LAB_CHANGE_CANCEL_BATCH, /* batch cancel NAME: the id, as in the next */
     LAB_CHANGE_DELETE_BATCH, /* batch delete NAME */
+
+    /* the server itself */
+    LAB_CHANGE_CREATE_USER,  /* user create NAME [--admin: flag], with the password VALUE; "": --no-password */
+    LAB_CHANGE_PASSWORD,     /* user passwd NAME, with the password VALUE; NAME "": oneself */
+    LAB_CHANGE_DELETE_USER,  /* user delete NAME */
+    LAB_CHANGE_USER_LIMIT,   /* settings set OTHER VALUE --user NAME, as also `user quota` */
+    LAB_CHANGE_CREATE_TOKEN, /* token create NAME --user OTHER --scope VALUE [--expires-hours NUMBER, when it is not
+                                0]; the status has the token once: secret */
+    LAB_CHANGE_DELETE_TOKEN, /* token delete NAME --user USER, where the name is USER/NAME */
+    LAB_CHANGE_RELEASE,      /* release; the status has what became of it: lab_released */
     LAB_CHANGE_COUNT
 } lab_change_kind;
 

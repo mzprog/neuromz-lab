@@ -15,6 +15,8 @@ int lab_may_choose_owner(const lab_status *s);
 int lab_may_manage_project(const lab_status *s, const char *role);
 int lab_may_delete_project(const lab_status *s, const char *role, const char *name);
 int lab_may_change_limits(const char *role);
+/* the password of this user: an admin's to set, and one's own when one has signed in with it */
+int lab_may_set_password(const lab_status *s, const char *user);
 
 /* Make a model or a dataset: a new one, or from one that is there. */
 int lab_may_add(const char *role);

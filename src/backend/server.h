@@ -1,5 +1,6 @@
 /* server.h — a NeuroMZ server, over the NeuroMZ protocol (server.c; jobs.c for its jobs, job.c for one of them, plan.c
- * for a model's plan, projects.c for its projects, models.c for its models, changes.c for what is changed there). */
+ * for a model's plan, projects.c for its projects, site.c for the server itself and its users, models.c for its
+ * models, changes.c for what is changed there). */
 #ifndef LAB_SERVER_H
 #define LAB_SERVER_H
 
@@ -23,9 +24,13 @@ typedef struct lab_server {
     lab_live live;     /* the user's job that ran at the last look (id "": none), */
     lab_pace pace;     /* and its plan's stages before it */
     lab_pruned pruned; /* what the last LAB_CHANGE_PRUNE did, */
-    char made[32];     /* and which batch the last LAB_CHANGE_CREATE_BATCH made */
+    char made[32];     /* which batch the last LAB_CHANGE_CREATE_BATCH made, */
+    char secret[64];   /* the token of the last LAB_CHANGE_CREATE_TOKEN, */
+    lab_released released; /* and what the last LAB_CHANGE_RELEASE did */
 } lab_server;
 
+/* The user has another password now: sign in with this one when the connection is made anew. */
+void lab_server_renew(lab_server *v, const char *user, const char *password);
 /* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. */
 void lab_server_init(lab_server *v, const lab_config *c);
 void lab_server_close(lab_server *v);
@@ -78,6 +83,15 @@ int lab_server_follow_jobs(lab_server *v, lab_status *s, nmzp_error *e);
 /* That can change by itself: a job in it has not ended. */
 int lab_jobs_are_busy(const lab_status *s);
 
+/* Ask for all about the server itself, with what this user of it stores and may ("": oneself): *out, to free, as the
+ * others; the status has the login already. */
+int lab_server_site(lab_server *v, const lab_status *s, const char *user, lab_site **out, nmzp_error *e);
+/* The same for this computer, whose devices the status has: `show device --full`, and what `version --full` says. NULL:
+ * out of memory. */
+lab_site *lab_site_here(const lab_config *c, const lab_status *s);
+void lab_site_free(lab_site *x);
+lab_site *lab_site_copy(const lab_site *x);
+
 /* Do what one of the program's commands does (change.h; not LAB_CHANGE_UNLOAD, which is no server's). */
 int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e);
 
@@ -117,6 +131,8 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
 /* the job object of one, to free; with_history: with its epochs, if the server can tell them */
 int lab_server_ask_job(lab_server *v, const char *id, int with_history, nmzp_val **out, nmzp_error *e);
 void lab_read_job(const nmzp_val *item, lab_job *j);
+/* the settings of a level; returns how many they are */
+size_t lab_read_settings(const nmzp_val *all, lab_setting out[LAB_MAX_SETTINGS]);
 /* How far a job is that works. *live has what was known at the last look, or nothing: it does not go back. With `pace`
  * (or NULL) the time that is left for its plan is told, too. */
 void lab_read_live(const nmzp_val *job, const lab_pace *pace, lab_live *live);

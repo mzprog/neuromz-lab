@@ -1,0 +1,25 @@
+/* serverforms.h — the dialogs of the Server page: a new user, a new password, a new token, and that token when it is
+ * made (serverforms.c). */
+#ifndef LAB_SERVERFORMS_H
+#define LAB_SERVERFORMS_H
+
+#include "changer.h"
+
+/* It must stay for as long as a dialog of it is open. */
+typedef struct lab_server_forms {
+    lab_changer *changer;
+    char user[65];       /* whose password it is, or whose token */
+    int is_own;          /* that is the user themself */
+    char text[300];      /* what is said when it is done */
+    nodis_node *secret;  /* the dialog with the new token; NULL: it is closed */
+    char token[64];
+} lab_server_forms;
+
+/* user create */
+void lab_new_user_open(lab_server_forms *x, lab_changer *changer);
+/* user passwd NAME */
+void lab_new_password_open(lab_server_forms *x, lab_changer *changer, const char *user);
+/* token create */
+void lab_new_token_open(lab_server_forms *x, lab_changer *changer);
+
+#endif /* LAB_SERVERFORMS_H */

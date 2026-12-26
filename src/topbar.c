@@ -41,6 +41,11 @@ static void on_settings(nodis_event *ev, void *user) {
     lab_app_show(app, LAB_PAGE_SETTINGS);
 }
 
+static void on_server(nodis_event *ev, void *user) {
+    (void)ev;
+    lab_app_show_top(user, LAB_PAGE_SERVER);
+}
+
 static void on_add_profile(nodis_event *ev, void *user) {
     lab_app *app = user;
     (void)ev;
@@ -104,6 +109,9 @@ static void build_menu(lab_topbar *b, struct lab_app *app, const nodis_theme *t)
     b->add_profile = lab_node(b->menu, "menuitem");
     lab_str(b->add_profile, "text", "Add profile…");
     lab_on_click(b->add_profile, on_add_profile, app);
+    b->server = lab_node(b->menu, "menuitem");
+    lab_str(b->server, "text", lab_server_page_title(NULL));
+    lab_on_click(b->server, on_server, app);
     b->settings = lab_node(b->menu, "menuitem");
     lab_str(b->settings, "text", "Settings");
     lab_on_click(b->settings, on_settings, app);
@@ -190,5 +198,6 @@ void lab_topbar_set_account(lab_topbar *b, struct lab_app *app, const lab_status
     lab_str(b->account, "text", text);
     join(text, sizeof text, s->local ? "local" : s->role, " · ", s->profile, NO_PROFILE);
     lab_str(b->role, "text", text);
+    lab_str(b->server, "text", lab_server_page_title(s));
     fill_profiles(b, app, s);
 }

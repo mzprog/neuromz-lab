@@ -1,8 +1,11 @@
-/* setform.c — the row under a card's settings that changes one of them. */
+/* setform.c — the row under a card's settings that changes one of them, and the lines over it. */
 #include "setform.h"
 
+#include "card.h"
+#include "format.h"
 #include "ui.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define KEY_WIDTH 190
@@ -109,4 +112,30 @@ void lab_setform_show(lab_setform *f, int shown) {
 void lab_setform_enable(lab_setform *f, int enabled) {
     lab_enable(f->set, enabled);
     lab_enable(f->inherit, enabled);
+}
+
+/* --------------------------------------------------- the settings themselves */
+
+void lab_setting_lines(nodis_node *lines, const lab_setting *all, size_t count, const char *own, const char *it,
+                       const nodis_theme *t) {
+    size_t i;
+    for (i = 0; i < count; i++) {
+        const lab_setting *x = &all[i];
+        const char *who = strchr(x->source, ':');
+        char value[80], text[200];
+        const char *label = lab_format_setting(x->name, x->value, value, sizeof value);
+        snprintf(text, sizeof text, "%s · %s", value,
+                 !who ? "the server" : !strncmp(x->source, own, strlen(own)) ? it : who + 1);
+        lab_line(lines, label, *own ? text : value, t);
+    }
+}
+
+int lab_setting_choice(const lab_setting *all, size_t count, size_t i, lab_set_choice *out) {
+    char value[80];
+    if (i >= count) return 0;
+    snprintf(out->key, sizeof out->key, "%s", all[i].name);
+    snprintf(out->label, sizeof out->label, "%s", lab_format_setting(out->key, "", value, sizeof value));
+    snprintf(out->hint, sizeof out->hint, "%s", lab_setting_hint(out->key));
+    snprintf(out->value, sizeof out->value, "%s", all[i].value);
+    return 1;
 }

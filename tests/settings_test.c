@@ -66,11 +66,11 @@ static void retype(const nodis_node *input, const char *text) {
     type_text(text);
 }
 
-/* choose the last item of the avatar's menu, or the one before it */
-static void from_menu(int before_last) {
+/* choose the last item of the avatar's menu, or the one that adds a profile: two before it */
+static void from_menu(int adds) {
     click(app->topbar.avatar);
     press(SDLK_END);
-    if (before_last) press(SDLK_UP);
+    if (adds) press(SDLK_UP), press(SDLK_UP);
     press(SDLK_RETURN);
 }
 

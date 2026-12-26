@@ -57,6 +57,8 @@ typedef struct wanted {
     char model[130];  /* and all about this one of them; "": about none, */
     char folder[1024]; /* which is on this computer a file in here */
     lab_jobs_wanted jobs;
+    int site;         /* the server itself, */
+    char user[65];    /* with what this user of it stores and may; "": oneself */
 } wanted;
 
 /* something to change, that the UI asked for, and how it ended */
@@ -295,6 +297,7 @@ static void status_free(lab_status *s) {
     lab_jobs_free(s->jobs);
     lab_job_details_free(s->job);
     lab_plan_free(s->plan);
+    lab_site_free(s->site);
     free(s);
 }
 
@@ -309,8 +312,10 @@ static lab_status *status_copy(const lab_status *s) {
     c->jobs = s->jobs ? lab_jobs_copy(s->jobs) : NULL;
     c->job = s->job ? lab_job_details_copy(s->job) : NULL;
     c->plan = s->plan ? lab_plan_copy(s->plan) : NULL;
+    c->site = s->site ? lab_site_copy(s->site) : NULL;
     if (c->projects && c->profiles && !c->details == !s->details && !c->models == !s->models &&
-        !c->model == !s->model && !c->jobs == !s->jobs && !c->job == !s->job && !c->plan == !s->plan)
+        !c->model == !s->model && !c->jobs == !s->jobs && !c->job == !s->job && !c->plan == !s->plan &&
+        !c->site == !s->site)
         return c;
     status_free(c);
     return NULL;
@@ -340,7 +345,7 @@ static void keep_password(lab_backend *b, const char *profile, const char *passw
     forget_password(b, profile);
     if (!k) return;
     snprintf(k->profile, sizeof k->profile, "%s", profile);
-    snprintf(k->password, sizeof k->password, "%s", password);
+    snprintf(k->password, sizeof k->password, "%.511s", password);
     k->next = b->passwords;
     b->passwords = k;
 }
@@ -405,9 +410,14 @@ static void deliver(void *user) {
         b->shown = s;
     }
     while ((x = take(&made)) != NULL) {
+        if (x->worked && x->change.kind == LAB_CHANGE_PASSWORD && b->shown && (!x->name[0] ||
+            !strcmp(x->name, b->shown->user)) && !strcmp(b->shown->signed_in, "password"))
+            keep_password(b, b->shown->profile, x->value);
         if (x->fn) x->fn(x->worked ? NULL : x->error, x->user);
+        memset(x->value, 0, sizeof x->value); /* (it may be a password) */
         free(x);
     }
+    if (b->shown) memset(b->shown->secret, 0, sizeof b->shown->secret); /* (who asked for it has it) */
 }
 
 /* on the thread; once the session is stopped, the window is not touched */
@@ -545,6 +555,16 @@ static void use_project(session *n, const char *profile, pending *x) {
     snprintf(x->error, sizeof x->error, "It is used until Lab closes, but not remembered: %s", why);
 }
 
+/* The user's own password is another one now: it is that for all connections of this run. */
+static void renew_password(session *n, lab_server *v, const lab_status *s, const lab_change *c) {
+    if ((c->name[0] && strcmp(c->name, s->user)) || strcmp(s->signed_in, "password")) return;
+    lab_server_renew(v, s->user, c->value);
+    SDL_LockMutex(n->mutex);
+    snprintf(n->password, sizeof n->password, "%.511s", c->value);
+    if (n->errand.login) snprintf(n->errand.login->password, sizeof n->errand.login->password, "%.511s", c->value);
+    SDL_UnlockMutex(n->mutex);
+}
+
 static void set_loaded(session *n, const char *name, const char *project) {
     snprintf(n->loaded, sizeof n->loaded, "%s", name);
     snprintf(n->loaded_in, sizeof n->loaded_in, "%s", project);
@@ -583,8 +603,14 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     else if (!x->worked) lab_error_text(e, x->error, sizeof x->error);
     if (x->worked && x->change.kind == LAB_CHANGE_USE) use_project(n, s->profile, x);
     if (x->worked) follow_change(n, s->role_project, &x->change);
+    if (x->worked && x->change.kind == LAB_CHANGE_PASSWORD) renew_password(n, v, s, &x->change);
     if (x->worked && x->change.kind == LAB_CHANGE_PRUNE) s->pruned = v->pruned;
     if (x->worked && x->change.kind == LAB_CHANGE_CREATE_BATCH) memcpy(s->made, v->made, sizeof s->made);
+    if (x->worked && x->change.kind == LAB_CHANGE_RELEASE) s->released = v->released;
+    if (x->worked && x->change.kind == LAB_CHANGE_CREATE_TOKEN) {
+        memcpy(s->secret, v->secret, sizeof s->secret);
+        memset(v->secret, 0, sizeof v->secret);
+    }
     if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) s->model->told[0] = '\0'; /* to read again */
     append(&n->finished, x);
 }
@@ -650,6 +676,7 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     lab_details *details = NULL;
     lab_models *models = NULL;
     lab_model *model = NULL;
+    lab_site *site = NULL;
     int failed;
     SDL_LockMutex(n->mutex);
     open = n->open;
@@ -658,16 +685,20 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     failed = (open.project[0] && lab_server_details(v, open.project, &details, e)) ||
              (open.models && lab_server_models(v, s->role_project, &models, e)) ||
              (open.models && open.model[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
+             (open.site && lab_server_site(v, s, open.user, &site, e)) ||
              read_jobs(v, &open.jobs, s, e);
     if (failed) {
         lab_details_free(details);
         lab_models_free(models);
         lab_model_free(model);
+        lab_site_free(site);
         return -1;
     }
     lab_details_free(s->details);
     lab_models_free(s->models);
     lab_model_free(s->model);
+    lab_site_free(s->site);
+    s->site = site;
     s->details = details;
     s->models = models;
     s->model = model;
@@ -675,7 +706,7 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
 }
 
 /* The same on this computer, where that is a model at most. */
-static void read_here(session *n, lab_status *s) {
+static void read_here(session *n, const lab_config *c, lab_status *s) {
     wanted open;
     char path[sizeof open.folder + sizeof open.model + 8];
     SDL_LockMutex(n->mutex);
@@ -683,6 +714,8 @@ static void read_here(session *n, lab_status *s) {
     n->opened = 0;
     SDL_UnlockMutex(n->mutex);
     lab_model_free(s->model);
+    lab_site_free(s->site);
+    s->site = open.site ? lab_site_here(c, s) : NULL;
     lab_trainer_find(open.folder, open.model, path, sizeof path);
     s->model = open.models && open.model[0] ? lab_model_of_file(path, open.model) : NULL;
 }
@@ -704,23 +737,24 @@ static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, w
     if (why == WAKE_JOBS) return look_at_jobs(n, v, s, e);
     if (!s->local) return (why != WAKE_OPEN && lab_server_check(v, s, e)) || read_open(n, v, s, e) ? -1 : 0;
     if (why != WAKE_OPEN) lab_devices_read(c, s);
-    read_here(n, s);
+    read_here(n, c, s);
     return 0;
 }
 
 /* Get the password of c's user: from where the profile says, or else what the user gave. As lab_config_password. */
 static int find_password(session *n, lab_config *c, password_source *source, char *err, size_t errn) {
-    int missing;
+    int is_renewed;
+    SDL_LockMutex(n->mutex);
+    is_renewed = !n->errand.test && c->user[0] && !c->token[0] && n->password[0]; /* (given, or changed, in this run) */
+    if (is_renewed) memcpy(c->password, n->password, sizeof c->password);
+    SDL_UnlockMutex(n->mutex);
+    if (is_renewed) {
+        *source = PASSWORD_GIVEN;
+        return 0;
+    }
     /* (with a token, that is the login: the client library takes it first) */
     *source = c->user[0] && c->password[0] && !c->token[0] ? PASSWORD_SAVED : PASSWORD_ELSEWHERE;
-    missing = c->user[0] ? lab_config_password(c, err, errn) : 0;
-    if (missing <= 0) return missing;
-    SDL_LockMutex(n->mutex);
-    memcpy(c->password, n->password, sizeof c->password);
-    SDL_UnlockMutex(n->mutex);
-    if (!c->password[0]) return 1;
-    *source = PASSWORD_GIVEN;
-    return 0;
+    return c->user[0] ? lab_config_password(c, err, errn) : 0;
 }
 
 /* The server refused what the user gave: it is not tried again. */
@@ -768,6 +802,7 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
         if (x && x->worked && x->change.kind == LAB_CHANGE_CREATE) look_for_project(x, s);
         check_loaded(n, s);
         show(n, s);
+        memset(s->secret, 0, sizeof s->secret); /* (told once) */
         why = wait_until(n, check, s, busy);
     } while (why != WAKE_STOP &&
              ((why != WAKE_ASKED && why != WAKE_RETRY) || s->connection == LAB_CONNECTION_CONNECTED));
@@ -1489,6 +1524,13 @@ void lab_backend_open_models(lab_backend *b, int on, const char *model, const ch
     b->open.models = on;
     snprintf(b->open.folder, sizeof b->open.folder, "%s", folder);
     snprintf(b->open.model, sizeof b->open.model, "%s", model);
+    read_soon(b);
+}
+
+void lab_backend_open_site(lab_backend *b, int on, const char *user) {
+    if (b->open.site == on && !strcmp(b->open.user, user)) return;
+    b->open.site = on;
+    snprintf(b->open.user, sizeof b->open.user, "%s", user);
     read_soon(b);
 }
 

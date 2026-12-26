@@ -133,8 +133,11 @@ typedef struct lab_details {
     lab_stored *models; /* by name; the versions of a model right after it */
     lab_stored *datasets;
     lab_job *jobs;         /* the newest first */
-    const lab_batch *batches; /* (only on the Jobs page: they are not this one's to free) */
-    size_t member_count, model_count, dataset_count, job_count, batch_count;
+    const lab_batch *batches; /* (these are only on the pages that show them, and not this one's to free) */
+    const struct lab_user *users;
+    const struct lab_token *tokens;
+    const struct lab_kept *kept;
+    size_t member_count, model_count, dataset_count, job_count, batch_count, user_count, token_count, kept_count;
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
 } lab_details;
@@ -304,6 +307,64 @@ typedef struct lab_plan {
     lab_live live;     /* of the stage that works */
 } lab_plan;
 
+/* a line about the server, on the card with this title */
+typedef struct lab_site_fact {
+    const char *card;           /* (one without names is a text) */
+    char name[64], value[4000];
+} lab_site_fact;
+
+/* one of its users */
+typedef struct lab_user {
+    char name[65], project[65]; /* the default project */
+    char projects[600];         /* those they are in, with their role: "music (owner), default (reader)" */
+    int is_admin, has_password; /* (one without a password signs in with tokens only) */
+    long long created, tokens;  /* when, in seconds since 1970; and how many tokens they have */
+} lab_user;
+
+/* a token to sign in with */
+typedef struct lab_token {
+    char id[132]; /* USER/NAME */
+    char user[65], name[65];
+    char scope[32], key[24]; /* what it may: "read,train"; and how the server's log names it */
+    long long created, expires, used; /* seconds since 1970; 0: never */
+} lab_token;
+
+/* something that a user stores */
+typedef struct lab_kept {
+    char id[300]; /* the next three, in one */
+    char kind[16], project[65], name[200]; /* "model", "client_model", "dataset", "job", "upload", "import" */
+    long long size; /* in bytes */
+} lab_kept;
+
+/* how much that is, in bytes */
+typedef struct lab_storage {
+    int is_known; /* an older server does not say it */
+    long long used, quota_mb; /* all of it, and the most in MiB; 0: no quota */
+    long long disk_free;      /* on the server's disk; -1: not known */
+    long long models, client_models, datasets, jobs, uploads, imports; /* (the client models are among the models) */
+} lab_storage;
+
+/* all about the server itself */
+typedef struct lab_site {
+    char error[1200]; /* why the server does not say it; "": it does */
+    char user[65];    /* whose storage and settings these are */
+    lab_site_fact *facts;
+    lab_user *users;   /* by name: all for an admin, else only oneself; none on a server without accounts */
+    lab_token *tokens; /* of these */
+    lab_kept *kept;    /* the largest first */
+    size_t fact_count, user_count, token_count, kept_count;
+    lab_storage storage;
+    lab_setting settings[LAB_MAX_SETTINGS], system[LAB_MAX_SETTINGS]; /* the user's, and the server's own */
+    size_t setting_count, system_count;
+    int can_release; /* it knows `release` */
+} lab_site;
+
+/* what a `release` of the GPU did, in MiB */
+typedef struct lab_released {
+    double freed_mb, held_mb; /* given back; and still held by models in use */
+    int has_ended;            /* the server uses the GPU no more, until a job starts it again */
+} lab_released;
+
 /* what the UI shows of the jobs, and the backend reads for it */
 typedef struct lab_jobs_wanted {
     int list;        /* the jobs of the project in use, */
@@ -364,6 +425,9 @@ typedef struct lab_status {
     lab_plan *plan;
     lab_pruned pruned;    /* by the last LAB_CHANGE_PRUNE */
     char made[32];        /* the id of the batch that the last LAB_CHANGE_CREATE_BATCH made */
+    lab_site *site;       /* while lab_backend_open_site wants it; NULL: not, or not known yet */
+    lab_released released; /* by the last LAB_CHANGE_RELEASE */
+    char secret[64];      /* the token that a LAB_CHANGE_CREATE_TOKEN made: only in the status that brings its end */
     char loaded[130];     /* the model that is loaded: the one to work with; "": none */
 } lab_status;
 

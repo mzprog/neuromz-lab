@@ -1,6 +1,6 @@
-/* items.h — a table of the models, the datasets, the jobs or the batches of a project, or of the saved versions of a
- * model, wherever it shows (items.c), and what can be done with one of them, or with several at once
- * (itemactions.c). */
+/* items.h — a table of the models, the datasets, the jobs or the batches of a project, of the saved versions of a
+ * model, or of the users of a server, their tokens or what one stores, wherever it shows (items.c), and what can be
+ * done with one of them, or with several at once (itemactions.c). */
 #ifndef LAB_ITEMS_H
 #define LAB_ITEMS_H
 
@@ -17,6 +17,9 @@ typedef enum lab_item_kind {
     LAB_ITEMS_QUEUE,      /* the jobs of the project in use */
     LAB_ITEMS_JOB,        /* one job, on its own page: that has its actions, and no table shows */
     LAB_ITEMS_BATCHES,    /* the batches of the queue of the project in use */
+    LAB_ITEMS_USERS,      /* the users of the server, as the next two */
+    LAB_ITEMS_TOKENS,
+    LAB_ITEMS_KEPT,       /* what one of them stores */
     LAB_ITEMS_COUNT
 } lab_item_kind;
 
@@ -60,6 +63,8 @@ typedef struct lab_items {
     /* The one thing that its page is about is deleted, and `text` says so (NULL: the page is about a list). */
     void (*gone)(void *page, const char *text);
     void (*open_batch)(void *page, const char *id); /* the jobs of this batch shall show */
+    void (*open_user)(void *page, const char *name); /* all about this user shall show, */
+    void (*open_password)(void *page, const char *name); /* or the dialog for a new password of theirs */
 } lab_items;
 
 void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent);

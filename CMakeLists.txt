@@ -76,9 +76,9 @@ add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/ba
                                src/backend/projects.c src/backend/record.c src/backend/refusals.c
                                src/backend/result.c src/backend/rights.c src/backend/runhere.c src/backend/runner.c
                                src/backend/runthere.c src/backend/sending.c src/backend/server.c src/backend/shows.c
-                               src/backend/sources.c src/backend/state.c src/backend/states.c src/backend/structure.c
-                               src/backend/submit.c src/backend/talk.c src/backend/text.c src/backend/texts.c
-                               src/backend/trainer.c src/backend/upload.c)
+                               src/backend/site.c src/backend/sources.c src/backend/state.c src/backend/states.c
+                               src/backend/structure.c src/backend/submit.c src/backend/talk.c src/backend/text.c
+                               src/backend/texts.c src/backend/trainer.c src/backend/upload.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
 target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
@@ -87,6 +87,7 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
                            src/rows.c src/form.c src/fileforms.c src/setform.c src/settings.c src/newproject.c
                            src/password.c src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
+                           src/serverpage.c src/serverforms.c
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
                            src/entry.c src/layerform.c src/newmodel.c src/chooser.c src/commandbox.c
                            src/sourcelist.c src/subject.c src/trainform.c src/train.c
@@ -121,6 +122,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   jobs-*      the Jobs page, one job's and the plan monitor, and the same commands of the neuromz program
 #   batches-*   the batches of the queue, the filters of the Jobs page and the epochs of a job, beside the same program
 #   files-*     uploads, imports and conversions of files, beside the same commands of the neuromz program
+#   server-*    the Server page: users, tokens, storage, limits and passwords, beside the same program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
 #   size-*      every page in the window's least size
@@ -153,8 +155,8 @@ add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c te
             tests/runpage.c tests/jsonread.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
-          newmodel_test train_test run_test look_test jobs_test batches_test files_test switch_test settings_test
-          size_test)
+          newmodel_test train_test run_test look_test jobs_test batches_test files_test server_test switch_test
+          settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
@@ -162,7 +164,8 @@ foreach(t smoke_test config_test profile_test connect_test home_test projects_te
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
                       models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
-                      switch_test size_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+                      server_test switch_test size_test
+                      PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
@@ -178,6 +181,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(jobs_test ${p}_program)
     add_dependencies(batches_test ${p}_program)
     add_dependencies(files_test ${p}_program)
+    add_dependencies(server_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
   endif()
@@ -240,6 +244,10 @@ foreach(s filters batches reader trainer epochs)
                                      ${LAB_TEST_DIR}/batches-${s})
   list(APPEND LAB_TESTS batches-${s})
 endforeach()
+foreach(s users limits reader password local)
+  add_test(NAME server-${s} COMMAND server_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/server-${s})
+  list(APPEND LAB_TESTS server-${s})
+endforeach()
 foreach(s datasets model import here pack slow reader)
   add_test(NAME files-${s} COMMAND files_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/files-${s})
   list(APPEND LAB_TESTS files-${s})
@@ -261,7 +269,7 @@ endforeach()
 if(NOT WIN32) # (they have another display in the place of SDL's functions)
   set(_low low low-scaled)
 endif()
-foreach(s connected projects models newmodel train run jobs ${_low}
+foreach(s connected projects models newmodel train run jobs server ${_low}
           connecting unreached refused wrong-password broken password
           local)
   add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})

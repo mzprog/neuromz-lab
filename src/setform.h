@@ -3,6 +3,8 @@
 #ifndef LAB_SETFORM_H
 #define LAB_SETFORM_H
 
+#include "backend/status.h"
+
 #include <nodis/nodis.h>
 
 /* what a setting is called in the row, and what may be typed for it */
@@ -35,5 +37,12 @@ void lab_setform_show(lab_setform *f, int shown);
 void lab_setform_enable(lab_setform *f, int enabled);
 /* Something was set: show the value that the setting has now. */
 void lab_setform_reset(lab_setform *f);
+
+/* The settings of a level, each with what sets it, as `settings show`: a source that starts with `own` ("project:") is
+ * called `it`, and with "" none is said. */
+void lab_setting_lines(nodis_node *lines, const lab_setting *all, size_t count, const char *own, const char *it,
+                       const nodis_theme *t);
+/* the i-th of them, for a lab_set_choice_fn */
+int lab_setting_choice(const lab_setting *all, size_t count, size_t i, lab_set_choice *out);
 
 #endif /* LAB_SETFORM_H */

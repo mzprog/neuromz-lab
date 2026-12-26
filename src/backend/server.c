@@ -18,6 +18,10 @@ void lab_server_init(lab_server *v, const lab_config *c) {
     snprintf(v->project, sizeof v->project, "%s", c->project);
 }
 
+void lab_server_renew(lab_server *v, const char *user, const char *password) {
+    nmzp_client_login(&v->client, user, password);
+}
+
 void lab_server_close(lab_server *v) { nmzp_client_close(&v->client); }
 
 /* --------------------------------------------------------------- requests */

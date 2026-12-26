@@ -347,6 +347,23 @@ They copy and export as the other results, with the text as "output".
 
 Not on the page are the options `--json`, `--quiet` and `--verbose`, which are about what the program prints.
 
+## Server
+
+"Server" in the avatar's menu opens a page about the server itself, and the user's account there:
+
+- Overview: `show server --full` and `show device --full`, with the versions of Lab, of the library and of the
+  protocol, as `version --full`. On this computer the entry is called "This computer", and this is all of the page.
+- Storage: `show storage --detail`, how much of each kind is stored, and each thing with its size.
+- Limits: `settings show --user`, and the server's own, as `settings show --system`.
+- Users: `user list`, with the number of tokens of each.
+- Tokens: `token list`. "New token…" makes one, with a scope, a time after which it expires, and shows it once.
+
+An admin sees all users and tokens (`token list --all`), and chooses whose storage and limits show: a click on a user
+does that, too. "New user…", "Set password…", "Delete…", the limits of a user (`user quota`, `settings set --user`) and
+"Release GPU" (`release`) are there only for an admin. Who is none sees their own account, and makes and deletes their
+own tokens. "Change password…" (`user passwd`) is there for who signed in with a password: Lab uses the new one from
+then on, and writes it into the profile only when "Save password" is checked.
+
 ## Build and run
 
 It needs CMake 3.24, a C11 compiler and these checkouts. Nodis finds SDL3, SDL3_ttf and SDL3_image, or fetches them.
@@ -373,31 +390,34 @@ port, stop it and start it again; they never read your configuration. The home t
 also over a slow connection. The projects tests do the same for the Projects page: they open, use, delete and share
 projects there, and compare the lists and `client.state` with those of `neuromz`; one goes through 80 projects with the
 keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of its tables, select
-rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies of
-them, also when one of several fails; and they look at the columns as the window gets narrower and wider. With 1,000
+rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies
+of them, also when one of several fails; and they look at the columns as the window gets narrower and wider. With 1,000
 models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an optimized build). The
 models tests do the same for the Models page and for each tab of a model, with 1,000 models and 100 versions of one.
 They give each command there and with `neuromz` to a copy of the model, and compare the two files to the last byte. The
-jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs and after it, its output,
-and a plan of three stages while `jobs wait` follows it too; and they measure the page with 1,200 jobs and a plan of 100
-stages. The batches tests make, cancel and delete batches there, choose the jobs of a tag, of a batch and of all
-projects, and compare the epochs of a job with those that the program has. The new model tests build models of every kind in the form with the mouse and the keyboard, give the command
-that it shows to `neuromz`, and compare the two models to the last byte and the parameters that both say; make every
-kind of mistake, and look at where it is said. The train tests start a training of each kind on the Train page, give the
-command that it shows to `neuromz` for a model that is the same, and compare what both ask the server for, what they say
-of the plan and the two trained models, on this computer too; they cancel an upload over a slow connection and go on
-with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run tests run a model in each way on
-the Run page, give the command that it shows to `neuromz` with the same server, and compare the texts, the numbers and
-the files to the last byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. The look
-tests do the same for each view under "Look inside", for every kind of model, and compare its lines with those of
-`neuromz`. All of these do it as an admin or owner and as users with fewer rights. The switch tests go from one profile to another,
-between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add, test
-and delete profiles in the Settings page, and give passwords in the dialog, and correct what keeps Lab from connecting.
-Two of them do it with a disk that needs a second for each write, which the window must not feel. They count in the
-server's audit log how often a refused login is tried. The size tests look at every page in the window's least size,
-which Lab works out from its own parts (`lab_app_min_size`), and at the side menu and a long command on a screen that is
-lower than that, also with a display scale of 2. Both programs are built from `../neuromz-cli` and `../neuromz-server`,
-or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs and after it, its
+output, and a plan of three stages while `jobs wait` follows it too; and they measure the page with 1,200 jobs and a
+plan of 100 stages. The batches tests make, cancel and delete batches there, choose the jobs of a tag, of a batch and
+of all projects, and compare the epochs of a job with those that the program has. The server tests make users and
+tokens there, sign in with them, change passwords and limits, and compare each tab with what `neuromz` says, as an
+admin and as one who only reads. The new model tests build models of every kind in the form with the mouse and the
+keyboard, give the command that it shows to `neuromz`, and compare the two models to the last byte and the parameters
+that both say; make every kind of mistake, and look at where it is said. The train tests start a training of each kind
+on the Train page, give the command that it shows to `neuromz` for a model that is the same, and compare what both ask
+the server for, what they say of the plan and the two trained models, on this computer too; they cancel an upload over
+a slow connection and go on with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run
+tests run a model in each way on the Run page, give the command that it shows to `neuromz` with the same server, and
+compare the texts, the numbers and the files to the last byte; they chat, stop a long text, stop waiting for a job, and
+make every kind of mistake. The look tests do the same for each view under "Look inside", for every kind of model, and
+compare its lines with those of `neuromz`. All of these do it as an admin or owner and as users with fewer rights. The
+switch tests go from one profile to another, between two servers and this computer, and to servers that are down or
+never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the
+dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write,
+which the window must not feel. They count in the server's audit log how often a refused login is tried. The size tests
+look at every page in the window's least size, which Lab works out from its own parts (`lab_app_min_size`), and at the
+side menu and a long command on a screen that is lower than that, also with a display scale of 2. Both programs are
+built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
+`-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -434,7 +454,8 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/jobcells.c` | what is said about a job wherever it shows, the colour of its state, and how far one is that works |
 | `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the top of a page and its cards, and what shows without a connection |
 | `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |
-| `src/form.c`, `src/setform.c` | a dialog with fields; the form that sets one of a project's limits |
+| `src/form.c`, `src/setform.c` | a dialog with fields; the limits of a project or a user, and the form that sets one |
+| `src/serverpage.c`, `src/serverforms.c` | the Server page; its dialogs about users, passwords and tokens |
 | `src/settings.c` | the Settings page |
 | `src/password.c` | the dialog that asks for a password |
 | `src/statusbar.c` | the connection, at the bottom |
@@ -447,7 +468,7 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/backend/state.c` | the projects that `neuromz project use` remembers, in `client.state` |
 | `src/backend/server.c` | what a server says |
 | `src/backend/jobs.c`, `src/backend/job.c`, `src/backend/plan.c`, `src/backend/states.c` | the jobs of a project, and the one that runs; all about one; the plan of a model; what the states mean |
-| `src/backend/projects.c` | the projects of a server, and all about one |
+| `src/backend/projects.c`, `src/backend/site.c` | the projects of a server, and all about one; the server itself, its users and their tokens |
 | `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
 | `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it |
 | `src/backend/order.c`, `src/backend/sources.c` | the command of a training, by the rules of `neuromz`; the files and names that it takes as data |

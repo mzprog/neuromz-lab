@@ -355,9 +355,12 @@ static void next_dialog(void) {
     lab_model_form_open(&target, all[asked++]);
 }
 static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
-static void at_form_open(void) {
+static void at_form_seen(void) {
     CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(app->form.dialog), 0));
     check_inside(app->form.dialog);
+}
+static void at_form_open(void) {
+    at_form_seen();
     press(SDLK_ESCAPE);
 }
 static int all_asked(void) {
@@ -510,6 +513,58 @@ static void at_password(void) {
     close_window();
 }
 
+/* the tabs of the Server page, with the longest names, and its dialogs; then the tabs beside the narrow side menu */
+static lab_server_page *site(void) { return &app->server; }
+static void show_server_tab(int i) {
+    if (i) lab_focus(site()->tabs), press(SDLK_RIGHT);
+    else lab_app_show_top(app, LAB_PAGE_SERVER);
+}
+static int is_server_tab(int i) {
+    static int is_chosen;
+    int64_t tab = 0;
+    nodis_node_get_int(site()->tabs, "selected", &tab);
+    if (!in_window(site()->tabs) || tab != i) return 0;
+    if (i == LAB_SERVER_OVERVIEW) is_chosen = 0;
+    if (i == LAB_SERVER_STORAGE && !is_chosen && is_laid_out(site()->users.dropdown))
+        is_chosen = 1, choose_in(site()->users.dropdown, LONG_PROJECT);
+    return i == LAB_SERVER_OVERVIEW || (site()->wanted[0] && !in_window(site()->asking));
+}
+static int all_tabs_seen(void) {
+    static int tab = -1, laid_out;
+    if (tab == 2 * LAB_SERVER_TABS) return 1;
+    if (tab >= 0 && (!is_server_tab(tab % LAB_SERVER_TABS) || laid_out++ < 4)) return 0;
+    if (tab >= 0) look();
+    laid_out = 0;
+    if (++tab == LAB_SERVER_TABS) lab_sidemenu_collapse(&app->sidemenu, 1);
+    if (tab == 2 * LAB_SERVER_TABS) return 1;
+    show_server_tab(tab % LAB_SERVER_TABS);
+    return 0;
+}
+static void check_server_columns(void) {
+    check_columns(&site()->people.table);
+    check_columns(&site()->tokens.table);
+    check_columns(&site()->kept.table);
+    lab_new_user_open(&site()->forms, &site()->changer);
+}
+static void show_password_form(void) { lab_new_password_open(&site()->forms, &site()->changer, "boss"); }
+static void show_token_form(void) { lab_new_token_open(&site()->forms, &site()->changer); }
+static void make_long_token(void) {
+    at_form_seen();
+    lab_str(app->form.fields[3], "value", LONG_PROJECT);
+    lab_focus(app->form.fields[0]);
+    type_text(&LONG_PROJECT[2]); /* (that user has a token with the whole of it) */
+    press(SDLK_RETURN);
+}
+static int is_secret(void) {
+    static int laid_out;
+    return site()->forms.secret && nodis_node_rect(site()->forms.secret).w > 0 && laid_out++ > 2;
+}
+static void at_secret(void) {
+    CHECK(is_in(nodis_node_rect(nodis_window_root(app->win)), nodis_node_rect(site()->forms.secret), 0));
+    check_inside(site()->forms.secret);
+    close_window();
+}
+
 /* -------------------------------------------------------------- scenarios */
 
 static void write_long(int port, const char *more) {
@@ -650,6 +705,16 @@ static void with_long_model(void) {
     in_dir(state, sizeof state, "client.state");
     CHECK(write_private(state, LONG_NAME " = music\n") == 0);
 }
+/* boss, an admin, with a user, a token and a project of theirs that have the longest names */
+static void with_long_user(void) {
+    const char *const user[] = {"name", LONG_PROJECT, NULL};
+    const char *const token[] = {cli_program, "--profile", "gpu", "token", "create", LONG_PROJECT, "--user",
+                                 LONG_PROJECT, NULL};
+    with_server();
+    as_admin(&gpu, "users.create", user, NULL, 0);
+    write_profile(gpu.port, "user = boss\npassword_command = echo " PASSWORD);
+    cli_run(token);
+}
 static void with_scale(void) {
     display_scale = 2;
     display_height = 712; /* (of 768, without the system's bar) */
@@ -717,6 +782,10 @@ static const scenario scenarios[] = {
     {"jobs", with_long_jobs, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, go_home}, {all_viewed, check_job_columns}, {is_form, at_form_open},
       {is_dialog_gone, close_window}}},
+    {"server", with_long_user, LONG_MS, LONG_MS,
+     {{connected, shrink}, {is_least, go_home}, {all_tabs_seen, check_server_columns}, {is_form, at_form_open},
+      {is_dialog_gone, show_password_form}, {is_form, at_form_open}, {is_dialog_gone, show_token_form},
+      {is_form, make_long_token}, {is_secret, at_secret}}},
     {"newmodel", with_long_name, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, show_maker}, {all_kinds_seen, close_window}}},
     {"train", with_long_model, LONG_MS, LONG_MS,

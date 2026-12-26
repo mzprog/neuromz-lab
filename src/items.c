@@ -9,6 +9,7 @@
 #include "jobcells.h"
 #include "ui.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,12 +25,18 @@ int lab_item_is_job(lab_item_kind kind) {
 const char *lab_item_name(const lab_details *d, lab_item_kind kind, size_t i) {
     if (lab_item_is_job(kind)) return d->jobs[i].id;
     if (kind == LAB_ITEMS_BATCHES) return d->batches[i].id;
+    if (kind == LAB_ITEMS_USERS) return d->users[i].name;
+    if (kind == LAB_ITEMS_TOKENS) return d->tokens[i].id;
+    if (kind == LAB_ITEMS_KEPT) return d->kept[i].id;
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].name : d->models[i].name;
 }
 
 const char *lab_item_owner(const lab_details *d, lab_item_kind kind, size_t i) {
     if (lab_item_is_job(kind)) return d->jobs[i].owner;
     if (kind == LAB_ITEMS_BATCHES) return d->batches[i].owner;
+    if (kind == LAB_ITEMS_USERS) return d->users[i].name;
+    if (kind == LAB_ITEMS_TOKENS) return d->tokens[i].user;
+    if (kind == LAB_ITEMS_KEPT) return "";
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].owner : d->models[i].owner;
 }
 
@@ -39,6 +46,9 @@ const char *lab_item_role(const lab_details *d, lab_item_kind kind, size_t i) {
 
 size_t lab_item_count(const lab_details *d, lab_item_kind kind) {
     if (kind == LAB_ITEMS_BATCHES) return d->batch_count;
+    if (kind == LAB_ITEMS_USERS) return d->user_count;
+    if (kind == LAB_ITEMS_TOKENS) return d->token_count;
+    if (kind == LAB_ITEMS_KEPT) return d->kept_count;
     return lab_item_is_job(kind) ? d->job_count : kind == LAB_ITEMS_DATASETS ? d->dataset_count : d->model_count;
 }
 
@@ -47,14 +57,18 @@ static const char *name_at(void *user, size_t i) {
     return lab_item_name(lab_items_known(x), x->kind, i);
 }
 
-/* (one's own job, in a project that one only reads, while something can be done with it, and a batch of others) */
+/* (one's own job, in a project that one only reads, while something can be done with it, and a batch of others; a user
+ * or a token only then) */
 static int may_select(void *user, size_t i) {
     const lab_items *x = user;
     const lab_details *d = lab_items_known(x);
     const lab_item_action *a = lab_item_actions(x->kind);
-    if (lab_may_change(x->changer->app->status, lab_item_role(d, x->kind, i), lab_item_owner(d, x->kind, i))) return 1;
+    int is_there = x->kind == LAB_ITEMS_USERS || x->kind == LAB_ITEMS_TOKENS;
+    if (!is_there &&
+        lab_may_change(x->changer->app->status, lab_item_role(d, x->kind, i), lab_item_owner(d, x->kind, i)))
+        return 1;
     while (a->text && !(a->is_bulk && lab_item_fits(x, a, i))) a++;
-    return (lab_item_is_job(x->kind) || x->kind == LAB_ITEMS_BATCHES) && a->text;
+    return (is_there || lab_item_is_job(x->kind) || x->kind == LAB_ITEMS_BATCHES) && a->text;
 }
 
 static int has_menu(void *user, size_t i) {
@@ -190,6 +204,75 @@ static const char *batch_state(void *user, size_t i, int what) {
     return what == BATCH_STATE ? lab_items_known(user)->batches[i].state : NULL;
 }
 
+enum { USER_NAME = 0, USER_KIND, USER_LOGIN, USER_TOKENS, USER_PROJECT, USER_PROJECTS, USER_CREATED };
+
+static void user_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_user *u = &lab_items_known(user)->users[i];
+    switch (what) {
+    case USER_NAME: snprintf(out, n, "%s", u->name); break;
+    case USER_KIND: snprintf(out, n, "%s", u->is_admin ? "admin" : ""); break;
+    case USER_LOGIN: snprintf(out, n, "%s", u->has_password ? "password" : "tokens only"); break;
+    case USER_TOKENS: lab_format_count(u->tokens, out, n); break;
+    case USER_PROJECT: snprintf(out, n, "%s", u->project); break;
+    case USER_PROJECTS: snprintf(out, n, "%s", u->projects); break;
+    default: lab_format_time(u->created, out, n); break;
+    }
+}
+
+static int user_number(void *user, size_t i, int what, long long *out) {
+    const lab_user *u = &lab_items_known(user)->users[i];
+    if (what == USER_TOKENS) *out = u->tokens;
+    if (what == USER_CREATED) *out = u->created;
+    return what == USER_TOKENS || what == USER_CREATED;
+}
+
+enum { TOKEN_ID = 0, TOKEN_SCOPE, TOKEN_KEY, TOKEN_EXPIRES, TOKEN_USED, TOKEN_CREATED };
+
+static void token_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_token *t = &lab_items_known(user)->tokens[i];
+    switch (what) {
+    case TOKEN_ID: snprintf(out, n, "%s", t->id); break;
+    case TOKEN_SCOPE: snprintf(out, n, "%s", t->scope); break;
+    case TOKEN_KEY: snprintf(out, n, "%s", t->key); break;
+    case TOKEN_EXPIRES:
+    case TOKEN_USED:
+        if (what == TOKEN_EXPIRES ? t->expires : t->used)
+            lab_format_time(what == TOKEN_EXPIRES ? t->expires : t->used, out, n);
+        else snprintf(out, n, "never");
+        break;
+    default: lab_format_time(t->created, out, n); break;
+    }
+}
+
+static int token_number(void *user, size_t i, int what, long long *out) {
+    const lab_token *t = &lab_items_known(user)->tokens[i];
+    if (what == TOKEN_EXPIRES) *out = t->expires ? t->expires : INT64_MAX;
+    if (what == TOKEN_USED) *out = t->used;
+    if (what == TOKEN_CREATED) *out = t->created;
+    return what == TOKEN_EXPIRES || what == TOKEN_USED || what == TOKEN_CREATED;
+}
+
+enum { KEPT_NAME = 0, KEPT_KIND, KEPT_PROJECT, KEPT_SIZE };
+
+static void kept_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_kept *k = &lab_items_known(user)->kept[i];
+    switch (what) {
+    case KEPT_NAME: snprintf(out, n, "%s", k->name); break;
+    case KEPT_KIND:
+        snprintf(out, n, "%s", !strcmp(k->kind, "client_model") ? "model for a client"
+                                : !strcmp(k->kind, "upload") ? "unfinished upload"
+                                : !strcmp(k->kind, "import") ? "file of an import" : k->kind);
+        break;
+    case KEPT_PROJECT: snprintf(out, n, "%s", k->project); break;
+    default: lab_format_bytes(k->size, out, n); break;
+    }
+}
+
+static int kept_number(void *user, size_t i, int what, long long *out) {
+    if (what == KEPT_SIZE) *out = lab_items_known(user)->kept[i].size;
+    return what == KEPT_SIZE;
+}
+
 /* the states that `jobs list --state` knows, after what `jobs queue` lists */
 static const char *const job_choices[] = {"All states", "In the queue", "queued", "held", "preparing", "running",
                                           "succeeded", "failed", "cancelled", "interrupted", NULL};
@@ -251,6 +334,11 @@ static void open_job(void *user, size_t i) {
 static void open_batch(void *user, size_t i) {
     const lab_items *x = user;
     x->open_batch(x->changer->page, lab_items_known(x)->batches[i].id);
+}
+
+static void open_user(void *user, size_t i) {
+    const lab_items *x = user;
+    x->open_user(x->changer->page, lab_items_known(x)->users[i].name);
 }
 
 static void on_menu_item(nodis_event *ev, void *user) {
@@ -383,6 +471,32 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                             {"Created", 140, 0, 0, 1020, BATCH_CREATED}},
                            7, 0, 1, NULL, -1, name_at, NULL, batch_cell, batch_number, may_select, has_menu,
                            open_batch, open_menu, show_bulk, NULL, NULL, 0, batch_state},
+    [LAB_ITEMS_USERS] = {"user", "users",
+                         {{"User", 110, 1, 0, 0, USER_NAME},
+                          {"Rights", 80, 0, 0, 0, USER_KIND},
+                          {"Signs in with", 126, 0, 0, 0, USER_LOGIN},
+                          {"Tokens", 90, 0, 1, 510, USER_TOKENS},
+                          {"Default project", 146, 0, 0, 640, USER_PROJECT},
+                          {"Projects", 180, 1, 0, 820, USER_PROJECTS},
+                          {"Created", 140, 0, 0, 960, USER_CREATED}},
+                         7, 0, 0, NULL, -1, name_at, NULL, user_cell, user_number, may_select, has_menu, open_user,
+                         open_menu, show_bulk, NULL, NULL, 0, NULL},
+    [LAB_ITEMS_TOKENS] = {"token", "tokens",
+                          {{"Token", 140, 1, 0, 0, TOKEN_ID},
+                           {"Scope", 150, 0, 0, 0, TOKEN_SCOPE},
+                           {"Expires", 140, 0, 0, 520, TOKEN_EXPIRES},
+                           {"Last used", 140, 0, 0, 660, TOKEN_USED},
+                           {"Created", 140, 0, 0, 800, TOKEN_CREATED},
+                           {"Key id", 166, 0, 0, 966, TOKEN_KEY}},
+                          6, 0, 0, NULL, -1, name_at, NULL, token_cell, token_number, may_select, has_menu, NULL,
+                          open_menu, show_bulk, NULL, NULL, 0, NULL},
+    [LAB_ITEMS_KEPT] = {"item", "items",
+                        {{"Name", 130, 1, 0, 0, KEPT_NAME},
+                         {"Kind", 150, 0, 0, 0, KEPT_KIND},
+                         {"Project", 120, 0, 0, 500, KEPT_PROJECT},
+                         {"Size", 88, 0, 1, 0, KEPT_SIZE}},
+                        4, 3, 1, NULL, -1, name_at, NULL, kept_cell, kept_number, NULL, NULL, NULL, NULL, NULL, NULL,
+                        NULL, 0, NULL},
 };
 
 /* --------------------------------------------------------------- building */

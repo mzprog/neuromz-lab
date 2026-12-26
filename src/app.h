@@ -23,6 +23,7 @@
 #include "password.h"
 #include "projects.h"
 #include "run.h"
+#include "serverpage.h"
 #include "settings.h"
 #include "sidemenu.h"
 #include "statusbar.h"
@@ -43,6 +44,7 @@ typedef struct lab_app {
     lab_train train;
     lab_run_page run;
     lab_jobs_page jobs;
+    lab_server_page server;
     lab_settings settings;
     lab_password password;
     lab_form form; /* the dialog that asks for a few things, for all pages */

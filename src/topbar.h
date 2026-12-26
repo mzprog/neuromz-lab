@@ -13,7 +13,7 @@ typedef struct lab_topbar {
     nodis_node *menu;           /* the avatar's menu: */
     nodis_node *account, *role; /* lines to read: user@host; the role and the profile */
     nodis_node *profiles;       /* a submenu: the profiles to switch to */
-    nodis_node *add_profile, *settings;
+    nodis_node *add_profile, *server, *settings;
 } lab_topbar;
 
 void lab_topbar_build(lab_topbar *b, struct lab_app *app, nodis_node *parent, const nodis_theme *t);

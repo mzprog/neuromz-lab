@@ -55,6 +55,10 @@ void lab_backend_open_project(lab_backend *b, const char *name);
  * file MODEL.nmz in this folder. */
 void lab_backend_open_models(lab_backend *b, int on, const char *model, const char *folder);
 
+/* Read all about the server itself, now and with every check: lab_status's site; what a user stores and may is that of
+ * this one ("": of oneself). on 0: nothing, as at first. */
+void lab_backend_open_site(lab_backend *b, int on, const char *user);
+
 /* Read these jobs, now and with every check: lab_status's jobs, job and plan. While one of them has not ended they are
  * followed: the job, or else the plan, every second; the list as often as in lab_backend_follow_jobs. Nothing (0 and
  * ""), as at first: none. */

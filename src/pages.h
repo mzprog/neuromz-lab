@@ -14,7 +14,8 @@ typedef enum lab_page {
     LAB_PAGE_RUN,
     LAB_PAGE_MENU_COUNT,                      /* how many the side menu has */
     LAB_PAGE_NEW_MODEL = LAB_PAGE_MENU_COUNT, /* opened from the Models page */
-    LAB_PAGE_SETTINGS,                        /* opened from the avatar's menu */
+    LAB_PAGE_SERVER,                          /* opened from the avatar's menu, as the next one */
+    LAB_PAGE_SETTINGS,
     LAB_PAGE_COUNT
 } lab_page;
 

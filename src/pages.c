@@ -10,6 +10,7 @@ const char *lab_page_title(lab_page page) {
         [LAB_PAGE_HOME] = "Home",           [LAB_PAGE_PROJECTS] = "Projects", [LAB_PAGE_MODELS] = "Models",
         [LAB_PAGE_NEW_MODEL] = "New model", [LAB_PAGE_TRAIN] = "Train",       [LAB_PAGE_JOBS] = "Jobs",
         [LAB_PAGE_RUN] = "Run",             [LAB_PAGE_SETTINGS] = "Settings",
+        [LAB_PAGE_SERVER] = "Server",
     };
     return titles[page];
 }

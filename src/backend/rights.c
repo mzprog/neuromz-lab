@@ -20,6 +20,10 @@ int lab_may_delete_project(const lab_status *s, const char *role, const char *na
 
 int lab_may_change_limits(const char *role) { return is_owner(role); }
 
+int lab_may_set_password(const lab_status *s, const char *user) {
+    return s->has_users && (s->is_admin || (!strcmp(user, s->user) && !strcmp(s->signed_in, "password")));
+}
+
 int lab_may_add(const char *role) { return is_trainer(role); }
 
 int lab_may_change(const lab_status *s, const char *role, const char *owner) {

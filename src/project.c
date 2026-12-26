@@ -211,13 +211,7 @@ static void set_limit(void *user, const char *key, const char *value) {
 /* the limits that can be changed: all of them */
 static int limit_at(void *user, size_t i, lab_set_choice *out) {
     const lab_details *d = known(user);
-    char value[80];
-    if (!d || i >= d->setting_count) return 0;
-    snprintf(out->key, sizeof out->key, "%s", d->settings[i].name);
-    snprintf(out->label, sizeof out->label, "%s", lab_format_setting(out->key, "", value, sizeof value));
-    snprintf(out->hint, sizeof out->hint, "%s", lab_setting_hint(out->key));
-    snprintf(out->value, sizeof out->value, "%s", d->settings[i].value);
-    return 1;
+    return d ? lab_setting_choice(d->settings, d->setting_count, i, out) : 0;
 }
 
 static void on_back(nodis_event *ev, void *user) {
@@ -315,19 +309,9 @@ static void on_show_all(nodis_event *ev, void *user) {
     if (known(v)) show_members(v, known(v));
 }
 
-/* each with what sets it, as `settings show --project` */
 static void show_limits(lab_project_view *v, const lab_details *d) {
-    size_t i;
     lab_clear(v->limits_lines);
-    for (i = 0; i < d->setting_count; i++) {
-        const lab_setting *x = &d->settings[i];
-        const char *who = strchr(x->source, ':');
-        char value[80], text[200];
-        const char *label = lab_format_setting(x->name, x->value, value, sizeof value);
-        snprintf(text, sizeof text, "%s · %s", value,
-                 !who ? "the server" : !strncmp(x->source, "project:", 8) ? "this project" : who + 1);
-        lab_line(v->limits_lines, label, text, theme_of(v));
-    }
+    lab_setting_lines(v->limits_lines, d->settings, d->setting_count, "project:", "this project", theme_of(v));
     lab_setform_show(&v->limits, lab_may_change_limits(d->role));
 }
 

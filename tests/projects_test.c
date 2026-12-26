@@ -378,7 +378,8 @@ static void at_kept(void) {
     click_delete();
 }
 static void at_refused(void) {
-    CHECK(same_text(texts(one()->changer.outcome), "|project 'an-empty-one' holds models or datasets"));
+    CHECK(same_text(texts(one()->changer.outcome),
+                    "|project 'an-empty-one' holds models or datasets (\"force\": true deletes them too)"));
     CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (1)") && exists("an-empty-one"));
     click_delete();
 }
