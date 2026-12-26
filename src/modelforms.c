@@ -4,6 +4,7 @@
 
 #include "app.h"
 #include "backend/name.h"
+#include "backend/platform.h"
 
 #include <SDL3/SDL.h>
 
@@ -14,7 +15,7 @@
 #define MAX_BLOCKS 1000 /* that a model grows by at once */
 
 /* the fields */
-enum { COPY_NAME = 0, COPY_REPLACE };
+enum { COPY_NAME = 0, COPY_REPLACE, COPY_WITHOUT_OPTIMIZER /* (a file) */ };
 enum { GROW_BLOCKS = 0, GROW_NAME };
 enum { SAVE_WITHOUT_OPTIMIZER = 1, SAVE_REPLACE }; /* (after the path) */
 
@@ -41,17 +42,39 @@ static void send(lab_form *f, const lab_change *change, lab_done_fn fn) {
     lab_backend_change(f->app->backend, &c, fn, f);
 }
 
+/* A new file is written at the path in this field; a relative one starts in the model's folder. */
+static int check_new_file(lab_form *f, size_t field, int may_replace, char *why, size_t n) {
+    const lab_model_target *x = f->user;
+    const char *path = lab_form_value(f, field);
+    char whole[1200];
+    SDL_PathInfo info;
+    lab_platform_resolve(path, x->project, whole, sizeof whole);
+    if (!SDL_GetPathInfo(whole, &info)) return 0;
+    if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "This is a folder: add the name of a file");
+    else if (!may_replace) snprintf(why, n, "This file is there already");
+    return *why ? -1 : 0;
+}
+
+/* "FOLDER/xor-copy.nmz" */
+static void suggest_file(const lab_form *f, const char *ending, char *out, size_t n) {
+    const lab_model_target *x = f->user;
+    snprintf(out, n, "%s/%s%s.nmz", x->project, x->name, ending);
+}
+
 /* ------------------------------------------------------------------ copy */
 
 static int check_copy(lab_form *f, char *why, size_t n) {
+    const lab_model_target *x = f->user;
     const char *name = lab_form_value(f, COPY_NAME);
-    return !*name || lab_name_problem(name, why, n) ? -1 : 0;
+    if (!*name) return -1;
+    if (x->is_file) return check_new_file(f, COPY_NAME, lab_form_is_checked(f, COPY_REPLACE), why, n);
+    return lab_name_problem(name, why, n) ? -1 : 0;
 }
 
 static void on_copied(const char *error, void *user) {
     lab_form *f = user;
     lab_model_target *x = f->user;
-    char text[300];
+    char text[1300];
     snprintf(text, sizeof text, "%s is copied as %s", x->name, x->other);
     end(f, error, text);
 }
@@ -60,10 +83,19 @@ static void copy(lab_form *f) {
     lab_change c = {LAB_CHANGE_COPY, NULL, NULL, NULL, 0, 0, NULL};
     c.other = lab_form_value(f, COPY_NAME);
     c.flag = lab_form_is_checked(f, COPY_REPLACE);
+    if (((const lab_model_target *)f->user)->is_file) c.number = lab_form_is_checked(f, COPY_WITHOUT_OPTIMIZER);
     send(f, &c, on_copied);
 }
 
 static void fill_copy(lab_form *f) {
+    char path[1200];
+    if (((const lab_model_target *)f->user)->is_file) {
+        suggest_file(f, "-copy", path, sizeof path);
+        lab_form_file(f, "File of the copy", path, LAB_FORM_SAVES);
+        lab_form_checkbox(f, "Replace the file if it is there");
+        lab_form_checkbox(f, "Without the optimizer's state (smaller)");
+        return;
+    }
     lab_form_input(f, "Name of the copy", "");
     lab_form_say(f, LAB_NAME_RULE);
     lab_form_checkbox(f, "Replace a model of this name");
@@ -80,7 +112,7 @@ static int check_rename(lab_form *f, char *why, size_t n) {
 static void on_renamed(const char *error, void *user) {
     lab_form *f = user;
     lab_model_target *x = f->user;
-    char text[300];
+    char text[1200];
     snprintf(text, sizeof text, "%s is renamed to %s", x->name, x->other);
     end(f, error, text);
 }
@@ -108,14 +140,14 @@ static int check_grow(lab_form *f, char *why, size_t n) {
         snprintf(why, n, "The blocks are a whole number from 1 to %d", MAX_BLOCKS);
         return -1;
     }
-    if (*name && lab_name_problem(name, why, n)) return -1;
+    if (*name && (x->is_file ? check_new_file(f, GROW_NAME, 0, why, n) : lab_name_problem(name, why, n))) return -1;
     return *blocks && (*name || x->may_change) ? 0 : -1;
 }
 
 static void on_grown(const char *error, void *user) {
     lab_form *f = user;
     const lab_model_target *x = f->user;
-    char text[200];
+    char text[1200];
     if (x->other[0]) snprintf(text, sizeof text, "%s is made: the model with more blocks", x->other);
     else snprintf(text, sizeof text, "%s has more blocks now", x->name);
     end(f, error, text);
@@ -132,6 +164,10 @@ static void fill_grow(lab_form *f) {
     int in_place = ((const lab_model_target *)f->user)->may_change;
     lab_form_say(f, "Adds Transformer blocks. The model answers as before until it is trained on.");
     lab_form_input(f, "Blocks to add", "1");
+    if (((const lab_model_target *)f->user)->is_file) {
+        lab_form_file(f, "New file (or else this one)", "", LAB_FORM_SAVES);
+        return;
+    }
     lab_form_input(f, in_place ? "Name of a new model (this one, when it is empty)" : "Name of the new model", "");
 }
 
@@ -162,8 +198,8 @@ static void reinit(lab_form *f) {
 static void fill_reinit(lab_form *f) {
     const lab_model_target *x = f->user;
     char text[400];
-    snprintf(text, sizeof text, "%s gets new random weights: what it has learned is lost. Its saved versions stay. "
-                                "This cannot be undone.", x->name);
+    snprintf(text, sizeof text, "%s gets new random weights: what it has learned is lost. %sThis cannot be undone.",
+             x->name, x->is_file ? "" : "Its saved versions stay. ");
     lab_form_say(f, text);
     lab_form_input(f, "Seed (a random one, when it is empty)", "");
 }

@@ -14,6 +14,7 @@
 #include "backend.h"
 
 #include "config.h"
+#include "changefile.h"
 #include "create.h"
 #include "devices.h"
 #include "download.h"
@@ -65,7 +66,7 @@ typedef struct wanted {
 typedef struct pending {
     struct pending *next;
     lab_change change;    /* its texts are these: */
-    char name[200], other[200], value[1000], project[65];
+    char name[200], other[1024], value[1000], project[1024]; /* (two may be paths) */
     int goes_on;    /* the next one was asked for together with it */
     lab_done_fn fn; /* the UI's */
     void *user;
@@ -100,6 +101,7 @@ typedef struct making {
     lab_checked checked;  /* what that found; or */
     char name[130];       /* the name of the model that was made, */
     int part;             /* or what was wrong with it */
+    lab_text explained;   /* why it is as it is */
 } making;
 
 /* a training */
@@ -598,6 +600,11 @@ static void check_loaded(session *n, lab_status *s) {
 
 /* Make the change (v is NULL without a server). It is told with the next status shown, never one from before. */
 static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nmzp_error *e) {
+    if (!v && s->local && lab_change_is_of_file(x->change.kind)) {
+        x->worked = !lab_change_file(&x->change, x->error, sizeof x->error);
+        append(&n->finished, x);
+        return;
+    }
     x->worked = v && (x->change.kind == LAB_CHANGE_UNLOAD || !lab_server_change(v, &x->change, e));
     if (!v) snprintf(x->error, sizeof x->error, "There is no connection to a server");
     else if (!x->worked) lab_error_text(e, x->error, sizeof x->error);
@@ -942,7 +949,8 @@ static void run_making(session *n) {
     char why[sizeof n->outcome] = "";
     int works = 1;
     if (m->is_check) lab_check_run(&m->wish, &m->known, &m->checked);
-    else works = !lab_create_run(n->errand.login, &m->wish, report_sent, n, m->name, &m->part, why, sizeof why);
+    else works = !lab_create_run(n->errand.login, &m->wish, report_sent, n, m->name, &m->part, &m->explained, why,
+                                    sizeof why);
     end_errand(n, works, why, m->is_check ? deliver_check : deliver_made);
 }
 
@@ -1197,6 +1205,7 @@ static void free_all(pending *list) {
 
 static void making_free(making *m) {
     if (!m) return;
+    lab_text_free(&m->explained);
     lab_command_free(&m->wish.command);
     free(m->checked.settings);
     free(m);
@@ -1749,7 +1758,7 @@ static void deliver_made(void *user) {
     }
     m = take_making(n);
     leave(b, &b->maker);
-    b->made_fn(works ? NULL : why, m->part, m->name, b->made_user);
+    b->made_fn(works ? NULL : why, m->part, m->name, lab_text_of(&m->explained), b->made_user);
     making_free(m);
 }
 
@@ -1761,14 +1770,14 @@ void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progr
     b->made_fn = fn;
     b->made_user = user;
     if (!login) {
-        fn("There is no connection to a server", LAB_PART_NONE, "", user);
+        fn("There is no connection to a server", LAB_PART_NONE, "", "", user);
         return;
     }
     e.login = login;
     e.making = new_making(w, 0);
     if (e.making) b->maker = session_start(b, "", &e);
     else free(login);
-    if (!b->maker) fn("out of memory", LAB_PART_NONE, "", user);
+    if (!b->maker) fn("out of memory", LAB_PART_NONE, "", "", user);
 }
 
 /* ------------------------------------------------------------ a training */

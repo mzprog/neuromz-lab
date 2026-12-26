@@ -61,7 +61,9 @@ typedef struct lab_change {
     const char *other, *value; /* what the kind says (NULL is "") */
     long long number;
     int flag;
-    const char *project; /* where the model, the dataset or the jobs are; "" (or NULL): in the project in use */
+    /* where the model, the dataset or the jobs are; "" (or NULL): in the project in use. On this computer the folder of
+     * the model's file: OTHER is the path of a file then, and with a NUMBER a copy has no optimizer's state. */
+    const char *project;
 } lab_change;
 
 #endif /* LAB_CHANGE_H */

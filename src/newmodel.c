@@ -137,6 +137,7 @@ static void show_outcome(lab_newmodel *p) {
     char why[300], text[1400];
     int is_named = !name_problem(p, why, sizeof why);
     int is_busy = p->is_creating || !p->is_known;
+    lab_enable(p->save_preset, p->is_known && p->checked.is_valid);
     lab_entry_say(&p->name, why);
     lab_place(nodis_node_parent(p->outcome), p->busy, p->outcome, is_busy);
     lab_place(nodis_node_parent(p->outcome), p->create, NULL, may_create(p));
@@ -273,10 +274,29 @@ static void fill(lab_newmodel *p) {
 
 static void on_layers(void *user) { change(user); }
 
+/* what the chosen preset is for, or else `text` */
+static void show_preset(lab_newmodel *p, const char *text) {
+    const char *name = lab_entry_text(&p->preset);
+    char about[600];
+    size_t i;
+    for (i = 0; i < p->preset_count && strcmp(p->all_presets[i].name, name); i++) {
+    }
+    if (*name && !*text && i < p->preset_count) {
+        snprintf(about, sizeof about, "%s%s%s", p->all_presets[i].summary,
+                 *p->all_presets[i].summary && p->all_presets[i].is_edited ? " · " : "",
+                 p->all_presets[i].is_edited ? "This is your edited copy: NeuroMZ comes with another version" : "");
+        text = about;
+    }
+    lab_str(p->about_preset, "text", text);
+    lab_place(nodis_node_parent(nodis_node_parent(p->kind.view)), p->about_preset, NULL, *text != '\0');
+    lab_place(nodis_node_parent(p->save_preset), p->delete_preset, NULL, *name != '\0');
+}
+
 static void on_kind(void *user) {
     lab_newmodel *p = user;
     p->spec.kind = (lab_model_kind)atoi(lab_entry_text(&p->kind));
     lab_entry_set(&p->preset, "", "");
+    show_preset(p, "");
     fill(p);
     change(p);
 }
@@ -309,6 +329,7 @@ static void on_preset(void *user) {
     const char *name = lab_entry_text(&p->preset);
     lab_command c = {0};
     char why[300] = "The file of this preset cannot be read";
+    show_preset(p, "");
     if (!*name) return;
     if (!lab_presets_read(name, &c) && !lab_spec_read(&p->spec, &c, why, sizeof why)) {
         *why = '\0';
@@ -319,13 +340,13 @@ static void on_preset(void *user) {
     lab_command_free(&c);
 }
 
-/* The presets there are: the neuromz program may have written some since. */
-static void read_presets(lab_newmodel *p) {
+/* The presets there are, which the neuromz program may have changed since; one of them is chosen, without its model. */
+static void read_presets(lab_newmodel *p, const char *wanted, const char *text) {
     lab_preset *old = p->all_presets;
     size_t i, count = lab_presets_list(&p->all_presets);
     nodis_node *n;
     char chosen[65];
-    snprintf(chosen, sizeof chosen, "%s", lab_entry_text(&p->preset));
+    snprintf(chosen, sizeof chosen, "%s", wanted);
     while ((n = nodis_node_next_sibling(nodis_node_first_child(p->preset.control))) != NULL) nodis_node_free(n);
     if (count > MOST_PRESETS) count = MOST_PRESETS;
     for (i = 0; i < count; i++) {
@@ -335,9 +356,35 @@ static void read_presets(lab_newmodel *p) {
         lab_str(n, "text", p->presets[i].text);
     }
     p->presets[count].value = NULL;
-    lab_entry_set(&p->preset, chosen, "");
+    p->preset_count = count;
+    for (i = 0; i < count && strcmp(p->all_presets[i].name, chosen); i++) {
+    }
+    lab_entry_set(&p->preset, i < count ? chosen : "", "");
+    show_preset(p, text);
     lab_place(nodis_node_parent(p->kind.view), p->preset.view, p->name.view, count > 0);
     free(old);
+}
+
+static void on_presets_changed(void *user, const char *chosen, const char *text) { read_presets(user, chosen, text); }
+
+static void on_save_preset(nodis_event *ev, void *user) {
+    lab_newmodel *p = user;
+    lab_wish w;
+    (void)ev;
+    read_wish(p, &w);
+    lab_preset_save_open(&p->forms, &w.command, lab_entry_text(&p->preset));
+    lab_command_free(&w.command);
+}
+
+static void on_restore_presets(nodis_event *ev, void *user) {
+    (void)ev;
+    lab_preset_restore_open(&((lab_newmodel *)user)->forms);
+}
+
+static void on_delete_preset(nodis_event *ev, void *user) {
+    lab_newmodel *p = user;
+    (void)ev;
+    lab_preset_ask_delete(&p->forms, lab_entry_text(&p->preset));
 }
 
 /* ------------------------------------------------------------ making it */
@@ -352,7 +399,7 @@ static void on_progress(long long done, long long size, void *user) {
     say(p, text, theme_of(p)->text_muted);
 }
 
-static void on_made(const char *error, int part, const char *name, void *user) {
+static void on_made(const char *error, int part, const char *name, const char *explained, void *user) {
     lab_newmodel *p = user;
     p->is_creating = 0;
     if (!error) {
@@ -362,6 +409,7 @@ static void on_made(const char *error, int part, const char *name, void *user) {
         if (p->app->pages.current != LAB_PAGE_NEW_MODEL) return; /* the user is at something else */
         if (p->is_local) lab_app_open_file(p->app, p->created_in, name);
         else lab_app_open_model(p->app, name);
+        lab_model_view_explain(&p->app->models.one, explained);
         return;
     }
     if (p->is_known) snprintf(p->checked.error, sizeof p->checked.error, "%s", error);
@@ -436,6 +484,8 @@ static void build_model(lab_newmodel *p, nodis_node *content, const nodis_theme 
     lab_entry_build(&p->first, fields, &first, win, on_input, p);
     lab_entry_build(&p->folder, fields, &folder, win, on_name, p);
     lab_entry_set(&p->folder, here ? here : "", "");
+    p->about_preset = lab_paragraph(card.body, "", t->text_muted);
+    lab_detach(p->about_preset);
     SDL_free(here);
 }
 
@@ -485,8 +535,10 @@ static void build_foot(lab_newmodel *p, nodis_node *page, const nodis_theme *t) 
 }
 
 void lab_newmodel_build(lab_newmodel *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
-    nodis_node *head, *content;
-    p->app = app;
+    nodis_node *head, *content, *space;
+    p->app = p->forms.app = app;
+    p->forms.done = on_presets_changed;
+    p->forms.user = p;
     if (lab_spec_init(&p->spec)) lab_check(NODIS_ERR_NOMEM);
     lab_clear(page); /* the title it had before */
     head = lab_page_head(page, t);
@@ -494,6 +546,16 @@ void lab_newmodel_build(lab_newmodel *p, struct lab_app *app, nodis_node *page, 
     p->back = lab_step(head, lab_page_title(LAB_PAGE_MODELS), t);
     lab_on_click(p->back, on_back, p);
     lab_label(head, lab_page_title(LAB_PAGE_NEW_MODEL));
+    space = lab_node(head, "space");
+    lab_num(space, "grow", 1);
+    p->save_preset = lab_quiet_button(head, "Save as preset…");
+    lab_on_click(p->save_preset, on_save_preset, p);
+    p->restore_presets = lab_quiet_button(head, "Restore presets…");
+    lab_on_click(p->restore_presets, on_restore_presets, p);
+    p->delete_preset = lab_quiet_button(head, "Delete preset…");
+    lab_str(p->delete_preset, "variant", "danger");
+    lab_on_click(p->delete_preset, on_delete_preset, p);
+    lab_detach(p->delete_preset);
     p->scroll = lab_node(page, "scroll");
     lab_num(p->scroll, "grow", 1);
     content = lab_page_content(p->scroll, t);
@@ -530,6 +592,9 @@ void lab_newmodel_free(lab_newmodel *p) {
     lab_command_box_free(&p->command);
     lab_spec_free(&p->spec);
     free(p->all_presets);
+    if (!nodis_node_parent(p->delete_preset)) nodis_node_free(p->delete_preset);
+    if (!nodis_node_parent(p->about_preset)) nodis_node_free(p->about_preset);
+    lab_presetforms_free(&p->forms);
 }
 
 /* ---------------------------------------------------------------- showing */
@@ -550,6 +615,9 @@ void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
 }
 
 void lab_newmodel_open(lab_newmodel *p) {
-    read_presets(p);
+    char why[1400] = "", chosen[65];
+    lab_presets_prepare(why, sizeof why);
+    snprintf(chosen, sizeof chosen, "%s", lab_entry_text(&p->preset));
+    read_presets(p, chosen, why);
     if (!p->is_known && !p->timer) change(p); /* (it is checked only while it shows) */
 }

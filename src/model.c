@@ -22,10 +22,10 @@
 
 static const nodis_theme *theme_of(const lab_model_view *v) { return nodis_window_theme(v->app->win); }
 
-static int is_version(const lab_model_view *v) { return strchr(v->name, '@') != NULL; }
-
-/* It is a file of this computer, to look at: its versions, its jobs and the changes to it are a server's. */
+/* It is a file of this computer: only a server has versions, jobs and rights. */
 static int is_file(const lab_model_view *v) { return v->app->status && v->app->status->local; }
+
+static int is_version(const lab_model_view *v) { return !is_file(v) && strchr(v->name, '@') != NULL; }
 
 /* what is known of the open model; NULL: nothing yet, or the server does not show it */
 static const lab_model *known(const lab_model_view *v) {
@@ -62,7 +62,7 @@ static int may_change(const lab_model_view *v) {
     const lab_model *m = known(v);
     const lab_status *s = v->app->status;
     /* (a version stays as it is) */
-    return m && !is_file(v) && !is_version(v) && lab_may_change(s, s->role, m->about.owner);
+    return m && !is_version(v) && (is_file(v) || lab_may_change(s, s->role, m->about.owner));
 }
 
 static int may(const lab_model_view *v, lab_model_action a) {
@@ -71,7 +71,8 @@ static int may(const lab_model_view *v, lab_model_action a) {
     int is_loaded = m && !strcmp(s->loaded, v->name);
     if (m && a == LAB_MODEL_RUN) return 1; /* (who can see it) */
     if (m && a == LAB_MODEL_TRAIN) return is_file(v) || lab_may_add(s->role); /* (a copy, if it is another user's) */
-    if (!m || is_file(v)) return 0;
+    if (m && is_file(v)) return a == LAB_MODEL_COPY || a == LAB_MODEL_GROW || a == LAB_MODEL_REINIT;
+    if (!m) return 0;
     switch (a) {
     case LAB_MODEL_LOAD: return !is_loaded;
     case LAB_MODEL_UNLOAD: return is_loaded;
@@ -170,6 +171,8 @@ static void open_form(lab_model_view *v, lab_model_action a) {
     x->app = v->app;
     snprintf(x->name, sizeof x->name, "%s", v->name);
     x->may_change = may_change(v);
+    x->is_file = is_file(v);
+    snprintf(x->project, sizeof x->project, "%s", x->is_file ? v->app->models.folder : "");
     x->goes_when_loaded = known(v)->about.goes_when_loaded;
     x->done = on_form_done;
     x->user = v;
@@ -269,6 +272,7 @@ static void set(lab_form *f) {
     c.name = v->edited;
     c.other = v->setting;
     c.value = lab_form_value(f, 0);
+    if (is_file(v)) c.project = v->app->models.folder;
     lab_backend_change(f->app->backend, &c, on_set, f);
 }
 
@@ -523,6 +527,12 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
     build_tabs(v);
+    v->choices = lab_node(v->known, "collapsible");
+    lab_str(v->choices, "title", "Why it is made so: each choice");
+    v->reasons = lab_paragraph(v->choices, "", t->text);
+    lab_str(v->reasons, "font_family", "mono");
+    lab_num(v->reasons, "font_size", t->font_small);
+    lab_detach(v->choices);
     v->details = lab_node(v->known, "collapsible");
     lab_str(v->details, "title", "Details");
     v->lines = lab_node(v->details, "lines");
@@ -542,6 +552,7 @@ void lab_model_view_free(lab_model_view *v) {
     lab_items_free(&v->versions);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_JOBS])) nodis_node_free(v->tab[LAB_MODEL_JOBS]);
+    if (!nodis_node_parent(v->choices)) nodis_node_free(v->choices);
     nodis_node_free(v->known);
     nodis_node_free(v->loading);
     lab_changer_free(&v->changer);
@@ -605,9 +616,16 @@ static void show_way(lab_model_view *v) {
     lab_wrap(lab_label(v->way, is_version(v) ? v->name + n : v->name));
 }
 
+void lab_model_view_explain(lab_model_view *v, const char *lines) {
+    lab_str(v->reasons, "text", lines);
+    lab_check(nodis_node_clear_state(v->choices, NODIS_STATE_OPEN));
+    lab_place(v->known, v->choices, v->details, *lines != '\0');
+}
+
 void lab_model_view_open(lab_model_view *v, const char *name) {
     int i;
     lab_num(v->scroll, "offset_y", 0);
+    lab_detach(v->choices);
     if (!strcmp(name, v->name)) return;
     snprintf(v->name, sizeof v->name, "%s", name);
     lab_str(v->hero.title, "text", name);

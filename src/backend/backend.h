@@ -79,10 +79,10 @@ void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count,
 typedef void (*lab_checked_fn)(const lab_checked *c, void *user);
 void lab_backend_check(lab_backend *b, const lab_wish *w, lab_checked_fn fn, void *user);
 /* Make it, in the project in use or on this computer, one at a time, as the neuromz program's `new`. error is NULL when
- * it went well: then `name` is the new model's; else `part` is what in the wish is wrong (a LAB_PART_...). progress is
- * called while a text for its vocabulary is uploaded; size 0: that is over. When another profile is used meanwhile,
- * neither is called any more. */
-typedef void (*lab_made_fn)(const char *error, int part, const char *name, void *user);
+ * it went well: then `name` is the new model's, and `explained` the lines of `new --explain`, why it is as it is; else
+ * `part` is what in the wish is wrong (a LAB_PART_...). progress is called while a text for its vocabulary is
+ * uploaded; size 0: that is over. When another profile is used meanwhile, neither is called any more. */
+typedef void (*lab_made_fn)(const char *error, int part, const char *name, const char *explained, void *user);
 typedef void (*lab_progress_fn)(long long done, long long size, void *user);
 void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progress, lab_made_fn fn, void *user);
 

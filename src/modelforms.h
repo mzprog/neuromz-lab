@@ -23,7 +23,8 @@ typedef enum lab_model_action {
 /* the model that a dialog is about; it must stay for as long as that is open */
 typedef struct lab_model_target {
     struct lab_app *app;
-    char project[65];     /* "": the one in use */
+    int is_file;          /* it is one of this computer, and */
+    char project[1024];   /* this is its folder; else its project, "": the one in use */
     char name[130];
     int may_change;       /* the user may: then it can grow in place */
     int goes_when_loaded; /* the server deletes it once it was downloaded */
@@ -31,7 +32,7 @@ typedef struct lab_model_target {
     void *user;
 
     lab_model_action action; /* what is done */
-    char other[130];         /* the name that this gives */
+    char other[1024];        /* the name that this gives, or the path of the new file */
     char path[1024];         /* the file of a download */
 } lab_model_target;
 

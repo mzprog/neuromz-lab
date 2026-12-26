@@ -35,6 +35,7 @@ typedef struct lab_model_view {
     lab_table layers, jobs, settings; /* in their tabs, */
     lab_items versions;               /* as these */
     nodis_node *details, *lines;      /* what else is known, closed at first */
+    nodis_node *choices, *reasons;    /* of a model that was made just now, why it is as it is; else not there */
 
     char name[130];     /* the model; "": none is open */
     int is_refused;     /* the outcome says why the server does not show the model */
@@ -52,6 +53,8 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
 void lab_model_view_free(lab_model_view *v);
 /* Show another model, or ("") none; what is not known of it yet comes with a status. */
 void lab_model_view_open(lab_model_view *v, const char *name);
+/* The open model was made just now: the lines say why it is as it is, until another one is open. */
+void lab_model_view_explain(lab_model_view *v, const char *lines);
 void lab_model_view_show(lab_model_view *v, const lab_status *s);
 
 #endif /* LAB_MODEL_H */

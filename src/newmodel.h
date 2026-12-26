@@ -9,6 +9,7 @@
 #include "commandbox.h"
 #include "entry.h"
 #include "layerform.h"
+#include "presetforms.h"
 #include "spec.h"
 
 struct lab_app;
@@ -20,8 +21,12 @@ typedef struct lab_newmodel {
     nodis_node *scroll;
     lab_entry kind, preset, name, folder, size, image, first; /* the first card */
     lab_entry overwrite;
-    lab_choice presets[33]; /* those there are, for their dropdown; the names are in all_presets */
+    lab_choice presets[129]; /* those there are, for their dropdown; the names are in all_presets */
     lab_preset *all_presets;
+    size_t preset_count;
+    nodis_node *save_preset, *restore_presets, *delete_preset; /* in the head; the last while one is chosen */
+    nodis_node *about_preset;   /* what the chosen one is for, or what was done with one */
+    lab_presetforms forms;
     lab_layerform layers;
     lab_card vocabulary, writing;
     nodis_node *training; /* a section that opens */

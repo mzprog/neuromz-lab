@@ -188,7 +188,10 @@ The dialog shows the bytes, the percent and the time left. "Cancel" ends it; the
 time it goes on from there.
 
 On this computer models are files: `neuromz` has no list of them there, and so the page has none. "Open…" opens one,
-and "Import…" writes a checkpoint as a file, `import PATH -o FILE.nmz`.
+and "Import…" writes a checkpoint as a file, `import PATH -o FILE.nmz`. Its page has "Copy…" (`models copy`, or without
+the optimizer's state `save FILE --no-optimizer`), "Grow…" (`models grow`, in place or into another file),
+"Reinitialize…" and "Edit" beside a setting (`-m FILE reinit` and `-m FILE set`, with `-o FILE`). The file stays as it
+was until all of the new one is written.
 
 ## New model
 
@@ -208,10 +211,17 @@ of a vocabulary, the page says so.
 "Create" makes the model in the project in use. A text for the vocabulary goes to the server first, under the name that
 `neuromz` gives it, if the server does not have it. Without a name, the server's model gets one as with `neuromz`. On
 this computer the model is a file, `NAME.nmz` in the folder that the form names, and its page shows its layers and
-settings. "Start from a preset" is there when the folder `presets` beside your `client.conf` has some.
+settings. "Why it is made so" on the page of the new model has a line for each choice, as `new --explain`, until you
+open another model.
 
-Not on the page are `--explain`, `--device`, which is about the program's own work, and `-o`, for which there are the
-name and the folder.
+"Start from a preset" fills the form as `new --preset NAME`, and says what the preset is for. "Save as preset…" keeps
+the form as one (`preset save`), "Delete preset…" deletes the chosen one, and "Restore presets…" writes those that come
+with NeuroMZ again (`preset restore`). They are the files of `neuromz`, in the folder `presets` beside your
+`client.conf`, and Lab treats them as it does: those that come with NeuroMZ are written the first time, one that you did
+not change follows a newer version, and one that you changed or deleted stays so.
+
+Not on the page are `--device`, which is about the program's own work, and `-o`, for which there are the name and the
+folder.
 
 ## Train
 
@@ -400,7 +410,8 @@ output, and a plan of three stages while `jobs wait` follows it too; and they me
 plan of 100 stages. The batches tests make, cancel and delete batches there, choose the jobs of a tag, of a batch and
 of all projects, and compare the epochs of a job with those that the program has. The server tests make users and
 tokens there, sign in with them, change passwords and limits, and compare each tab with what `neuromz` says, as an
-admin and as one who only reads. The new model tests build models of every kind in the form with the mouse and the
+admin and as one who only reads. The here tests do with presets and with a model's file what `neuromz` does with others, and compare the files to the
+last byte. The new model tests build models of every kind in the form with the mouse and the
 keyboard, give the command that it shows to `neuromz`, and compare the two models to the last byte and the parameters
 that both say; make every kind of mistake, and look at where it is said. The train tests start a training of each kind
 on the Train page, give the command that it shows to `neuromz` for a model that is the same, and compare what both ask
@@ -442,7 +453,7 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/table.c`, `src/names.c` | what is around Nodis's table: sorting, search, pages and a selection; a set of names |
 | `src/dataset.c` | the view of a dataset, and the dialog that derives another one |
 | `src/models.c`, `src/model.c`, `src/modelforms.c` | the Models page; all about one model; the dialogs of its commands |
-| `src/newmodel.c`, `src/layerform.c`, `src/entry.c` | the New model page; its lists of layers; one of its fields |
+| `src/newmodel.c`, `src/presetforms.c`, `src/layerform.c`, `src/entry.c` | the New model page; its dialogs about presets; its lists of layers; one of its fields |
 | `src/train.c`, `src/trainform.c` | the Train page; what `neuromz train` takes, and how the form is written as its command |
 | `src/run.c`, `src/runform.c` | the Run page; what `generate`, `chat`, `predict` and `test` take, and how the form is written as their command |
 | `src/results.c`, `src/talkview.c` | what came of the runs; a chat |
@@ -482,11 +493,12 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/backend/talk.c` | a chat, here or by a server |
 | `src/backend/result.c`, `src/backend/text.c` | what came of a run; a text that grows |
 | `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |
-| `src/backend/changes.c`, `src/backend/rights.c` | the changes to projects and models; which role may make them |
+| `src/backend/changes.c`, `src/backend/changefile.c`, `src/backend/rights.c` | the changes on a server; those to a model's file on this computer; which role may make them |
 | `src/backend/download.c` | downloads a model, or the output of a job, into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |
+| `presets/` | the presets that come with NeuroMZ, the same files as in `neuromz-cli`, built into the program |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
 | `icons/` | the icons that Lab uses, from Lucide, copied next to the program too |
 | `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares it with `neuromz`, `tests/made.c` makes models and data |

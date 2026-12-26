@@ -1,5 +1,7 @@
 /* changes.c — what is changed on a server, as the neuromz program's commands do it (change.h): the same requests, with
  * the same arguments. The server decides whether the user may, and what it refuses. */
+#include "changefile.h"
+#include "command.h"
 #include "server.h"
 
 #include <SDL3/SDL_iostream.h>
@@ -25,16 +27,6 @@ static void put_limit(nmzp_mw *w, const char *value) {
     else nmzp_mw_kstr(w, "value", value);
 }
 
-/* \n and \\ as the characters they stand for */
-static void unescape(const char *text, char *out, size_t n) {
-    size_t used = 0;
-    for (; *text && used + 1 < n; text++) {
-        if (text[0] == '\\' && (text[1] == 'n' || text[1] == '\\')) out[used++] = *++text == 'n' ? '\n' : '\\';
-        else out[used++] = *text;
-    }
-    out[used] = '\0';
-}
-
 /* `set`: one of the settings that are stored with a model. -1 = *e says what is wrong with the value. */
 static int put_setting(lab_server *v, nmzp_mw *w, const char *name, const char *value, nmzp_error *e) {
     static const struct {
@@ -42,15 +34,16 @@ static int put_setting(lab_server *v, nmzp_mw *w, const char *name, const char *
     } texts[] = {{"end", "end", "generate-settings"},
                  {"chat-user", "chat_user", "chat"},
                  {"chat-agent", "chat_agent", "chat"}};
-    int none = !strcmp(value, "none");
     long long length = 0;
     double temperature = 0;
-    char *end = NULL, text[1000];
+    const char *wrong;
+    char text[1000];
     size_t i;
     for (i = 0; i < sizeof texts / sizeof texts[0]; i++) {
         if (strcmp(name, texts[i].name)) continue;
         if (lab_server_can(v, texts[i].capability, e)) return -1;
-        unescape(value, text, sizeof text);
+        snprintf(text, sizeof text, "%s", value);
+        lab_text_unescape(text);
         nmzp_mw_kstr(w, texts[i].key, text);
         return 0;
     }
@@ -59,15 +52,14 @@ static int put_setting(lab_server *v, nmzp_mw *w, const char *name, const char *
         return 0;
     }
     if (!strcmp(name, "length")) {
-        if (!none && (!is_whole(value, &length) || length < 1 || length > 100000000))
-            return lab_refuse(e, "The length is a number of characters or tokens, 1 or more, or none");
+        wrong = lab_read_length(value, &length);
+        if (wrong) return lab_refuse(e, wrong);
         nmzp_mw_kint(w, "length", length);
         return lab_server_can(v, "generate-settings", e);
     }
     if (!strcmp(name, "temperature")) {
-        if (!none) temperature = strtod(value, &end);
-        if (!none && (!*value || *end || !(temperature > 0) || temperature > 1000))
-            return lab_refuse(e, "The temperature is a number above 0, or none");
+        wrong = lab_read_temperature(value, &temperature);
+        if (wrong) return lab_refuse(e, wrong);
         nmzp_mw_kfloat(w, "temperature", temperature);
         return lab_server_can(v, "generate-settings", e);
     }
