@@ -142,6 +142,11 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_DELETE_MODEL: return may_change_all(s, d, i);
     case LAB_CHANGE_REINIT: return !strchr(d->models[i].name, '@') && lab_may_change(s, d->role, d->models[i].owner);
     case LAB_CHANGE_DELETE_LATEST: return d->models[i].versions && lab_may_change(s, d->role, d->models[i].owner);
+    case LAB_CHANGE_CANCEL:
+    case LAB_CHANGE_RETRY:
+    case LAB_CHANGE_PAUSE:
+    case LAB_CHANGE_RESUME:
+        return lab_may_steer(s, d->role, d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
     default:
         return lab_may_change(s, d->role, lab_item_owner(d, x->kind, i)) &&
                (!lab_item_is_job(x->kind) || job_fits(&d->jobs[i], a->change));

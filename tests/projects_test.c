@@ -44,6 +44,17 @@ static void with_music(void) {
     cli_run(train);
 }
 
+/* the same with a saved version of the model */
+static void with_version(void) {
+    char songs[1024];
+    const char *const train[] = {cli_program, "--profile", "gpu", "--project", "music", "-m", "xor", "train", songs,
+                                 "--inputs", "0-1", "--targets", "2", "--epochs", "1", "--device", "cpu", "--label",
+                                 "first", NULL};
+    with_music();
+    in_dir(songs, sizeof songs, "songs.csv");
+    cli_run(train);
+}
+
 /* so many that they do not fit in the window */
 static void with_many(void) {
     char name[32];
@@ -406,7 +417,9 @@ static void at_current(void) {
     click_delete();
 }
 static void agree_music(void) {
-    CHECK(question_has("|Delete the project music?|All that is in it is deleted too: 1 model, 2 datasets, 1 job, "));
+    CHECK(question_has("|Delete the project music?|All that is in it is deleted too: 1 model (2 with versions), "
+                       "2 datasets, 2 jobs, "));
+    CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (1)"));
     answer(1);
 }
 static void at_none(void) {
@@ -720,7 +733,7 @@ static const scenario scenarios[] = {
      {{connected, make_empty}, {has_empty, go_to_page}, {is_list, open_empty}, {is_empty_open, click_delete},
       {is_asked, refuse}, {is_not_asked, at_kept}, {is_asked, agree}, {has_outcome, at_refused}, {is_asked, agree_all},
       {goes_on, look}, {is_deleted_meanwhile, go_and_see}, {is_deleted, at_deleted}, {is_music, close_window}}},
-    {"delete-current", with_music, LONG_MS, LONG_MS,
+    {"delete-current", with_version, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, click_use}, {has_outcome, at_current},
       {is_asked, agree_music}, {is_deleted, at_none}, {is_default, open_default},
       {is_default_open, at_default_project}}},

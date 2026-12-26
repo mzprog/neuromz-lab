@@ -191,10 +191,10 @@ each of them, and one for the layers after they are joined.
 
 The command under the form is the one to give to `neuromz` for the same model; it can be selected and copied. A moment
 after each change NeuroMZ's own library reads it, without making the model: what is wrong shows beside the field or the
-layer that it is about, and "Create" waits until nothing is. The number of parameters, the size of the weights and the
-memory for training come from the library too. A very large model is counted from a smaller one, with the layers that
-repeat left out, and has no figure for its training; and when only the server knows the size of a vocabulary, the page
-says so.
+layer that it is about, in the library's own words, and "Create" waits until nothing is. The number of parameters, the
+size of the weights and the memory for training come from the library too. A very large model is counted from a smaller
+one, with the layers that repeat left out, and has no figure for its training; and when only the server knows the size
+of a vocabulary, the page says so.
 
 "Create" makes the model in the project in use. A text for the vocabulary goes to the server first, under the name that
 `neuromz` gives it, if the server does not have it. Without a name, the server's model gets one as with `neuromz`. On
@@ -245,8 +245,9 @@ search shows only the jobs in one state, as `--state`, or those in the queue, as
 | "Prune…" | `jobs prune`, with `--state`, `--older-than`, `--model` and `--tag`; first with `--dry-run` |
 | "Save as…" on a prediction's page | `jobs output ID --out FILE` |
 
-They are there for one's own jobs, and for all jobs for the project's owners and the server's admins. A reader only
-looks. Those with a * can be done with several at once.
+They are there for one's own jobs, and for all jobs for the project's owners and the server's admins. A reader whose
+login may train has "Cancel…", "Retry", "Pause" and "Resume" for their own jobs; any other reader only looks. Those with
+a * can be done with several at once.
 
 The state of a job has the same colour everywhere: running is blue, with a dot, on a row that is a little lighter;
 paused is orange, failed and interrupted are red, queued is grey, cancelled is dark grey, and succeeded is as other
@@ -293,7 +294,8 @@ One thing runs at a time. What comes of it shows under the form, the newest firs
 took one class for another, and the files that were written. Without a seed `neuromz` takes another one each time; Lab
 says which it was. "Stop" is there where Ctrl+C keeps what there is: while a text is written, and while Lab waits for a
 job of the server that writes rows into a file, which goes on there. Everything else ends by itself. A text that is
-being written stays where the user scrolls in it, until it is done.
+being written stays where the user scrolls in it, and what is selected in it stays selected. While a job of the server
+waits for its turn, the result says so.
 
 A chat goes on until "End chat". Its options hold for all of it, "New conversation" is `/reset`, and the command shows
 what was said as `--say`. It is one of the results when it has ended.
@@ -341,16 +343,17 @@ that it shows to `neuromz`, and compare the two models to the last byte and the 
 kind of mistake, and look at where it is said. The train tests start a training of each kind on the Train page, give the
 command that it shows to `neuromz` for a model that is the same, and compare what both ask the server for, what they say
 of the plan and the two trained models, on this computer too; they cancel an upload over a slow connection and go on
-with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run tests run a model in each way on the Run page, give the
-command that it shows to `neuromz` with the same server, and compare the texts, the numbers and the files to the last
-byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. All of these do it as an admin or owner
-and as users with fewer rights. The switch tests go from one profile to another, between two servers and this computer,
-and to servers that are down or never answer. The settings tests edit, add, test and delete profiles in the Settings
-page, and give passwords in the dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that
-needs a second for each write, which the window must not feel. They count in the server's audit log how often a refused
-login is tried. The size tests look at every page in the window's least size, which Lab works out from its own parts
-(`lab_app_min_size`). Both programs are built from `../neuromz-cli` and `../neuromz-server`, or named with
-`-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
+with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run tests run a model in each way on
+the Run page, give the command that it shows to `neuromz` with the same server, and compare the texts, the numbers and
+the files to the last byte; they chat, stop a long text, stop waiting for a job, and make every kind of mistake. All of
+these do it as an admin or owner and as users with fewer rights. The switch tests go from one profile to another,
+between two servers and this computer, and to servers that are down or never answer. The settings tests edit, add, test
+and delete profiles in the Settings page, and give passwords in the dialog, and correct what keeps Lab from connecting.
+Two of them do it with a disk that needs a second for each write, which the window must not feel. They count in the
+server's audit log how often a refused login is tried. The size tests look at every page in the window's least size,
+which Lab works out from its own parts (`lab_app_min_size`), and at the side menu and a long command on a screen that is
+lower than that, also with a display scale of 2. Both programs are built from `../neuromz-cli` and `../neuromz-server`,
+or named with `-DLAB_CLI_PROGRAM=FILE` and `-DLAB_SERVER_PROGRAM=FILE`.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -366,7 +369,7 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/main.c` | the program |
 | `src/app.c` | the window, and what changes more than one part of it |
 | `src/topbar.c` | the name, the loaded model, the avatar and its menu |
-| `src/sidemenu.c` | the menu at the left |
+| `src/sidemenu.c` | the menu at the left, which scrolls in a low window |
 | `src/pages.c` | the pages of the main area |
 | `src/home.c`, `src/newproject.c` | the Home page; the "New project" dialog |
 | `src/projects.c`, `src/project.c` | the Projects page; all about one project |
@@ -379,6 +382,7 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/train.c`, `src/trainform.c` | the Train page; what `neuromz train` takes, and how the form is written as its command |
 | `src/run.c`, `src/runform.c` | the Run page; what `generate`, `chat`, `predict` and `test` take, and how the form is written as their command |
 | `src/results.c`, `src/talkview.c` | what came of the runs; a chat |
+| `src/commandbox.c` | the command under the form of the New model, the Train and the Run page, with all of its lines |
 | `src/subject.c` | the model that the Train or the Run page is about: how it is chosen, and what is known of it |
 | `src/sourcelist.c`, `src/chooser.c` | a list of files and datasets; a dropdown with names from the server |
 | `src/spec.c` | what `neuromz new` takes: the kinds, the layers and the options, and how a model is written as its command |

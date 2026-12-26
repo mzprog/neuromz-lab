@@ -15,9 +15,6 @@
 #include <string.h>
 
 #define CHECK_MS 250      /* after the last change */
-#define COMMAND_HEIGHT 62 /* three rows of it, */
-#define COMMAND_LOW 30    /* and one in a page lower than this: */
-#define LOW_PAGE 420
 #define GIVEN_ROWS 4
 #define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
@@ -125,8 +122,8 @@ static char *command_line(const lab_run_page *p, char *title, size_t n) {
 
 static void show_command(lab_run_page *p) {
     char title[1200], *line = command_line(p, title, sizeof title);
-    lab_check(nodis_textview_set_text(p->command, line && p->subject.knows_model ? line : ""));
-    lab_str(p->command_title, "text", title);
+    lab_command_box_show(&p->command, line && !p->subject.knows_model ? "" : line);
+    lab_str(p->command.title, "text", title);
     free(line);
 }
 
@@ -340,7 +337,7 @@ static void arrange(lab_run_page *p) {
     lab_place(p->input.body, p->given_box, nodis_node_first_child(p->input.body), x->knows_model && has_given);
     lab_place(p->input.body, p->data_box, p->groups[INPUT], has_data);
     lab_sourcelist_allow_files(&p->data, may_upload(p));
-    after = p->results.view;
+    after = nodis_node_parent(p->command.box) == p->content ? p->command.box : p->results.view;
     lab_str(p->sections[0], "title", writes_title(p->way));
     for (s = LAB_RUN_SECTIONS; s-- > 0;) {
         int count = 0, together = sections[s + 1].first - sections[s].first > 1;
@@ -423,14 +420,11 @@ static void on_move(nodis_event *ev, void *user) {
     p->is_elsewhere = 1;
 }
 
-/* The page goes to where the results begin, and again as they grow: it cannot go so far while they are short. */
+/* The page shows the newest result, and goes with it as it grows, until the user goes elsewhere. */
 static void show_results(lab_run_page *p) {
-    nodis_rect all = nodis_node_rect(p->content), there = nodis_node_rect(p->results.view);
-    nodis_rect command = nodis_node_rect(p->command);
-    double height = 0; /* of the command, in the layout's units: the rectangles are in the window's pixels */
-    if (p->is_elsewhere) return;
-    nodis_node_get_number(p->command, "height", &height);
-    if (command.h > 0) lab_num(p->scroll, "offset_y", (double)(there.y - all.y) * height / (double)command.h);
+    const lab_results *r = &p->results;
+    if (p->is_elsewhere || !r->count || p->app->pages.current != LAB_PAGE_RUN) return;
+    lab_check(nodis_node_scroll_into_view(r->all[0]->card.panel));
 }
 
 static void on_progress(const char *phase, const char *more, void *user) {
@@ -623,12 +617,6 @@ static void build_section(lab_run_page *p, int s, const nodis_theme *t) {
     if (s < 2) lab_check(nodis_node_set_state(n, NODIS_STATE_OPEN));
 }
 
-/* In a low window most of the page is for the form. */
-static void on_resize(nodis_event *ev, void *user) {
-    lab_run_page *p = user;
-    lab_num(p->command, "height", ev->height < LOW_PAGE ? COMMAND_LOW : COMMAND_HEIGHT);
-}
-
 static void build_foot(lab_run_page *p, nodis_node *page, const nodis_theme *t) {
     nodis_node *foot = lab_node(page, "foot"), *row;
     lab_num(foot, "padding", t->spacing[5]);
@@ -636,12 +624,7 @@ static void build_foot(lab_run_page *p, nodis_node *page, const nodis_theme *t) 
     lab_num(foot, "padding_bottom", t->spacing[3]);
     lab_num(foot, "gap", t->spacing[2]);
     lab_border(foot, "border_top", t);
-    p->command_title = lab_wrap(lab_muted(foot, "", t));
-    p->command = lab_node(foot, "textview");
-    lab_num(p->command, "height", COMMAND_HEIGHT);
-    lab_num(p->command, "font_size", t->font_small);
-    lab_check(nodis_node_set_bool(p->command, "follow", 0));
-    lab_check(nodis_node_add_handler(page, NODIS_EVENT_TYPE_RESIZE, on_resize, p));
+    lab_command_box_build(&p->command, p->app->win, page, foot, p->content, p->results.view);
     row = lab_row(foot, "row");
     lab_num(row, "gap", t->spacing[2]);
     p->busy = lab_node(row, "spinner");
@@ -692,6 +675,7 @@ void lab_run_free(lab_run_page *p) {
     size_t i;
     if (!p->app) return;
     lab_subject_free(&p->subject);
+    lab_command_box_free(&p->command);
     for (i = 0; i < LAB_RUN_COUNT; i++) {
         lab_entry_free(&p->options[i]);
         free_unless_placed(p->options[i].view);

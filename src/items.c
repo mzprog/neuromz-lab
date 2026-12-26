@@ -39,10 +39,14 @@ static const char *name_at(void *user, size_t i) {
     return lab_item_name(lab_items_known(x), x->kind, i);
 }
 
+/* (one's own job, in a project that one only reads, while something can be done with it) */
 static int may_select(void *user, size_t i) {
     const lab_items *x = user;
     const lab_details *d = lab_items_known(x);
-    return lab_may_change(x->changer->app->status, d->role, lab_item_owner(d, x->kind, i));
+    const lab_item_action *a = lab_item_actions(x->kind);
+    if (lab_may_change(x->changer->app->status, d->role, lab_item_owner(d, x->kind, i))) return 1;
+    while (a->text && !(a->is_bulk && lab_item_fits(x, a, i))) a++;
+    return lab_item_is_job(x->kind) && a->text;
 }
 
 static int has_menu(void *user, size_t i) {

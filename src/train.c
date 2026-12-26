@@ -20,9 +20,6 @@
 #include <string.h>
 
 #define CHECK_MS 250      /* after the last change */
-#define COMMAND_HEIGHT 62 /* three rows of it, */
-#define COMMAND_LOW 30    /* and one in a page lower than this: */
-#define LOW_PAGE 420
 #define LOG_HEIGHT 130
 #define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
@@ -87,8 +84,8 @@ static void show_command(lab_train *p) {
     lab_command c = {0};
     lab_trainform_command(&p->form, p->subject.is_local, &c);
     line = lab_subject_command(&p->subject, "train", &c, has_relative(p), title, sizeof title);
-    lab_check(line ? nodis_textview_set_text(p->command, line) : NODIS_ERR_NOMEM);
-    lab_str(p->command_title, "text", title);
+    lab_command_box_show(&p->command, line);
+    lab_str(p->command.title, "text", title);
     free(line);
     lab_command_free(&c);
 }
@@ -327,10 +324,24 @@ static void show_defaults(const lab_model *m, void *user) {
 
 /* ------------------------------------------------------ on this computer */
 
+/* What is new in it goes under the rest, which stays with what is selected in it, until the oldest lines go. */
+static void show_log(lab_train *p, const char *log) {
+    static const nodis_color its_own = {0};
+    size_t n = strlen(p->logged);
+    if (!strcmp(log, p->logged)) return;
+    if (!n || strncmp(log, p->logged, n) || log[n] != '\n') {
+        lab_check(nodis_textview_clear(p->log));
+        n = 0;
+    }
+    lab_check(nodis_textview_append(p->log, log + n + (n > 0), its_own));
+    lab_check(nodis_textview_append(p->log, "\n", its_own)); /* (the last line has no end of its own) */
+    snprintf(p->logged, sizeof p->logged, "%s", log);
+}
+
 static void show_run(lab_train *p, const lab_local_run *run) {
     lab_clear(p->live);
     if (p->is_training) lab_live_show(p->live, &run->live, theme_of(p));
-    lab_check(nodis_textview_set_text(p->log, run->log));
+    show_log(p, run->log);
     lab_place(p->here.body, p->log, p->result, run->log[0] != '\0');
 }
 
@@ -540,12 +551,6 @@ static void build_here(lab_train *p, const nodis_theme *t) {
     p->result = lab_paragraph(p->here.body, "", t->text);
 }
 
-/* In a low window most of the page is for the form. */
-static void on_resize(nodis_event *ev, void *user) {
-    lab_train *p = user;
-    lab_num(p->command, "height", ev->height < LOW_PAGE ? COMMAND_LOW : COMMAND_HEIGHT);
-}
-
 static void build_foot(lab_train *p, nodis_node *page, const nodis_theme *t) {
     nodis_node *foot = lab_node(page, "foot"), *row;
     lab_num(foot, "padding", t->spacing[5]);
@@ -553,12 +558,7 @@ static void build_foot(lab_train *p, nodis_node *page, const nodis_theme *t) {
     lab_num(foot, "padding_bottom", t->spacing[3]);
     lab_num(foot, "gap", t->spacing[2]);
     lab_border(foot, "border_top", t);
-    p->command_title = lab_wrap(lab_muted(foot, "", t));
-    p->command = lab_node(foot, "textview");
-    lab_num(p->command, "height", COMMAND_HEIGHT);
-    lab_check(nodis_node_add_handler(page, NODIS_EVENT_TYPE_RESIZE, on_resize, p));
-    lab_num(p->command, "font_size", t->font_small);
-    lab_check(nodis_node_set_bool(p->command, "follow", 0));
+    lab_command_box_build(&p->command, p->app->win, page, foot, p->content, NULL);
     p->bar = lab_bar(foot, 0);
     row = lab_row(foot, "row");
     lab_num(row, "gap", t->spacing[2]);
@@ -624,6 +624,7 @@ void lab_train_free(lab_train *p) {
     size_t i;
     if (!p->app) return;
     lab_subject_free(&p->subject);
+    lab_command_box_free(&p->command);
     for (i = 0; i < LAB_TRAIN_COUNT; i++) free_entry(&p->options[i]);
     lab_sourcelist_free(&p->data);
     lab_sourcelist_free(&p->validation);

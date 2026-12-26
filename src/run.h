@@ -6,6 +6,7 @@
 #include "backend/running.h"
 #include "backend/status.h"
 #include "card.h"
+#include "commandbox.h"
 #include "entry.h"
 #include "results.h"
 #include "runform.h"
@@ -40,7 +41,7 @@ typedef struct lab_run_page {
     unsigned long long talk_since; /* it began */
     lab_results results;
 
-    nodis_node *command_title, *command;
+    lab_command_box command;
     nodis_node *busy, *outcome, *stop, *start;
 
     lab_runform form;

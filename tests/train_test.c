@@ -107,7 +107,7 @@ static int is_done(void) { return are_deeds_done() && is_checked(); }
 static int may_start(void) {
     return in_window(page()->start) && !(nodis_node_state(page()->start) & NODIS_STATE_DISABLED);
 }
-static void copy_command(void) { copy_text(page()->command); }
+static void copy_command(void) { copy_text(page()->command.text); }
 static void press_start(void) { activate(page()->start, SDLK_RETURN); }
 
 /* the form is as at first */
@@ -420,7 +420,7 @@ static void at_no_model(void) {
 DEEDS(day_deeds, {DATA, "", "day1.csv"});
 static int is_b(void) { return !strcmp(page()->subject.current, "lab.b") && is_checked(); }
 static void at_b(void) {
-    CHECK(has(page()->outcome, "Choose the data"));
+    CHECK(has(page()->outcome, "Choose the data") && has(page()->subject.way, "|Models|›|lab.b|›|Train"));
     start_deeds(day_deeds);
 }
 static void load_a(void) {
@@ -435,13 +435,14 @@ static void load_it(void) { activate(model_view()->actions[LAB_MODEL_LOAD], SDLK
 static int is_loaded(void) { return !strcmp(app->status->loaded, "lab.a"); }
 static void choose_loaded(void) { choose_in(page()->subject.model.control, "The loaded one: lab.a"); }
 static int is_a(void) { return !strcmp(page()->subject.current, "lab.a") && is_checked(); }
-static void at_a(void) {
-    CHECK(may_start());
+static void at_a(void) { /* (the page was opened from the menu, or from another model) */
+    CHECK(may_start() && has(page()->subject.way, "|Models|›|lab.a|›|Train"));
     choose_in(page()->subject.version.control, "v1");
 }
 /* a version stays as it is */
 static int is_v1(void) { return !strcmp(page()->subject.current, "lab.a@v1") && is_checked(); }
 static void at_v1(void) {
+    CHECK(has(page()->subject.way, "|Models|›|lab.a@v1|›|Train"));
     CHECK(!may_start() && has(page()->subject.model.problem, "A saved version stays as it is"));
     CHECK(in_window(page()->subject.model.problem));
     choose_in(page()->subject.version.control, "The latest state");

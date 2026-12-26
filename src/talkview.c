@@ -21,6 +21,7 @@ static void show_buttons(lab_talkview *v) {
     lab_enable(v->send, v->may_send && !v->waits);
 }
 
+/* (Only the conversation moves: to scroll what was said last into view would move the page around it, too.) */
 static void to_the_end(lab_talkview *v) { lab_num(v->scroll, "offset_y", LAST); }
 
 static void clear(lab_talkview *v) {
@@ -75,13 +76,16 @@ static void add_piece(lab_talkview *v, const char *text) {
         v->answer = lab_node(v->said, "textview");
     }
     lab_text_add(&v->piece, text, strlen(text));
-    lab_show_text(v->answer, lab_text_of(&v->piece));
+    lab_write_piece(v->answer, &v->piece, text);
 }
 
 /* The answer is there; it can also be nothing. */
 static void finish_answer(lab_talkview *v) {
     if (!v->answer) add_note(v, "The model wrote nothing", theme_of(v)->text_muted);
-    else lab_text_say(&v->all, "Model: %s\n", lab_text_of(&v->piece));
+    else {
+        lab_end_writing(v->answer, &v->piece);
+        lab_text_say(&v->all, "Model: %s\n", lab_text_of(&v->piece));
+    }
     lab_text_free(&v->piece);
     v->answer = NULL;
 }

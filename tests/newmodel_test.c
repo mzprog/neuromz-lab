@@ -175,7 +175,7 @@ static int may_create(void) {
     return in_window(page()->create) && !(nodis_node_state(page()->create) & NODIS_STATE_DISABLED);
 }
 
-static void copy_command(void) { copy_text(page()->command); }
+static void copy_command(void) { copy_text(page()->command.text); }
 
 /* the parameters that the page says, as "17 " of "17 parameters", which the program says, too */
 static void read_count(char *out, size_t n) {
@@ -549,34 +549,32 @@ WRONG(own_name, {TYPE, "Name", "hers"});
 
 static const mistake mistakes[] = {
     {no_size, "Numbers in a row of data", "The size of the input is needed", 1},
-    {bad_size, "Numbers in a row of data", "The input must be a size like 784", 0},
+    {bad_size, "Numbers in a row of data", "the input must be a size like 784", 0},
     {bad_shape, "Image: channels x h x w", "", 0},
-    {no_number, "1", "Neurons: a whole number, 1 or more", 1},
-    {no_whole, "1", "Neurons: a whole number, 1 or more", 1},
-    {empty_group, "2", "There is no layer in it yet", 1},
-    {no_output, "2", "The last layer must be a dense layer (the output)", 0},
-    {other_width, "2", "The layer keeps the width it receives, 4 (from the dense layer 4); write 4:bn", 0},
-    {no_rate, "2", "Rate: a number is needed", 1},
-    {bad_rate, "2", "Dropout's rate must be in [0, 1)", 0},
+    {no_number, "1", "Dense needs a whole number, 1 or more, for “Neurons”", 1},
+    {no_whole, "1", "Dense needs a whole number, 1 or more, for “Neurons”", 1},
+    {empty_group, "2", "Residual group has no layer in it yet", 1},
+    {no_output, "2", "the last layer must be a dense layer (the output)", 0},
+    {other_width, "2", "5:bn: the layer keeps the width it receives, 4 (from the dense layer 4); write 4:bn", 0},
+    {no_rate, "2", "Dropout needs a number for “Rate”", 1},
+    {bad_rate, "2", "dropout's rate must be in [0, 1) (e.g. 64:dropout:rate=0.25)", 0},
     {bad_slope, "1", "", 0},
     {large_kernel, "1", "", 0},
     {bad_heads, "2", "3 heads do not split the width 64 evenly", 0},
-    {no_out, NULL, "A text model ends with its output layer", 0},
-    {few_outputs, "4", "The vocabulary has 96 characters", 0},
-    {bad_rate_of_learning, "Learning rate", "Learning rate needs a positive number, got 'fast'", 0},
+    {no_out, NULL, "a text model ends with its output layer", 0},
+    {few_outputs, "4", "95:out: the vocabulary has 96 characters", 0},
+    {bad_rate_of_learning, "Learning rate", "--lr needs a positive number, got 'fast'", 0},
     {odd_gauss, "Loss", "odd width 1", 0},
-    {no_heads, "Loss", "Say which outputs have which loss", 1},
+    {no_heads, "Loss", "Loss: say which outputs have which loss", 1},
     {other_heads, "Loss", "lies outside the ", 0},
     {bad_steps, "Steps: 0.1x30,0.01x20", "", 0},
     {no_text, "Text with its characters", "There is no file ", 0},
-    {bpe_alone, "Tokens to learn from it",
-     "Tokens to learn from it learns the tokenizer from a text: 'Text with its characters'", 0},
-    {few_tokens, "Tokens to learn from it",
-     "Tokens to learn from it: a byte-level tokenizer has 257 .. 1000000 tokens", 0},
+    {bpe_alone, "Tokens to learn from it", "--bpe N learns the tokenizer from a text: --vocab FILE", 0},
+    {few_tokens, "Tokens to learn from it", "--bpe N: a byte-level tokenizer has 257 .. 1000000 tokens", 0},
     {long_sequence, "Length of a sequence", "is longer than the model's text length 128", 0},
-    {carried, "Carry the state on", "Carry the state on does not apply to attention", 0},
+    {carried, "Carry the state on", "--carry does not apply to attention", 0},
     {causal, "1", "blocks see every position", 0},
-    {other_branch, NULL, "", 0},
+    {other_branch, NULL, "join: the branches end at different widths", 0},
     {no_name, "Name", "", 0},
     {taken_name, "Name", "sam has a model of that name: choose another", 0},
     {own_name, "Name", "There is a model of that name: choose another, or overwrite it", 0},
@@ -610,6 +608,14 @@ static const char *said_beside(const mistake *m) {
     return text;
 }
 
+/* What the library says of a model shows as it is: the program has the same words. (Lab itself says it of a name, of a
+ * file that is not there, and of what the form has and a command has not.) */
+static char library_says[1200];
+static void keep_words(const mistake *m, const char *said) {
+    const char *under = strstr(texts(page()->outcome), m->why);
+    int is_labs = m->is_only_here || m->deeds == no_text || (m->field && !strcmp(m->field, "Name"));
+    snprintf(library_says, sizeof library_says, "%s", is_labs ? "" : m->field ? said : under ? under : "");
+}
 static int is_refused_by_program(void) {
     char input[4200];
     const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", NULL};
@@ -618,7 +624,9 @@ static int is_refused_by_program(void) {
     snprintf(input, sizeof input, "%s%s\n", copied, strstr(copied, " --name ") ? "" : " --name wrong");
     said = run_program(args, input, &code);
     if (said && !strstr(said, "error")) fprintf(stderr, "  %s: the program says %s\n", copied, said);
-    code = said && strstr(said, "error");
+    if (said && !strstr(said, library_says))
+        fprintf(stderr, "  Lab says %s\n  the program says %s\n", library_says, said);
+    code = said && strstr(said, "error") && strstr(said, library_says);
     SDL_free(said);
     return code;
 }
@@ -642,13 +650,14 @@ static int are_all_wrong(void) {
         if (!is_done()) return 0;
         said = said_beside(m);
         if (may_create() || (m->field && (!*said || !strstr(said, m->why))) ||
-            (!m->field && !strstr(texts(page()->outcome), m->why)) || !strncmp(said, "--", 2)) {
+            (!m->field && !strstr(texts(page()->outcome), m->why))) {
             fprintf(stderr, "  mistake %d, beside \"%s\": \"%s\"; under the form: %s\n", (int)at_mistake,
                     m->field ? m->field : "", said, texts(page()->outcome));
             CHECK(!"the mistake is said where it is");
         }
         if (m->field && strcmp(m->field, "Name")) CHECK(strlen(texts(page()->outcome)) > 10);
         printf("%s\n  %s\n", said, texts(page()->outcome));
+        keep_words(m, said);
         copy_command();
         break;
     default:

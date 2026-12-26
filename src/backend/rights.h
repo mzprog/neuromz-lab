@@ -20,5 +20,7 @@ int lab_may_change_limits(const char *role);
 int lab_may_add(const char *role);
 /* Change, replace, or delete a model, a dataset or a job that belongs to `owner`. */
 int lab_may_change(const lab_status *s, const char *role, const char *owner);
+/* Cancel, retry, pause and resume a job that belongs to `owner`: one's own also in a project that one only reads. */
+int lab_may_steer(const lab_status *s, const char *role, const char *owner);
 
 #endif /* LAB_RIGHTS_H */

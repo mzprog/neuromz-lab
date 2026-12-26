@@ -18,7 +18,6 @@
 #define SMALL_IMAGE 160   /* one with fewer pixels is shown so large, each pixel a square */
 #define LARGE_IMAGE 320
 #define LINE_HEIGHT 20    /* of a text */
-#define MOST_WRITING 65536 /* bytes of a text that show while it is written */
 #define LEAST_LINES 1
 #define MOST_LINES 14
 #define LINE_LENGTH 80    /* of one that has to wrap, about */
@@ -89,9 +88,9 @@ static void on_clear(nodis_event *ev, void *user) {
 }
 
 /* so high that a text fits, or scrolls */
-static void fit_height(nodis_node *view, const char *text) {
-    const char *p = text;
-    size_t lines = 0;
+static void fit_height(nodis_node *view, const lab_text *text) {
+    const char *p = lab_text_of(text);
+    size_t lines = text->n < MOST_LINES * LINE_LENGTH ? 0 : MOST_LINES; /* (so much is as many lines at least) */
     while (*p && lines < MOST_LINES) {
         size_t n = strcspn(p, "\n");
         lines += 1 + n / LINE_LENGTH;
@@ -102,43 +101,47 @@ static void fit_height(nodis_node *view, const char *text) {
     lab_num(view, "height", (double)lines * LINE_HEIGHT + 18);
 }
 
-void lab_show_text(nodis_node *view, const char *text) {
-    char *clean = lab_clean_text(text);
-    lab_check(clean ? nodis_textview_set_text(view, clean) : NODIS_ERR_NOMEM);
-    if (clean) fit_height(view, clean);
+/* (in the colour of the view's text) */
+static void append(nodis_node *view, const char *text) {
+    static const nodis_color its_own = {0};
+    lab_check(nodis_textview_append(view, text, its_own));
+}
+
+void lab_write_piece(nodis_node *view, const lab_text *all, const char *piece) {
+    append(view, piece);
+    fit_height(view, all);
+}
+
+/* (Whether a byte is none of a character is sure only now: then the text is written again without it.) */
+void lab_end_writing(nodis_node *view, const lab_text *all) {
+    char *clean = lab_clean_text(lab_text_of(all));
+    if (!clean) lab_check(NODIS_ERR_NOMEM);
+    else if (strcmp(clean, lab_text_of(all))) lab_check(nodis_textview_set_text(view, clean));
+    if (all->n && all->s[all->n - 1] != '\n') append(view, "\n");
     free(clean);
 }
 
-static void on_touch(nodis_event *ev, void *user) {
-    lab_outcome *o = user;
-    (void)ev;
-    o->is_held = o->busy != NULL;
+/* what the model writes goes on so */
+static void write_on(lab_outcome *o, const char *piece) {
+    if (!o->text) o->text = lab_node(o->card.body, "textview");
+    lab_text_add(&o->written, piece, strlen(piece));
+    lab_write_piece(o->text, &o->written, piece);
 }
 
-static void show_text(lab_outcome *o, const char *text) {
-    static const nodis_event_type touches[] = {NODIS_EVENT_TYPE_SCROLL, NODIS_EVENT_TYPE_MOUSE_DOWN,
-                                               NODIS_EVENT_TYPE_KEY_DOWN};
-    size_t i;
-    if (!o->text) {
+/* All that it has written is there. The last pieces may not have come before; and what a server writes in the end is
+ * all of its text, which can be another one than its pieces. */
+static void end_text(lab_outcome *o, const char *text) {
+    size_t n = o->written.n;
+    if (n && strncmp(text, lab_text_of(&o->written), n)) {
+        lab_text_free(&o->written);
+        lab_check(nodis_textview_clear(o->text));
+        n = 0;
+    }
+    if (!o->text) { /* (it comes all at once: it shows from its start) */
         o->text = lab_node(o->card.body, "textview");
-        for (i = 0; i < sizeof touches / sizeof *touches; i++)
-            lab_check(nodis_node_add_handler(o->text, touches[i], on_touch, o));
+        lab_check(nodis_node_set_bool(o->text, "follow", 0));
     }
-    lab_show_text(o->text, text);
-}
-
-/* Show the end of what is written so far. Each time all that the view has is replaced, which would take a user who
- * reads or selects in it away from there. */
-static void show_end(lab_outcome *o) {
-    const char *all = lab_text_of(&o->written), *p = all, *line;
-    if (o->is_held) return;
-    if (o->written.n > MOST_WRITING) {
-        p = all + o->written.n - MOST_WRITING;
-        line = strchr(p, '\n');
-        if (line) p = line + 1;
-        while ((*p & 0xc0) == 0x80) p++; /* (not from the middle of a character) */
-    }
-    show_text(o, p);
+    if (text[n]) write_on(o, text + n);
 }
 
 lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *command) {
@@ -178,9 +181,7 @@ static void show_phase(lab_outcome *o, const char *phase) {
 
 void lab_outcome_go_on(lab_outcome *o, const char *phase, const char *more) {
     show_phase(o, phase);
-    if (!*more) return;
-    lab_text_add(&o->written, more, strlen(more));
-    show_end(o);
+    if (*more) write_on(o, more);
 }
 
 /* -------------------------------------------------------------- its images */
@@ -307,12 +308,8 @@ void lab_outcome_end(lab_outcome *o, const char *error, const lab_result *x) {
     if (x->file_count && x->are_images) add_images(o, x);
     if (x->number_count) add_numbers(o, x);
     if (x->confusion) add_confusion(o, x);
-    if (x->text && *x->text) { /* (all of it, the last pieces too) */
-        lab_text_free(&o->written);
-        lab_text_add(&o->written, x->text, strlen(x->text));
-        show_text(o, x->text);
-    }
-    if (o->text) lab_check(nodis_node_set_bool(o->text, "follow", 0));
+    if (x->text && *x->text) end_text(o, x->text);
+    if (o->text) lab_end_writing(o->text, &o->written);
     if (x->notes) add_notes(o, x->notes);
     if (error) lab_paragraph(o->card.body, error, t->danger_text);
     snprintf(o->job, sizeof o->job, "%s", x->job);

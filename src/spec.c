@@ -777,16 +777,16 @@ static int layer_problem(const lab_spec_layers *l, size_t i, char *why, size_t n
     int k;
     if (x->kind == LAB_LAYER_RES) {
         if (lab_layers_span(l, i) > 1) return 0;
-        snprintf(why, n, "There is no layer in it yet");
+        snprintf(why, n, "%s has no layer in it yet", type->name);
         return -1;
     }
     if (!is_whole(x->number)) {
-        snprintf(why, n, "%s: a whole number, 1 or more", type->number);
+        snprintf(why, n, "%s needs a whole number, 1 or more, for “%s”", type->name, type->number);
         return -1;
     }
     for (k = 0; type->fields[k].type; k++) {
         if (!type->fields[k].initial || x->values[k].text[0]) continue;
-        snprintf(why, n, "%s: a number is needed", type->fields[k].label);
+        snprintf(why, n, "%s needs a number for “%s”", type->name, type->fields[k].label);
         return -1;
     }
     return 0;
@@ -797,7 +797,7 @@ static int option_problem(const lab_spec *s, size_t option, char *why, size_t n)
     const lab_choice *c = lab_options[option].choices;
     while (c && c->value && strcmp(c->value, v->text)) c++;
     if (!c || !c->value || !c->more || c->written[0] || v->more[0]) return 0;
-    snprintf(why, n, "Say which outputs have which loss");
+    snprintf(why, n, "%s: say which outputs have which loss", lab_options[option].label);
     return -1;
 }
 

@@ -25,3 +25,8 @@ int lab_may_add(const char *role) { return is_trainer(role); }
 int lab_may_change(const lab_status *s, const char *role, const char *owner) {
     return is_owner(role) || (is_trainer(role) && !strcmp(owner, s->user));
 }
+
+/* (`role` is "reader" also when it is the login that only reads: then it does not do this either) */
+int lab_may_steer(const lab_status *s, const char *role, const char *owner) {
+    return lab_may_change(s, role, owner) || (*role && s->may_train && !strcmp(owner, s->user));
+}

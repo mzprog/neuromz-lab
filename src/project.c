@@ -100,21 +100,31 @@ static void delete_project(void *user) {
     change(v, "Deleting…", &c, on_deleted);
 }
 
-/* "2 models, 1 dataset, 3 jobs, 1.5 MiB"; "": nothing is in it */
+/* how many of the project's models are saved versions of others */
+static size_t count_versions(const lab_details *d) {
+    size_t i, versions = 0;
+    for (i = 0; i < d->model_count; i++) versions += d->models[i].is_version != 0;
+    return versions;
+}
+
+/* "2 models (5 with versions), 1 dataset, 3 jobs, 1.5 MiB"; "": nothing is in it */
 static void list_contents(const lab_details *d, char *out, size_t n) {
+    size_t versions = count_versions(d);
     const struct {
         long long count;
         const char *what;
-    } all[] = {{(long long)d->model_count, "model"},
+    } all[] = {{(long long)(d->model_count - versions), "model"},
                {(long long)d->dataset_count, "dataset"},
                {(long long)d->job_count, "job"}};
     char size[48];
     size_t i, used = 0;
     *out = '\0';
-    for (i = 0; i < sizeof all / sizeof all[0]; i++)
+    for (i = 0; i < sizeof all / sizeof all[0]; i++) {
         if (all[i].count)
             used += (size_t)snprintf(out + used, n - used, "%s%lld %s%s", used ? ", " : "", all[i].count, all[i].what,
                                      all[i].count == 1 ? "" : "s");
+        if (!i && versions) used += (size_t)snprintf(out + used, n - used, " (%d with versions)", (int)d->model_count);
+    }
     if (d->usage <= 0) return;
     lab_format_bytes(d->usage, size, sizeof size);
     snprintf(out + used, n - used, "%s%s", used ? ", " : "", size);
@@ -326,11 +336,10 @@ static void show_limits(lab_project_view *v, const lab_details *d) {
 static void show_tabs(lab_project_view *v) {
     const lab_details *d = known(v);
     int64_t selected = 0;
-    size_t i, versions = 0;
+    size_t i;
     for (i = 0; i < LAB_PROJECT_TABS; i++) lab_table_hold(&v->items[i].table);
     if (!d) return;
-    for (i = 0; i < d->model_count; i++) versions += d->models[i].is_version != 0;
-    lab_table_title(v->tab[LAB_ITEMS_MODELS], "Models", d->model_count - versions);
+    lab_table_title(v->tab[LAB_ITEMS_MODELS], "Models", d->model_count - count_versions(d));
     lab_table_title(v->tab[LAB_ITEMS_DATASETS], "Datasets", d->dataset_count);
     lab_table_title(v->tab[LAB_ITEMS_JOBS], "Jobs", d->job_count);
     nodis_node_get_int(v->tabs, "selected", &selected);

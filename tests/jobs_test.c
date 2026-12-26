@@ -166,6 +166,30 @@ static void with_ann(const char *role) {
 static void with_reader(void) { with_ann("reader"); }
 static void with_trainer(void) { with_ann("trainer"); }
 
+/* A job of sam that runs for long, j3, and three that wait: j4 and j5 of ann, who only reads in the project but has a
+ * login that may train, and j6 of sam. */
+static void with_own_jobs(void) {
+    static const char *const slow[] = {"new", "2", "1600", "1600", "1", "--seed", "1", "--name", "slow", NULL};
+    static const char *const before[] = {"-m", "slow", "train", NULL}, *const again[] = {"-m", "xor", "train", NULL};
+    static const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "70", "--batch", "4000",
+                                        "--target-loss", "0", "--device", "cpu", "--detach", NULL};
+    static const char *const predict[] = {"-m", "xor", "predict", "--data", SONGS, "--inputs", "0-1", "--targets", "2",
+                                          "--detach", NULL};
+    const char *const grant[] = {"name", "music", "user", "ann", "role", "reader", NULL};
+    gpu.max_running = 1;
+    with_music();
+    as_admin(&gpu, "projects.grant", grant, NULL, 0);
+    write_table("long.csv", 8000, 0);
+    run_in_music(slow);
+    submit(before, "long.csv", after);
+    work_in_music("token = " ANN_TOKEN);
+    run_in_music(predict);
+    run_in_music(predict);
+    work_in_music("token = " TOKEN);
+    submit(again, "songs.csv", after);
+    work_in_music("token = " ANN_TOKEN);
+}
+
 /* ------------------------------------------------------------------ steps */
 
 static void look(void) {}
@@ -784,6 +808,76 @@ static void at_own_job(void) {
     close_window();
 }
 
+/* One who only reads in a project has jobs there, too, and may cancel, retry, pause and resume these: as the program
+ * may with that login. Another user's, or to delete one, the server refuses. */
+static int is_refused(const char *command, const char *id) {
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "jobs", command, id, NULL};
+    int code = 0;
+    char *said = run_program(args, NULL, &code);
+    int is = code != 0 && said;
+    SDL_free(said);
+    return is;
+}
+static int is_owner(const char *id, const char *who) {
+    const lab_job *j = job(id);
+    return j && !strcmp(j->owner, who);
+}
+static void at_own_jobs(void) {
+    static const char *const names[] = {"j4", "j5", NULL};
+    CHECK(!strcmp(app->status->role, "reader") && app->status->may_train && !in_window(page()->prune));
+    CHECK(is_owner("j4", "ann") && is_owner("j6", "sam"));
+    CHECK(menu_button("j4") && part_in(list(), "j5", LAB_TABLE_CHECKBOX) && in_window(list()->all));
+    CHECK(!menu_button("j3") && !menu_button("j6") && !part_in(list(), "j6", LAB_TABLE_CHECKBOX));
+    CHECK(!menu_button("j1") && is_refused("cancel", "j6") && is_refused("pause", "j6") && is_refused("retry", "j1"));
+    select_these(list(), names);
+}
+static void at_own_paused(void) {
+    CHECK(has(page()->changer.outcome, "|2 jobs are paused") && state_is("j4", "paused") && state_is("j5", "paused"));
+    cli_in_music("jobs", "show", "j4", NULL);
+    CHECK(cli_says("paused: `jobs resume j4` lets it start"));
+    cli_in_music("jobs", "resume", "j5", NULL);
+    forget_outcome();
+    open_menu(items(), "j4");
+}
+static void resume_own(void) {
+    CHECK(same_text(menu_texts(), "|Cancel…|Resume")); /* (its place in the queue is not theirs to choose) */
+    pick("Resume");
+}
+static void open_own(void) {
+    CHECK(has(page()->changer.outcome, "|j4 is resumed") && state_is("j4", "queued"));
+    open_job("j4");
+}
+static int is_j4_open(void) { return is_open("j4"); }
+static void cancel_own(void) {
+    CHECK(!strcmp(app->status->job->role, "reader") && in_window(action("Cancel…")) && in_window(action("Pause")));
+    CHECK(!in_window(action("Resume")) && !in_window(action("Start first")) && !in_window(action("Delete…")));
+    activate(action("Cancel…"), SDLK_RETURN);
+}
+static void retry_own(void) {
+    cli_in_music("jobs", "show", "j4", NULL);
+    CHECK(cli_says("cancelled") && in_window(action("Retry")) && !in_window(action("Delete…")));
+    CHECK(is_refused("delete", "j4"));
+    activate(action("Retry"), SDLK_RETURN);
+}
+static void open_their_project(void) {
+    cli_in_music("jobs", "show", "j4", NULL);
+    CHECK(cli_says("queued"));
+    lab_app_open_project(app, "music");
+    lab_check(nodis_node_set_int(app->projects.one.tabs, "selected", LAB_ITEMS_JOBS));
+}
+static int are_their_jobs(void) { return is_laid_out(project_jobs()->view) && row_count(project_jobs()) == 6; }
+static void at_their_jobs(void) {
+    CHECK(part_in(project_jobs(), "j4", LAB_TABLE_MENU) && part_in(project_jobs(), "j5", LAB_TABLE_CHECKBOX));
+    CHECK(!part_in(project_jobs(), "j6", LAB_TABLE_MENU) && !part_in(project_jobs(), "j3", LAB_TABLE_MENU));
+    open_menu(&app->projects.one.items[LAB_ITEMS_JOBS], "j5");
+}
+static void at_their_menu(void) {
+    CHECK(same_text(menu_texts(), "|Cancel…|Pause"));
+    work_in_music("token = " TOKEN);
+    cli_in_music("jobs", "cancel", "j3", NULL);
+    close_window();
+}
+
 static int is_blank(void) { return is_laid_out(page()->message.view); }
 static void at_local(void) {
     CHECK(has(page()->message.view, "|This computer has no jobs|") && in_window(page()->head));
@@ -825,6 +919,11 @@ static const scenario scenarios[] = {
       {are_slow_jobs, at_slow_jobs}, {runs_at_home, at_home_state}}},
     {"reader", with_reader, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_reader}, {is_j3, at_reader_job}}},
+    {"own", with_own_jobs, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, at_own_jobs}, {are_selected, press_pause}, {is_asked, agree},
+      {is_done, at_own_paused}, {is_menu, resume_own}, {is_done, open_own}, {is_j4_open, cancel_own},
+      {is_asked, agree}, {is_j7_cancelled, retry_own}, {is_j7_queued, open_their_project},
+      {are_their_jobs, at_their_jobs}, {is_menu, at_their_menu}}},
     {"trainer", with_trainer, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_trainer}, {is_j1, at_trainer_job}, {is_list, open_j3},
       {is_j3, at_own_job}}},

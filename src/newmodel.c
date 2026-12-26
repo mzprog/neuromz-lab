@@ -17,9 +17,6 @@
 #include <string.h>
 
 #define CHECK_MS 250 /* after the last change */
-#define COMMAND_HEIGHT 62 /* three rows of it, */
-#define COMMAND_LOW 30    /* and one in a page lower than this: */
-#define LOW_PAGE 420
 #define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
 #define MOST_PRESETS (sizeof(((lab_newmodel *)0)->presets) / sizeof(lab_choice) - 1)
@@ -52,7 +49,7 @@ static void show_command(lab_newmodel *p) {
     char *line;
     read_wish(p, &w);
     line = w.command.is_broken ? NULL : lab_spec_line(&w);
-    lab_check(line ? nodis_textview_set_text(p->command, line) : NODIS_ERR_NOMEM);
+    lab_command_box_show(&p->command, line);
     free(line);
     lab_command_free(&w.command);
 }
@@ -90,41 +87,6 @@ static int name_problem(const lab_newmodel *p, char *why, size_t n) {
     return -1;
 }
 
-/* The option that is written at the start of a text: *n gets its length. LAB_OPTION_COUNT: none is. */
-static size_t option_at(const char *text, size_t *n) {
-    size_t i;
-    *n = strcspn(text, " :,;)");
-    for (i = 0; i < LAB_OPTION_COUNT; i++) {
-        const lab_field *f = &lab_options[i];
-        const lab_choice *c;
-        if (*n > 2 && !strncmp(text, f->key, *n) && !f->key[*n]) return i;
-        for (c = !*f->key ? f->choices : NULL; c && c->value; c++)
-            if (*n > 2 && !strncmp(text, c->value, *n) && !c->value[*n]) return i;
-    }
-    return i;
-}
-
-/* An error with the names that the options have in the form: "--lr needs a positive number", "it needs --vocab FILE".
- * An option with a value of its own, "--vocab ascii", is a piece of the command, and stays as it is. */
-static void name_options(const char *error, char *out, size_t n) {
-    const char *at = error;
-    size_t used = 0;
-    *out = '\0';
-    while (*at && used + 1 < n) {
-        size_t length, i = strncmp(at, "--", 2) ? LAB_OPTION_COUNT : option_at(at, &length);
-        size_t stands_for = i < LAB_OPTION_COUNT && at[length] == ' ' ? strspn(at + length + 1, "NFILEDR|") : 0;
-        if (stands_for && !strchr(" :,;)", at[length + 1 + stands_for])) stands_for = 0;
-        if (i == LAB_OPTION_COUNT || (at != error && !stands_for)) {
-            out[used++] = *at++;
-            out[used] = '\0';
-            continue;
-        }
-        snprintf(out + used, n - used, at == error ? "%s" : "'%s'", lab_options[i].label);
-        used += strlen(out + used);
-        at += length + (stands_for ? 1 + stands_for : 0);
-    }
-}
-
 /* Put what is wrong beside what it is about. part LAB_PART_NONE and "": nothing is wrong. */
 static void show_problem(lab_newmodel *p, int part, const char *why) {
     size_t i;
@@ -154,9 +116,9 @@ static void describe(const lab_checked *c, char *out, size_t n) {
 
 /* what is wrong with the model, for one who may not see the part of the form that it is about */
 static void say_where(const lab_newmodel *p, char *out, size_t n) {
-    char where[64] = "", error[sizeof p->checked.error + 200];
+    char where[64] = "", error[sizeof p->checked.error + 8];
     int part = p->checked.part;
-    name_options(p->checked.error, error, sizeof error);
+    snprintf(error, sizeof error, "%s", p->checked.error);
     if (part >= 0 && part < LAB_PART_OPTION) lab_layerform_name(&p->layers, part, where, sizeof where);
     else if (part >= LAB_PART_OPTION && strncmp(error, lab_options[part - LAB_PART_OPTION].label,
                                                 strlen(lab_options[part - LAB_PART_OPTION].label)))
@@ -220,7 +182,6 @@ static void change(lab_newmodel *p);
 
 static void on_checked(const lab_checked *c, void *user) {
     lab_newmodel *p = user;
-    char text[sizeof c->error + 200];
     if (p->timer) return; /* it is another model again */
     if (!c->is_valid && lab_layerform_follow(&p->layers, c->outputs)) {
         change(p);
@@ -230,8 +191,7 @@ static void on_checked(const lab_checked *c, void *user) {
     p->checked = *c;
     p->checked.settings = NULL;
     p->checked.setting_count = 0;
-    name_options(c->error, text, sizeof text);
-    show_problem(p, c->is_valid ? LAB_PART_NONE : c->part, c->is_valid ? "" : text);
+    show_problem(p, c->is_valid ? LAB_PART_NONE : c->part, c->is_valid ? "" : c->error);
     if (c->is_valid) {
         lab_layerform_learn(&p->layers);
         show_defaults(p, c);
@@ -503,13 +463,6 @@ static void build_training(lab_newmodel *p, nodis_node *content, const nodis_the
     }
 }
 
-/* In a low window most of the page is for the form. */
-static void on_resize(nodis_event *ev, void *user) {
-    lab_newmodel *p = user;
-    double height = ev->height < LOW_PAGE ? COMMAND_LOW : COMMAND_HEIGHT;
-    lab_num(p->command, "height", height);
-}
-
 static void build_foot(lab_newmodel *p, nodis_node *page, const nodis_theme *t) {
     nodis_node *foot = lab_node(page, "foot"), *row;
     lab_num(foot, "padding", t->spacing[5]);
@@ -517,12 +470,8 @@ static void build_foot(lab_newmodel *p, nodis_node *page, const nodis_theme *t) 
     lab_num(foot, "padding_bottom", t->spacing[3]);
     lab_num(foot, "gap", t->spacing[2]);
     lab_border(foot, "border_top", t);
-    p->command_title = lab_muted(foot, "The same command in the neuromz program", t);
-    p->command = lab_node(foot, "textview");
-    lab_num(p->command, "height", COMMAND_HEIGHT);
-    lab_check(nodis_node_add_handler(page, NODIS_EVENT_TYPE_RESIZE, on_resize, p));
-    lab_num(p->command, "font_size", t->font_small);
-    lab_check(nodis_node_set_bool(p->command, "follow", 0));
+    lab_command_box_build(&p->command, p->app->win, page, foot, nodis_node_first_child(p->scroll), NULL);
+    lab_str(p->command.title, "text", "The same command in the neuromz program");
     row = lab_row(foot, "row");
     lab_num(row, "gap", t->spacing[2]);
     p->busy = lab_node(row, "spinner");
@@ -578,6 +527,7 @@ void lab_newmodel_free(lab_newmodel *p) {
     if (!nodis_node_parent(p->writing.panel)) nodis_node_free(p->writing.panel);
     if (!nodis_node_parent(p->busy)) nodis_node_free(p->busy);
     if (!nodis_node_parent(p->create)) nodis_node_free(p->create);
+    lab_command_box_free(&p->command);
     lab_spec_free(&p->spec);
     free(p->all_presets);
 }
@@ -591,7 +541,7 @@ void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
         snprintf(p->profile, sizeof p->profile, "%s", s->profile);
         p->is_local = s->local;
         lab_entry_set_default(&p->name, s->local ? "Needed" : "The server gives it one");
-        lab_str(p->command_title, "text", s->local ? "The same command in the neuromz program, in that folder"
+        lab_str(p->command.title, "text", s->local ? "The same command in the neuromz program, in that folder"
                                                    : "The same command in the neuromz program");
         arrange(p);
         change(p);

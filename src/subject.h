@@ -15,7 +15,7 @@ typedef struct lab_subject {
     struct lab_app *app;
     lab_page page;       /* that it is on */
     nodis_node *way;     /* the way back: "Models › xor › Train", with these two buttons */
-    nodis_node *back, *to_model; /* (the second one when it was opened from a model) */
+    nodis_node *back, *to_model; /* (the second one while a model is chosen) */
     lab_entry model, version, file; /* the last one on this computer, in place of the other two */
     lab_chooser models, versions;
     /* The user chose another one: what is known is about that already. */
@@ -24,7 +24,6 @@ typedef struct lab_subject {
     void (*defaults)(const lab_model *m, void *user);
     void *user;
 
-    char from[1024];     /* the model whose page it was opened from; "": from none */
     char chosen[130];    /* NAME or NAME@LABEL; "": the loaded one */
     char current[1024];  /* that one, or the path of the file: what is known is about it */
     char profile[64], project[65];
@@ -64,8 +63,7 @@ void lab_subject_forget(lab_subject *x, const lab_status *s);
 #define LAB_SUBJECT_MODEL 1
 #define LAB_SUBJECT_DATASETS 2
 int lab_subject_learn(lab_subject *x, const lab_status *s);
-/* It is this model now (NAME, NAME@LABEL, or the path of a file), whose page it was opened from; "": it was opened from
- * none, and the model stays. */
+/* It is this model now (NAME, NAME@LABEL, or the path of a file); "": it stays as it is. */
 void lab_subject_choose(lab_subject *x, const char *model);
 
 #endif /* LAB_SUBJECT_H */

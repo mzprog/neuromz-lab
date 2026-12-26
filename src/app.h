@@ -65,7 +65,8 @@ nodis_status lab_app_run(lab_app *app);
 /* (NULL is allowed) */
 void lab_app_free(lab_app *app);
 
-/* The window's least size, in logical pixels: nothing is cut in it, on any page. The user cannot make it smaller. */
+/* The window's least size, in logical pixels: nothing is cut in it, on any page, but on a screen that
+ * is lower. The user cannot make it smaller. */
 void lab_app_min_size(const lab_app *app, double *width, double *height);
 
 /* Go to a page. */

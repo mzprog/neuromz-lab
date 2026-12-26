@@ -184,7 +184,8 @@ typedef struct session {
     int over, works;         /* the errand has ended, */
     char outcome[1200];      /* and what the test found, or why the others failed */
     long long done, size;    /* how far the download or the upload is, */
-    unsigned long long reported; /* and when the UI was told last */
+    unsigned long long reported; /* and when the UI was told last; */
+    int is_posted;           /* or it will be told soon, with all that is new by then */
     lab_status *next;        /* the newest status, not delivered yet */
 
     /* the thread's own */
@@ -911,11 +912,13 @@ static int report_sending(const lab_sent *s, void *user) {
 /* on the thread of a training here */
 static int report_running(const lab_local_run *run, void *user) {
     session *n = user;
-    int stop;
+    lab_local_run *now = &n->errand.attempt->run_now;
+    int stop, is_other;
     SDL_LockMutex(n->mutex);
-    n->errand.attempt->run_now = *run;
+    is_other = strcmp(run->live.phase, now->live.phase) || strcmp(run->log, now->log);
+    *now = *run;
     stop = n->stop;
-    if (!stop && lab_clock() >= n->reported + PROGRESS_MS) {
+    if (!stop && (is_other || lab_clock() >= n->reported + PROGRESS_MS)) {
         n->reported = lab_clock();
         nodis_window_post(n->win, deliver_trained, n->backend);
     }
@@ -945,7 +948,8 @@ static void deliver_runnable(void *user);
 static void deliver_run(void *user);
 static void deliver_talk(void *user);
 
-/* on the thread of a run */
+/* On the thread of a run. All of it gets to the UI, however long it takes until the next report: what comes before the
+ * UI has taken the last one goes with that. */
 static int report_run(const char *phase, const char *piece, size_t n, void *user) {
     session *s = user;
     trip *x = s->errand.trip;
@@ -955,10 +959,8 @@ static int report_run(const char *phase, const char *piece, size_t n, void *user
     if (is_other) snprintf(x->phase, sizeof x->phase, "%s", phase);
     if (n) lab_text_add(&x->more, piece, n);
     stop = s->stop;
-    if (!stop && (is_other || n) && lab_clock() >= s->reported + PROGRESS_MS) {
-        s->reported = lab_clock();
-        nodis_window_post(s->win, deliver_run, s->backend);
-    }
+    if (!stop && (is_other || n) && !s->is_posted)
+        s->is_posted = nodis_window_post(s->win, deliver_run, s->backend) == NODIS_OK;
     stop = stop || s->halt;
     SDL_UnlockMutex(s->mutex);
     return stop;
@@ -1901,6 +1903,7 @@ static void deliver_run(void *user) {
     memcpy(phase, n->errand.trip->phase, sizeof phase);
     more = n->errand.trip->more;
     memset(&n->errand.trip->more, 0, sizeof more);
+    n->is_posted = 0;
     SDL_UnlockMutex(n->mutex);
     b->phase_fn(phase, lab_text_of(&more), b->ran_user);
     lab_text_free(&more);

@@ -20,6 +20,27 @@
 #define LONG_LABEL "have-the-longest-1"
 #define LONG_PROJECT "a-project-with-a-name-that-is-as-long-as-a-name-of-one-can-be-12"
 
+/* ------------------------------------------------- a low display, or one with another scale */
+
+static float display_scale = 1;
+static int display_height = 768;
+#ifndef _WIN32
+/* in the place of SDL's, which say so much for the display that is none */
+float SDL_GetWindowDisplayScale(SDL_Window *window) { return (void)window, display_scale; }
+bool SDL_GetDisplayUsableBounds(SDL_DisplayID display, SDL_Rect *area) {
+    const SDL_Rect all = {0, 0, 1024, display_height};
+    (void)display;
+    *area = all;
+    return true;
+}
+#endif
+/* what Lab's window has: so many of its pixels are one of the layout's */
+static double scale(void) {
+    float now = 0;
+    CHECK(nodis_window_scale(app->win, &now) == NODIS_OK && now == display_scale);
+    return now;
+}
+
 /* ----------------------------------------------------------------- checks */
 
 static int overlap(nodis_rect a, nodis_rect b) {
@@ -79,7 +100,8 @@ static void shrink(void) {
 }
 static int is_least(void) {
     nodis_rect root = nodis_node_rect(nodis_window_root(app->win));
-    return least_w > 0 && fabs(root.w - ceil(least_w)) < 1 && fabs(root.h - ceil(least_h)) < 1;
+    double k = scale();
+    return least_w > 0 && fabs(root.w - ceil(k * least_w)) <= k && fabs(root.h - ceil(k * least_h)) <= k;
 }
 
 /* the pages in turn, first beside the whole side menu, then beside the narrow one */
@@ -105,6 +127,34 @@ static void go_home(void) {
     lab_app_show(app, LAB_PAGE_HOME);
 }
 static int is_expanded(void) { return app->pages.current == LAB_PAGE_HOME && !app->sidemenu.collapsed; }
+
+/* A window that is too low for the side menu: its pages scroll, and the one that shows is in view. */
+static nodis_node *entry(lab_page p) { return app->sidemenu.entries[p].button; }
+static int is_in_menu(const nodis_node *n) {
+    nodis_rect r = nodis_node_rect(n);
+    return r.h > 0 && is_in(nodis_node_rect(app->sidemenu.scroll), r, 0);
+}
+static void at_low_menu(void) {
+    nodis_rect menu = nodis_node_rect(app->sidemenu.bar), toggle = nodis_node_rect(app->sidemenu.toggle);
+    CHECK(least_h * scale() == display_height); /* (it is lower than Lab wants, and the window fits on it) */
+    CHECK(is_in_menu(entry(LAB_PAGE_HOME)) && !is_in_menu(entry(LAB_PAGE_RUN)));
+    CHECK(is_in(menu, toggle, 0) && !overlap(nodis_node_rect(app->sidemenu.scroll), toggle));
+    turn_wheel(app->sidemenu.scroll, -4);
+}
+static int is_menu_down(void) { return is_in_menu(entry(LAB_PAGE_RUN)); }
+static void open_by_menu(void) {
+    CHECK(!is_in_menu(entry(LAB_PAGE_HOME)));
+    click(entry(LAB_PAGE_RUN));
+}
+static int is_run_page(void) {
+    static int laid_out;
+    return app->pages.current == LAB_PAGE_RUN && laid_out++ > 3;
+}
+static void leave_by_code(void) { /* (as a link on a page does) */
+    CHECK(is_menu_down());
+    lab_app_show(app, LAB_PAGE_HOME);
+}
+static int is_home_in_menu(void) { return is_in_menu(entry(LAB_PAGE_HOME)); }
 
 /* the width is that of the page that needs the most: one pixel less and it would be cut */
 static int is_form_seen(void) { return nodis_node_rect(app->settings.form).w > 0 && is_least(); }
@@ -506,6 +556,47 @@ static void run_it(void) { activate(runner()->start, SDLK_RETURN); }
 static int is_run(void) {
     return !runner()->running && runner()->results.count == 1 && in_window(runner()->results.all[0]->card.title);
 }
+/* The command is longer than a line: all of its lines show in its box. */
+static void type_much(void) {
+    write_in(runner()->given, "0.123456789 0.123456789 0.123456789 0.123456789");
+}
+static int is_much(void) {
+    static int laid_out;
+    if (!runner()->subject.knows_model || !strstr(runner()->command.line, "predict 0.123456789 0.123456789 ")) return 0;
+    return laid_out++ > 3;
+}
+static double rows_of_command(void) {
+    double width, height, row, k = scale();
+    nodis_rect box = nodis_node_rect(runner()->command.text);
+    const nodis_theme *t = theme;
+    nodis_window_measure_text(app->win, "x", t->font_small, NULL, "mono", 0, &width, &row);
+    nodis_window_measure_text(app->win, runner()->command.line, t->font_small, NULL, "mono",
+                              box.w / k - 2 * (double)t->spacing[2], &width, &height);
+    CHECK(fabs(box.h / k - height - 2 * (double)t->spacing[2]) <= 1);
+    return height / row;
+}
+static void at_low_command(void) {
+    CHECK(rows_of_command() > 1.9 && nodis_node_parent(runner()->command.box) == runner()->content);
+    CHECK(nodis_node_scroll_into_view(runner()->command.text) == NODIS_OK);
+}
+static int is_command_in_view(void) {
+    nodis_rect r = nodis_node_rect(runner()->command.text), view = nodis_node_rect(runner()->scroll);
+    return is_in(view, r, 0) || (r.y <= view.y + 1 && r.y + r.h >= view.y + view.h - 1); /* (or it fills it) */
+}
+static void enlarge(void) {
+    look();
+    resize_window((int)(1280 * scale()), (int)(760 * scale()));
+}
+static int is_large(void) {
+    static int laid_out;
+    return nodis_node_rect(nodis_window_root(app->win)).w == 1280 * scale() && laid_out++ > 3;
+}
+static void at_large(void) {
+    CHECK(rows_of_command() > 0.9 && nodis_node_parent(runner()->command.box) != runner()->content);
+    CHECK(is_in_menu(entry(LAB_PAGE_HOME)) && is_in_menu(entry(LAB_PAGE_RUN)));
+    look();
+    close_window();
+}
 static void at_result(void) {
     look();
     CHECK(has(runner()->results.all[0]->card.title, LONG_MODEL));
@@ -550,6 +641,15 @@ static void with_long_model(void) {
     cli_run(train);
     in_dir(state, sizeof state, "client.state");
     CHECK(write_private(state, LONG_NAME " = music\n") == 0);
+}
+static void with_scale(void) {
+    display_scale = 2;
+    display_height = 712; /* (of 768, without the system's bar) */
+    with_long_model();
+}
+static void with_low_display(void) {
+    display_height = 304;
+    with_long_model();
 }
 /* the same with a plan of two stages, j2 and j3, a prediction, j4, and a ranking, j5 */
 static void with_long_jobs(void) {
@@ -615,6 +715,12 @@ static const scenario scenarios[] = {
     {"run", with_long_model, LONG_MS, LONG_MS,
      {{connected, shrink}, {is_least, show_models}, {is_model_list, show_runner}, {is_runner, run_it},
       {is_run, at_result}, {is_about_data, at_data}, {is_runner_wide, look}, {is_about_data, close_window}}},
+#define LOW \
+    {{connected, shrink}, {is_least, at_low_menu}, {is_menu_down, open_by_menu}, {is_run_page, leave_by_code}, \
+     {is_home_in_menu, show_runner}, {is_runner, type_much}, {is_much, at_low_command}, \
+     {is_command_in_view, enlarge}, {is_large, at_large}}
+    {"low", with_low_display, LONG_MS, LONG_MS, LOW},
+    {"low-scaled", with_scale, LONG_MS, LONG_MS, LOW},
     {"connecting", with_silent_long, LONG_MS, LONG_MS,
      {{connecting, shrink}, {is_least, look_at_all}, {all_seen, close_window}}},
     {"unreached", with_nobody, LONG_MS, LONG_MS,

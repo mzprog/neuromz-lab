@@ -416,6 +416,8 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   ones, and no function tells the scale between them.
 - **Steps:** a scroll with a column higher than it; show its last child from a click on a button outside of it.
 - **Blocking:** no. Lab takes the scale from a node whose "height" it has set, by that node's rectangle.
+- **Fixed in Nodis:** 40e6465, nodis_node_scroll_into_view shows any node, and fa99730, nodis_window_scale tells the
+  scale. Resolved: a run scrolls to its results with the first; Lab works out no offset and no scale of its own.
 
 ## 34. The last line of a textview cannot go on
 
@@ -429,3 +431,5 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** set the text "a" and scroll up, then set "a" with more after it.
 - **Blocking:** no. Lab replaces the last 64 KiB for each piece, until the user scrolls, clicks or presses a key in the
   text: then it stays as it is until the model is done.
+- **Fixed in Nodis:** 6890a07, nodis_textview_append goes on in the last line, and a "\n" ends one. Resolved: Lab
+  appends each piece as it comes, and the scroll position and the selection stay.

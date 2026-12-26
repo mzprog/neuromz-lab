@@ -198,32 +198,10 @@ static int find_part(checker *k) {
     return first == layers - 1 ? before_the_last(k, first) : LAB_PART_NONE;
 }
 
-/* take `piece`, and what follows it up to `end`, out of a text */
-static void cut(char *text, const char *piece, const char *end) {
-    char *from = strstr(text, piece), *to = from ? strstr(from, end) : NULL;
-    if (to) memmove(from, to + strlen(end), strlen(to + strlen(end)) + 1);
-}
-
-/* the library's words, for one who sees the part that they are about */
+/* (the library's words, as they are) */
 static void put_error(checker *k, int part) {
-    const lab_command *c = &k->command;
-    char text[sizeof k->error], *at = text;
-    size_t i;
-    snprintf(text, sizeof text, "%s", k->error);
-    text[strcspn(text, "\n")] = '\0';
-    cut(text, " (see `help", ")");
-    if (!strncmp(at, "new: ", 5)) at += 5;
-    for (i = 0; i < c->count; i++) {
-        size_t n = strlen(c->args[i]);
-        const char *said = at + (*at == '\'');
-        if (c->parts[i] != part || part >= LAB_PART_OPTION || !n || strncmp(said, c->args[i], n)) continue;
-        if (!strncmp(said + n, *at == '\'' ? "': " : ": ", *at == '\'' ? 3 : 2)) at += n + (*at == '\'' ? 4 : 2);
-        else if (!strncmp(said + n, " (", 2) && strstr(said, "): ")) at = strstr(at, "): ") + 3;
-        break;
-    }
-    if (*at >= 'a' && *at <= 'z') *at = (char)(*at - 'a' + 'A');
     k->out->part = part;
-    snprintf(k->out->error, sizeof k->out->error, "%s", at);
+    snprintf(k->out->error, sizeof k->out->error, "%s", k->error);
 }
 
 /* how many outputs the library wants, when the error is that they are not the vocabulary's; else 0 */

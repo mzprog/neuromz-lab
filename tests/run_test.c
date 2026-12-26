@@ -111,7 +111,7 @@ static int is_done(void) { return are_deeds_done() && is_checked(); }
 static int may_run(void) {
     return in_window(page()->start) && !(nodis_node_state(page()->start) & NODIS_STATE_DISABLED);
 }
-static void copy_command(void) { copy_text(page()->command); }
+static void copy_command(void) { copy_text(page()->command.text); }
 static void press_run(void) { activate(page()->start, SDLK_RETURN); }
 static int is_running(void) { return page()->running != NULL; }
 static int is_over(void) {
@@ -446,38 +446,77 @@ static int has_place(const nodis_node *n) {
 static int is_writing(void) {
     return is_running() && last()->text && last()->written.n > 2000 && has_place(last()->text);
 }
-/* The user scrolls up in it: it stays there while more is written. */
-static size_t held_lines, held_bytes;
+/* The user scrolls up in it, and selects a line: both stay while more is written under that. */
+static char line_there[sizeof copied];
+static size_t bytes_then;
 static void scroll_up(void) {
-    CHECK(in_window(last()->text) && !last()->is_held);
+    CHECK(in_window(last()->text));
     turn_wheel(last()->text, 2);
 }
-static int is_held(void) {
-    if (!is_running() || !last()->is_held) return 0;
-    if (!held_bytes) {
-        held_bytes = last()->written.n;
-        lab_check(nodis_textview_get_line_count(last()->text, &held_lines));
-    }
-    return last()->written.n > held_bytes + 500;
+static int is_scrolled(void) {
+    static int laid_out;
+    return laid_out++ > 3;
 }
-static void at_held(void) {
-    size_t shown = 0;
-    lab_check(nodis_textview_get_line_count(last()->text, &shown));
-    CHECK(shown == held_lines);
+static void select_line(void) {
+    nodis_rect r = nodis_node_rect(last()->text);
+    SDL_SetClipboardText("");
+    click_at(r.x + 30, r.y + r.h / 2, 3, SDL_KMOD_NONE);
+    press_with(SDLK_C, SDL_KMOD_CTRL);
+}
+static void keep_line(void) {
+    memcpy(line_there, copied, sizeof copied);
+    bytes_then = last()->written.n;
+}
+static int is_more_written(void) { return is_running() && last()->written.n > bytes_then + 500; }
+static void copy_line(void) {
+    SDL_SetClipboardText("");
+    press_with(SDLK_C, SDL_KMOD_CTRL);
+}
+static void at_same_line(void) {
+    CHECK(same_text(copied, line_there));
+    select_line();
 }
 static void press_stop(void) {
-    if (held_bytes) at_held();
+    if (line_there[0]) CHECK(same_text(copied, line_there));
     CHECK(in_window(page()->stop) && !in_window(page()->start) && in_window(last()->busy));
     activate(page()->stop, SDLK_RETURN);
 }
+/* All of it shows, in its lines: none ended where a piece did. */
 static void at_stopped(void) {
+    const char *all = lab_text_of(&last()->written), *at;
+    size_t shown = 0, count = last()->written.n && all[last()->written.n - 1] != '\n';
     CHECK(has(page()->outcome, "Stopped") && has(last()->time, "Stopped after") && last()->text && may_run());
-    CHECK(!strncmp(last()->written.s, "The rain", 8));
-    if (held_bytes) { /* now all of it shows */
-        size_t shown = 0;
-        lab_check(nodis_textview_get_line_count(last()->text, &shown));
-        CHECK(shown > held_lines);
+    CHECK(!strncmp(all, "The rain", 8));
+    for (at = all; (at = strchr(at, '\n')) != NULL; at++) count++;
+    lab_check(nodis_textview_get_line_count(last()->text, &shown));
+    printf("%d bytes in %d lines\n", (int)last()->written.n, (int)shown);
+    CHECK(shown == count);
+    close_window();
+}
+
+/* Pieces that end within a character, or have what is none; and a text that goes on after its first one. */
+static nodis_node *view;
+static void write_pieces(void) {
+    static const char said[] = "a \xc3\xa9\n\n\xe2\x82\xac \xf0\x9f\x98\x80 b\xff c";
+    static lab_text all; /* (its bytes are the test's until it ends) */
+    char piece[2] = "";
+    size_t i;
+    lab_app_show(app, LAB_PAGE_RUN);
+    view = lab_node(page()->content, "textview");
+    for (i = 0; said[i]; i++) {
+        piece[0] = said[i];
+        lab_text_add(&all, piece, 1);
+        lab_write_piece(view, &all, piece);
     }
+    lab_end_writing(view, &all);
+    lab_text_free(&all);
+    lab_check(nodis_textview_append(view, "another", (nodis_color){0, 0, 0, 0}));
+    copy_text(view);
+}
+static void at_pieces(void) {
+    size_t count = 0;
+    CHECK(same_text(copied, "a \xc3\xa9\n\n\xe2\x82\xac \xf0\x9f\x98\x80 b\xef\xbf\xbd c\nanother"));
+    CHECK(nodis_textview_get_line_count(view, &count) == NODIS_OK && count == 4);
     close_window();
 }
 
@@ -641,6 +680,8 @@ static int are_all_wrong(void) {
         break;
     case 1:
         if (strcmp(page()->subject.current, m->model) || !page()->subject.knows_model || !is_checked()) return 0;
+        snprintf(text, sizeof text, "|Models|›|%s|›|Run", m->model); /* (it was opened from lab.a) */
+        CHECK(has(page()->subject.way, text));
         start_deeds(m->deeds);
         break;
     case 2:
@@ -718,6 +759,7 @@ static void at_no_model(void) {
 static int is_a(void) { return !strcmp(page()->subject.current, "lab.a") && is_checked(); }
 DEEDS(short_deeds, {GIVEN, "", "The rain"}, {TYPE, "Seed", "6"});
 static void at_a(void) {
+    CHECK(has(page()->subject.way, "|Models|›|lab.a|›|Run")); /* (the way has the model that is chosen now) */
     /* (what the model keeps shows) */
     CHECK(says(field_of("Length")->control, "placeholder", "50"));
     CHECK(says(field_of("Temperature")->control, "placeholder", "0.9"));
@@ -732,6 +774,7 @@ static void choose_v1(void) {
 static int is_v1(void) { return !strcmp(page()->subject.current, "lab.a@v1") && is_checked(); }
 static int are_two(void) { return !is_running() && page()->results.count == 2; }
 static void at_two(void) {
+    CHECK(has(page()->subject.way, "|Models|›|lab.a@v1|›|Run"));
     const lab_results *r = &page()->results;
     CHECK(has(r->all[0]->card.title, "lab.a@v1 · Write text") && has(r->all[1]->card.title, "lab.a · Write text"));
     CHECK(has(r->all[0]->card.panel, "neuromz -m lab.a@v1 generate 'The rain' --seed 6"));
@@ -741,6 +784,7 @@ static void at_two(void) {
 /* Another model, that runs in other ways; the results stay, until they are removed. */
 static int is_b(void) { return !strcmp(page()->subject.current, "lab.b") && is_checked(); }
 static void at_b(void) {
+    CHECK(has(page()->subject.way, "|Models|›|lab.b|›|Run"));
     CHECK(!in_window(page()->radios[LAB_WAY_WRITE]) && in_window(page()->radios[LAB_WAY_NUMBERS]));
     CHECK(!in_window(page()->talk.card.panel) && !in_window(page()->options[lab_run_find("--length")].view));
     CHECK(page()->results.count == 2);
@@ -850,7 +894,10 @@ int main(int argc, char **argv) {
           {are_all_said, at_talk}, {is_text_copied, end_talk}, {is_over, copy_result}, {is_text_copied, at_talk_end}}},
         {"stop", with_writer, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_long}, {is_done, start_run},
-          {is_writing, scroll_up}, {is_held, press_stop}, {is_over, at_stopped}}},
+          {is_writing, scroll_up}, {is_scrolled, select_line}, {is_text_copied, keep_line},
+          {is_more_written, copy_line}, {is_text_copied, at_same_line}, {is_text_copied, press_stop},
+          {is_over, at_stopped}}},
+        {"pieces", with_local, LONG_MS, LONG_MS, {{connected, write_pieces}, {is_text_copied, at_pieces}}},
         {"follow", with_busy_server, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_queue}, {is_done, start_run},
           {is_queued, press_stop}, {is_over, at_let_go}, {is_job, at_job}}},
@@ -873,7 +920,9 @@ int main(int argc, char **argv) {
           {are_all_said, at_talk}, {is_text_copied, end_talk}, {is_over, copy_result}, {is_text_copied, at_talk_end}}},
         {"local-stop", with_local_writer, LONG_MS, LONG_MS,
          {{connected, open_file}, {is_model, open_page}, {is_page, type_long}, {is_done, start_run},
-          {is_writing, scroll_up}, {is_held, press_stop}, {is_over, at_stopped}}},
+          {is_writing, scroll_up}, {is_scrolled, select_line}, {is_text_copied, keep_line},
+          {is_more_written, copy_line}, {is_text_copied, at_same_line}, {is_text_copied, press_stop},
+          {is_over, at_stopped}}},
     };
     int code;
     scenario_name = argc > 1 ? argv[1] : "";

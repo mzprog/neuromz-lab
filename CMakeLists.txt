@@ -85,7 +85,7 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
                            src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
-                           src/entry.c src/layerform.c src/newmodel.c src/chooser.c
+                           src/entry.c src/layerform.c src/newmodel.c src/chooser.c src/commandbox.c
                            src/sourcelist.c src/subject.c src/trainform.c src/train.c
                            src/runform.c src/results.c src/talkview.c src/run.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
@@ -211,11 +211,11 @@ foreach(s files parts dataset validations copy names columns windows text versio
   list(APPEND LAB_TESTS train-${s})
 endforeach()
 foreach(s write several names about chat draw image numbers classes rows sample file dataset test table digits noise
-          stop follow wrong reader choose switch local local-chat local-stop)
+          stop pieces follow wrong reader choose switch local local-chat local-stop)
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()
-foreach(s list actions prune running output plan steps states many reader trainer local)
+foreach(s list actions prune running output plan steps states many reader own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
 endforeach()
@@ -233,7 +233,11 @@ foreach(s edit add password save cancel login discard delete missing wrong-passw
                                       ${LAB_TEST_DIR}/settings-${s})
   list(APPEND LAB_TESTS settings-${s})
 endforeach()
-foreach(s connected projects models newmodel train run jobs connecting unreached refused wrong-password broken password
+if(NOT WIN32) # (they have another display in the place of SDL's functions)
+  set(_low low low-scaled)
+endif()
+foreach(s connected projects models newmodel train run jobs ${_low}
+          connecting unreached refused wrong-password broken password
           local)
   add_test(NAME size-${s} COMMAND size_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/size-${s})
   list(APPEND LAB_TESTS size-${s})

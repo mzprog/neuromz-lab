@@ -6,6 +6,7 @@
 #include "backend/status.h"
 #include "backend/training.h"
 #include "card.h"
+#include "commandbox.h"
 #include "entry.h"
 #include "sourcelist.h"
 #include "subject.h"
@@ -23,12 +24,13 @@ typedef struct lab_train {
     lab_card here;       /* the training on this computer, from its start on: */
     nodis_node *live;    /* how far it is, */
     nodis_node *log, *result, *stop;
+    char logged[sizeof((lab_local_run *)0)->log]; /* what that has */
 
     lab_sourcelist data, validation;
     nodis_node *sections[LAB_TRAIN_SECTIONS]; /* they open */
     lab_entry options[LAB_TRAIN_COUNT];
 
-    nodis_node *command_title, *command;
+    lab_command_box command;
     nodis_node *bar;     /* of the files that are sent */
     nodis_node *busy, *outcome, *cancel;
     nodis_node *start;   /* while the user may train */
@@ -52,8 +54,8 @@ void lab_train_free(lab_train *p);
 void lab_train_show(lab_train *p, const lab_status *s);
 /* The page comes to the front. */
 void lab_train_open(lab_train *p);
-/* It is about this model now (NAME, NAME@LABEL, or the path of a file), whose page it was opened from; "": it was
- * opened from none, and the model stays. */
+/* It is about this model now (NAME, NAME@LABEL, or the path of a file); "": the page is opened from the side menu, and
+ * the model stays. */
 void lab_train_choose(lab_train *p, const char *model);
 
 #endif /* LAB_TRAIN_H */

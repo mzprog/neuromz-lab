@@ -19,7 +19,6 @@ typedef struct lab_outcome {
     lab_text written;
     char job[32];
     unsigned long long since;
-    int is_held;         /* the user reads what is written so far: it stays as it is until the end */
     lab_written *images; /* that are still to load: the page has to show for it */
     nodis_node **places; /* one for each */
     size_t image_count;
@@ -45,7 +44,10 @@ void lab_outcome_end(lab_outcome *o, const char *error, const lab_result *result
 void lab_results_open(lab_results *r);
 /* a copy of a text in which every byte that is none of a character is replaced, to free; NULL: no memory */
 char *lab_clean_text(const char *text);
-/* Show a text in this textview, which gets as high as it needs, up to a limit. */
-void lab_show_text(nodis_node *view, const char *text);
+/* A text that comes piece by piece shows in this textview, which gets as high as it needs, up to a limit: the piece,
+ * which can also end within a character, was added to `all`. */
+void lab_write_piece(nodis_node *view, const lab_text *all, const char *piece);
+/* That was all of it. */
+void lab_end_writing(nodis_node *view, const lab_text *all);
 
 #endif /* LAB_RESULTS_H */

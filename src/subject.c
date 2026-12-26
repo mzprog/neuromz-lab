@@ -77,6 +77,43 @@ char *lab_subject_command(const lab_subject *x, const char *word, const lab_comm
     return lab_command_line(s && strcmp(s->profile, s->default_profile) ? s->profile : "", model, word, c);
 }
 
+/* ------------------------------------------------------------ the way back */
+
+static void on_back(nodis_event *ev, void *user) {
+    lab_subject *x = user;
+    (void)ev;
+    lab_app_show_top(x->app, LAB_PAGE_MODELS);
+}
+
+static void on_to_model(nodis_event *ev, void *user) {
+    lab_subject *x = user;
+    char model[sizeof x->current], folder[sizeof x->current];
+    const char *name;
+    (void)ev;
+    snprintf(model, sizeof model, "%s", x->current); /* (to show its page may change that) */
+    name = split(x, model, folder, sizeof folder);
+    if (x->is_local) lab_app_open_file(x->app, folder, name);
+    else lab_app_open_model(x->app, model);
+}
+
+/* The way has the model that is chosen now, "Models › xor › Train"; without one it is "Models › Train". */
+static void show_model(lab_subject *x) {
+    const nodis_theme *t = nodis_window_theme(x->app->win);
+    char folder[sizeof x->current];
+    const char *name = split(x, x->current, folder, sizeof folder);
+    if (x->to_model && *name) { /* (it may have the focus) */
+        lab_str(x->to_model, "text", name);
+        return;
+    }
+    if (x->back && !x->to_model && !*name) return;
+    lab_clear(x->way);
+    x->back = lab_step(x->way, lab_page_title(LAB_PAGE_MODELS), t);
+    lab_on_click(x->back, on_back, x);
+    x->to_model = *name ? lab_step(x->way, name, t) : NULL;
+    if (x->to_model) lab_on_click(x->to_model, on_to_model, x);
+    lab_label(x->way, lab_page_title(x->page));
+}
+
 /* --------------------------------------------------- what the server tells */
 
 /* Offer the models of the project, and the versions of the one that is chosen. */
@@ -141,6 +178,7 @@ static int forget_model(lab_subject *x) {
     lab_subject_name(x, now, sizeof now);
     if (!strcmp(now, x->current)) return 0;
     snprintf(x->current, sizeof x->current, "%s", now);
+    show_model(x);
     x->knows_model = 0;
     x->refusal[0] = '\0';
     lab_app_follow(x->app);
@@ -182,35 +220,6 @@ static void on_version(void *user) {
 
 static void on_file(void *user) { change_model(user); }
 
-/* ------------------------------------------------------------ the way back */
-
-static void on_back(nodis_event *ev, void *user) {
-    lab_subject *x = user;
-    (void)ev;
-    lab_app_show_top(x->app, LAB_PAGE_MODELS);
-}
-
-static void on_to_model(nodis_event *ev, void *user) {
-    lab_subject *x = user;
-    char folder[sizeof x->from];
-    const char *name = split(x, x->from, folder, sizeof folder);
-    (void)ev;
-    if (x->is_local) lab_app_open_file(x->app, folder, name);
-    else lab_app_open_model(x->app, x->from);
-}
-
-/* "Models › Train", or from a model's page "Models › xor › Train" */
-static void show_way(lab_subject *x) {
-    const nodis_theme *t = nodis_window_theme(x->app->win);
-    char folder[sizeof x->from];
-    lab_clear(x->way);
-    x->back = lab_step(x->way, lab_page_title(LAB_PAGE_MODELS), t);
-    lab_on_click(x->back, on_back, x);
-    x->to_model = x->from[0] ? lab_step(x->way, split(x, x->from, folder, sizeof folder), t) : NULL;
-    if (x->to_model) lab_on_click(x->to_model, on_to_model, x);
-    lab_label(x->way, lab_page_title(x->page));
-}
-
 /* --------------------------------------------------------------- building */
 
 /* Show the fields that a server has, or this computer. */
@@ -237,7 +246,7 @@ void lab_subject_build(lab_subject *x, struct lab_app *app, lab_page page, nodis
     x->models.dropdown = x->model.control;
     x->versions.dropdown = x->version.control;
     arrange(x);
-    show_way(x);
+    show_model(x);
 }
 
 static void free_entry(lab_entry *e) {
@@ -266,17 +275,15 @@ void lab_subject_forget(lab_subject *x, const lab_status *s) {
     snprintf(x->profile, sizeof x->profile, "%s", s->profile);
     snprintf(x->project, sizeof x->project, "%s", s->role_project);
     x->is_local = s->local;
-    x->chosen[0] = x->from[0] = x->current[0] = '\0';
+    x->chosen[0] = x->current[0] = '\0';
     x->knows_model = x->knows_datasets = 0;
     x->refusal[0] = '\0';
     lab_command_free(&x->datasets);
     if (was_local != x->is_local) arrange(x);
-    show_way(x);
+    show_model(x);
 }
 
 void lab_subject_choose(lab_subject *x, const char *model) {
-    snprintf(x->from, sizeof x->from, "%s", model);
-    show_way(x);
     if (!*model) return;
     if (x->is_local) lab_entry_set(&x->file, model, "");
     else snprintf(x->chosen, sizeof x->chosen, "%s", model);

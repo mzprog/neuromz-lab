@@ -6,6 +6,7 @@
 #include "backend/check.h"
 #include "backend/presets.h"
 #include "backend/status.h"
+#include "commandbox.h"
 #include "entry.h"
 #include "layerform.h"
 #include "spec.h"
@@ -26,7 +27,7 @@ typedef struct lab_newmodel {
     nodis_node *training; /* a section that opens */
     lab_entry options[LAB_OPTION_COUNT];
 
-    nodis_node *command_title, *command;
+    lab_command_box command;
     nodis_node *busy, *outcome; /* what the checks say, */
     nodis_node *create;         /* and the button, while the user may make a model */
 

@@ -75,6 +75,8 @@ void check_page_top(void) {
     nodis_rect area = nodis_node_rect(app->pages.area), r;
     nodis_color color = {0};
     double line = 0, left = 0;
+    float scale = 1;
+    CHECK(nodis_window_scale(app->win, &scale) == NODIS_OK);
     if (strcmp(nodis_node_tag(top), "head")) top = nodis_node_first_child(top); /* (in the view that is open) */
     CHECK(!strcmp(nodis_node_tag(top), "head"));
     r = nodis_node_rect(top);
@@ -84,7 +86,7 @@ void check_page_top(void) {
     nodis_node_get_color(top, "border_color", &color);
     CHECK(line == 1 && !memcmp(&color, &theme->border, sizeof color));
     CHECK(fabs(r.x - area.x) < 1 && fabs(r.y - area.y) < 1 && fabs(r.w - area.w) < 1 && r.h > 30);
-    CHECK(fabs(nodis_node_rect(nodis_node_first_child(top)).x - r.x - left) < 1 && left == theme->spacing[5]);
+    CHECK(fabs(nodis_node_rect(nodis_node_first_child(top)).x - r.x - left * scale) < 1 && left == theme->spacing[5]);
     below = nodis_node_next_sibling(top);
     if (below) CHECK(!strcmp(nodis_node_tag(below), "scroll") && fabs(nodis_node_rect(below).y - r.y - r.h) < 1);
 }

@@ -4,6 +4,9 @@
 #include "assets.h"
 #include "ui.h"
 
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_video.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -101,18 +104,46 @@ void lab_app_switch(lab_app *app, const char *profile) {
 
 static double larger(double a, double b) { return a > b ? a : b; }
 
+/* The height that the screen has for the window, in the layout's units; 0: not known. */
+static double screen_height(const lab_app *app) {
+    SDL_Window **all = SDL_GetWindows(NULL), *window = all ? all[0] : NULL; /* (Lab has only this one) */
+    SDL_Rect area = {0};
+    int top = 0, bottom = 0;
+    float scale = 1, density = window ? SDL_GetWindowPixelDensity(window) : 0;
+    SDL_free(all);
+    if (density <= 0 || !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area)) return 0;
+    if (nodis_window_scale(app->win, &scale) != NODIS_OK || scale <= 0) return 0;
+    SDL_GetWindowBordersSize(window, &top, NULL, &bottom, NULL); /* (0 when the system does not tell) */
+    return (double)(area.h - top - bottom) * (double)density / (double)scale;
+}
+
 /* The least size of the window, in the layout's units: all of the side menu, and beside it, when it is expanded, the
- * widest thing on a page. (What is too high for a page scrolls.) */
+ * widest thing on a page. (What is too high for a page scrolls.) On a screen that is lower than that, as with a display
+ * scale of 2, the window is as high as fits, and the side menu scrolls. */
 void lab_app_min_size(const lab_app *app, double *width, double *height) {
     const nodis_theme *t = nodis_window_theme(app->win);
+    double screen;
     *width = lab_sidemenu_width(0) + larger(lab_home_min_width(t), lab_settings_min_width(t));
     *height = lab_topbar_height() + lab_sidemenu_min_height(t) + lab_statusbar_height();
+    screen = screen_height(app);
+    if (screen > 0 && screen < *height) *height = screen;
 }
+
+static void limit_size(lab_app *app) {
+    double width, height;
+    int w = 0, h = 0;
+    lab_app_min_size(app, &width, &height);
+    nodis_window_get_min_size(app->win, &w, &h);
+    if (w == (int)width && h == (int)height) return;
+    nodis_window_set_min_size(app->win, (int)width, (int)height); /* (a system that has none: it goes on without) */
+}
+
+/* (it may be on another screen now) */
+static void on_resize(nodis_event *ev, void *user) { (void)ev, limit_size(user); }
 
 static void build(lab_app *app) {
     const nodis_theme *t = nodis_window_theme(app->win);
     nodis_node *root = nodis_window_root(app->win), *body;
-    double width, height;
     lab_topbar_build(&app->topbar, app, root, t);
     body = lab_node(root, "body");
     lab_str(body, "direction", "row");
@@ -132,8 +163,8 @@ static void build(lab_app *app) {
                                      app));
     lab_check(nodis_node_add_handler(app->statusbar.connection, NODIS_EVENT_TYPE_HOVER_LEAVE, on_leave_connection,
                                      app));
-    lab_app_min_size(app, &width, &height);
-    nodis_window_set_min_size(app->win, (int)width, (int)height); /* (a system that has none: it goes on without) */
+    limit_size(app);
+    lab_check(nodis_node_add_handler(root, NODIS_EVENT_TYPE_RESIZE, on_resize, app));
     lab_app_show(app, LAB_PAGE_HOME);
     lab_app_set_connection(app, LAB_CONNECTION_NONE, "Not connected", "Never checked");
 }
