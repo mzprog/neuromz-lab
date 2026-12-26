@@ -1,5 +1,6 @@
-/* items.h — a table of the models, the datasets or the jobs of a project, or of the saved versions of a model, wherever
- * it shows (items.c), and what can be done with one of them, or with several at once (itemactions.c). */
+/* items.h — a table of the models, the datasets, the jobs or the batches of a project, or of the saved versions of a
+ * model, wherever it shows (items.c), and what can be done with one of them, or with several at once
+ * (itemactions.c). */
 #ifndef LAB_ITEMS_H
 #define LAB_ITEMS_H
 
@@ -15,6 +16,7 @@ typedef enum lab_item_kind {
     LAB_ITEMS_VERSIONS,   /* those of one of them, the newest first */
     LAB_ITEMS_QUEUE,      /* the jobs of the project in use */
     LAB_ITEMS_JOB,        /* one job, on its own page: that has its actions, and no table shows */
+    LAB_ITEMS_BATCHES,    /* the batches of the queue of the project in use */
     LAB_ITEMS_COUNT
 } lab_item_kind;
 
@@ -57,6 +59,7 @@ typedef struct lab_items {
     lab_model_target model;            /* what a dialog about a model is about */
     /* The one thing that its page is about is deleted, and `text` says so (NULL: the page is about a list). */
     void (*gone)(void *page, const char *text);
+    void (*open_batch)(void *page, const char *id); /* the jobs of this batch shall show */
 } lab_items;
 
 void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nodis_node *parent);
@@ -88,6 +91,8 @@ const lab_details *lab_items_known(const lab_items *x);
 /* the i-th item's name, and whose it is */
 const char *lab_item_name(const lab_details *d, lab_item_kind kind, size_t i);
 const char *lab_item_owner(const lab_details *d, lab_item_kind kind, size_t i);
+/* the user's role where the item is */
+const char *lab_item_role(const lab_details *d, lab_item_kind kind, size_t i);
 size_t lab_item_count(const lab_details *d, lab_item_kind kind);
 
 #endif /* LAB_ITEMS_H */

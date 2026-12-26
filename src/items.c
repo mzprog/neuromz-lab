@@ -10,6 +10,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ------------------------------------------------------------- the things */
@@ -22,15 +23,22 @@ int lab_item_is_job(lab_item_kind kind) {
 
 const char *lab_item_name(const lab_details *d, lab_item_kind kind, size_t i) {
     if (lab_item_is_job(kind)) return d->jobs[i].id;
+    if (kind == LAB_ITEMS_BATCHES) return d->batches[i].id;
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].name : d->models[i].name;
 }
 
 const char *lab_item_owner(const lab_details *d, lab_item_kind kind, size_t i) {
     if (lab_item_is_job(kind)) return d->jobs[i].owner;
+    if (kind == LAB_ITEMS_BATCHES) return d->batches[i].owner;
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].owner : d->models[i].owner;
 }
 
+const char *lab_item_role(const lab_details *d, lab_item_kind kind, size_t i) {
+    return lab_item_is_job(kind) && d->jobs[i].role[0] ? d->jobs[i].role : d->role;
+}
+
 size_t lab_item_count(const lab_details *d, lab_item_kind kind) {
+    if (kind == LAB_ITEMS_BATCHES) return d->batch_count;
     return lab_item_is_job(kind) ? d->job_count : kind == LAB_ITEMS_DATASETS ? d->dataset_count : d->model_count;
 }
 
@@ -39,14 +47,14 @@ static const char *name_at(void *user, size_t i) {
     return lab_item_name(lab_items_known(x), x->kind, i);
 }
 
-/* (one's own job, in a project that one only reads, while something can be done with it) */
+/* (one's own job, in a project that one only reads, while something can be done with it, and a batch of others) */
 static int may_select(void *user, size_t i) {
     const lab_items *x = user;
     const lab_details *d = lab_items_known(x);
     const lab_item_action *a = lab_item_actions(x->kind);
-    if (lab_may_change(x->changer->app->status, d->role, lab_item_owner(d, x->kind, i))) return 1;
+    if (lab_may_change(x->changer->app->status, lab_item_role(d, x->kind, i), lab_item_owner(d, x->kind, i))) return 1;
     while (a->text && !(a->is_bulk && lab_item_fits(x, a, i))) a++;
-    return lab_item_is_job(x->kind) && a->text;
+    return (lab_item_is_job(x->kind) || x->kind == LAB_ITEMS_BATCHES) && a->text;
 }
 
 static int has_menu(void *user, size_t i) {
@@ -146,6 +154,42 @@ static const char *job_state(void *user, size_t i, int what) {
     return what == LAB_JOB_STATE ? lab_job_state(&lab_items_known(user)->jobs[i]) : NULL;
 }
 
+enum { BATCH_ID = 0, BATCH_LABEL, BATCH_STATE, BATCH_JOBS, BATCH_DONE, BATCH_OWNER, BATCH_CREATED };
+
+/* as `batch list` says it */
+static void batch_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_batch *b = &lab_items_known(user)->batches[i];
+    char some[32], all[32];
+    switch (what) {
+    case BATCH_ID: snprintf(out, n, "%s", b->id); break;
+    case BATCH_LABEL: snprintf(out, n, "%s", b->label); break;
+    case BATCH_STATE: snprintf(out, n, "%s", b->state); break;
+    case BATCH_JOBS: lab_batch_jobs(b, out, n); break;
+    case BATCH_DONE:
+        lab_format_count(b->done, some, sizeof some);
+        lab_format_count(b->total, all, sizeof all);
+        snprintf(out, n, "%s of %s%s", some, all, b->is_open ? "+" : "");
+        break;
+    case BATCH_OWNER: snprintf(out, n, "%s", b->owner); break;
+    default: lab_format_time(b->created, out, n); break;
+    }
+}
+
+static int batch_number(void *user, size_t i, int what, long long *out) {
+    const lab_batch *b = &lab_items_known(user)->batches[i];
+    switch (what) {
+    case BATCH_ID: *out = atoll(b->id + 1); return 1;
+    case BATCH_JOBS: *out = b->jobs; return 1;
+    case BATCH_DONE: *out = b->done; return 1;
+    case BATCH_CREATED: *out = b->created; return 1;
+    default: return 0;
+    }
+}
+
+static const char *batch_state(void *user, size_t i, int what) {
+    return what == BATCH_STATE ? lab_items_known(user)->batches[i].state : NULL;
+}
+
 /* the states that `jobs list --state` knows, after what `jobs queue` lists */
 static const char *const job_choices[] = {"All states", "In the queue", "queued", "held", "preparing", "running",
                                           "succeeded", "failed", "cancelled", "interrupted", NULL};
@@ -202,6 +246,11 @@ static void open_dataset(void *user, size_t i) {
 static void open_job(void *user, size_t i) {
     const lab_items *x = user;
     lab_app_open_job(x->changer->app, lab_items_known(x)->jobs[i].id);
+}
+
+static void open_batch(void *user, size_t i) {
+    const lab_items *x = user;
+    x->open_batch(x->changer->page, lab_items_known(x)->batches[i].id);
 }
 
 static void on_menu_item(nodis_event *ev, void *user) {
@@ -310,18 +359,30 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                          {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
                           {"Model", 110, 1, 0, 0, LAB_JOB_MODEL},
                           {"Kind", 100, 0, 0, 900, LAB_JOB_TYPE},
-                          {"State", 100, 0, 0, 0, LAB_JOB_STATE},
+                          {"State", 100, 0, 0, 358, LAB_JOB_STATE}, /* (not beside "Project" in the least window) */
                           {"Stage", 76, 0, 0, 800, LAB_JOB_STAGE},
                           {"Data", 110, 1, 0, 620, LAB_JOB_DATASET},
                           {"Progress", 150, 0, 0, 510, LAB_JOB_HOW_FAR},
                           {"Started", 140, 0, 0, 1040, LAB_JOB_STARTED},
                           {"Duration", 100, 0, 0, 720, LAB_JOB_DURATION},
                           {"Queue", 80, 0, 0, 1120, LAB_JOB_PLACE},
-                          {"Owner", 100, 0, 0, 1220, LAB_JOB_OWNER}},
-                         11, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, job_choices, job_passes, 0,
+                          {"Owner", 100, 0, 0, 1220, LAB_JOB_OWNER},
+                          {"Tags", 100, 0, 0, 1320, LAB_JOB_TAGS},
+                          {"Project", 110, 0, 0, LAB_TABLE_EXTRA, LAB_JOB_PROJECT}},
+                         13, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, job_choices, job_passes, 0,
                          job_state},
     [LAB_ITEMS_JOB] = {"job", "jobs", {{"Job", 64, 1, 0, 0, LAB_JOB_ID}}, 1, 0, 1, NULL, -1, name_at, NULL, OF_JOBS,
                        NULL, NULL, 0, NULL},
+    [LAB_ITEMS_BATCHES] = {"batch", "batches",
+                           {{"Batch", 76, 0, 0, 0, BATCH_ID},
+                            {"Label", 130, 1, 0, 0, BATCH_LABEL},
+                            {"State", 110, 0, 0, 0, BATCH_STATE},
+                            {"Jobs", 220, 0, 0, 620, BATCH_JOBS},
+                            {"Mini-batches", 150, 0, 0, 780, BATCH_DONE},
+                            {"Owner", 100, 0, 0, 880, BATCH_OWNER},
+                            {"Created", 140, 0, 0, 1020, BATCH_CREATED}},
+                           7, 0, 1, NULL, -1, name_at, NULL, batch_cell, batch_number, may_select, has_menu,
+                           open_batch, open_menu, show_bulk, NULL, NULL, 0, batch_state},
 };
 
 /* --------------------------------------------------------------- building */

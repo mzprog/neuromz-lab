@@ -208,7 +208,7 @@ static int find_loss(lab_server *v, lab_stored *x, const lab_model *before, nmzp
         x->val = was->val;
         return 0;
     }
-    if (lab_server_ask_job(v, x->made_by, &item, e)) return v->client.connected ? 0 : -1;
+    if (lab_server_ask_job(v, x->made_by, 0, &item, e)) return v->client.connected ? 0 : -1;
     lab_read_job(item, &j);
     take_loss(x, &j);
     nmzp_val_free(item);

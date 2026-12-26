@@ -408,7 +408,7 @@ static int predict_rows(lab_calling *k) {
 static int look(const lab_calling *k, nmzp_val **job, char *state, size_t n) {
     lab_live live = {0};
     char phase[100];
-    if (lab_server_ask_job(k->v, k->x->out->job, job, k->e)) return -1;
+    if (lab_server_ask_job(k->v, k->x->out->job, 0, job, k->e)) return -1;
     lab_get_text(*job, "state", state, n);
     lab_read_live(*job, NULL, &live);
     if (lab_job_waits(state)) snprintf(phase, sizeof phase, "Job %s waits for its turn", k->x->out->job);

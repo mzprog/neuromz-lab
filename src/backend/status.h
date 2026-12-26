@@ -78,6 +78,8 @@ typedef struct lab_stored {
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
 } lab_stored;
 
+#define LAB_MAX_TAGS 4
+
 /* a job, whoever's it is, as the lists of jobs tell it */
 typedef struct lab_job {
     char id[32], type[16], state[16], owner[65], model[128], dataset[128];
@@ -93,7 +95,22 @@ typedef struct lab_job {
     int is_paused;             /* it waits, and does not start */
     int is_waiting;            /* it waits for something else than its turn */
     int is_gone;               /* the model it was on is deleted: it is not the one that has this name now */
+    char project[65];          /* where it is, */
+    char role[16];             /* and the user's role there, in a list of all projects; "" in the others */
+    char tags[LAB_MAX_TAGS][25]; /* that it was asked for with; "": no more */
 } lab_job;
+
+/* a batch of the queue: jobs that belong together */
+typedef struct lab_batch {
+    char id[32], state[16], owner[65];
+    char label[129];           /* what the user calls it; "" */
+    long long created;         /* seconds since 1970 */
+    long long jobs, finished;  /* how many are in it, and have ended */
+    long long expected;        /* how many it was made for; 0: that was not said */
+    long long held;            /* those that wait for room in the queue */
+    long long done, total;     /* mini-batches, */
+    int is_open;               /* and more: jobs that have not started have an unknown number of them */
+} lab_batch;
 
 /* a setting in force in a project */
 typedef struct lab_setting {
@@ -116,7 +133,8 @@ typedef struct lab_details {
     lab_stored *models; /* by name; the versions of a model right after it */
     lab_stored *datasets;
     lab_job *jobs;         /* the newest first */
-    size_t member_count, model_count, dataset_count, job_count;
+    const lab_batch *batches; /* (only on the Jobs page: they are not this one's to free) */
+    size_t member_count, model_count, dataset_count, job_count, batch_count;
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
 } lab_details;
@@ -215,12 +233,15 @@ typedef struct lab_local_run {
     char outcome[1500]; /* how it ended */
 } lab_local_run;
 
-/* the jobs of the project in use */
+/* the jobs of the project in use, or of all that the user sees */
 typedef struct lab_jobs {
-    char project[65];
+    char project[65]; /* the one in use */
+    int is_everywhere;
     char error[1200]; /* why the server does not list them; "": it does */
-    lab_job *all;     /* the newest first */
+    lab_job *all;     /* the newest first, */
     size_t count;
+    lab_batch *batches; /* and so are the batches, always those of the project in use */
+    size_t batch_count;
 } lab_jobs;
 
 /* a group of inputs that an importance job has measured */
@@ -234,6 +255,16 @@ typedef struct lab_rank {
 } lab_rank;
 
 /* all that a server tells about one job, as `jobs show` and `jobs output` print it */
+/* an epoch of a training job; NAN: a number that it has not */
+typedef struct lab_epoch {
+    long long epoch;
+    double loss, accuracy, val, val_accuracy;
+    double psnr, val_psnr; /* of a model that makes images, in dB */
+    double rate;           /* the learning rate */
+    double elapsed_s;      /* since the training began */
+    int is_better;         /* than all before it */
+} lab_epoch;
+
 typedef struct lab_job_details {
     char error[1200]; /* why the server does not show it, and then only its id is known; "": it does */
     lab_job job;
@@ -248,6 +279,10 @@ typedef struct lab_job_details {
     char *samples;    /* what a training job wrote after its epochs, the newest last; NULL: nothing */
     char *output;     /* the start of a prediction's rows, as CSV; NULL: none */
     long long output_size; /* the bytes of all of them */
+    lab_epoch *epochs;     /* in their order; while it works, some of the last ones may come later */
+    size_t epoch_count;
+    long long ended;       /* so many have ended */
+    unsigned long long epochs_next; /* when they are asked for again, in lab_clock's time */
 } lab_job_details;
 
 /* a job of a plan */
@@ -271,7 +306,8 @@ typedef struct lab_plan {
 
 /* what the UI shows of the jobs, and the backend reads for it */
 typedef struct lab_jobs_wanted {
-    int list;        /* the jobs of the project in use */
+    int list;        /* the jobs of the project in use, */
+    int everywhere;  /* or of all projects */
     char job[32];    /* all about this one; "": about none */
     char model[130]; /* the plan of this model; "": none */
     char project[65], batch[32]; /* where that is ("": in the project in use), and which ("": as lab_plan says) */
@@ -327,6 +363,7 @@ typedef struct lab_status {
     lab_job_details *job;
     lab_plan *plan;
     lab_pruned pruned;    /* by the last LAB_CHANGE_PRUNE */
+    char made[32];        /* the id of the batch that the last LAB_CHANGE_CREATE_BATCH made */
     char loaded[130];     /* the model that is loaded: the one to work with; "": none */
 } lab_status;
 

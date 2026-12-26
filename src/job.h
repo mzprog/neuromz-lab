@@ -31,6 +31,12 @@ typedef struct lab_job_view {
     nodis_node *known;  /* all below the hero; in it, those that there are of: */
     nodis_node *news;   /* what it waits for, or why it failed */
     lab_card live;      /* while it works */
+    lab_card epochs;    /* of a training job: a chart of their losses and a table */
+    nodis_node *chart;
+    int loss, val;      /* the lines in the chart */
+    char drawn[32];     /* which job is in it, */
+    size_t drawn_count; /* and how many of its epochs */
+    lab_table epoch_rows;
     lab_text_card output; /* the first rows of a prediction */
     nodis_node *save, *output_about; /* saves all of them; how many there are */
     lab_card ranking;   /* of an importance job */

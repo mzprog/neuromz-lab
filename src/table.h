@@ -19,17 +19,20 @@
 #define LAB_TABLE_PAGE 50
 #define LAB_TABLE_MOST 100 /* the most rows that a page can have */
 #define LAB_TABLE_NAME 256 /* bytes of a name */
-#define LAB_TABLE_COLUMNS 11
+#define LAB_TABLE_COLUMNS 13
 
 /* the parts of a row beside its columns */
 enum { LAB_TABLE_CHECKBOX = -1, LAB_TABLE_MENU = -2 };
+
+#define LAB_TABLE_EXTRA (-1)
 
 typedef struct lab_table_column {
     const char *title;
     double width;      /* the least one, for a column that grows */
     int grows;         /* it shares the width that the others leave */
     int is_right;      /* its text ends at the right: a size */
-    double from;       /* it shows only in a table that is at least so wide */
+    double from;       /* it shows only in a table that is at least so wide; LAB_TABLE_EXTRA: whenever the owner wants
+                        * it (lab_table_hide), and then the others have less room by its width */
     int what;          /* the owner's word for it: that is what `cell` and `number` are asked for */
 } lab_table_column;
 
@@ -88,6 +91,8 @@ typedef struct lab_table {
     size_t shown;       /* how many that are */
     size_t selectable;  /* and how many of them can be selected */
     double widths[LAB_TABLE_COLUMNS]; /* of the columns, as they were laid out last */
+    int is_hidden[LAB_TABLE_COLUMNS]; /* the owner wants it not to show now */
+    double width;                     /* of the table */
     int parts[LAB_TABLE_COLUMNS + 2]; /* what the columns of Nodis's table are: these, the checkbox and the menu */
     int part_count;
 
@@ -109,6 +114,10 @@ void lab_table_show_all(lab_table *t);
 /* Show the page with this one, make it the current row, and give the table the focus. (It may be gone: then nothing
  * happens.) */
 void lab_table_focus(lab_table *t, const char *name);
+/* The column (by its `what`) says nothing now, and does not show, however wide the table is. */
+void lab_table_hide(lab_table *t, int what, int is_hidden);
+/* The i-th column shows in a table that is so wide. */
+int lab_table_fits(const lab_table *t, size_t i, double width);
 /* The title of the tab that has a table: "Jobs (12)". */
 void lab_table_title(nodis_node *tab, const char *name, size_t count);
 /* Nothing is known of them now: the rows stay as they are, and do nothing. */

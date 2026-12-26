@@ -19,6 +19,7 @@
 #define OUTCOME_MIN_WIDTH 200
 #define DETAILS_WIDTH 640
 #define TEXT_HEIGHT 260
+#define CHART_HEIGHT 220
 
 static const nodis_theme *theme_of(const lab_job_view *v) { return nodis_window_theme(v->app->win); }
 
@@ -132,6 +133,112 @@ static const lab_table_kind ranks_kind = {
     7, 7, 0, NULL, -1, rank_name, NULL, rank_cell, rank_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,
     NULL};
 
+/* ---------------------------------------------------------- its epochs */
+
+enum {
+    EPOCH_NUMBER = 0,
+    EPOCH_LOSS,
+    EPOCH_VAL,
+    EPOCH_ACCURACY,
+    EPOCH_VAL_ACCURACY,
+    EPOCH_PSNR,
+    EPOCH_VAL_PSNR,
+    EPOCH_RATE,
+    EPOCH_TIME,
+    EPOCH_BEST
+};
+
+/* (its name is only for the table; one is asked for right after the other) */
+static const char *epoch_name(void *user, size_t i) {
+    static char name[32];
+    snprintf(name, sizeof name, "%lld", known(user)->epochs[i].epoch);
+    return name;
+}
+
+static double epoch_value(const lab_epoch *x, int what) {
+    switch (what) {
+    case EPOCH_LOSS: return x->loss;
+    case EPOCH_VAL: return x->val;
+    case EPOCH_ACCURACY: return x->accuracy;
+    case EPOCH_VAL_ACCURACY: return x->val_accuracy;
+    case EPOCH_PSNR: return x->psnr;
+    case EPOCH_VAL_PSNR: return x->val_psnr;
+    case EPOCH_RATE: return x->rate;
+    default: return x->elapsed_s;
+    }
+}
+
+static void epoch_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_epoch *x = &known(user)->epochs[i];
+    double value = epoch_value(x, what);
+    if (what == EPOCH_NUMBER) lab_format_count(x->epoch, out, n);
+    else if (what == EPOCH_BEST) snprintf(out, n, "%s", x->is_better ? "the best so far" : "");
+    else if (isnan(value)) *out = '\0';
+    else if (what == EPOCH_LOSS || what == EPOCH_VAL) lab_format_loss(value, out, n);
+    else if (what == EPOCH_RATE) snprintf(out, n, "%g", value);
+    else if (what == EPOCH_TIME) lab_format_duration(value, out, n);
+    else snprintf(out, n, what == EPOCH_PSNR || what == EPOCH_VAL_PSNR ? "%.2f dB" : "%.1f%%",
+                  what == EPOCH_PSNR || what == EPOCH_VAL_PSNR ? value : 100 * value);
+}
+
+static int epoch_number(void *user, size_t i, int what, long long *out) {
+    const lab_epoch *x = &known(user)->epochs[i];
+    if (what == EPOCH_NUMBER) *out = x->epoch;
+    else if (what == EPOCH_BEST) *out = x->is_better;
+    else *out = lab_loss_place(epoch_value(x, what));
+    return 1;
+}
+
+static const lab_table_kind epochs_kind = {
+    "epoch", "epochs",
+    {{"Epoch", 80, 0, 1, 0, EPOCH_NUMBER},
+     {"Loss", 110, 1, 1, 0, EPOCH_LOSS},
+     {"Validation loss", 130, 1, 1, 0, EPOCH_VAL},
+     {"Accuracy", 100, 0, 1, 540, EPOCH_ACCURACY},
+     {"Validation accuracy", 170, 0, 1, 800, EPOCH_VAL_ACCURACY},
+     {"PSNR", 100, 0, 1, 640, EPOCH_PSNR},
+     {"Validation PSNR", 146, 0, 1, 960, EPOCH_VAL_PSNR},
+     {"Learning rate", 126, 0, 1, 1080, EPOCH_RATE},
+     {"Time", 110, 0, 1, 480, EPOCH_TIME},
+     {"", 130, 1, 0, 1210, EPOCH_BEST}},
+    10, 0, 1, NULL, -1, epoch_name, NULL, epoch_cell, epoch_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+    NULL};
+
+/* the lines of the chart, when there are others */
+static void draw_epochs(lab_job_view *v, const lab_job_details *d) {
+    double *points;
+    size_t i;
+    if (!strcmp(v->drawn, d->job.id) && v->drawn_count == d->epoch_count) return;
+    points = malloc(3 * (d->epoch_count + 1) * sizeof *points);
+    if (!points) return;
+    for (i = 0; i < d->epoch_count; i++) {
+        points[i] = (double)d->epochs[i].epoch;
+        points[d->epoch_count + i] = d->epochs[i].loss;
+        points[2 * d->epoch_count + i] = d->epochs[i].val;
+    }
+    lab_check(nodis_chart_clear_series(v->chart, v->loss));
+    lab_check(nodis_chart_clear_series(v->chart, v->val));
+    lab_check(nodis_chart_append(v->chart, v->loss, points, points + d->epoch_count, d->epoch_count));
+    lab_check(nodis_chart_append(v->chart, v->val, points, points + 2 * d->epoch_count, d->epoch_count));
+    free(points);
+    snprintf(v->drawn, sizeof v->drawn, "%s", d->job.id);
+    v->drawn_count = d->epoch_count;
+}
+
+/* A column that no epoch has a number for does not show. */
+static void show_epochs(lab_job_view *v, const lab_job_details *d) {
+    int what;
+    size_t i;
+    for (what = EPOCH_VAL; what <= EPOCH_VAL_PSNR; what++) {
+        for (i = 0; i < d->epoch_count && isnan(epoch_value(&d->epochs[i], what)); i++) {
+        }
+        lab_table_hide(&v->epoch_rows, what, i == d->epoch_count);
+    }
+    draw_epochs(v, d);
+    lab_place(v->epochs.body, v->chart, v->epoch_rows.view, d->epoch_count > 1);
+    lab_table_show(&v->epoch_rows, d->epoch_count);
+}
+
 /* ------------------------------------------------------------ what it says */
 
 static void show_hero(lab_job_view *v, const lab_job_details *d) {
@@ -208,6 +315,8 @@ static void place_parts(lab_job_view *v, const lab_job_details *d) {
     if (d->rank_count) next = v->ranking.panel;
     lab_place(v->known, v->output.card.panel, next, d->output != NULL);
     if (d->output) next = v->output.card.panel;
+    lab_place(v->known, v->epochs.panel, next, d->epoch_count > 0);
+    if (d->epoch_count) next = v->epochs.panel;
     lab_place(v->known, v->live.panel, next, d->live.id[0] != '\0');
     if (d->live.id[0]) next = v->live.panel;
     lab_place(v->known, v->news, next, d->failure[0] || d->waits_for[0]);
@@ -220,6 +329,7 @@ static void show_all(lab_job_view *v, const lab_job_details *d) {
     show_news(v, d);
     lab_clear(v->live.body);
     if (d->live.id[0]) lab_live_show(v->live.body, &d->live, t);
+    show_epochs(v, d);
     show_output(v, d);
     show_text(&v->samples, d->samples);
     lab_table_show(&v->ranks, d->rank_count);
@@ -268,6 +378,14 @@ static void build_parts(lab_job_view *v, const nodis_theme *t) {
     lab_wrap(v->news);
     lab_live_build(&v->live, t);
     lab_num(v->live.panel, "grow", 0);
+    build_card(&v->epochs, "Epochs", t);
+    v->chart = lab_node(v->epochs.body, "chart");
+    lab_num(v->chart, "height", CHART_HEIGHT);
+    lab_str(v->chart, "x_label", "epoch");
+    lab_check(nodis_node_set_bool(v->chart, "x_integer_ticks", 1));
+    lab_check(nodis_chart_add_series(v->chart, "Loss", t->accent, &v->loss));
+    lab_check(nodis_chart_add_series(v->chart, "Validation loss", t->warning, &v->val));
+    lab_table_build(&v->epoch_rows, v->app->win, v->epochs.body, &epochs_kind, v);
     build_text(&v->output, "Output", t);
     lab_check(nodis_node_set_bool(v->output.text, "wrap", 0));
     lab_spacer(v->output.card.head);
@@ -319,6 +437,9 @@ void lab_job_view_free(lab_job_view *v) {
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_ITEM_ACTIONS; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->ranks);
+    lab_table_free(&v->epoch_rows);
+    nodis_node_free(v->chart);
+    nodis_node_free(v->epochs.panel);
     lab_items_free(&v->items);
     nodis_node_free(v->aside);
     nodis_node_free(v->news);
@@ -341,6 +462,7 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     int is_told = s->job && !strcmp(s->job->job.id, v->id); /* (not while the page is not in front) */
     lab_changer_show(&v->changer, s);
     lab_table_hold(&v->ranks);
+    lab_table_hold(&v->epoch_rows);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->id[0] || !is_told) return;
     if (d) show_all(v, d);
     place_actions(v, d);
@@ -364,6 +486,7 @@ void lab_job_view_open(lab_job_view *v, const char *id) {
     lab_on_click(v->back, on_back, v);
     lab_label(v->way, id);
     lab_table_reset(&v->ranks);
+    lab_table_reset(&v->epoch_rows);
     lab_detach(v->known);
     place_actions(v, NULL);
     lab_place(v->content, v->loading, NULL, id[0] != '\0');

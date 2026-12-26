@@ -108,6 +108,9 @@ static const struct {
     [LAB_CHANGE_RESUME] = {"jobs.resume", NULL, NULL, NULL, "job-queue", 0},
     [LAB_CHANGE_MOVE] = {"jobs.move", "before", NULL, NULL, "job-queue", 0},
     [LAB_CHANGE_PRUNE] = {"jobs.prune", "model", "state", "dry_run", "jobs-prune", 0},
+    [LAB_CHANGE_CREATE_BATCH] = {"batches.create", NULL, NULL, NULL, "batches", 1},
+    [LAB_CHANGE_CANCEL_BATCH] = {"batches.cancel", NULL, NULL, NULL, "batches", 0},
+    [LAB_CHANGE_DELETE_BATCH] = {"batches.delete", NULL, NULL, NULL, "jobs-delete", 0},
 };
 
 /* the arguments of c, after its name */
@@ -128,7 +131,7 @@ static int put_arguments(lab_server *v, nmzp_mw *w, const lab_change *c, nmzp_er
 /* the argument that says what the change is about */
 static const char *name_key(lab_change_kind kind) {
     if (kind == LAB_CHANGE_LIMIT) return "project";
-    return kind >= LAB_CHANGE_CANCEL && kind <= LAB_CHANGE_MOVE ? "id" : "name";
+    return kind >= LAB_CHANGE_CANCEL && kind <= LAB_CHANGE_DELETE_BATCH ? "id" : "name";
 }
 
 static int request_change(lab_server *v, const lab_change *c, nmzp_error *e) {
@@ -163,7 +166,10 @@ static int prune(lab_server *v, const lab_change *c, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
     const nmzp_val *deleted, *batches;
-    lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
+    int is_all = !strcmp(c->project, LAB_ALL_PROJECTS);
+    if (is_all) lab_request_begin(&r, asks[c->kind].op, "");
+    else lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
+    if (is_all) nmzp_mw_kbool(&r.w, "all_projects", 1);
     if (c->name[0]) nmzp_mw_kstr(&r.w, "tag", c->name);
     if (c->number > 0) nmzp_mw_kint(&r.w, "older_than", c->number);
     if (put_arguments(v, &r.w, c, e) || lab_request_send(v, &r, &a, e)) return -1;
@@ -176,12 +182,26 @@ static int prune(lab_server *v, const lab_change *c, nmzp_error *e) {
     return 0;
 }
 
+/* `batch create`: the server names it, and that is kept for the status. */
+static int create_batch(lab_server *v, const lab_change *c, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    if (c->number > 0 && lab_server_can(v, "hold-limits", e)) return -1;
+    lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
+    if (c->name[0]) nmzp_mw_kstr(&r.w, "label", c->name);
+    if (c->number > 0) nmzp_mw_kint(&r.w, "jobs", c->number);
+    if (lab_request_send(v, &r, &a, e)) return -1;
+    lab_get_text(nmzp_get(a, "batch"), "id", v->made, sizeof v->made);
+    nmzp_val_free(a);
+    return 0;
+}
+
 /* The job was cancelled before, as by the cancelling of one that it waited for: that is what is wanted. */
 static int is_cancelled(lab_server *v, const char *id) {
     nmzp_val *a;
     nmzp_error ignored;
     char state[24];
-    if (lab_server_ask_job(v, id, &a, &ignored)) return 0;
+    if (lab_server_ask_job(v, id, 0, &a, &ignored)) return 0;
     lab_get_text(a, "state", state, sizeof state);
     nmzp_val_free(a);
     return !strcmp(state, "cancelled");
@@ -192,6 +212,7 @@ int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e) {
     if (asks[c->kind].capability && lab_server_can(v, asks[c->kind].capability, e)) return -1;
     if (c->kind == LAB_CHANGE_DERIVE) failed = derive(v, c, e);
     else if (c->kind == LAB_CHANGE_PRUNE) failed = prune(v, c, e);
+    else if (c->kind == LAB_CHANGE_CREATE_BATCH) failed = create_batch(v, c, e);
     else if (c->name[0]) failed = request_change(v, c, e); /* (the user's default project is always there) */
     if (failed && c->kind == LAB_CHANGE_CANCEL && e->code == NMZP_E_CONFLICT) failed = !is_cancelled(v, c->name);
     if (failed) return -1;

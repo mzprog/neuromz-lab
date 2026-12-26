@@ -584,6 +584,7 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (x->worked && x->change.kind == LAB_CHANGE_USE) use_project(n, s->profile, x);
     if (x->worked) follow_change(n, s->role_project, &x->change);
     if (x->worked && x->change.kind == LAB_CHANGE_PRUNE) s->pruned = v->pruned;
+    if (x->worked && x->change.kind == LAB_CHANGE_CREATE_BATCH) memcpy(s->made, v->made, sizeof s->made);
     if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) s->model->told[0] = '\0'; /* to read again */
     append(&n->finished, x);
 }
@@ -627,7 +628,7 @@ static int read_jobs(lab_server *v, const lab_jobs_wanted *w, lab_status *s, nmz
     lab_plan *plan = NULL;
     lab_jobs_wanted of = *w;
     if (!of.project[0]) snprintf(of.project, sizeof of.project, "%s", s->role_project);
-    if ((w->list && lab_server_jobs(v, s->role_project, &jobs, e)) ||
+    if ((w->list && lab_server_jobs(v, s->role_project, w->everywhere, &jobs, e)) ||
         (w->job[0] && lab_server_job(v, w->job, s->job, &job, e)) ||
         (w->model[0] && lab_server_plan(v, &of, s->plan, &plan, e))) {
         lab_jobs_free(jobs);
@@ -1492,8 +1493,8 @@ void lab_backend_open_models(lab_backend *b, int on, const char *model, const ch
 }
 
 static int same_wish(const lab_jobs_wanted *a, const lab_jobs_wanted *b) {
-    return a->list == b->list && !strcmp(a->job, b->job) && !strcmp(a->model, b->model) &&
-           !strcmp(a->project, b->project) && !strcmp(a->batch, b->batch);
+    return a->list == b->list && a->everywhere == b->everywhere && !strcmp(a->job, b->job) &&
+           !strcmp(a->model, b->model) && !strcmp(a->project, b->project) && !strcmp(a->batch, b->batch);
 }
 
 void lab_backend_open_jobs(lab_backend *b, const lab_jobs_wanted *w) {

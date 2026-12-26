@@ -246,15 +246,20 @@ Not on the page are `--every`, `--quiet`, `--verbose` and `--json`, which are ab
 ## Jobs
 
 The jobs of the current project, as `neuromz jobs list` has them, the newest first: id, model, kind, state, stage,
-data, progress, when it started and how long it has worked, its place in the queue and its owner. A list beside the
-search shows only the jobs in one state, as `--state`, or those in the queue, as `jobs queue`.
+data, progress, when it started and how long it has worked, its place in the queue, its owner and its tags. A list
+beside the search shows only the jobs in one state, as `--state`, or those in the queue, as `jobs queue`. The lists above
+it show the jobs of all projects that you see, as `--all-projects`, only those with a tag, as `--tag`, and only those of
+a batch, as `--queue-batch`. The tab "Batches" has what `batch list` says; a click on a batch shows its jobs, as `batch
+show`.
 
 | On the page | `neuromz` |
 |---|---|
 | "Cancel…", "Retry", "Delete…" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
 | "Pause", "Resume" * | `jobs pause ID`, `jobs resume ID` |
 | "Start first", "Start before…" | `jobs move ID --first`, `jobs move ID --before ID2` |
-| "Prune…" | `jobs prune`, with `--state`, `--older-than`, `--model` and `--tag`; first with `--dry-run` |
+| "Prune…" | `jobs prune`, with `--state`, `--older-than`, `--model`, `--tag` and `--all-projects`; first with `--dry-run` |
+| "New batch…" | `batch create [LABEL]`, with `--jobs` |
+| "Cancel…", "Delete…" of a batch * | `batch cancel B...`, `batch delete B...` |
 | "Save as…" on a prediction's page | `jobs output ID --out FILE` |
 
 They are there for one's own jobs, and for all jobs for the project's owners and the server's admins. A reader whose
@@ -266,7 +271,8 @@ paused is orange, failed and interrupted are red, queued is grey, cancelled is d
 text.
 
 A job opens with what `jobs show` says and the same commands. While it works, its percent, epoch,
-losses and time left are asked every second. A prediction shows the first 256 KiB of its rows, and "Save as…" saves
+losses and time left are asked every second. A training job shows the losses of each of its epochs, in a chart and in a
+table, as `jobs show --json` has them. A prediction shows the first 256 KiB of its rows, and "Save as…" saves
 all of them; an importance job shows its ranking, also of the groups that it has measured so far, as `jobs output`;
 and a training job with `--sample` shows what the model wrote.
 
@@ -275,9 +281,6 @@ stage of the model's plan with its state, its losses and its time, how far the r
 for the plan, and a chart of the losses. From a job it is the plan of that job; else the one that `neuromz` would wait
 for: of the oldest job that has not ended, or the newest plan. Without a plan it shows the model's jobs that have not
 ended, in turn. To leave the page ends only the watching.
-
-Batches of jobs (`batch`), the losses of each epoch (`jobs show --json`) and the jobs of all projects at once
-(`--all-projects`) are not on the pages.
 
 ## Run
 
@@ -336,7 +339,7 @@ model:
 | "Trace a sample" | `trace`, also into a JSON file |
 | "Make one step of training" | `step`; the changed model goes into the file or the name that is given |
 | "Check its gradients" | `gradcheck` |
-| "Compare what models remember" | `compare`, up to four models |
+| "Compare what models remember" | `compare`, up to six models |
 | "Show a row of data" | `show sample` |
 | "Weights", "Filters", "Vocabulary", "Parameters", "Gates", "Attention" | `show weights`, `filters`, `vocab`, `params`, `gates`, `attention` |
 
@@ -377,7 +380,8 @@ models tests do the same for the Models page and for each tab of a model, with 1
 They give each command there and with `neuromz` to a copy of the model, and compare the two files to the last byte. The
 jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs and after it, its output,
 and a plan of three stages while `jobs wait` follows it too; and they measure the page with 1,200 jobs and a plan of 100
-stages. The new model tests build models of every kind in the form with the mouse and the keyboard, give the command
+stages. The batches tests make, cancel and delete batches there, choose the jobs of a tag, of a batch and of all
+projects, and compare the epochs of a job with those that the program has. The new model tests build models of every kind in the form with the mouse and the keyboard, give the command
 that it shows to `neuromz`, and compare the two models to the last byte and the parameters that both say; make every
 kind of mistake, and look at where it is said. The train tests start a training of each kind on the Train page, give the
 command that it shows to `neuromz` for a model that is the same, and compare what both ask the server for, what they say

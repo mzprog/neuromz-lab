@@ -312,7 +312,7 @@ void check_columns_shown(const lab_table *t) {
         const lab_table_column *c = &t->kind->columns[i];
         nodis_node *title = title_of(t, i);
         double is = nodis_node_rect(title).w;
-        CHECK(is_hidden_cell(title) == (width < c->from));
+        CHECK(is_hidden_cell(title) == !lab_table_fits(t, i, width));
         if (is_hidden_cell(title)) continue;
         CHECK(c->grows ? is >= c->width - 0.5 : fabs(is - c->width) < 1);
         CHECK(fabs(t->widths[i] - is) < 1);

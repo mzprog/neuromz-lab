@@ -1,8 +1,10 @@
-/* jobforms.c — the dialogs about jobs, as `jobs prune` and `jobs output ID --out FILE` of the neuromz program. */
+/* jobforms.c — the dialogs about jobs, as `jobs prune`, `jobs output ID --out FILE` and `batch create` of the neuromz
+ * program. */
 #include "jobforms.h"
 
 #include "app.h"
 #include "format.h"
+#include "ui.h"
 
 #include <SDL3/SDL_filesystem.h>
 
@@ -13,7 +15,7 @@
 
 /* ----------------------------------------------------------------- prune */
 
-enum { PRUNE_STATE = 0, PRUNE_AGE, PRUNE_MODEL, PRUNE_TAG };
+enum { PRUNE_STATE = 0, PRUNE_AGE, PRUNE_MODEL, PRUNE_TAG, PRUNE_EVERYWHERE };
 
 /* the first one: any of them */
 static const char *const ends[] = {"Any that finished", "succeeded", "failed", "cancelled", NULL};
@@ -48,6 +50,7 @@ static void put_change(const lab_prune *x, lab_change *c, int is_question) {
     c->value = x->state;
     c->number = x->older_than;
     c->flag = is_question;
+    c->project = x->is_everywhere ? LAB_ALL_PROJECTS : NULL;
 }
 
 /* "12 jobs", "1 job" */
@@ -75,8 +78,10 @@ static void prune(void *user) {
 /* what is asked for, in words: "Those of the project music that failed, more than 3d ago, on the model xor." */
 static void describe(const lab_prune *x, char *out, size_t n) {
     const char *how = !x->state[0] ? "finished" : !strcmp(x->state, "cancelled") ? "were cancelled" : x->state;
-    size_t used = (size_t)snprintf(out, n, "Those of the project %s that %s", x->changer->app->status->role_project,
-                                   how);
+    size_t used = (size_t)(x->is_everywhere
+                               ? snprintf(out, n, "Those of all projects that you see that %s", how)
+                               : snprintf(out, n, "Those of the project %s that %s",
+                                          x->changer->app->status->role_project, how));
     if (x->age[0]) used += (size_t)snprintf(out + used, n - used, ", more than %s ago", x->age);
     if (x->model[0]) used += (size_t)snprintf(out + used, n - used, ", on the model %s", x->model);
     if (x->tag[0]) used += (size_t)snprintf(out + used, n - used, ", with the tag %s", x->tag);
@@ -111,11 +116,12 @@ static void count_them(lab_form *f) {
     snprintf(x->model, sizeof x->model, "%s", lab_form_value(f, PRUNE_MODEL));
     snprintf(x->tag, sizeof x->tag, "%s", lab_form_value(f, PRUNE_TAG));
     x->older_than = x->age[0] ? read_age(x->age) : 0;
+    x->is_everywhere = lab_form_is_checked(f, PRUNE_EVERYWHERE);
     put_change(x, &c, 1);
     lab_backend_change(f->app->backend, &c, on_counted, f);
 }
 
-void lab_prune_open(lab_prune *x, lab_changer *changer) {
+void lab_prune_open(lab_prune *x, lab_changer *changer, const char *tag, int is_everywhere) {
     static const lab_form_kind kind = {"Delete finished jobs", "Find them", "Looking for them…", check_prune,
                                        count_them, NULL};
     lab_form *f = &changer->app->form;
@@ -125,7 +131,63 @@ void lab_prune_open(lab_prune *x, lab_changer *changer) {
     lab_form_choice(f, ends);
     lab_form_input(f, "Finished longer ago than, as 72h or 3d (any time)", "");
     lab_form_input(f, "On the model (any)", "");
-    lab_form_input(f, "With the tag (any)", "");
+    lab_form_input(f, "With the tag (any)", tag);
+    lab_form_checkbox(f, "In all projects that you see");
+    lab_check(nodis_node_set_bool(f->fields[PRUNE_EVERYWHERE], "checked", is_everywhere));
+    lab_form_show(f);
+}
+
+/* ------------------------------------------------------------ a new batch */
+
+enum { BATCH_LABEL = 0, BATCH_JOBS };
+
+#define MOST_LABEL 128 /* bytes, as the server */
+#define MOST_JOBS 100000
+
+/* 0: none is said; -1: it is no number that a batch can have */
+static long read_jobs(const char *text) {
+    char *end;
+    long count = strtol(text, &end, 10);
+    if (!*text) return 0;
+    return *end || count < 1 || count > MOST_JOBS ? -1 : count;
+}
+
+static int check_batch(lab_form *f, char *why, size_t n) {
+    if (strlen(lab_form_value(f, BATCH_LABEL)) > MOST_LABEL)
+        return snprintf(why, n, "The label is too long: at most %d bytes", MOST_LABEL), -1;
+    if (read_jobs(lab_form_value(f, BATCH_JOBS)) >= 0) return 0;
+    snprintf(why, n, "The number of jobs that the batch will have is from 1 to 100,000");
+    return -1;
+}
+
+static void on_batch_made(const char *error, void *user) {
+    lab_form *f = user;
+    lab_new_batch *x = f->user;
+    const char *id = f->app->status->made;
+    char text[200];
+    snprintf(text, sizeof text, "%s is created: \"Batch of the queue\" on the Train page puts jobs into it", id);
+    lab_form_end(f, error);
+    if (error) return;
+    lab_changer_end(x->changer, NULL, text);
+    x->made(x->changer->page);
+}
+
+static void make_batch(lab_form *f) {
+    lab_change c = {LAB_CHANGE_CREATE_BATCH, NULL, NULL, NULL, 0, 0, NULL};
+    c.name = lab_form_value(f, BATCH_LABEL);
+    c.number = read_jobs(lab_form_value(f, BATCH_JOBS));
+    lab_backend_change(f->app->backend, &c, on_batch_made, f);
+}
+
+void lab_new_batch_open(lab_new_batch *x, lab_changer *changer) {
+    static const lab_form_kind kind = {"New batch", "Create", "Creating…", check_batch, make_batch, NULL};
+    lab_form *f = &changer->app->form;
+    x->changer = changer;
+    lab_form_begin(f, changer->app, &kind, x);
+    lab_form_say(f, "A batch keeps jobs together: they are followed, cancelled and deleted as one. When you say how "
+                    "many it will have, the server makes it only if there is room for all of them.");
+    lab_form_input(f, "Label (none)", "");
+    lab_form_input(f, "Jobs that it will have (not said)", "");
     lab_form_show(f);
 }
 

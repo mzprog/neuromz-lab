@@ -132,6 +132,7 @@ static int matches(const lab_table *t, size_t i, const char *text, size_t choice
     if (choice && !t->kind->passes(t->user, i, choice)) return 0;
     if (!*text) return 1;
     for (column = 0; column < t->kind->column_count; column++) {
+        if (t->is_hidden[column]) continue;
         read_cell(t, i, column, cell);
         if (SDL_strcasestr(cell, text)) return 1;
     }
@@ -607,13 +608,35 @@ static void on_sort(nodis_event *ev, void *user) {
     show_sort(t);
 }
 
+int lab_table_fits(const lab_table *t, size_t i, double width) {
+    size_t k;
+    for (k = 0; k < t->kind->column_count; k++)
+        if (t->kind->columns[k].from == LAB_TABLE_EXTRA && !t->is_hidden[k]) width -= t->kind->columns[k].width;
+    return !t->is_hidden[i] && width >= t->kind->columns[i].from;
+}
+
 /* The table shows the columns that it is wide enough for. */
+static void show_columns(lab_table *t) {
+    int k;
+    for (k = 0; k < t->part_count; k++) {
+        int column = t->parts[k];
+        if (column < 0) continue;
+        lab_check(nodis_table_set_column_visible(t->table, k, lab_table_fits(t, (size_t)column, t->width)));
+    }
+}
+
 static void on_resize(nodis_event *ev, void *user) {
     lab_table *t = user;
-    int k;
-    for (k = 0; k < t->part_count; k++)
-        if (t->parts[k] >= 0)
-            lab_check(nodis_table_set_column_visible(t->table, k, ev->width >= t->kind->columns[t->parts[k]].from));
+    t->width = ev->width;
+    show_columns(t);
+}
+
+void lab_table_hide(lab_table *t, int what, int is_hidden) {
+    size_t i = 0;
+    while (t->kind->columns[i].what != what) i++;
+    if (t->is_hidden[i] == is_hidden) return;
+    t->is_hidden[i] = is_hidden;
+    show_columns(t);
 }
 
 /* A column has another width: more of its texts has room, or less. */

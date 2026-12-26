@@ -1,5 +1,6 @@
 /* job.c — all that a server tells about one job, as the neuromz program's `jobs show`, `jobs wait` and `jobs output`
  * print it. */
+#include "backend.h"
 #include "server.h"
 
 #include "states.h"
@@ -21,6 +22,7 @@ void lab_job_details_free(lab_job_details *d) {
     free(d->ranks);
     free(d->samples);
     free(d->output);
+    free(d->epochs);
     free(d);
 }
 
@@ -33,7 +35,8 @@ lab_job_details *lab_job_details_copy(const lab_job_details *d) {
     c->ranks = lab_copy_of(d->ranks, d->rank_count * sizeof *d->ranks);
     texts = lab_copy_text(&c->samples, d->samples);
     texts = lab_copy_text(&c->output, d->output) && texts;
-    if (c->facts && c->notes && c->ranks && texts) return c;
+    c->epochs = lab_copy_of(d->epochs, d->epoch_count * sizeof *d->epochs);
+    if (c->facts && c->notes && c->ranks && c->epochs && texts) return c;
     lab_job_details_free(c);
     return NULL;
 }
@@ -289,6 +292,57 @@ static int find_output(lab_server *v, lab_job_details *d, const lab_job_details 
     return lab_copy_text(&d->output, before->output) ? 0 : lab_no_memory(e);
 }
 
+/* ------------------------------------------------------------ its epochs */
+
+#define LEAST_PAUSE_MS 1000 /* between two askings for them, */
+#define PAUSE_TIMES 20      /* which also is so many times what the last one took: there may be many */
+
+static int read_epochs(lab_job_details *d, const nmzp_val *all) {
+    size_t i, n = all && all->type == NMZP_ARRAY ? all->n : 0;
+    d->epochs = calloc(n ? n : 1, sizeof *d->epochs);
+    if (!d->epochs) return -1;
+    d->epoch_count = n;
+    for (i = 0; i < n; i++) {
+        const nmzp_val *item = all->items[i];
+        lab_epoch *x = &d->epochs[i];
+        x->epoch = lab_get_int(item, "epoch", 0);
+        x->loss = lab_get_number(item, "loss");
+        x->accuracy = lab_get_number(item, "accuracy");
+        x->val = lab_get_number(item, "val_loss");
+        x->val_accuracy = lab_get_number(item, "val_accuracy");
+        x->psnr = lab_get_number(item, "psnr");
+        x->val_psnr = lab_get_number(item, "val_psnr");
+        x->rate = lab_get_number(item, "learning_rate");
+        x->elapsed_s = lab_get_number(item, "elapsed_s");
+        nmzp_get_bool(item, "improved", &x->is_better);
+    }
+    return 0;
+}
+
+/* They are read when there are more, but not too often while the job works; else they are those of before. `item` has
+ * them when nothing was known before. */
+static int find_epochs(lab_server *v, lab_job_details *d, const nmzp_val *item, const lab_job_details *before,
+                       nmzp_error *e) {
+    unsigned long long start = lab_clock();
+    nmzp_val *a;
+    int failed;
+    d->ended = lab_get_int(nmzp_get(item, "progress"), "epoch", 0);
+    if (!before) return read_epochs(d, nmzp_get(item, "history")) ? lab_no_memory(e) : 0;
+    d->epochs_next = before->epochs_next;
+    if (!strcmp(d->job.type, "train") && (d->ended != before->ended || strcmp(d->job.state, before->job.state)) &&
+        (lab_job_has_ended(d->job.state) || start >= before->epochs_next)) {
+        if (lab_server_ask_job(v, d->job.id, 1, &a, e)) return -1;
+        failed = read_epochs(d, nmzp_get(a, "history"));
+        nmzp_val_free(a);
+        d->epochs_next = lab_clock() + LEAST_PAUSE_MS + PAUSE_TIMES * (lab_clock() - start);
+        return failed ? lab_no_memory(e) : 0;
+    }
+    d->ended = before->ended; /* (the new ones are still to be read) */
+    d->epoch_count = before->epoch_count;
+    d->epochs = lab_copy_of(before->epochs, before->epoch_count * sizeof *before->epochs);
+    return d->epochs ? 0 : lab_no_memory(e);
+}
+
 /* ------------------------------------------------------------------ all of it */
 
 static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_details *before) {
@@ -324,8 +378,9 @@ static int read_details(lab_server *v, const char *id, const lab_job_details *be
     *out = NULL;
     if (!d) return lab_no_memory(e);
     if (before && strcmp(before->job.id, id)) before = NULL;
-    failed = lab_server_ask_job(v, id, &item, e);
+    failed = lab_server_ask_job(v, id, !before, &item, e);
     if (!failed && read_item(d, item, before)) failed = lab_no_memory(e);
+    if (!failed) failed = find_epochs(v, d, item, before, e);
     nmzp_val_free(item);
     if (!failed && before) snprintf(d->role, sizeof d->role, "%s", before->role);
     if (!failed && with_role) failed = lab_server_role(v, d->project, d->role, sizeof d->role, e);

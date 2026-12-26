@@ -35,6 +35,7 @@ static void format_progress(const lab_job *j, char *out, size_t n) {
 }
 
 void lab_job_cell(const lab_job *j, int column, char *out, size_t n) {
+    size_t i, used = 0;
     switch (column) {
     case LAB_JOB_ID: snprintf(out, n, "%s", j->id); break;
     case LAB_JOB_MODEL: snprintf(out, n, "%s", j->model); break;
@@ -60,6 +61,11 @@ void lab_job_cell(const lab_job *j, int column, char *out, size_t n) {
         if (j->place) snprintf(out, n, "%lld", j->place);
         break;
     case LAB_JOB_VERSION: snprintf(out, n, "%s", j->version); break;
+    case LAB_JOB_PROJECT: snprintf(out, n, "%s", j->project); break;
+    case LAB_JOB_TAGS:
+        for (i = 0; i < LAB_MAX_TAGS && j->tags[i][0]; i++)
+            used += (size_t)snprintf(out + used, n - used, "%s%s", i ? ", " : "", j->tags[i]);
+        break;
     default: lab_format_time(j->created, out, n); break;
     }
 }
@@ -75,6 +81,19 @@ int lab_job_number(const lab_job *j, int column, long long *out) {
     case LAB_JOB_CREATED: *out = j->created; return 1;
     default: return 0;
     }
+}
+
+void lab_batch_jobs(const lab_batch *b, char *out, size_t n) {
+    char finished[32], jobs[32], held[32], expected[32];
+    size_t used;
+    lab_format_count(b->finished, finished, sizeof finished);
+    lab_format_count(b->jobs, jobs, sizeof jobs);
+    lab_format_count(b->held, held, sizeof held);
+    lab_format_count(b->expected - b->jobs, expected, sizeof expected);
+    if (b->jobs) used = (size_t)snprintf(out, n, "%s of %s finished", finished, jobs);
+    else used = (size_t)snprintf(out, n, "none yet");
+    if (b->held && used < n) used += (size_t)snprintf(out + used, n - used, ", %s held", held);
+    if (b->expected > b->jobs && used < n) snprintf(out + used, n - used, ", %s to come", expected);
 }
 
 /* ------------------------------------------------------ how a state looks */

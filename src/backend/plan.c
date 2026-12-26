@@ -96,7 +96,7 @@ static int look_at(lab_server *v, lab_plan *p, size_t i, nmzp_error *e) {
     lab_pace pace = {0};
     nmzp_val *item;
     size_t k;
-    if (lab_server_ask_job(v, x->job.id, &item, e)) return -1;
+    if (lab_server_ask_job(v, x->job.id, 0, &item, e)) return -1;
     lab_read_job(item, &x->job);
     read_failure(item, x);
     for (k = 0; k < p->count; k++) {

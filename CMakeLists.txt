@@ -119,6 +119,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   run-*       the Run page: each way to run a model, beside the same command of the neuromz program
 #   look-*      what the Run page shows of the inside of a model, beside what the neuromz program shows
 #   jobs-*      the Jobs page, one job's and the plan monitor, and the same commands of the neuromz program
+#   batches-*   the batches of the queue, the filters of the Jobs page and the epochs of a job, beside the same program
 #   files-*     uploads, imports and conversions of files, beside the same commands of the neuromz program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
@@ -152,15 +153,16 @@ add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c te
             tests/runpage.c tests/jsonread.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
-          newmodel_test train_test run_test look_test jobs_test files_test switch_test settings_test size_test)
+          newmodel_test train_test run_test look_test jobs_test batches_test files_test switch_test settings_test
+          size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
-                      models_test newmodel_test train_test run_test look_test jobs_test files_test switch_test size_test
-                      PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+                      models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
+                      switch_test size_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
@@ -174,6 +176,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(run_test ${p}_program)
     add_dependencies(look_test ${p}_program)
     add_dependencies(jobs_test ${p}_program)
+    add_dependencies(batches_test ${p}_program)
     add_dependencies(files_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
@@ -231,6 +234,11 @@ endforeach()
 foreach(s list actions prune running output plan steps states many reader own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
+endforeach()
+foreach(s filters batches reader trainer epochs)
+  add_test(NAME batches-${s} COMMAND batches_test ${s} ${_server_program} ${_cli_program}
+                                     ${LAB_TEST_DIR}/batches-${s})
+  list(APPEND LAB_TESTS batches-${s})
 endforeach()
 foreach(s datasets model import here pack slow reader)
   add_test(NAME files-${s} COMMAND files_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/files-${s})

@@ -22,7 +22,8 @@ typedef struct lab_server {
     int needs_login;   /* ... and no login was sent: the server takes none that the profile has */
     lab_live live;     /* the user's job that ran at the last look (id "": none), */
     lab_pace pace;     /* and its plan's stages before it */
-    lab_pruned pruned; /* what the last LAB_CHANGE_PRUNE did */
+    lab_pruned pruned; /* what the last LAB_CHANGE_PRUNE did, */
+    char made[32];     /* and which batch the last LAB_CHANGE_CREATE_BATCH made */
 } lab_server;
 
 /* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. */
@@ -58,8 +59,9 @@ lab_model *lab_model_of_file(const char *path, const char *name);
 void lab_model_free(lab_model *m);
 lab_model *lab_model_copy(const lab_model *m);
 
-/* Ask for the jobs of a project: *out, to free, as the next ones; an error of the server is in it, as above. */
-int lab_server_jobs(lab_server *v, const char *project, lab_jobs **out, nmzp_error *e);
+/* Ask for the jobs and the batches of a project, or (is_everywhere) the jobs of all that the user sees: *out, to free,
+ * as the next ones; an error of the server is in it, as above. */
+int lab_server_jobs(lab_server *v, const char *project, int is_everywhere, lab_jobs **out, nmzp_error *e);
 void lab_jobs_free(lab_jobs *j);
 lab_jobs *lab_jobs_copy(const lab_jobs *j);
 /* Ask for all about one job, of any project. `before` (or NULL) is what was known of it. */
@@ -110,10 +112,10 @@ int lab_server_can(lab_server *v, const char *capability, nmzp_error *e);
 int lab_server_role(lab_server *v, const char *project, char *role, size_t n, nmzp_error *e);
 /* Something has failed: 0 = the server is there, and `error` says what is wrong; -1 = the connection failed. */
 int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n);
-/* all the jobs of a project into *out, the newest first, to free (also after a failure) */
+/* all the jobs of a project (NULL: of all projects) into *out, the newest first, to free (also after a failure) */
 int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size_t *count, nmzp_error *e);
-/* the job object of one, to free */
-int lab_server_ask_job(lab_server *v, const char *id, nmzp_val **out, nmzp_error *e);
+/* the job object of one, to free; with_history: with its epochs, if the server can tell them */
+int lab_server_ask_job(lab_server *v, const char *id, int with_history, nmzp_val **out, nmzp_error *e);
 void lab_read_job(const nmzp_val *item, lab_job *j);
 /* How far a job is that works. *live has what was known at the last look, or nothing: it does not go back. With `pace`
  * (or NULL) the time that is left for its plan is told, too. */

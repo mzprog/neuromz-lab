@@ -88,18 +88,30 @@ static const lab_item_action job_actions[] = {
     {0},
 };
 
+static const lab_item_action batch_actions[] = {
+    {LAB_CHANGE_CANCEL_BATCH, "Cancel…", 1, 1, "Cancel the jobs of %s?", "Yes, cancel",
+     "Those that wait or run, of your own; a project's owners cancel all of them. A cancelled job can be retried.",
+     "cancelled", NULL},
+    {LAB_CHANGE_DELETE_BATCH, "Delete…", 1, 1, "Delete %s?", "Delete",
+     "The jobs of a batch are deleted with it. The models that they trained stay; the output of predictions is "
+     "deleted." NEVER_BACK, "deleted", NULL},
+    {0},
+};
+
 const lab_item_action *lab_item_actions(lab_item_kind kind) {
     static const lab_item_action *const all[LAB_ITEMS_COUNT] = {
         [LAB_ITEMS_MODELS] = model_actions, [LAB_ITEMS_DATASETS] = dataset_actions, [LAB_ITEMS_JOBS] = job_actions,
         [LAB_ITEMS_CURRENT] = current_actions, [LAB_ITEMS_VERSIONS] = version_actions,
         [LAB_ITEMS_QUEUE] = job_actions, [LAB_ITEMS_JOB] = job_actions,
+        [LAB_ITEMS_BATCHES] = batch_actions,
     };
     return all[kind];
 }
 
 static int deletes(const lab_item_action *a) {
     return a->change == LAB_CHANGE_DELETE_MODEL || a->change == LAB_CHANGE_DELETE_LATEST ||
-           a->change == LAB_CHANGE_DELETE_DATASET || a->change == LAB_CHANGE_DELETE_JOB;
+           a->change == LAB_CHANGE_DELETE_DATASET || a->change == LAB_CHANGE_DELETE_JOB ||
+           a->change == LAB_CHANGE_DELETE_BATCH;
 }
 
 nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a) {
@@ -118,6 +130,20 @@ static int job_fits(const lab_job *j, lab_change_kind change) {
     case LAB_CHANGE_MOVE: return waits;
     default: return has_ended;
     }
+}
+
+/* A batch is cancelled for the jobs in it that the user may cancel, and deleted once all have ended, when they are all
+ * the user's to delete. */
+static int batch_fits(const lab_status *s, const lab_batch *b, const char *role, int is_cancel) {
+    size_t i;
+    if (!is_cancel && (b->finished < b->jobs || !lab_may_change(s, role, b->owner))) return 0;
+    for (i = 0; s->jobs && i < s->jobs->count; i++) {
+        const lab_job *j = &s->jobs->all[i];
+        if (strcmp(j->batch, b->id)) continue;
+        if (!is_cancel && !lab_may_change(s, role, j->owner)) return 0;
+        if (is_cancel && !lab_job_has_ended(j->state) && lab_may_steer(s, role, j->owner)) return 1;
+    }
+    return !is_cancel;
 }
 
 /* the user may change the i-th model and all its versions */
@@ -147,9 +173,12 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_PAUSE:
     case LAB_CHANGE_RESUME:
     case LAB_CHANGE_MOVE:
-        return lab_may_steer(s, d->role, d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
+        return lab_may_steer(s, lab_item_role(d, x->kind, i), d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
+    case LAB_CHANGE_CANCEL_BATCH:
+    case LAB_CHANGE_DELETE_BATCH:
+        return batch_fits(s, &d->batches[i], d->role, a->change == LAB_CHANGE_CANCEL_BATCH);
     default:
-        return lab_may_change(s, d->role, lab_item_owner(d, x->kind, i)) &&
+        return lab_may_change(s, lab_item_role(d, x->kind, i), lab_item_owner(d, x->kind, i)) &&
                (!lab_item_is_job(x->kind) || job_fits(&d->jobs[i], a->change));
     }
 }
@@ -263,10 +292,13 @@ static void describe(const lab_details *d, lab_item_kind kind, lab_change_kind c
     *out = '\0';
     if (lab_item_is_job(kind))
         snprintf(out, n, "  (%s, %s, %s)", d->jobs[i].type, d->jobs[i].model, d->jobs[i].state);
+    if (kind == LAB_ITEMS_BATCHES)
+        snprintf(out, n, "  (%s%s%lld job%s, %s)", d->batches[i].label, d->batches[i].label[0] ? ", " : "",
+                 d->batches[i].jobs, d->batches[i].jobs == 1 ? "" : "s", d->batches[i].state);
     if (versions) snprintf(out, n, "  (with %d saved version%s)", (int)versions, versions == 1 ? "" : "s");
 }
 
-/* What it is done with: the oldest job first, and the others as in the project's list. */
+/* What it is done with: the oldest job or batch first, and the others as in the project's list. */
 static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
     const lab_details *d = lab_items_known(x);
     const lab_names *selected = &x->table.selected;
@@ -275,7 +307,7 @@ static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
     x->doing = a;
     x->tasks = calloc(room + 1, sizeof *x->tasks);
     for (k = 0; x->tasks && k < count && x->task_count < room; k++) {
-        size_t i = lab_item_is_job(x->kind) ? count - 1 - k : k;
+        size_t i = lab_item_is_job(x->kind) || x->kind == LAB_ITEMS_BATCHES ? count - 1 - k : k;
         const char *name = lab_item_name(d, x->kind, i);
         if (with_selected ? !lab_names_has(selected, name) : strcmp(name, x->name) != 0) continue;
         if (with_selected && goes_with_its_model(x, d, a, i)) continue;
@@ -302,7 +334,8 @@ static void ask(lab_items *x) {
     if (!list.text) return;
     list.text[list.length - 1] = '\0';
     lab_changer_ask(x->changer, title, list.text, x->doing->yes,
-                    x->doing->change == LAB_CHANGE_CANCEL ? "No" : NULL, deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
+                    x->doing->change == LAB_CHANGE_CANCEL || x->doing->change == LAB_CHANGE_CANCEL_BATCH ? "No" : NULL,
+                    deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
                     run, x);
     free(list.text);
 }

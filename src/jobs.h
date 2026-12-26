@@ -1,9 +1,11 @@
-/* jobs.h — the Jobs page: the jobs of the current project, one job, or the plan of a model (jobs.c, job.c, plan.c). */
+/* jobs.h — the Jobs page: the jobs of the current project or of all, and its batches; one job; or the plan of a model
+ * (jobs.c, job.c, plan.c). */
 #ifndef LAB_JOBS_H
 #define LAB_JOBS_H
 
 #include "blank.h"
 #include "changer.h"
+#include "chooser.h"
 #include "items.h"
 #include "job.h"
 #include "jobforms.h"
@@ -12,19 +14,28 @@
 typedef struct lab_jobs_page {
     struct lab_app *app;
     nodis_node *page;      /* it has either the head and under it the list or the message, or the view that is open */
-    nodis_node *head;      /* the title, how the last change went, and this button while the user may delete jobs: */
-    nodis_node *prune;
+    nodis_node *head;      /* the title, how the last change went, and these buttons for who may: */
+    nodis_node *new_batch, *prune;
     nodis_node *list_view, *content;
     nodis_node *about;     /* "The jobs of the project music", or why there are none to see */
     nodis_node *loading;   /* until the server told, in place of these two: */
-    nodis_node *known;     /* the table */
-    lab_items items;
+    nodis_node *known;     /* a tab for each table */
+    nodis_node *tab[2];
+    nodis_node *scope;     /* over the jobs: those of the project or of all, */
+    lab_chooser tags, batches; /* and only those with this tag, or of this batch; there while there are any */
+    nodis_node *filters;
+    lab_items items, batch_items;
     lab_blank message;     /* why there is no list */
     lab_job_view one;      /* a job; under its page the monitor, when that was opened from there */
     lab_plan_view plan;
     lab_changer changer;   /* of the list */
-    lab_details list;      /* what that knows: the jobs of the project */
-    lab_prune pruning;     /* what the dialog asks for */
+    lab_details list;      /* what that knows: the jobs that show, and the batches of the project */
+    int is_everywhere;     /* those of all projects are wanted */
+    lab_job *picked;       /* those with the tag and of the batch; not used while neither is chosen */
+    size_t picked_count;
+    int is_picking;
+    lab_prune pruning;     /* what the dialogs ask for */
+    lab_new_batch making;
     char profile[64], project[65]; /* whose jobs it shows */
 } lab_jobs_page;
 

@@ -276,9 +276,11 @@ static void check_columns(const lab_table *t) {
         CHECK(k->columns[i].width >= width + 36);
         if (k->columns[i].width < width + 36)
             fprintf(stderr, "  %s, %s: %g, needs %g\n", k->many, k->columns[i].title, k->columns[i].width, width + 36);
+        if (k->columns[i].from == LAB_TABLE_EXTRA) continue;
         width = ends;
         for (j = 0; j < k->column_count; j++)
-            if (k->columns[j].from <= k->columns[i].from) width += k->columns[j].width;
+            if (k->columns[j].from != LAB_TABLE_EXTRA && k->columns[j].from <= k->columns[i].from)
+                width += k->columns[j].width;
         CHECK(width <= SDL_max(k->columns[i].from, 416)); /* (none is narrower) */
         if (width > SDL_max(k->columns[i].from, 416))
             fprintf(stderr, "  %s, %s: %g\n", k->many, k->columns[i].title, width);
@@ -387,31 +389,37 @@ static void at_long_version(void) {
 
 /* the list of jobs, each kind of a job, and a plan; then the same beside the narrow side menu */
 static const char *const job_ids[] = {"j1", "j2", "j4", "j5"};
+enum { JOB_VIEWS = 8 }; /* those, the plan, the jobs, the batches and the jobs of all projects */
 static void open_view(int i) {
     lab_jobs_wanted w = {0};
     snprintf(w.model, sizeof w.model, "%s", LONG_MODEL);
     if (i < 4) lab_app_open_job(app, job_ids[i]);
     else if (i == 4) lab_app_open_plan(app, &w);
-    else lab_app_show_top(app, LAB_PAGE_JOBS);
+    else if (i == 5) lab_app_show_top(app, LAB_PAGE_JOBS);
+    else lab_focus(nodis_node_parent(app->jobs.tab[0])), press(i == 6 ? SDLK_RIGHT : SDLK_LEFT);
 }
 static int is_view(int i) {
     const lab_jobs_page *p = &app->jobs;
     const lab_status *s = app->status;
     if (i < 4) return s->job && !strcmp(s->job->job.id, job_ids[i]) && is_laid_out(p->one.known);
-    return is_laid_out(i == 4 ? p->plan.known : p->items.table.view);
+    if (i == 7 && is_laid_out(p->scope) && !p->is_everywhere) choose_in(p->scope, "All projects");
+    if (i == 7 && !(s->jobs && s->jobs->is_everywhere)) return 0;
+    return is_laid_out(i == 4 ? p->plan.known : i != 6 ? p->items.table.view : p->batch_items.table.view);
 }
 static int all_viewed(void) {
     static int view = -1, laid_out;
-    if (view < 12 && view >= 0 && (!is_view(view % 6) || laid_out++ < 4)) return 0;
-    if (view >= 0 && view < 12) look();
-    if (view < 12) laid_out = 0, view++;
-    if (view == 6) lab_sidemenu_collapse(&app->sidemenu, 1);
-    if (view < 12) open_view(view % 6);
-    return view == 12;
+    if (view < 2 * JOB_VIEWS && view >= 0 && (!is_view(view % JOB_VIEWS) || laid_out++ < 4)) return 0;
+    if (view >= 0 && view < 2 * JOB_VIEWS) look();
+    if (view < 2 * JOB_VIEWS) laid_out = 0, view++;
+    if (view == JOB_VIEWS) lab_sidemenu_collapse(&app->sidemenu, 1);
+    if (view < 2 * JOB_VIEWS) open_view(view % JOB_VIEWS);
+    return view == 2 * JOB_VIEWS;
 }
 static void check_job_columns(void) {
     check_columns(&app->jobs.items.table);
+    check_columns(&app->jobs.batch_items.table);
     check_columns(&app->jobs.one.ranks);
+    check_columns(&app->jobs.one.epoch_rows);
     check_columns(&app->jobs.plan.stages);
     lab_focus(app->jobs.prune);
     press(SDLK_RETURN);
@@ -656,8 +664,10 @@ static void with_long_jobs(void) {
     char a[1024], b[1024];
     const char *const more[][20] = {
         {"-m", LONG_MODEL, "train", a, b, "--inputs", "0-1", "--targets", "2", "--epochs", "1", "--device", "cpu",
-         "--stages", NULL},
-        {"-m", LONG_MODEL, "predict", "--data", a, "--inputs", "0-1", "--targets", "2", "--detach", NULL},
+         "--stages", "--tag", "a-tag-of-24-characters--", NULL},
+        {"batch", "create", LONG_PROJECT LONG_PROJECT, NULL},
+        {"-m", LONG_MODEL, "predict", "--data", a, "--inputs", "0-1", "--targets", "2", "--detach",
+         "--queue-batch", "b1", NULL},
         {"-m", LONG_MODEL, "show", "importance", "--data", a, "--inputs", "0-1", "--targets", "2", NULL}};
     const char *args[24] = {cli_program, "--project", "music"};
     size_t i, k;

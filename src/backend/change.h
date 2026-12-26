@@ -33,9 +33,17 @@ typedef enum lab_change_kind {
     LAB_CHANGE_RESUME,     /* jobs resume NAME */
     LAB_CHANGE_MOVE,       /* jobs move NAME --before OTHER, or (OTHER "") --first */
     LAB_CHANGE_PRUNE,      /* jobs prune [--tag NAME] [--model OTHER] [--state VALUE] [--older-than NUMBER: seconds,
-                              when it is not 0] [--dry-run: flag]; the status has what became of it: lab_pruned */
+                              when it is not 0] [--dry-run: flag], and with the project LAB_ALL_PROJECTS
+                              --all-projects; the status has what became of it: lab_pruned */
+
+    /* the batches of its queue */
+    LAB_CHANGE_CREATE_BATCH, /* batch create [NAME] [--jobs NUMBER, when it is not 0]; the status has its id: made */
+    LAB_CHANGE_CANCEL_BATCH, /* batch cancel NAME: the id, as in the next */
+    LAB_CHANGE_DELETE_BATCH, /* batch delete NAME */
     LAB_CHANGE_COUNT
 } lab_change_kind;
+
+#define LAB_ALL_PROJECTS "*" /* (no name) */
 
 typedef struct lab_change {
     lab_change_kind kind;
