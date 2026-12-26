@@ -67,6 +67,7 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/backend/changes.c src/backend/check.c
+                               src/backend/chore.c
                                src/backend/command.c src/backend/conffile.c src/backend/config.c src/backend/create.c
                                src/backend/devices.c src/backend/download.c src/backend/job.c src/backend/jobs.c
                                src/backend/json.c src/backend/record.c
@@ -83,7 +84,7 @@ target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz n
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
                            src/changer.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
-                           src/rows.c src/form.c src/setform.c src/settings.c src/newproject.c src/password.c
+                           src/rows.c src/form.c src/fileforms.c src/setform.c src/settings.c src/newproject.c src/password.c
                            src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
                            src/entry.c src/layerform.c src/newmodel.c src/chooser.c src/commandbox.c
@@ -116,6 +117,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 #   train-*     the Train page: each kind of training, beside the same command of the neuromz program
 #   run-*       the Run page: each way to run a model, beside the same command of the neuromz program
 #   jobs-*      the Jobs page, one job's and the plan monitor, and the same commands of the neuromz program
+#   files-*     uploads, imports and conversions of files, beside the same commands of the neuromz program
 #   switch-*    from one profile to another in the avatar's menu: two servers and this computer
 #   settings-*  the Settings page and the dialog that asks for a password
 #   size-*      every page in the window's least size
@@ -147,14 +149,14 @@ lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_progra
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c tests/made.c tests/jsonread.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
-          newmodel_test train_test run_test jobs_test switch_test settings_test size_test)
+          newmodel_test train_test run_test jobs_test files_test switch_test settings_test size_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
-                      models_test newmodel_test train_test run_test jobs_test switch_test size_test PROPERTIES
+                      models_test newmodel_test train_test run_test jobs_test files_test switch_test size_test PROPERTIES
                       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -168,6 +170,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(train_test ${p}_program)
     add_dependencies(run_test ${p}_program)
     add_dependencies(jobs_test ${p}_program)
+    add_dependencies(files_test ${p}_program)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
   endif()
@@ -219,6 +222,10 @@ endforeach()
 foreach(s list actions prune running output plan steps states many reader own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
+endforeach()
+foreach(s datasets model import here pack slow reader)
+  add_test(NAME files-${s} COMMAND files_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/files-${s})
+  list(APPEND LAB_TESTS files-${s})
 endforeach()
 foreach(s all click job silent quick down mistake)
   add_test(NAME switch-${s} COMMAND switch_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/switch-${s})

@@ -300,6 +300,24 @@ static void change(lab_train *p) {
 
 static void on_form(void *user) { change(user); }
 
+/* The .nmzd that was made of a CSV is data to train on. */
+static void on_packed(void *user, const lab_chored *out, const char *text) {
+    lab_train *p = user;
+    (void)out;
+    lab_sourcelist_add(&p->data, p->files.written);
+    change(p);
+    say(p, text, theme_of(p)->success_text);
+}
+
+static void on_pack(nodis_event *ev, void *user) {
+    lab_train *p = user;
+    (void)ev;
+    p->files.app = p->app;
+    p->files.done = on_packed;
+    p->files.user = p;
+    lab_fileform_open(&p->files, LAB_FILEFORM_PACK);
+}
+
 /* --------------------------------------------------- what the server tells */
 
 /* what an empty field stands for: what the model keeps */
@@ -394,18 +412,11 @@ static void train_here(lab_train *p, const lab_training *t) {
 
 static void on_sending(const lab_sent *s, void *user) {
     lab_train *p = user;
-    char text[500], done[32], size[32], left[32], count[40] = "";
+    char text[500];
     double part = s->size ? (double)s->done / (double)s->size : 0;
     p->is_asked = s->state == LAB_SENT_ASKING;
-    lab_format_bytes(s->done, done, sizeof done);
-    lab_format_bytes(s->size, size, sizeof size);
-    lab_format_duration(s->left_s, left, sizeof left);
-    if (s->count > 1) snprintf(count, sizeof count, " (%d of %d)", s->k, s->count);
     if (p->is_asked) snprintf(text, sizeof text, "The server has the data, and queues the training…");
-    else
-        snprintf(text, sizeof text, "%s %s%s: %s of %s, %d%%%s%s", s->state == LAB_SENT_READING ? "Reading" : "Sending",
-                 s->file, count, done, size, (int)(100 * part), s->left_s >= 0 ? ", time left " : "",
-                 s->left_s >= 0 ? left : "");
+    else lab_format_sent(s, text, sizeof text);
     lab_num(p->bar, "value", p->is_asked ? 1 : part);
     say(p, text, theme_of(p)->text_muted);
     show_outcome(p);
@@ -513,6 +524,10 @@ static void build_data(lab_train *p, const nodis_theme *t) {
     add_card(p->content, &card, "Data that it trains on", t);
     lab_sourcelist_build(&p->data, card.body, p->app->win, "No data yet", "day1.csv, day*.csv, a folder, @LIST, mnist",
                          MOST_DATA, on_form, p);
+    lab_spacer(card.head);
+    p->pack = lab_quiet_button(card.head, "Convert a CSV…");
+    lab_str(p->pack, "tooltip", "Make a .nmzd of it, which is read faster, and add that");
+    lab_on_click(p->pack, on_pack, p);
     build_options(p, lab_entries(card.body, t), LAB_TRAIN_DATA);
     add_card(p->content, &card, "Files that validate it", t);
     lab_sourcelist_build(&p->validation, card.body, p->app->win,

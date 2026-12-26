@@ -62,7 +62,7 @@ static int make_room(lab_sourcelist *l) {
 static lab_sourcerow *add_row(lab_sourcelist *l, const char *text) {
     const nodis_theme *t = theme_of(l);
     lab_sourcerow *r;
-    nodis_node *line, *remove;
+    nodis_node *line;
     if (l->count == l->most) return NULL;
     r = make_room(l) ? calloc(1, sizeof *r) : NULL;
     if (!r) {
@@ -80,8 +80,8 @@ static lab_sourcerow *add_row(lab_sourcelist *l, const char *text) {
     lab_str(r->input, "value", text);
     lab_str(r->input, "placeholder", l->hint);
     lab_check(nodis_node_add_handler(r->input, NODIS_EVENT_TYPE_CHANGE, on_change, r));
-    remove = lab_quiet_button(line, "Remove");
-    lab_on_click(remove, on_remove, r);
+    r->remove = lab_quiet_button(line, "Remove");
+    lab_on_click(r->remove, on_remove, r);
     r->problem = lab_wrap(lab_muted(r->view, "", t));
     lab_color(r->problem, "color", t->danger_text);
     lab_detach(r->problem);
@@ -202,6 +202,16 @@ void lab_sourcelist_offer(lab_sourcelist *l, const lab_command *names) {
 
 void lab_sourcelist_allow_files(lab_sourcelist *l, int allowed) {
     lab_place(nodis_node_parent(l->add_name), l->add_files, l->add_name, allowed);
+}
+
+void lab_sourcelist_enable(lab_sourcelist *l, int enabled) {
+    size_t i;
+    for (i = 0; i < l->count; i++) {
+        lab_enable(l->all[i]->input, enabled);
+        lab_enable(l->all[i]->remove, enabled);
+    }
+    lab_enable(l->add_files, enabled && l->count < l->most);
+    lab_enable(l->add_name, enabled && l->count < l->most);
 }
 
 void lab_sourcelist_say(lab_sourcelist *l, int i, const char *problem) {

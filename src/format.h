@@ -2,6 +2,8 @@
 #ifndef LAB_FORMAT_H
 #define LAB_FORMAT_H
 
+#include "backend/status.h"
+
 #include <stddef.h>
 
 /* "3.2s", "42s", "1m 40s", "1h 40m 0s", "2d 2h 0m 0s" */
@@ -20,5 +22,7 @@ void lab_format_loss(double loss, char *out, size_t n);
 long long lab_loss_place(double loss);
 /* "1,234,567" */
 void lab_format_count(long long count, char *out, size_t n);
+/* "Sending day1.csv (1 of 3): 1.5 MiB of 12.0 MiB, 12%, time left 5s" */
+void lab_format_sent(const lab_sent *s, char *out, size_t n);
 
 #endif /* LAB_FORMAT_H */

@@ -8,6 +8,7 @@
 #include "card.h"
 #include "commandbox.h"
 #include "entry.h"
+#include "fileforms.h"
 #include "sourcelist.h"
 #include "subject.h"
 #include "trainform.h"
@@ -27,6 +28,8 @@ typedef struct lab_train {
     char logged[sizeof((lab_local_run *)0)->log]; /* what that has */
 
     lab_sourcelist data, validation;
+    nodis_node *pack;      /* makes a .nmzd of a CSV, for the data */
+    lab_fileform files;    /* what its dialog is about */
     nodis_node *sections[LAB_TRAIN_SECTIONS]; /* they open */
     lab_entry options[LAB_TRAIN_COUNT];
 

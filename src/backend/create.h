@@ -12,4 +12,7 @@
 int lab_create_run(const lab_config *c, const lab_wish *w, lab_sent_fn fn, void *user, char name[130], int *part,
                    char *err, size_t errn);
 
+/* a name that nobody has taken, as the neuromz program gives one */
+void lab_name_new_model(char *out, size_t n);
+
 #endif /* LAB_CREATE_H */

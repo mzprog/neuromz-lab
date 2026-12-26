@@ -6,6 +6,7 @@
 
 #include "change.h"
 #include "check.h"
+#include "chore.h"
 #include "command.h"
 #include "profile.h"
 #include "record.h"
@@ -109,8 +110,8 @@ void lab_backend_check_run(lab_backend *b, const lab_running *r, lab_startable_f
 /* Do it, by the server in use or on this computer, as the neuromz program's `generate`, `predict` and `test`, one at a
  * time. progress is told what it is at, and what the model has written since the last time. error is NULL when it went
  * well, then also when it was stopped; else `part` is what in the request is wrong (a LAB_PART_...). *result has what
- * came of it, also of one that failed; it is valid in the call, unless what is in it is taken. When another profile is used meanwhile, neither is
- * called any more. */
+ * came of it, also of one that failed; it is valid in the call, unless what is in it is taken. When another profile is
+ * used meanwhile, neither is called any more. */
 typedef void (*lab_phase_fn)(const char *phase, const char *more, void *user);
 typedef void (*lab_ran_fn)(const char *error, int part, lab_result *result, void *user);
 void lab_backend_run(lab_backend *b, const lab_running *r, lab_phase_fn progress, lab_ran_fn fn, void *user);
@@ -128,6 +129,15 @@ void lab_backend_say(lab_backend *b, const char *line);
 int lab_backend_is_chatting(const lab_backend *b);
 /* Neither is called any more. */
 void lab_backend_end_chat(lab_backend *b);
+
+/* Do this with files of this computer (chore.h), for the project in use, one at a time; what is there is read again
+ * when it is done. error is NULL when it went well; *out is valid in the call, and has also after a failure what there
+ * is to tell. progress is not called for what is done here. When another profile is used meanwhile, neither is called
+ * any more. */
+typedef void (*lab_chored_fn)(const char *error, const lab_chored *out, void *user);
+void lab_backend_do_chore(lab_backend *b, const lab_chore *x, lab_sending_fn progress, lab_chored_fn fn, void *user);
+/* Neither is called any more. What a server has of a file by then it keeps for a day: the next time goes on there. */
+void lab_backend_stop_chore(lab_backend *b);
 
 /* Write these records of runs, one export at a time: *x is the backend's from here on. fn gets their text, or why it
  * failed. lab_backend_stop waits until it is written. */

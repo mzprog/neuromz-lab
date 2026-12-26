@@ -3,6 +3,9 @@
 #ifndef LAB_FORM_H
 #define LAB_FORM_H
 
+#include "backend/status.h"
+#include "sourcelist.h"
+
 #include <nodis/nodis.h>
 
 #include <stddef.h>
@@ -10,13 +13,14 @@
 struct lab_app;
 struct lab_form;
 
-#define LAB_FORM_FIELDS 4
+#define LAB_FORM_FIELDS 8
 
 /* what a dialog is for */
 typedef struct lab_form_kind {
     const char *title;
     const char *send, *sending; /* its button: "Create", and while that is done "Creating…" */
-    /* 0 = what is typed is right. -1 = not: why says it, or stays "" when that is no mistake yet. */
+    /* 0 = what is typed is right; f->hint may say what it means. -1 = not: why says it, or stays "" when that is no
+     * mistake yet. */
     int (*check)(struct lab_form *f, char *why, size_t n);
     /* Do it, and then call lab_form_end. */
     void (*submit)(struct lab_form *f);
@@ -31,9 +35,15 @@ typedef struct lab_form {
     nodis_node *dialog; /* NULL: none is open */
     nodis_node *fields[LAB_FORM_FIELDS]; /* the inputs, the choices and the checkboxes, in the order they were added */
     size_t count;
-    nodis_node *browse;           /* the button beside a file's path (the first field), if it has one */
-    int reads;                    /* that file is there: it is read */
+    nodis_node *browse[LAB_FORM_FIELDS];  /* the button beside the path of a file, for a field that has one, */
+    nodis_node *folders[LAB_FORM_FIELDS]; /* and the one for a folder in its place */
+    int reads[LAB_FORM_FIELDS];           /* that file is there: it is read */
+    size_t browsed;               /* the field that a file is chosen for */
+    lab_sourcelist sources;       /* files to choose, before the fields */
+    int has_sources;
+    nodis_node *bar;              /* how far it is, while files are sent */
     nodis_node *note;             /* what is wrong, or how far it is */
+    char hint[1200];               /* what else it says, while nothing is wrong */
     nodis_node *cancel, *send;
     int is_right;   /* what is typed */
     int is_waiting; /* it is being done */
@@ -43,8 +53,13 @@ typedef struct lab_form {
 void lab_form_begin(lab_form *f, struct lab_app *app, const lab_form_kind *kind, void *user);
 void lab_form_say(lab_form *f, const char *text);                              /* a paragraph */
 void lab_form_input(lab_form *f, const char *hint, const char *value);         /* a line to type in */
-/* the path of a file, the first field: one to read, or else to save to */
+/* the path of a file: */
+#define LAB_FORM_SAVES 0 /* one to save to, */
+#define LAB_FORM_READS 1 /* one to read, */
+#define LAB_FORM_READS_ANY 2 /* or one to read or a folder */
 void lab_form_file(lab_form *f, const char *hint, const char *value, int reads);
+/* a list of files, before all fields: `nothing` holds while it is empty */
+void lab_form_sources(lab_form *f, const char *nothing, const char *hint);
 void lab_form_checkbox(lab_form *f, const char *text);
 /* one of these, the first at first; a NULL ends them */
 void lab_form_choice(lab_form *f, const char *const *choices);
@@ -58,9 +73,13 @@ int lab_form_is_checked(const lab_form *f, size_t i);
 void lab_form_progress(lab_form *f, const char *text);
 /* the same for a download, of the lab_form `f`: a lab_progress_fn */
 void lab_form_download(long long done, long long size, void *f);
+/* the same for files that are sent, with a bar: a lab_sending_fn; `asking` is said when all are there */
+void lab_form_sending(lab_form *f, const lab_sent *s, const char *asking);
 /* for `check`: a file can be saved at the path in the first field; the field `replace` says whether it may be there */
 int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n);
 /* It is done: the dialog closes. Or (error not NULL) it could not be: the dialog says why. */
 void lab_form_end(lab_form *f, const char *error);
+/* Free what is not in the tree now: before the window. */
+void lab_form_free(lab_form *f);
 
 #endif /* LAB_FORM_H */

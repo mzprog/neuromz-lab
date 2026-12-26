@@ -90,8 +90,7 @@ static int bring_text(lab_upload *u, const char *text, char *name, size_t n, nmz
 
 /* ------------------------------------------------------------ on a server */
 
-/* a name that nobody has taken, as the neuromz program gives one */
-static void name_model(char *out, size_t n) {
+void lab_name_new_model(char *out, size_t n) {
     snprintf(out, n, "model-%06x", (unsigned)(nmz_random_seed() & 0xffffff));
 }
 
@@ -130,7 +129,7 @@ static int create_there(const lab_config *c, lab_server *v, const lab_wish *w, l
         if (failed) return -1;
     }
     if (w->name[0]) snprintf(name, 130, "%s", w->name);
-    else name_model(name, 130);
+    else lab_name_new_model(name, 130);
     if (!request_model(v, w, c->save, name, text, e)) return 0;
     if (e->code == NMZP_E_CONFLICT) *part = LAB_PART_NAME;
     return -1;

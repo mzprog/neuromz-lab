@@ -41,6 +41,7 @@ static void allow_changes(void *page, int allowed) {
     lab_enable(v->use_default, allowed);
     lab_enable(v->remove, allowed);
     lab_enable(v->give, allowed);
+    lab_enable(v->upload, allowed);
     lab_setform_enable(&v->limits, allowed);
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_enable(&v->items[kind], allowed);
 }
@@ -332,6 +333,21 @@ static void show_limits(lab_project_view *v, const lab_details *d) {
 
 /* --------------------------------------------------- what is in the project */
 
+static void on_uploaded(void *user, const lab_chored *out, const char *text) {
+    (void)out;
+    lab_changer_end(&((lab_project_view *)user)->changer, NULL, text);
+}
+
+static void on_upload(nodis_event *ev, void *user) {
+    lab_project_view *v = user;
+    (void)ev;
+    v->files.app = v->app;
+    snprintf(v->files.project, sizeof v->files.project, "%s", v->name);
+    v->files.done = on_uploaded;
+    v->files.user = v;
+    lab_fileform_open(&v->files, LAB_FILEFORM_DATASETS);
+}
+
 /* the tab that is in front; the others are shown when they are chosen */
 static void show_tabs(lab_project_view *v) {
     const lab_details *d = known(v);
@@ -342,6 +358,8 @@ static void show_tabs(lab_project_view *v) {
     lab_table_title(v->tab[LAB_ITEMS_MODELS], "Models", d->model_count - count_versions(d));
     lab_table_title(v->tab[LAB_ITEMS_DATASETS], "Datasets", d->dataset_count);
     lab_table_title(v->tab[LAB_ITEMS_JOBS], "Jobs", d->job_count);
+    lab_place(v->tab[LAB_ITEMS_DATASETS], v->uploads, nodis_node_first_child(v->tab[LAB_ITEMS_DATASETS]),
+              lab_may_add(d->role));
     nodis_node_get_int(v->tabs, "selected", &selected);
     lab_items_show(&v->items[selected]);
 }
@@ -360,6 +378,11 @@ static void build_tabs(lab_project_view *v) {
         v->tab[kind] = lab_node(v->tabs, "tab");
         lab_items_build(&v->items[kind], (lab_item_kind)kind, &v->changer, v->tab[kind]);
     }
+    v->uploads = lab_row(v->tab[LAB_ITEMS_DATASETS], "uploads");
+    v->upload = lab_quiet_button(v->uploads, "Upload…");
+    lab_str(v->upload, "tooltip", "Send files of this computer to the project, as datasets");
+    lab_on_click(v->upload, on_upload, v);
+    lab_detach(v->uploads);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }
 
@@ -462,6 +485,7 @@ void lab_project_view_free(lab_project_view *v) {
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_free(&v->items[kind]);
     lab_setform_free(&v->limits);
     nodis_node_free(v->form);
+    nodis_node_free(v->uploads);
     nodis_node_free(v->show_all);
     nodis_node_free(v->known);
     nodis_node_free(v->loading);

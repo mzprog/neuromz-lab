@@ -42,6 +42,12 @@ int lab_upload_file(lab_upload *u, const char *path, const char *format, const c
                     nmzp_error *e);
 /* The same for the CSV of a model that reads or draws images: its images go before it. */
 int lab_upload_images(lab_upload *u, const char *path, char *name, size_t n, nmzp_error *e);
+/* Send a model file (`load FILE`) as the model `name`. *was_there: the server has just this file under that name, and
+ * nothing is sent. overwrite: it may take the place of another one. save: where it is kept, as the profile says. */
+int lab_upload_model(lab_upload *u, const char *path, const char *name, int overwrite, const char *save,
+                     int *was_there, nmzp_error *e);
+/* Send one of the files that an import reads, for the model `name`, but for what the server holds of it. */
+int lab_upload_part(lab_upload *u, const char *path, const char *name, char hex[65], long long *size, nmzp_error *e);
 /* Tell how far it is; 1 = it shall stop, and *e says so. */
 int lab_upload_tell(lab_upload *u, lab_sent_state state, nmzp_error *e);
 /* A server's message with the files in the place of the datasets that they are there. */

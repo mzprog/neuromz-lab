@@ -350,7 +350,7 @@ static int is_about_file(const nodis_node *n) {
         return 1;
     return n == app->models.one.changer.outcome || n == app->models.changer.outcome ||
            n == app->jobs.one.changer.outcome ||
-           (app->form.dialog && app->form.browse && n == app->form.fields[0]);
+           (app->form.dialog && is_inside(n, app->form.dialog));
 }
 
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or

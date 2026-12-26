@@ -204,6 +204,7 @@ void lab_app_free(lab_app *app) {
     lab_run_free(&app->run);
     lab_jobs_page_free(&app->jobs);
     lab_settings_free(&app->settings);
+    lab_form_free(&app->form);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
     free(app);

@@ -152,6 +152,13 @@ typedef struct exporting {
     char *text; /* what came of it */
 } exporting;
 
+/* files that are sent or written */
+typedef struct chore {
+    lab_chore *wish;
+    lab_chored done;   /* what came of it */
+    lab_sent sent_now; /* how far it is: the session's mutex guards it */
+} chore;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -161,7 +168,8 @@ typedef struct errand {
     making *making;         /* or make this, with that login if it is for a server */
     attempt *attempt;       /* the same for a training, */
     trip *trip;             /* and for a run */
-    exporting *exporting;   /* or write this */
+    exporting *exporting;   /* or write this, */
+    chore *chore;           /* or do this, with that login if it is for a server */
 } errand;
 
 typedef struct session {
@@ -232,6 +240,7 @@ struct lab_backend {
     session *runner;       /* the run, */
     session *talker;       /* and the chat */
     session *exporter;     /* the records that are written */
+    session *worker;       /* the files that are sent or written */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -267,6 +276,9 @@ struct lab_backend {
     void *talk_user;
     lab_exported_fn exported_fn;
     void *exported_user;
+    lab_sending_fn chore_fn;
+    lab_chored_fn chored_fn;
+    void *chored_user;
 };
 
 unsigned long long lab_clock(void) { return SDL_GetTicks(); }
@@ -1088,6 +1100,32 @@ static void run_export(session *n) {
     end_errand(n, works, why, deliver_export);
 }
 
+static void deliver_chore(void *user);
+
+/* on the thread of a chore */
+static int report_chore(const lab_sent *s, void *user) {
+    session *n = user;
+    chore *x = n->errand.chore;
+    int stop, is_other;
+    SDL_LockMutex(n->mutex);
+    is_other = s->state != x->sent_now.state;
+    x->sent_now = *s;
+    stop = n->stop;
+    if (!stop && (is_other || lab_clock() >= n->reported + PROGRESS_MS)) {
+        n->reported = lab_clock();
+        nodis_window_post(n->win, deliver_chore, n->backend);
+    }
+    SDL_UnlockMutex(n->mutex);
+    return stop;
+}
+
+static void run_chore(session *n) {
+    chore *x = n->errand.chore;
+    char why[sizeof n->outcome] = "";
+    int works = !lab_chore_run(n->errand.login, x->wish, report_chore, n, &x->done, why, sizeof why);
+    end_errand(n, works, why, deliver_chore);
+}
+
 /* from the configuration on, for the reason `why` */
 static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     char path[1024], ignored[64];
@@ -1154,7 +1192,15 @@ static void exporting_free(exporting *x) {
     free(x);
 }
 
+static void chore_free(chore *x) {
+    if (!x) return;
+    lab_chore_free(x->wish);
+    free(x->done.text);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    chore_free(e->chore);
     exporting_free(e->exporting);
     trip_free(e->trip);
     making_free(e->making);
@@ -1201,6 +1247,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.attempt) run_attempt(n);
     else if (n->errand.trip) run_trip(n);
     else if (n->errand.exporting) run_export(n);
+    else if (n->errand.chore) run_chore(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1371,6 +1418,7 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->glance);
     leave(b, &b->runner);
     leave(b, &b->talker);
+    leave(b, &b->worker);
     making_free(b->check_next);
     attempt_free(b->trial_next);
     trip_free(b->glance_next);
@@ -1397,6 +1445,7 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     leave(b, &b->sender);
     leave(b, &b->runner);
     leave(b, &b->talker);
+    leave(b, &b->worker);
     b->now = n;
     return 0;
 }
@@ -2205,6 +2254,60 @@ void lab_backend_save_password(lab_backend *b, lab_done_fn fn, void *user) {
     snprintf(w->now.password, sizeof w->now.password, "%s", password_for(b, in_use(b)));
     write_soon(b, w);
 }
+
+/* ----------------------------------------------- files that are sent or written */
+
+static int is_for_server(const lab_chore *x) { return x->kind != LAB_CHORE_PACK && !x->is_local; }
+
+/* on the window's loop */
+static void deliver_chore(void *user) {
+    lab_backend *b = user;
+    session *n = b->worker;
+    char why[sizeof n->outcome];
+    lab_sent sent;
+    chore *x = NULL;
+    int works;
+    if (!n) return; /* it was stopped */
+    SDL_LockMutex(n->mutex);
+    sent = n->errand.chore->sent_now;
+    works = n->works;
+    memcpy(why, n->outcome, sizeof why);
+    if (n->over) {
+        x = n->errand.chore;
+        n->errand.chore = NULL;
+    }
+    SDL_UnlockMutex(n->mutex);
+    if (!x) {
+        b->chore_fn(&sent, b->chored_user);
+        return;
+    }
+    leave(b, &b->worker);
+    if (is_for_server(x->wish)) read_soon(b);
+    b->chored_fn(works ? NULL : why, &x->done, b->chored_user);
+    chore_free(x);
+}
+
+void lab_backend_do_chore(lab_backend *b, const lab_chore *x, lab_sending_fn progress, lab_chored_fn fn, void *user) {
+    static const lab_chored nothing;
+    errand e = {0};
+    leave(b, &b->worker);
+    b->chore_fn = progress;
+    b->chored_fn = fn;
+    b->chored_user = user;
+    e.login = is_for_server(x) ? copy_login(b) : copy_preferences();
+    if (!e.login) {
+        fn(is_for_server(x) ? "There is no connection to a server" : "Out of memory", &nothing, user);
+        return;
+    }
+    if (x->project[0]) snprintf(e.login->project, sizeof e.login->project, "%s", x->project);
+    e.chore = calloc(1, sizeof *e.chore);
+    if (e.chore) e.chore->wish = lab_chore_copy(x);
+    if (e.chore && e.chore->wish) b->worker = session_start(b, "", &e);
+    else errand_free(&e);
+    if (!b->worker) fn("Out of memory", &nothing, user);
+}
+
+void lab_backend_stop_chore(lab_backend *b) { leave(b, &b->worker); }
 
 /* ------------------------------------------------------ the records of runs */
 

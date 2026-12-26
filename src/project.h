@@ -5,6 +5,7 @@
 #include "backend/status.h"
 #include "card.h"
 #include "changer.h"
+#include "fileforms.h"
 #include "items.h"
 #include "setform.h"
 
@@ -26,6 +27,8 @@ typedef struct lab_project_view {
     int shows_all;
     nodis_node *members_box, *form, *user, *role, *give; /* the form is there while the user may change them */
     nodis_node *tabs, *tab[LAB_PROJECT_TABS];
+    nodis_node *uploads, *upload; /* over the datasets, while the user may add one */
+    lab_fileform files;    /* what its dialog is about */
     lab_items items[LAB_PROJECT_TABS]; /* the models, the datasets and the jobs, by their kind */
     nodis_node *limits_section, *limits_lines;
     lab_setform limits;    /* under those lines, while the user may change them */

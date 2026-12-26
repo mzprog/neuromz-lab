@@ -198,6 +198,19 @@ static long read_piece(void *user, void *out, size_t max) {
     return lab_upload_tell(p->u, LAB_SENT_SENDING, NULL) ? -1 : (long)n;
 }
 
+/* Open a file of this size to send it from here on. 0 = ok; -1 = *e says why not. */
+static int open_file(lab_upload *u, piece *p, const char *path, long long size, long long offset, nmzp_error *e) {
+    memset(p, 0, sizeof *p);
+    p->u = u;
+    p->left = size - offset;
+    p->before = SDL_GetTicks();
+    p->file = SDL_IOFromFile(path, "rb");
+    u->sent.done = u->before + offset;
+    if (p->file && SDL_SeekIO(p->file, offset, SDL_IO_SEEK_SET) >= 0) return 0;
+    if (p->file) SDL_CloseIO(p->file);
+    return lab_refuse(e, "The file cannot be read");
+}
+
 typedef struct dataset {
     const char *path, *format, *labels, *name;
     char hex[65];
@@ -206,17 +219,9 @@ typedef struct dataset {
 
 static int send_from(lab_upload *u, const dataset *d, long long offset, int resumes, nmzp_error *e) {
     lab_request r;
-    piece p = {0};
+    piece p;
     int failed;
-    p.u = u;
-    p.left = d->size - offset;
-    p.before = SDL_GetTicks();
-    p.file = SDL_IOFromFile(d->path, "rb");
-    if (!p.file || SDL_SeekIO(p.file, offset, SDL_IO_SEEK_SET) < 0) {
-        if (p.file) SDL_CloseIO(p.file);
-        return lab_refuse(e, "The file cannot be read");
-    }
-    u->sent.done = u->before + offset;
+    if (open_file(u, &p, d->path, d->size, offset, e)) return -1;
     lab_request_begin(&r, "datasets.upload", u->v->project);
     nmzp_mw_kstr(&r.w, "name", d->name);
     nmzp_mw_kstr(&r.w, "format", d->format);
@@ -264,8 +269,9 @@ static int pause_or_stop(lab_upload *u, int ms, nmzp_error *e) {
     return 0;
 }
 
+static const int pauses_ms[TRIES - 1] = {2000, 5000, 10000};
+
 static int send_dataset(lab_upload *u, const dataset *d, nmzp_error *e) {
-    static const int pauses_ms[TRIES - 1] = {2000, 5000, 10000};
     int resumes = nmzp_client_has(&u->v->client, "upload-resume"), tries = 0, was_compressed = u->compress;
     u->compress = u->compress && nmzp_client_has(&u->v->client, "upload-zstd");
     for (;;) {
@@ -304,6 +310,91 @@ int lab_upload_file(lab_upload *u, const char *path, const char *format, const c
                     nmzp_error *e) {
     begin_file(u, path);
     return bring(u, path, path, format, labels, name, n, e);
+}
+
+/* ---------------------------------------------------------------- models */
+
+/* The server has a model of this name (1; *same: it is just this file), or not (0); -1 = *e: that is not known. */
+static int find_model(lab_server *v, const char *name, const char *hex, int *same, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    char sha256[65];
+    lab_request_begin(&r, "models.describe", v->project);
+    nmzp_mw_kstr(&r.w, "name", name);
+    if (lab_request_send(v, &r, &a, e)) return v->client.connected ? 0 : -1;
+    lab_get_text(a, "upload_sha256", sha256, sizeof sha256);
+    nmzp_val_free(a);
+    *same = !strcmp(sha256, hex);
+    return 1;
+}
+
+int lab_upload_model(lab_upload *u, const char *path, const char *name, int overwrite, const char *save,
+                     int *was_there, nmzp_error *e) {
+    char hex[65], text[200];
+    long long size;
+    lab_request r;
+    piece p;
+    int found, failed;
+    *was_there = 0;
+    begin_file(u, path);
+    if (hash_of(u, path, hex, &size, e) || lab_server_connect(u->v, e)) return -1;
+    found = find_model(u->v, name, hex, was_there, e);
+    if (found < 0) return -1;
+    if (!found || !*was_there) {
+        *was_there = 0;
+        snprintf(text, sizeof text, "There is a model %s already", name);
+        if (found && !overwrite) return lab_refuse(e, text);
+        if (open_file(u, &p, path, size, 0, e)) return -1;
+        lab_request_begin(&r, "models.upload", u->v->project);
+        nmzp_mw_kstr(&r.w, "name", name);
+        nmzp_mw_kstr(&r.w, "save", save[0] ? save : "server");
+        nmzp_mw_kbool(&r.w, "overwrite", overwrite);
+        failed = lab_request_stream(u->v, &r, size, size, 0, read_piece, &p, e);
+        SDL_CloseIO(p.file);
+        if (failed) return u->stopped ? lab_refuse(e, "Stopped") : -1;
+    }
+    end_file(u, size);
+    return 0;
+}
+
+/* how much of it the server holds; -1 = *e says why that is not known */
+static long long held_part(lab_upload *u, const char *name, const char *hex, long long size, nmzp_error *e) {
+    lab_request r;
+    nmzp_val *a;
+    long long offset;
+    lab_request_begin(&r, "models.import_offset", u->v->project);
+    nmzp_mw_kstr(&r.w, "name", name);
+    nmzp_mw_kint(&r.w, "size", size);
+    nmzp_mw_kstr(&r.w, "sha256", hex);
+    if (lab_request_send(u->v, &r, &a, e)) return -1;
+    offset = lab_get_int(a, "offset", 0);
+    nmzp_val_free(a);
+    return offset < 0 || offset > size ? 0 : offset;
+}
+
+int lab_upload_part(lab_upload *u, const char *path, const char *name, char hex[65], long long *size, nmzp_error *e) {
+    int tries = 0;
+    begin_file(u, path);
+    if (hash_of(u, path, hex, size, e)) return -1;
+    for (;;) {
+        long long offset = held_part(u, name, hex, *size, e);
+        int failed = offset < 0;
+        lab_request r;
+        piece p;
+        if (!failed && offset < *size) {
+            if (open_file(u, &p, path, *size, offset, e)) return -1;
+            lab_request_begin(&r, "models.import_upload", u->v->project);
+            nmzp_mw_kstr(&r.w, "name", name);
+            nmzp_mw_kstr(&r.w, "sha256", hex);
+            nmzp_mw_kint(&r.w, "offset", offset);
+            failed = lab_request_stream(u->v, &r, *size, *size - offset, 0, read_piece, &p, e);
+            SDL_CloseIO(p.file);
+        }
+        if (failed && u->stopped) return lab_refuse(e, "Stopped");
+        if (!failed) end_file(u, *size);
+        if (!failed || u->v->client.connected || e->code > 0 || tries == TRIES - 1) return failed ? -1 : 0;
+        if (pause_or_stop(u, pauses_ms[tries++], e)) return -1;
+    }
 }
 
 /* ------------------------------------------------------------ images */

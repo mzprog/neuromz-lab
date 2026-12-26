@@ -18,6 +18,10 @@ void write_images(void);
 void write_digits(void);
 /* letters.txt: a vocabulary of printable ASCII, the line break, and three letters that are more than a byte */
 void write_letters(void);
+/* a table of 500000 rows there: more than the system takes at once from who sends, also compressed */
+void write_large_table(const char *name);
+/* tiny-gpt2 there: a checkpoint of the shape of GPT-2, of a few kilobytes, as the neuromz program's tests have it */
+void write_checkpoint(void);
 /* that file's path for its name; another argument as it is */
 const char *in_test_folder(const char *arg);
 /* `new` with these (NULL: no more), in the project `music` */

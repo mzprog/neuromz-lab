@@ -5,14 +5,17 @@
 
 #include "blank.h"
 #include "changer.h"
+#include "fileforms.h"
 #include "items.h"
 #include "model.h"
 
 typedef struct lab_models_page {
     struct lab_app *app;
     nodis_node *page;      /* it has either the head and under it the list or the message, or the open model's view */
-    nodis_node *head;      /* the title, how the last change went, and this button while the user may make a model: */
-    nodis_node *new_model;
+    nodis_node *head;      /* the title, how the last change went, and these buttons while the user may make a model: */
+    nodis_node *new_model, *import, *upload; /* (the last on a server, */
+    nodis_node *open;                        /* and this one on this computer) */
+    lab_fileform files;    /* what a dialog about files is about */
     nodis_node *list_view, *content;
     nodis_node *about;     /* "The models of the project music", or why there are none to see */
     nodis_node *loading;   /* until the server told, in place of these two: */

@@ -145,8 +145,8 @@ MODEL(small, "2", "4", "1");
 MODEL(pairs, "2", "4", "2");
 MODEL(writer, "text", "16", "8:embed", "8:gru", "96:out", "--length", "50", "--temperature", "0.9");
 MODEL(about, "join( image 1x4x4 8:patch:k=2 + text 8 8:embed )", "8:gru", "96:out", "--length", "30");
-MODEL(talker, "text", "32", "8:embed", "8:gru", "99:out", "--vocab", "letters.txt", "--length", "24", "--chat-user", "User: ", "--chat-agent",
-      "Agent: ");
+MODEL(talker, "text", "32", "8:embed", "8:gru", "99:out", "--vocab", "letters.txt", "--length", "24",
+      "--chat-user", "User: ", "--chat-agent", "Agent: ");
 MODEL(letters, "text", "16", "8:embed", "8:gru", "99:out", "--vocab", "letters.txt");
 MODEL(digits, "1x4x4", "4:relu", "10:softmax");
 MODEL(denoiser, "1x2x2", "res( 2:conv:k=1 1:conv:k=1 )", "1:out");
@@ -1033,7 +1033,8 @@ static void at_all_copied(void) {
     const json *first = json_at(all, 0), *second = json_at(all, 1);
     printf("%s\n", clip);
     CHECK(all && all->kind == '[' && all->count == 2 && first && second);
-    CHECK(!strcmp(json_text(json_get(first, "model")), "lab.a") && !strcmp(json_text(json_get(first, "version")), "v1"));
+    CHECK(!strcmp(json_text(json_get(first, "model")), "lab.a"));
+    CHECK(!strcmp(json_text(json_get(first, "version")), "v1"));
     CHECK(!strcmp(json_text(json_get(second, "model")), "lab.a") && json_get(second, "version")->kind == 'n');
     CHECK(!strcmp(json_text(json_get(first, "seed")), "6"));
     CHECK(!strcmp(json_text(json_get(first, "output")), json_text(json_get(second, "output"))));
@@ -1141,7 +1142,8 @@ static int is_each_done(void) {
         CHECK(!strcmp(json_text(json_get(json_at(all, 0), "model")), "lab.nmz"));
         CHECK(output && output->count == (size_t)(at_way == 1 ? 3 : at_way == 3 ? 64 : 1));
         if (output && at_way != 3) compare_values(output, in_shell(from_lab, &code));
-        if (output && at_way == 3) CHECK(!strcmp(output->items[0]->items[0]->key, "out0")); /* (also without a header) */
+        if (output && at_way == 3) /* (also without a header) */
+            CHECK(!strcmp(output->items[0]->items[0]->key, "out0"));
         json_free(all);
         copy_result();
         break;
@@ -1168,8 +1170,8 @@ int main(int argc, char **argv) {
       {is_text_copied, at_command}, {is_over, copy_result}, {is_text_copied, at_result}, \
       {is_copied, at_json}, {is_saved, at_file}}}
     static const scenario scenarios[] = {
-        EXAMPLE("write"), EXAMPLE("letters"), EXAMPLE("several"), EXAMPLE("names"), EXAMPLE("about"), EXAMPLE("draw"), EXAMPLE("image"),
-        EXAMPLE("numbers"), EXAMPLE("classes"), EXAMPLE("rows"), EXAMPLE("sample"), EXAMPLE("file"),
+        EXAMPLE("write"), EXAMPLE("letters"), EXAMPLE("several"), EXAMPLE("names"), EXAMPLE("about"), EXAMPLE("draw"),
+        EXAMPLE("image"), EXAMPLE("numbers"), EXAMPLE("classes"), EXAMPLE("rows"), EXAMPLE("sample"), EXAMPLE("file"),
         EXAMPLE("dataset"), EXAMPLE("test"), EXAMPLE("table"), EXAMPLE("digits"), EXAMPLE("noise"),
         {"chat", with_talker, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_chat}, {is_done, at_talk_form},
@@ -1191,9 +1193,8 @@ int main(int argc, char **argv) {
           {is_done, start_run}, {is_over, at_reader_result}}},
         {"choose", with_versions, LONG_MS, LONG_MS,
          {{connected, show_run}, {is_page, at_no_model}, {is_a, at_a}, {is_done, start_run}, {is_over, choose_v1},
-          {is_v1, start_run}, {are_two, at_two}, {is_dialog_closed, copy_all}, {is_copied, at_all_copied}, {is_unsaved, at_unsaved},
-          {is_b, at_b}, {is_one_left, remove_all},
-          {is_none_left, close_window}}},
+          {is_v1, start_run}, {are_two, at_two}, {is_dialog_closed, copy_all}, {is_copied, at_all_copied},
+          {is_unsaved, at_unsaved}, {is_b, at_b}, {is_one_left, remove_all}, {is_none_left, close_window}}},
         {"switch", with_writer, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_long}, {is_done, start_run},
           {is_writing, to_local}, {is_local, at_lost}}},

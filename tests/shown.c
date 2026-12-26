@@ -38,8 +38,8 @@ int has(const nodis_node *n, const char *want) {
 }
 
 int in_window(const nodis_node *n) {
-    const nodis_node *root = nodis_window_root(app->win);
-    while (n && n != root) n = nodis_node_parent((nodis_node *)n);
+    const nodis_node *root = nodis_window_root(app->win), *dialog = app->form.dialog;
+    while (n && n != root && n != dialog) n = nodis_node_parent((nodis_node *)n);
     return n != NULL;
 }
 

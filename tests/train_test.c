@@ -462,21 +462,10 @@ static int is_v1_model(void) { return is_model() && !strcmp(model_view()->name, 
 /* -------------------------------------------------------------- the upload */
 
 #define PIECE_MS 40
-#define LARGE_ROWS 500000 /* more than the system takes at once from who sends */
 static void with_large(void) {
-    char path[1024], *text = SDL_malloc(LARGE_ROWS * 40), *to = text;
-    unsigned x = 1;
-    int i;
     with_music();
     make_model("lab.a", small);
-    to += sprintf(to, "a,b,y\n");
-    for (i = 0; i < LARGE_ROWS; i++) {
-        x = x * 1103515245u + 12345u;
-        to += sprintf(to, "0.%u,0.%u,%d\n", x >> 1, x * 7919u >> 1, i & 1);
-    }
-    in_dir(path, sizeof path, "large.csv");
-    CHECK(write_private(path, text) == 0);
-    SDL_free(text);
+    write_large_table("large.csv");
     upload_ms = PIECE_MS;
     go_by_relay();
 }

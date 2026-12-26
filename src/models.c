@@ -42,6 +42,71 @@ static void on_new_model(nodis_event *ev, void *user) {
     lab_app_show(user, LAB_PAGE_NEW_MODEL);
 }
 
+/* ------------------------------------------------ files of this computer */
+
+/* The file at this path is open, as the model that it is. */
+static void open_file(lab_models_page *p, const char *path) {
+    char folder[1024], name[130];
+    const char *file = strrchr(path, '/');
+    size_t end = strlen(path);
+#ifdef _WIN32
+    const char *other = strrchr(path, '\\');
+    if (!file || (other && other > file)) file = other;
+#endif
+    if (end > 4 && !strcmp(path + end - 4, ".nmz")) end -= 4;
+    snprintf(folder, sizeof folder, "%.*s", file ? (int)(file - path) : 1, file ? path : ".");
+    file = file ? file + 1 : path;
+    snprintf(name, sizeof name, "%.*s", (int)(end - (size_t)(file - path)), file);
+    lab_app_open_file(p->app, folder, name);
+}
+
+/* A server's model is loaded once it is uploaded, as `load FILE` does it. */
+static void on_loaded(const char *error, void *user) { (void)error, (void)user; }
+
+static void on_files_done(void *user, const lab_chored *out, const char *text) {
+    lab_models_page *p = user;
+    lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
+    if (p->app->status->local) {
+        open_file(p, p->files.written);
+        return;
+    }
+    lab_changer_say(&p->changer, text, nodis_window_theme(p->app->win)->success_text);
+    c.name = out->name;
+    lab_backend_change(p->app->backend, &c, on_loaded, p);
+}
+
+static void open_form(lab_models_page *p, lab_fileform_kind kind) {
+    p->files.app = p->app;
+    p->files.done = on_files_done;
+    p->files.user = p;
+    lab_fileform_open(&p->files, kind);
+}
+
+static void on_import(nodis_event *ev, void *user) {
+    lab_models_page *p = user;
+    (void)ev;
+    open_form(p, p->app->status->local ? LAB_FILEFORM_IMPORT_HERE : LAB_FILEFORM_IMPORT);
+}
+
+static void on_upload(nodis_event *ev, void *user) {
+    (void)ev;
+    open_form(user, LAB_FILEFORM_MODEL);
+}
+
+static void on_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
+    lab_models_page *p = user;
+    (void)win;
+    if (status != NODIS_OK) say(p, nodis_last_error());
+    if (count && p->app->status->local) open_file(p, paths[0]);
+}
+
+static void on_open(nodis_event *ev, void *user) {
+    static const nodis_file_filter filter = {"NeuroMZ models", "nmz"};
+    lab_models_page *p = user;
+    (void)ev;
+    lab_check(nodis_window_open_file(p->app->win, &filter, 1, NULL, 0, on_file, p));
+}
+
 /* The server is asked for the list: that shows in its place. */
 static void show_loading(lab_models_page *p, int is_loading) {
     lab_place(p->content, p->about, nodis_node_first_child(p->content), !is_loading);
@@ -54,9 +119,21 @@ static void build_head(lab_models_page *p, const nodis_theme *t) {
     p->head = lab_page_head(p->page, t);
     lab_heading(p->head, lab_page_title(LAB_PAGE_MODELS), t->font_title);
     lab_changer_build(&p->changer, p->head, 0, t);
+    p->open = lab_quiet_button(p->head, "Open…");
+    lab_str(p->open, "tooltip", "Open a model file of this computer");
+    lab_on_click(p->open, on_open, p);
+    p->import = lab_quiet_button(p->head, "Import…");
+    lab_str(p->import, "tooltip", "Make a model from one of another program");
+    lab_on_click(p->import, on_import, p);
+    p->upload = lab_quiet_button(p->head, "Upload…");
+    lab_str(p->upload, "tooltip", "Send a model file to the server");
+    lab_on_click(p->upload, on_upload, p);
     p->new_model = lab_node(p->head, "button");
     lab_str(p->new_model, "text", "New model");
     lab_on_click(p->new_model, on_new_model, p->app);
+    lab_detach(p->open);
+    lab_detach(p->import);
+    lab_detach(p->upload);
 }
 
 static void build_list(lab_models_page *p, const nodis_theme *t) {
@@ -93,6 +170,9 @@ void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *
 void lab_models_page_free(lab_models_page *p) {
     lab_items_free(&p->items);
     nodis_node_free(p->new_model);
+    nodis_node_free(p->open);
+    nodis_node_free(p->import);
+    nodis_node_free(p->upload);
     nodis_node_free(p->known);
     nodis_node_free(p->about);
     nodis_node_free(p->loading);
@@ -145,6 +225,7 @@ static int is_other(const lab_models_page *p, const lab_status *s) {
 }
 
 void lab_models_page_show(lab_models_page *p, const lab_status *s) {
+    int may_add;
     lab_table_hold(&p->items.table);
     lab_changer_show(&p->changer, s);
     if (is_other(p, s)) {
@@ -152,7 +233,11 @@ void lab_models_page_show(lab_models_page *p, const lab_status *s) {
         snprintf(p->project, sizeof p->project, "%s", s->role_project);
         start_anew(p);
     }
+    may_add = !lab_blank_is_needed(s) && lab_may_add(s->role);
     lab_place(p->head, p->new_model, NULL, s->local || !s->role[0] || lab_may_add(s->role));
+    lab_place(p->head, p->upload, p->new_model, may_add);
+    lab_place(p->head, p->import, may_add ? p->upload : p->new_model, s->local || may_add);
+    lab_place(p->head, p->open, p->import, s->local);
     if (lab_blank_is_needed(s)) lab_blank_show(&p->message, s);
     else if (!p->one.name[0]) show_list(p, s);
     lab_changer_allow(&p->changer);

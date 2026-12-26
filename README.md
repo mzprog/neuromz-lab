@@ -107,6 +107,7 @@ What `neuromz` changes about projects, the page changes with the same requests:
 | "Give role", "Remove" | `grant USER ROLE`, `revoke USER` |
 | Models: "Copy", "Grow", "Rename" | `models copy`, `models grow`, `models rename` |
 | Models: "Delete latest", "Delete" * | `models delete --latest NAME...`, `models delete NAME...` |
+| Datasets: "Upload…" | `datasets upload FILE...`, with `--format`; for a model that reads images as `-m NAME datasets upload` |
 | Datasets: "Derive" | `datasets derive NEW --from OLD --columns-file FILE` |
 | Datasets: "Delete" * | `datasets delete NAME...` |
 | Jobs: "Cancel", "Retry", "Delete" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
@@ -156,6 +157,8 @@ says what it takes and does not close while the value is refused.
 
 | On the page | `neuromz` | Who |
 |---|---|---|
+| "Import…" | `import PATH`, with `--name` and `--overwrite` | trainers |
+| "Upload…" | `load FILE.nmz` | trainers |
 | "Load", "Unload" | `load NAME`, `clear` | everybody in the project |
 | "Copy…" | `models copy NAME NEW`, with `--overwrite` | trainers |
 | "Grow…" | `models grow NAME --add N`, with `--as NEW` | who may change it; trainers into a new model |
@@ -178,7 +181,14 @@ Lab works with a model on its server. A download is only for sending the model e
 interrupted, and is checked against the server's SHA-256; a file that is there already is replaced only when you say so.
 The loaded model is Lab's until it closes, or another project or profile is used.
 
-On this computer models are files: `neuromz` has no list of them there, and so the page has none.
+"Upload…" and "Import…" are over the list. A file, or a checkpoint made elsewhere (`.safetensors`, `.gguf`, `.bin`,
+`.onnx`, or its folder), becomes a model of the project, named after the file unless another name is typed, and is
+loaded. What the server has already is not sent again, and a model that has the name is replaced only when you say so.
+The dialog shows the bytes, the percent and the time left. "Cancel" ends it; the server keeps what it got, and the next
+time it goes on from there.
+
+On this computer models are files: `neuromz` has no list of them there, and so the page has none. "Open…" opens one,
+and "Import…" writes a checkpoint as a file, `import PATH -o FILE.nmz`.
 
 ## New model
 
@@ -214,6 +224,9 @@ settings, or what `neuromz` does without the option. Those that only a server kn
 The command under the form is the one to give to `neuromz` for the same training; it can be selected and copied. A
 moment after each change it is checked by the rules of `neuromz`: what is wrong shows beside its field, and "Start"
 waits until nothing is. A role that only reads has no "Start".
+
+"Convert a CSV…" over the data writes a CSV as a `.nmzd`, which is read faster, and adds it. It does what `neuromz
+pack` does, and has its options: `--out`, `--header`, `--no-header`, `--delimiter` and `--f64-columns`.
 
 On a server, "Start" sends the files that the server does not have, with the bytes, the percent and the time left.
 "Cancel" ends that, and nothing is trained; what the server got is kept, and the next time it goes on from there. Then
