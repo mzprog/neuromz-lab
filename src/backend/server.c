@@ -52,7 +52,7 @@ static int end_send(lab_server *v, lab_request *r, int failed, int connected, nm
         int greeted = !connected && v->client.server[0];
         v->answered = e->code > 0 || greeted; /* (a server's errors have a code) */
         v->needs_login = e->code <= 0 && greeted && !v->client.auth_used[0];
-        hide_port(&v->client, e->message);
+        if (e->code <= 0) hide_port(&v->client, e->message); /* (what a server writes stays as it is) */
     }
     return failed ? -1 : 0;
 }
@@ -103,13 +103,7 @@ double lab_get_number(const nmzp_val *map, const char *key) {
 }
 
 void lab_error_text(const nmzp_error *e, char *out, size_t n) {
-    char *at = out, *end;
     snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
-    while ((at = strstr(at, " (")) != NULL && (end = strchr(at, ')')) != NULL) {
-        const char *section = strstr(at, "§"), *argument = strstr(at, "\":");
-        if ((section && section < end) || (argument && argument < end)) memmove(at, end + 1, strlen(end + 1) + 1);
-        else at = end;
-    }
 }
 
 int lab_refuse(nmzp_error *e, const char *text) {

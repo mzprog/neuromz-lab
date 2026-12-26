@@ -66,10 +66,25 @@ void write_digits(void) {
     CHECK(SDL_SaveFile(path, b, sizeof b));
 }
 
+void write_letters(void) {
+    char text[200];
+    int i;
+    for (i = 0; i < 95; i++) text[i] = (char)(' ' + i);
+    snprintf(text + i, sizeof text - 95, "\n\xc3\xa9\xe6\x97\xa5\xf0\x9f\x98\x80");
+    write_file("letters.txt", text);
+}
+
+const char *in_test_folder(const char *arg) {
+    static char path[1024];
+    if (strcmp(arg, "letters.txt")) return arg;
+    in_dir(path, sizeof path, arg);
+    return path;
+}
+
 void make_model(const char *name, const char *const *model) {
     const char *args[20] = {"new"};
     size_t i = 1;
-    while (*model) args[i++] = *model++;
+    while (*model) args[i++] = in_test_folder(*model++);
     args[i++] = "--name";
     args[i++] = name;
     args[i] = NULL;

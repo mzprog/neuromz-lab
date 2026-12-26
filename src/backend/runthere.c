@@ -120,6 +120,7 @@ static int put_settings(const calling *k, lab_request *r) {
 typedef struct stream {
     lab_run *x;
     nmzp_val *head; /* there before the first piece */
+    lab_text all;   /* of its own */
     int has_begun;
 } stream;
 
@@ -137,6 +138,7 @@ static int on_piece(void *user, const void *p, size_t n) {
     stream *s = user;
     if (!s->has_begun) begin_text(s);
     if (is_interrupted(s->x)) return 1;
+    lab_text_add(&s->all, p, n);
     return lab_run_write(s->x, p, n);
 }
 
@@ -144,7 +146,7 @@ static int on_piece(void *user, const void *p, size_t n) {
 static int write_stream(const calling *k) {
     stream s = {0};
     lab_request r;
-    int failed;
+    int failed, is_items;
     s.x = k->x;
     begin(k, &r, "models.generate_stream");
     if (put_settings(k, &r)) {
@@ -155,7 +157,10 @@ static int write_stream(const calling *k) {
     failed = lab_request_download(k->v, &r, &s.head, on_piece, &s, k->e);
     if (!failed && !s.has_begun) begin_text(&s);
     nmzp_val_free(s.head);
-    if (failed && strstr(k->e->message, "not a model of items")) return 1;
+    is_items = failed && strstr(k->e->message, "not a model of items");
+    if (!is_items) lab_run_wrote(k->x, lab_text_of(&s.all));
+    lab_text_free(&s.all);
+    if (is_items) return 1;
     if (s.has_begun) lab_run_write(k->x, "\n", 1);
     if (failed) return -1;
     return k->x->stopped ? 0 : lab_run_finish(k->x, 1, NULL, NULL);
@@ -171,6 +176,7 @@ static int take_items(lab_run *x, const nmzp_val *items) {
         nmzp_get_bool(items->items[i], "known", &is_known);
         if (!x->ask.out)
             lab_text_say(&x->text, "  %2d. %s%s\n", (int)i + 1, text, is_known ? "   (in the training data)" : "");
+        lab_run_wrote_name(x, NULL, text, is_known);
         failed = lab_run_finish(x, (int)i + 1, NULL,
                                 text + (prime && !strncmp(text, x->prime, prime) ? prime : 0));
     }
@@ -178,11 +184,15 @@ static int take_items(lab_run *x, const nmzp_val *items) {
 }
 
 static int take_texts(lab_run *x, const nmzp_val *texts) {
-    size_t i, skip = x->ask.continuation && x->prime ? strlen(x->prime) : 0;
+    size_t i, prime = x->prime ? strlen(x->prime) : 0, skip = x->ask.continuation ? prime : 0;
     int failed = 0;
     for (i = 0; texts && i < texts->n && !failed; i++) {
         const char *text = nmzp_str(texts->items[i]);
+        const char *own;
         if (!text) text = "";
+        own = prime && !strncmp(text, x->prime, prime) ? text + prime : text;
+        if (texts->n > 1) lab_run_wrote_one(x, own, x->seed + (unsigned long long)i);
+        else lab_run_wrote(x, own);
         if (strlen(text) >= skip) text += skip;
         if (!x->ask.out) {
             if (texts->n > 1) lab_text_say(&x->text, "--- seed %llu\n", x->seed + (unsigned long long)i);
@@ -258,6 +268,7 @@ static int save_image(const calling *k, const nmzp_val *image, int n, const char
     const unsigned char *bytes = nmzp_bin(image, &size);
     if (!bytes) return lab_refuse(k->e, "The server sent no image");
     lab_run_path(k->x, k->x->ask.out, n, path, sizeof path);
+    k->x->out->are_images = 1;
     if (lab_run_save(k->x, path, bytes, size)) return -1;
     lab_text_say(&k->x->notes, "Wrote %s (%s%s)\n", path, shape, more);
     return 0;
@@ -287,7 +298,6 @@ static int draw(calling *k) {
     snprintf(more, sizeof more, ", seed %llu, %d steps, guidance %g", k->x->seed, steps, guidance);
     failed = images && images->type == NMZP_ARRAY && images->n == (size_t)count
                  ? 0 : lab_refuse(k->e, "The server sent no images");
-    k->x->out->are_images = 1;
     for (i = 0; i < count && !failed; i++) failed = save_image(k, images->items[i], i + 1, shape, more);
     nmzp_val_free(answer);
     return failed;
@@ -308,7 +318,6 @@ static int draw_from_image(calling *k) {
     }
     lab_put_device(&r.w, k->v, k->c, &k->x->ask.o);
     if (ask(k, &r, &a)) return -1;
-    k->x->out->are_images = 1;
     failed = save_image(k, nmzp_get(a, "image"), 1, shape, "");
     nmzp_val_free(a);
     return failed;
@@ -459,6 +468,11 @@ static int fetch_rows(const calling *k) {
         lab_run_path(x, x->ask.out, 1, path, sizeof path);
         failed = lab_run_save(x, path, rows.len ? (const void *)rows.data : "", rows.len);
         if (!failed) lab_text_say(&x->notes, "Wrote the predictions to %s\n", path);
+        if (!failed && x->r->way == LAB_WAY_FILE) {
+            lab_text table = {0};
+            lab_text_add(&table, (const char *)rows.data, rows.len);
+            x->out->table = table.s;
+        }
     } else if (!failed) lab_text_add(&x->text, (const char *)rows.data, rows.len);
     nmzp_val_free(head);
     nmzp_buf_free(&rows);
@@ -629,7 +643,6 @@ int lab_run_there(lab_run *x) {
     failed = run(&k);
     if (failed && e.message[0]) { /* (else err has it already) */
         lab_error_text(&e, x->err, x->errn);
-        lab_upload_name_files(&u, x->err, x->errn);
         if (*x->part == LAB_PART_NONE) *x->part = find_part(x, &e);
     }
     if (failed && x->stopped) failed = 0; /* (the files were not all sent) */

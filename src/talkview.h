@@ -2,6 +2,7 @@
 #ifndef LAB_TALKVIEW_H
 #define LAB_TALKVIEW_H
 
+#include "backend/json.h"
 #include "backend/running.h"
 #include "backend/text.h"
 #include "card.h"
@@ -15,7 +16,8 @@ typedef struct lab_talkview {
     nodis_node *answer, *busy;  /* the answer that comes now, or the wait for it */
     nodis_node *input, *send;
     lab_text piece;             /* what that answer has so far */
-    lab_text all;               /* the whole conversation, as a text */
+    lab_text all;               /* the whole conversation, as a text, */
+    lab_json lines, messages;   /* and in JSON the lines of the user, and all of it; whole once it is over */
     void (*spoken)(const char *line, void *user); /* the user sent a line, */
     void (*ended)(void *user);                    /* or ends the chat */
     void *user;

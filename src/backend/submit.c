@@ -317,7 +317,6 @@ int lab_submit_run(const lab_config *c, const lab_training *t, long long epochs,
         s.u = &u;
         failed = submit(&s, epochs, out, part, &e);
         if (failed) lab_error_text(&e, err, errn);
-        if (failed) lab_upload_name_files(&u, err, errn);
         lab_upload_free(&u);
         lab_server_close(v);
         free(s.data.all);

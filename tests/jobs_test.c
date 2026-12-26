@@ -811,7 +811,8 @@ static void at_own_job(void) {
 /* One who only reads in a project has jobs there, too, and may cancel, retry, pause and resume these: as the program
  * may with that login. Another user's, or to delete one, the server refuses. */
 static int is_refused(const char *command, const char *id) {
-    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "jobs", command, id, NULL};
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "jobs", command, id,
+                                strcmp(command, "move") ? NULL : "--first", NULL};
     int code = 0;
     char *said = run_program(args, NULL, &code);
     int is = code != 0 && said;
@@ -840,17 +841,31 @@ static void at_own_paused(void) {
     open_menu(items(), "j4");
 }
 static void resume_own(void) {
-    CHECK(same_text(menu_texts(), "|Cancel…|Resume")); /* (its place in the queue is not theirs to choose) */
+    CHECK(same_text(menu_texts(), "|Cancel…|Resume|Start first|Start before…"));
     pick("Resume");
 }
 static void open_own(void) {
     CHECK(has(page()->changer.outcome, "|j4 is resumed") && state_is("j4", "queued"));
+    CHECK(is_refused("move", "j6"));
+    forget_outcome();
+    open_menu(items(), "j5");
+}
+static void move_own(void) {
+    CHECK(same_text(menu_texts(), "|Cancel…|Pause|Start first|Start before…"));
+    pick("Start first");
+}
+/* The program shows the same place in the queue. */
+static void at_own_moved(void) {
+    const char *queue;
+    CHECK(has(page()->changer.outcome, "|j5 is the first in the queue") && job("j5")->place == 1);
+    queue = cli_in_music("jobs", "queue", NULL, NULL);
+    CHECK(strstr(queue, "j5") && strstr(queue, "j4") && strstr(queue, "j5") < strstr(queue, "j4"));
     open_job("j4");
 }
 static int is_j4_open(void) { return is_open("j4"); }
 static void cancel_own(void) {
     CHECK(!strcmp(app->status->job->role, "reader") && in_window(action("Cancel…")) && in_window(action("Pause")));
-    CHECK(!in_window(action("Resume")) && !in_window(action("Start first")) && !in_window(action("Delete…")));
+    CHECK(!in_window(action("Resume")) && in_window(action("Start first")) && !in_window(action("Delete…")));
     activate(action("Cancel…"), SDLK_RETURN);
 }
 static void retry_own(void) {
@@ -872,7 +887,7 @@ static void at_their_jobs(void) {
     open_menu(&app->projects.one.items[LAB_ITEMS_JOBS], "j5");
 }
 static void at_their_menu(void) {
-    CHECK(same_text(menu_texts(), "|Cancel…|Pause"));
+    CHECK(same_text(menu_texts(), "|Cancel…|Pause|Start first|Start before…"));
     work_in_music("token = " TOKEN);
     cli_in_music("jobs", "cancel", "j3", NULL);
     close_window();
@@ -921,7 +936,8 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, at_reader}, {is_j3, at_reader_job}}},
     {"own", with_own_jobs, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_own_jobs}, {are_selected, press_pause}, {is_asked, agree},
-      {is_done, at_own_paused}, {is_menu, resume_own}, {is_done, open_own}, {is_j4_open, cancel_own},
+      {is_done, at_own_paused}, {is_menu, resume_own}, {is_done, open_own}, {is_menu, move_own}, {is_done, at_own_moved},
+          {is_j4_open, cancel_own},
       {is_asked, agree}, {is_j7_cancelled, retry_own}, {is_j7_queued, open_their_project},
       {are_their_jobs, at_their_jobs}, {is_menu, at_their_menu}}},
     {"trainer", with_trainer, LONG_MS, LONG_MS,

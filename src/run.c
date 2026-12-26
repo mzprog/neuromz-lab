@@ -433,17 +433,27 @@ static void on_progress(const char *phase, const char *more, void *user) {
     show_results(p);
 }
 
-static void on_ran(const char *error, int part, const lab_result *r, void *user) {
+/* A result was copied or saved, or could not be. */
+static void on_exported(const char *text, int is_wrong, void *user) {
+    lab_run_page *p = user;
+    if (p->running || p->talk.is_open) return; /* (that is about this) */
+    p->is_told = 1;
+    show_outcome(p);
+    say(p, text, is_wrong ? theme_of(p)->danger_text : theme_of(p)->success_text);
+}
+
+static void on_ran(const char *error, int part, lab_result *r, void *user) {
     lab_run_page *p = user;
     const nodis_theme *t = theme_of(p);
     lab_outcome *o = p->running;
+    int is_stopped = r->is_stopped;
     p->running = NULL;
     if (o) lab_outcome_end(o, error, r);
     if (!p->is_changed) {
         p->is_told = 1;
         p->checked.missing[0] = '\0';
         if (error) show_problem(p, part == LAB_PART_MISSING ? LAB_PART_NONE : part, error);
-        say(p, error ? "It failed: the reason is under Results" : r->is_stopped ? "Stopped" : "Done",
+        say(p, error ? "It failed: the reason is under Results" : is_stopped ? "Stopped" : "Done",
             error ? t->danger_text : t->success_text);
     }
     show_outcome(p);
@@ -458,17 +468,18 @@ static void on_start(nodis_event *ev, void *user) {
     if (p->running || is_chat(p) || (nodis_node_state(p->start) & NODIS_STATE_DISABLED)) return;
     line = command_line(p, title, sizeof title);
     write_title(p, title, sizeof title);
-    p->running = line ? lab_results_begin(&p->results, title, line) : NULL;
+    read_running(p, &r);
+    p->running = line ? lab_results_begin(&p->results, title, line, lab_record_new(&r, line)) : NULL;
     free(line);
     if (!p->running) {
         lab_check(NODIS_ERR_NOMEM);
+        lab_running_free(&r);
         return;
     }
     p->can_stop = lab_way_can_stop(p->way, p->subject.is_local, *p->form.options[lab_run_find("--out")].text != '\0');
     p->is_stopping = p->is_changed = p->is_told = p->is_elsewhere = 0;
     show_outcome(p);
     show_results(p);
-    read_running(p, &r);
     lab_backend_run(p->app->backend, &r, on_progress, on_ran, p);
     lab_running_free(&r);
 }
@@ -492,19 +503,28 @@ static void on_talk(lab_talk what, const char *text, void *user) {
 /* The chat is over: what was said stays in it, and among the results. */
 static void finish_chat(lab_run_page *p, const char *error) {
     lab_result r = {0};
+    lab_running of;
+    lab_record *record;
     char title[400], *line;
+    const char *seed = p->form.options[lab_run_find("--seed")].text;
     lab_outcome *o;
     if (!p->talk.is_open) return;
     lab_talkview_finish(&p->talk);
     line = command_line(p, title, sizeof title);
     write_title(p, title, sizeof title);
-    o = line ? lab_results_begin(&p->results, title, line) : NULL;
+    read_running(p, &of);
+    record = line ? lab_record_new(&of, line) : NULL;
+    lab_running_free(&of);
+    if (record) lab_record_hear(record, lab_text_of(&p->talk.lines.out), lab_text_of(&p->talk.messages.out));
+    o = line ? lab_results_begin(&p->results, title, line, record) : NULL;
     free(line);
-    r.text = p->talk.all.s;
+    take_text(&r.text, lab_text_of(&p->talk.all));
+    r.seed = *seed ? strtoull(seed, NULL, 10) : 1;
     if (o) {
         o->since = p->talk_since;
         lab_outcome_end(o, error, &r);
     }
+    lab_result_clear(&r);
     lab_command_free(&p->form.said);
     show_command(p);
 }
@@ -660,6 +680,8 @@ void lab_run_build(lab_run_page *p, struct lab_app *app, nodis_node *page, const
     p->talk.ended = on_end_chat;
     p->talk.user = p;
     lab_talkview_build(&p->talk, app->win);
+    p->results.told = on_exported;
+    p->results.user = p;
     lab_results_build(&p->results, app, t);
     lab_attach(p->content, p->results.view);
     build_foot(p, page, t);
@@ -704,7 +726,7 @@ void lab_run_free(lab_run_page *p) {
 
 /* What ran on a profile that is no longer used has ended without a word. */
 static void drop_lost(lab_run_page *p) {
-    static const lab_result nothing;
+    lab_result nothing = {0};
     static const char *const why = "Another profile is used now: this ended before its result came";
     lab_outcome *o = p->running;
     if (o && !lab_backend_is_running(p->app->backend)) {

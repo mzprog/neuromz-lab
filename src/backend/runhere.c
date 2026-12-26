@@ -65,6 +65,7 @@ static int write_one(lab_run *x, nmz_net *net, nmz_gen_opts *g, streaming *s) {
     } else {
         if (!x->ask.out && s->prime) lab_run_write(x, s->prime, strlen(s->prime)); /* (nothing was written) */
         if (!x->ask.out) lab_run_write(x, "\n", 1);
+        lab_run_wrote(x, out);
         failed = lab_run_finish(x, 1, prime, out);
     }
     nmz_gen_session_free(session);
@@ -88,6 +89,7 @@ static int write_several(lab_run *x, nmz_net *net, nmz_gen_opts *g) {
             lab_run_write(x, all[i], strlen(all[i]));
             lab_text_add(&x->text, "\n", 1);
         }
+        lab_run_wrote_one(x, all[i], x->seed + (unsigned long long)i);
         failed = lab_run_finish(x, i + 1, prime, all[i]);
     }
     for (i = 0; i < x->ask.count; i++) free(all[i]);
@@ -169,6 +171,7 @@ static int write_items(lab_run *x, nmz_net *net, nmz_gen_opts *g) {
                              knows ? "   (in the training data)" : "");
                 lab_text_add(&x->text, "\n", 1);
             }
+            lab_run_wrote_name(x, x->prime, one, knows);
             failed = lab_run_finish(x, made, x->ask.continuation ? NULL : x->prime, one);
         }
         for (i = 0; round && i < rows; i++) free(round[i]);
@@ -220,9 +223,11 @@ static int generate(lab_run *x, nmz_net *net) {
 /* the i-th image, into a file of its own */
 static int save_image(lab_run *x, const char *path, const float *y, const int shape[3], const char *more) {
     /* (the folders first; the library writes the file) */
+    x->out->are_images = 1;
     if (lab_run_save(x, path, "", 0)) return -1;
     if (nmz_image_save(path, y, shape[0], shape[1], shape[2]) != NMZ_OK)
         return lab_run_fail(x, lab_run_part(x, "--out"), "%s cannot be written: %s", path, nmz_last_error());
+    if (lab_run_keep_image(x)) return -1;
     lab_text_say(&x->notes, "Wrote %s (%dx%dx%d%s)\n", path, shape[0], shape[1], shape[2], more);
     return 0;
 }
@@ -244,7 +249,6 @@ static int draw(lab_run *x, nmz_net *net) {
     lab_run_tell(x, "drawing");
     if (nmz_net_diffuse(net, x->prime ? x->prime : "", count, &o, y) != NMZ_OK)
         failed = library_failed(x, LAB_PART_NONE);
-    x->out->are_images = 1;
     snprintf(more, sizeof more, ", seed %llu, %d steps, guidance %g", x->seed, o.steps, o.guidance);
     for (i = 0; !failed && i < count; i++) {
         lab_run_path(x, a->out, i + 1, path, sizeof path);
@@ -268,7 +272,6 @@ static int draw_from_image(lab_run *x, nmz_net *net) {
         failed = library_failed(x, lab_run_part(x, "--image"));
     else if (nmz_net_predict(net, image, y) != NMZ_OK) failed = library_failed(x, LAB_PART_NONE);
     else {
-        x->out->are_images = 1;
         lab_run_path(x, x->ask.out, 1, path, sizeof path);
         failed = save_image(x, path, y, shape, "");
     }
@@ -373,14 +376,29 @@ static int save_table(lab_run *x, const nmz_net *net, const char *path, const fl
     return failed;
 }
 
+/* the same as lines of text; *head: so long is the one with the names of the columns */
+static void write_table(const nmz_net *net, const float *all, int rows, int columns, lab_text *t, size_t *head) {
+    char name[96];
+    int r, k;
+    for (k = 0; k < columns; k++) {
+        name_column(net, k, name, sizeof name);
+        lab_text_say(t, "%s%s", name, k + 1 < columns ? "," : "\n");
+    }
+    *head = t->n;
+    for (r = 0; r < rows; r++)
+        for (k = 0; k < columns; k++)
+            lab_text_say(t, "%.9g%s", (double)all[(size_t)r * (size_t)columns + (size_t)k],
+                         k + 1 < columns ? "," : "\n");
+}
+
 /* The predictions for all of the data, and with_targets what they should be, into the file or the result. */
 static int put_predictions(lab_run *x, nmz_net *net, const nmz_dataset *d, int with_targets) {
     int outputs = nmz_net_output_size(net), targets = with_targets ? d->n_outputs : 0, columns = outputs + targets;
-    int r, k, failed = 0;
-    size_t rows = (size_t)d->n_samples, name_length = x->ask.out ? strlen(x->ask.out) : 0;
+    int r, failed = 0;
+    size_t rows = (size_t)d->n_samples, name_length = x->ask.out ? strlen(x->ask.out) : 0, head = 0;
     float *y = malloc(rows * (size_t)outputs * sizeof *y + 1), *all = malloc(rows * (size_t)columns * sizeof *all + 1);
     lab_text t = {0};
-    char name[96], path[1024] = "";
+    char path[1024] = "";
     if (!y || !all) failed = no_memory(x);
     else if (nmz_net_predict_dataset(net, d, y, NULL, NULL, NULL) != NMZ_OK) failed = library_failed(x, LAB_PART_NONE);
     for (r = 0; !failed && r < d->n_samples; r++) {
@@ -390,20 +408,18 @@ static int put_predictions(lab_run *x, nmz_net *net, const nmz_dataset *d, int w
                    (size_t)targets * sizeof *all);
     }
     if (x->ask.out) lab_platform_resolve(x->ask.out, "", path, sizeof path);
+    if (!failed) write_table(net, all, d->n_samples, columns, &t, &head);
+    if (t.is_broken) failed = no_memory(x);
     if (!failed && name_length > 5 && !strcmp(x->ask.out + name_length - 5, ".nmzd")) {
         failed = save_table(x, net, path, all, d->n_samples, columns);
     } else if (!failed) {
-        for (k = 0; k < columns && !x->ask.no_out_header; k++) {
-            name_column(net, k, name, sizeof name);
-            lab_text_say(&t, "%s%s", name, k + 1 < columns ? "," : "\n");
-        }
-        for (r = 0; r < d->n_samples; r++)
-            for (k = 0; k < columns; k++)
-                lab_text_say(&t, "%.9g%s", (double)all[(size_t)r * (size_t)columns + (size_t)k],
-                             k + 1 < columns ? "," : "\n");
-        if (t.is_broken) failed = no_memory(x);
-        else if (x->ask.out) failed = lab_run_save(x, path, lab_text_of(&t), t.n);
-        else lab_text_add(&x->text, lab_text_of(&t), t.n);
+        size_t from = x->ask.no_out_header ? head : 0;
+        if (x->ask.out) failed = lab_run_save(x, path, lab_text_of(&t) + from, t.n - from);
+        else lab_text_add(&x->text, lab_text_of(&t) + from, t.n - from);
+    }
+    if (!failed && !with_targets && (x->ask.out || x->ask.no_out_header)) { /* (else the text has it) */
+        x->out->table = t.s;
+        memset(&t, 0, sizeof t);
     }
     if (!failed && x->ask.out)
         lab_text_say(&x->notes, "Wrote the predictions for %d row%s to %s\n", d->n_samples,

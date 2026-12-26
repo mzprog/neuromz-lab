@@ -146,6 +146,7 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_RETRY:
     case LAB_CHANGE_PAUSE:
     case LAB_CHANGE_RESUME:
+    case LAB_CHANGE_MOVE:
         return lab_may_steer(s, d->role, d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
     default:
         return lab_may_change(s, d->role, lab_item_owner(d, x->kind, i)) &&

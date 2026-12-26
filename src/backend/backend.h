@@ -8,6 +8,7 @@
 #include "check.h"
 #include "command.h"
 #include "profile.h"
+#include "record.h"
 #include "running.h"
 #include "status.h"
 #include "training.h"
@@ -108,10 +109,10 @@ void lab_backend_check_run(lab_backend *b, const lab_running *r, lab_startable_f
 /* Do it, by the server in use or on this computer, as the neuromz program's `generate`, `predict` and `test`, one at a
  * time. progress is told what it is at, and what the model has written since the last time. error is NULL when it went
  * well, then also when it was stopped; else `part` is what in the request is wrong (a LAB_PART_...). *result has what
- * came of it, also of one that failed; it is valid in the call. When another profile is used meanwhile, neither is
+ * came of it, also of one that failed; it is valid in the call, unless what is in it is taken. When another profile is used meanwhile, neither is
  * called any more. */
 typedef void (*lab_phase_fn)(const char *phase, const char *more, void *user);
-typedef void (*lab_ran_fn)(const char *error, int part, const lab_result *result, void *user);
+typedef void (*lab_ran_fn)(const char *error, int part, lab_result *result, void *user);
 void lab_backend_run(lab_backend *b, const lab_running *r, lab_phase_fn progress, lab_ran_fn fn, void *user);
 /* End it, if it is one that can be stopped (lab_way_can_stop): fn gets what there is by then. */
 void lab_backend_end_run(lab_backend *b);
@@ -127,6 +128,11 @@ void lab_backend_say(lab_backend *b, const char *line);
 int lab_backend_is_chatting(const lab_backend *b);
 /* Neither is called any more. */
 void lab_backend_end_chat(lab_backend *b);
+
+/* Write these records of runs, one export at a time: *x is the backend's from here on. fn gets their text, or why it
+ * failed. lab_backend_stop waits until it is written. */
+typedef void (*lab_exported_fn)(const char *error, const char *text, void *user);
+void lab_backend_export(lab_backend *b, lab_export *x, lab_exported_fn fn, void *user);
 
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */

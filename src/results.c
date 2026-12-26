@@ -3,6 +3,7 @@
 #include "results.h"
 
 #include "app.h"
+#include "backend/backend.h"
 #include "format.h"
 #include "ui.h"
 
@@ -51,6 +52,7 @@ char *lab_clean_text(const char *text) {
 static void outcome_free(lab_outcome *o) {
     nodis_node_free(o->card.panel);
     lab_text_free(&o->written);
+    lab_record_free(o->record);
     free(o->images);
     free(o->places);
     free(o);
@@ -62,7 +64,9 @@ static void show_head(lab_results *r) {
     int is_busy = 0;
     for (i = 0; i < r->count; i++) is_busy |= r->all[i]->busy != NULL;
     lab_place(r->view, r->head, r->list, r->count > 0);
-    lab_enable(nodis_node_last_child(r->head), r->count > (size_t)is_busy);
+    lab_enable(r->remove, r->count > (size_t)is_busy);
+    lab_enable(r->copy, r->count > (size_t)is_busy && !r->is_exporting);
+    lab_enable(r->save, r->count > (size_t)is_busy && !r->is_exporting);
 }
 
 static void take_out(lab_results *r, lab_outcome *o) {
@@ -86,6 +90,123 @@ static void on_clear(nodis_event *ev, void *user) {
     for (i = r->count; i-- > 0;)
         if (!r->all[i]->busy) take_out(r, r->all[i]);
 }
+
+/* ------------------------------------------------------- copy and export */
+
+static void end_export(lab_results *r) {
+    lab_export_free(r->export);
+    r->export = NULL;
+    r->is_exporting = 0;
+    show_head(r);
+}
+
+static void on_exported(const char *error, const char *text, void *user) {
+    lab_results *r = user;
+    end_export(r);
+    if (error) r->told(error, 1, r->user);
+    else if (!r->is_copy) r->told(r->saved, 0, r->user);
+    else if (SDL_SetClipboardText(text)) r->told(r->saved, 0, r->user);
+    else r->told(SDL_GetError(), 1, r->user);
+}
+
+/* It has its places: write it. */
+static void write_export(lab_results *r) {
+    lab_export *x = r->export;
+    const char *what = x->count == 1 ? "The result is" : "The results are";
+    if (!r->is_copy) snprintf(r->saved, sizeof r->saved, "%s in %s", what, x->file);
+    else if (x->folder[0]) snprintf(r->saved, sizeof r->saved, "%s copied; the images are in %s", what, x->folder);
+    else snprintf(r->saved, sizeof r->saved, "%s copied", what);
+    r->export = NULL;
+    lab_backend_export(r->app->backend, x, on_exported, r);
+}
+
+static void refuse_export(lab_results *r, nodis_status status) {
+    end_export(r);
+    if (status != NODIS_OK) r->told(nodis_last_error(), 1, r->user);
+}
+
+static void on_folder(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
+    lab_results *r = user;
+    (void)win;
+    if (status != NODIS_OK || !count) {
+        refuse_export(r, status);
+        return;
+    }
+    snprintf(r->export->folder, sizeof r->export->folder, "%s", paths[0]);
+    write_export(r);
+}
+
+/* the folder of a file; it is "/" for one that is right under that */
+static void folder_of(const char *path, char *out, size_t n) {
+    const char *slash = strrchr(path, '/');
+#if defined(_WIN32)
+    const char *other = strrchr(path, '\\');
+    if (other && (!slash || other > slash)) slash = other;
+#endif
+    snprintf(out, n, "%.*s", slash ? (int)(slash - path) + (slash == path) : 1, slash ? path : ".");
+}
+
+static void on_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
+    lab_results *r = user;
+    lab_export *x = r->export;
+    size_t n;
+    (void)win;
+    if (status != NODIS_OK || !count) {
+        refuse_export(r, status);
+        return;
+    }
+    n = strlen(paths[0]);
+    snprintf(x->file, sizeof x->file, "%s%s", paths[0],
+             n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json");
+    folder_of(x->file, x->folder, sizeof x->folder);
+    write_export(r);
+}
+
+/* All that are over, or only this one. The images need a folder, which the user chooses. */
+static void start_export(lab_results *r, lab_outcome *only, int is_copy) {
+    static const nodis_file_filter filter = {"JSON", "json"};
+    lab_export *x;
+    size_t i;
+    int has_images = 0;
+    if (r->is_exporting) return;
+    x = calloc(1, sizeof *x);
+    if (x) x->all = calloc(r->count, sizeof *x->all);
+    if (!x || !x->all) {
+        free(x);
+        r->told("Out of memory", 1, r->user);
+        return;
+    }
+    for (i = 0; i < r->count; i++) {
+        if (r->all[i]->busy || (only && r->all[i] != only)) continue;
+        x->all[x->count++] = lab_record_share(r->all[i]->record);
+        has_images |= lab_record_has_images(r->all[i]->record);
+    }
+    r->export = x;
+    r->is_copy = is_copy;
+    r->is_exporting = 1;
+    show_head(r);
+    if (!is_copy) lab_check(nodis_window_save_file(r->app->win, &filter, 1, "results.json", on_file, r));
+    else if (has_images) lab_check(nodis_window_open_folder(r->app->win, NULL, on_folder, r));
+    else write_export(r);
+}
+
+static void on_copy(nodis_event *ev, void *user) {
+    lab_outcome *o = user;
+    (void)ev;
+    start_export(o->list, o, 1);
+}
+
+static void on_copy_all(nodis_event *ev, void *user) {
+    (void)ev;
+    start_export(user, NULL, 1);
+}
+
+static void on_save(nodis_event *ev, void *user) {
+    (void)ev;
+    start_export(user, NULL, 0);
+}
+
+/* ----------------------------------------------------------------- a text */
 
 /* so high that a text fits, or scrolls */
 static void fit_height(nodis_node *view, const lab_text *text) {
@@ -144,17 +265,19 @@ static void end_text(lab_outcome *o, const char *text) {
     if (text[n]) write_on(o, text + n);
 }
 
-lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *command) {
+lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *command, lab_record *record) {
     const nodis_theme *t = theme_of(r);
     lab_outcome *o = calloc(1, sizeof *o), **all = realloc(r->all, (r->count + 1) * sizeof *all);
     if (all) r->all = all;
-    if (!o || !all) {
+    if (!o || !all || !record) {
+        lab_record_free(record);
         free(o);
         return NULL;
     }
     memmove(all + 1, all, r->count++ * sizeof *all);
     all[0] = o;
     o->list = r;
+    o->record = record;
     o->since = SDL_GetTicks();
     lab_card_build(&o->card, title, t);
     lab_num(o->card.panel, "grow", 0);
@@ -296,7 +419,7 @@ static void add_notes(lab_outcome *o, const char *notes) {
     free(clean);
 }
 
-void lab_outcome_end(lab_outcome *o, const char *error, const lab_result *x) {
+void lab_outcome_end(lab_outcome *o, const char *error, lab_result *x) {
     const nodis_theme *t = theme_of(o->list);
     char time[40], text[80];
     nodis_node *n;
@@ -314,9 +437,13 @@ void lab_outcome_end(lab_outcome *o, const char *error, const lab_result *x) {
     if (error) lab_paragraph(o->card.body, error, t->danger_text);
     snprintf(o->job, sizeof o->job, "%s", x->job);
     if (o->job[0]) lab_on_click(lab_quiet_button(o->card.head, "Open job"), on_job, o);
+    n = lab_quiet_button(o->card.head, "Copy");
+    lab_str(n, "tooltip", "Copy this result as JSON");
+    lab_on_click(n, on_copy, o);
     n = lab_quiet_button(o->card.head, "Remove");
     lab_on_click(n, on_remove, o);
     if (o->list->app->pages.current == LAB_PAGE_RUN) load_images(o);
+    lab_record_end(o->record, error, x);
     show_head(o->list);
 }
 
@@ -328,13 +455,20 @@ void lab_results_open(lab_results *r) {
 }
 
 void lab_results_build(lab_results *r, struct lab_app *app, const nodis_theme *t) {
-    memset(r, 0, sizeof *r);
     r->app = app;
     lab_check(nodis_node_create(&r->view, "results"));
     lab_num(r->view, "gap", t->spacing[3]);
     r->head = lab_row(r->view, "head");
     lab_num(lab_heading(r->head, "Results", t->font_large), "grow", 1);
-    lab_on_click(lab_quiet_button(r->head, "Remove all"), on_clear, r);
+    lab_num(r->head, "gap", t->spacing[2]);
+    r->copy = lab_quiet_button(r->head, "Copy all");
+    lab_str(r->copy, "tooltip", "Copy all results as JSON, the newest first");
+    lab_on_click(r->copy, on_copy_all, r);
+    r->save = lab_quiet_button(r->head, "Export");
+    lab_str(r->save, "tooltip", "Save all results as a JSON file");
+    lab_on_click(r->save, on_save, r);
+    r->remove = lab_quiet_button(r->head, "Remove all");
+    lab_on_click(r->remove, on_clear, r);
     r->list = lab_node(r->view, "runs");
     lab_num(r->list, "gap", t->spacing[4]);
     lab_detach(r->head);
@@ -344,10 +478,12 @@ void lab_results_free(lab_results *r) {
     size_t i;
     for (i = 0; i < r->count; i++) {
         lab_text_free(&r->all[i]->written);
+        lab_record_free(r->all[i]->record);
         free(r->all[i]->images);
         free(r->all[i]->places);
         free(r->all[i]);
     }
+    lab_export_free(r->export);
     if (r->head && !nodis_node_parent(r->head)) nodis_node_free(r->head);
     free(r->all);
 }

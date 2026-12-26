@@ -146,6 +146,12 @@ typedef struct trip {
     talk_event *happened; /* and what the UI was not told yet, in this order */
 } trip;
 
+/* the records of runs that are written */
+typedef struct exporting {
+    lab_export *what;
+    char *text; /* what came of it */
+} exporting;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -155,6 +161,7 @@ typedef struct errand {
     making *making;         /* or make this, with that login if it is for a server */
     attempt *attempt;       /* the same for a training, */
     trip *trip;             /* and for a run */
+    exporting *exporting;   /* or write this */
 } errand;
 
 typedef struct session {
@@ -224,6 +231,7 @@ struct lab_backend {
     trip *glance_next;     /* and what is to be checked after it; NULL: nothing */
     session *runner;       /* the run, */
     session *talker;       /* and the chat */
+    session *exporter;     /* the records that are written */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -257,6 +265,8 @@ struct lab_backend {
     lab_talk_fn talk_fn;
     lab_ended_fn ended_fn;
     void *talk_user;
+    lab_exported_fn exported_fn;
+    void *exported_user;
 };
 
 unsigned long long lab_clock(void) { return SDL_GetTicks(); }
@@ -1069,6 +1079,15 @@ static void run_writing(session *n) {
     end_errand(n, works, why, deliver_writing);
 }
 
+static void deliver_export(void *user);
+
+static void run_export(session *n) {
+    exporting *x = n->errand.exporting;
+    char why[sizeof n->outcome] = "";
+    int works = !lab_export_run(x->what, &x->text, why, sizeof why);
+    end_errand(n, works, why, deliver_export);
+}
+
 /* from the configuration on, for the reason `why` */
 static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     char path[1024], ignored[64];
@@ -1128,7 +1147,15 @@ static void trip_free(trip *x) {
     free(x);
 }
 
+static void exporting_free(exporting *x) {
+    if (!x) return;
+    lab_export_free(x->what);
+    free(x->text);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    exporting_free(e->exporting);
     trip_free(e->trip);
     making_free(e->making);
     attempt_free(e->attempt);
@@ -1173,6 +1200,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.making) run_making(n);
     else if (n->errand.attempt) run_attempt(n);
     else if (n->errand.trip) run_trip(n);
+    else if (n->errand.exporting) run_export(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1302,6 +1330,15 @@ static void finish_writing(lab_backend *b) {
     }
 }
 
+/* The same with the records of runs. */
+static void finish_export(lab_backend *b) {
+    if (!b->exporter) return;
+    session_stop(b->exporter);
+    SDL_WaitThread(b->exporter->thread, NULL);
+    destroy(b->exporter);
+    b->exporter = NULL;
+}
+
 /* A training that has begun saves the model: that is waited for. (While it reads its data nothing has changed yet.) */
 static void finish_training(lab_backend *b) {
     session *n = b->trainer;
@@ -1338,6 +1375,7 @@ void lab_backend_stop(lab_backend *b) {
     attempt_free(b->trial_next);
     trip_free(b->glance_next);
     finish_writing(b);
+    finish_export(b);
     finish_training(b);
     while ((n = b->left) != NULL) {
         b->left = n->before;
@@ -1910,7 +1948,7 @@ static void deliver_run(void *user) {
 }
 
 void lab_backend_run(lab_backend *b, const lab_running *r, lab_phase_fn progress, lab_ran_fn fn, void *user) {
-    static const lab_result none;
+    lab_result none = {0};
     const char *why;
     leave(b, &b->runner);
     b->phase_fn = progress;
@@ -2166,4 +2204,34 @@ void lab_backend_save_password(lab_backend *b, lab_done_fn fn, void *user) {
     if (!w) return;
     snprintf(w->now.password, sizeof w->now.password, "%s", password_for(b, in_use(b)));
     write_soon(b, w);
+}
+
+/* ------------------------------------------------------ the records of runs */
+
+/* on the window's loop */
+static void deliver_export(void *user) {
+    lab_backend *b = user;
+    session *n = b->exporter;
+    int over;
+    if (!n) return;
+    SDL_LockMutex(n->mutex);
+    over = n->over;
+    SDL_UnlockMutex(n->mutex);
+    if (!over) return;
+    b->exporter = NULL;
+    SDL_WaitThread(n->thread, NULL);
+    b->exported_fn(n->works ? NULL : n->outcome, n->errand.exporting->text, b->exported_user);
+    destroy(n);
+}
+
+void lab_backend_export(lab_backend *b, lab_export *x, lab_exported_fn fn, void *user) {
+    errand e = {0};
+    finish_export(b);
+    b->exported_fn = fn;
+    b->exported_user = user;
+    e.exporting = calloc(1, sizeof *e.exporting);
+    if (e.exporting) e.exporting->what = x;
+    else lab_export_free(x);
+    b->exporter = e.exporting ? session_start(b, "", &e) : NULL;
+    if (!b->exporter) fn("Out of memory", NULL, user);
 }

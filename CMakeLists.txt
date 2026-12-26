@@ -69,6 +69,7 @@ add_subdirectory("${_protocol}" _deps/neuromz-protocol)
 add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/backend/changes.c src/backend/check.c
                                src/backend/command.c src/backend/conffile.c src/backend/config.c src/backend/create.c
                                src/backend/devices.c src/backend/download.c src/backend/job.c src/backend/jobs.c
+                               src/backend/json.c src/backend/record.c
                                src/backend/library.c src/backend/loader.c src/backend/models.c src/backend/name.c
                                src/backend/order.c src/backend/plan.c src/backend/platform.c src/backend/presets.c
                                src/backend/profile.c src/backend/projects.c src/backend/refusals.c src/backend/result.c
@@ -143,7 +144,7 @@ endfunction()
 lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
 lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
 
-add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c tests/made.c)
+add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c tests/made.c tests/jsonread.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
           newmodel_test train_test run_test jobs_test switch_test settings_test size_test)
@@ -210,7 +211,7 @@ foreach(s files parts dataset validations copy names columns windows text versio
   add_test(NAME train-${s} COMMAND train_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/train-${s})
   list(APPEND LAB_TESTS train-${s})
 endforeach()
-foreach(s write several names about chat draw image numbers classes rows sample file dataset test table digits noise
+foreach(s write letters several names about chat draw image numbers classes rows sample file dataset test table digits noise
           stop pieces follow wrong reader choose switch local local-chat local-stop)
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})

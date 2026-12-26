@@ -5,6 +5,7 @@
 
 #include "asking.h"
 #include "config.h"
+#include "json.h"
 #include "server.h"
 #include "text.h"
 #include "upload.h"
@@ -46,6 +47,8 @@ typedef struct lab_run {
     lab_result *out;
     unsigned long long seed; /* of generate */
     char *prime;             /* the text that the model goes on with; NULL: none */
+    lab_json said;           /* the result's output; */
+    int is_list;             /* that is a list, which goes on */
     int results, bad_runs;   /* what --out and --run had to do, and how many of its commands failed */
     int *part;
     char *err;
@@ -62,11 +65,18 @@ int lab_run_part(const lab_run *x, const char *option);
 int lab_run_tell(lab_run *x, const char *phase);
 /* The model wrote this; it shows at once. 1 = it shall stop. */
 int lab_run_write(lab_run *x, const char *s, size_t n);
+/* What it wrote, without the text that it was given: the only one, */
+void lab_run_wrote(lab_run *x, const char *text);
+/* or one of several, with its own seed, or a name, which begins with `before` (NULL: with nothing else). */
+void lab_run_wrote_one(lab_run *x, const char *text, unsigned long long seed);
+void lab_run_wrote_name(lab_run *x, const char *before, const char *name, int is_known);
 /* A result of generate is ready, the n-th: the file and the command that were asked for. text NULL: it is shown
  * already. */
 int lab_run_finish(lab_run *x, int n, const char *prime, const char *text);
 /* A file with these bytes, its folders made too; it is in the result then. */
 int lab_run_save(lab_run *x, const char *path, const void *bytes, size_t n);
+/* The library has written the last one, an image, itself: the result keeps its bytes. */
+int lab_run_keep_image(lab_run *x);
 /* the path that a name with {n} stands for */
 void lab_run_path(const lab_run *x, const char *pattern, int n, char *out, size_t size);
 void lab_run_window(lab_run *x, long long window); /* the text goes past what the model sees at once */

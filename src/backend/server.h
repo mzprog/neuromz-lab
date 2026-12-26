@@ -131,8 +131,7 @@ void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n);
 long long lab_get_int(const nmzp_val *map, const char *key, long long none);
 /* the number at key; NAN: there is none */
 double lab_get_number(const nmzp_val *map, const char *key);
-/* What went wrong, in words: a server's message without the error's name, and without what it says in parentheses about
- * the protocol: " (PROTOCOL §1)" or " ("force": true ...)". */
+/* What went wrong, in words: a server's message, exactly as it wrote it. */
 void lab_error_text(const nmzp_error *e, char *out, size_t n);
 /* *e: this text, or: out of memory; they return -1 */
 int lab_refuse(nmzp_error *e, const char *text);

@@ -52,6 +52,8 @@ typedef struct lab_number {
 
 typedef struct lab_written {
     char path[1024];
+    void *bytes; /* of an image: what was written there, */
+    size_t size; /* so many */
 } lab_written;
 
 /* What came of a run. What it has none of is NULL and 0. */
@@ -68,9 +70,14 @@ typedef struct lab_result {
     lab_number *class_names; /* (without values; NULL: they have only numbers, from 1 on) */
     char job[32];           /* the server's that did it, or still does */
     int is_stopped;         /* by the user, before its end */
+    unsigned long long seed; /* the one that was given, or that took its place */
+    char *given;            /* the text that a file gave to the model */
+    char *output;           /* what the model wrote, or the outputs, as a value in JSON (record.c) */
+    char *table;            /* the predictions with the names of their columns, when they are not the text */
 } lab_result;
 
 void lab_result_free(lab_result *r); /* (NULL is allowed) */
+void lab_result_clear(lab_result *r); /* it is empty then */
 
 /* ---- a chat */
 

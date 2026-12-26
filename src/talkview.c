@@ -30,6 +30,24 @@ static void clear(lab_talkview *v) {
     v->answer = v->busy = NULL;
     lab_text_free(&v->piece);
     lab_text_free(&v->all);
+    lab_text_free(&v->lines.out);
+    lab_text_free(&v->messages.out);
+}
+
+/* (as a value of a run, in the list of them) */
+static void begin_list(lab_json *j) {
+    lab_json_begin_value(j, 2);
+    lab_json_open(j, '[');
+}
+
+static void add_message(lab_talkview *v, const char *from, const char *text) {
+    lab_json *j = &v->messages;
+    lab_json_open(j, '{');
+    lab_json_key(j, "from");
+    lab_json_string(j, from);
+    lab_json_key(j, "text");
+    lab_json_string(j, text);
+    lab_json_close(j, '}');
 }
 
 /* ------------------------------------------------------------ what is said */
@@ -45,6 +63,8 @@ static void add_line(lab_talkview *v, const char *text) {
     lab_num(n, "radius", t->radius_medium);
     lab_color(n, "background", t->surface_alt);
     lab_text_say(&v->all, "%sYou: %s\n", v->all.n ? "\n" : "", text);
+    lab_json_string(&v->lines, text);
+    add_message(v, "user", text);
     free(clean);
 }
 
@@ -85,6 +105,7 @@ static void finish_answer(lab_talkview *v) {
     else {
         lab_end_writing(v->answer, &v->piece);
         lab_text_say(&v->all, "Model: %s\n", lab_text_of(&v->piece));
+        add_message(v, "model", lab_text_of(&v->piece));
     }
     lab_text_free(&v->piece);
     v->answer = NULL;
@@ -106,12 +127,16 @@ void lab_talkview_tell(lab_talkview *v, lab_talk what, const char *text) {
     case LAB_TALK_PIECE: add_piece(v, text); break;
     case LAB_TALK_NOTE:
         add_note(v, text, t->text_muted);
+        add_message(v, "note", text);
         if (!v->is_heard) stop_waiting(v); /* (it was no line for the model, but /reset) */
         break;
     default:
         stop_waiting(v);
         if (what == LAB_TALK_DONE) finish_answer(v);
-        else add_note(v, text, t->danger_text);
+        else {
+            add_note(v, text, t->danger_text);
+            add_message(v, "note", text);
+        }
         break;
     }
     show_buttons(v);
@@ -160,6 +185,8 @@ void lab_talkview_allow(lab_talkview *v, int may_send) {
 
 void lab_talkview_begin(lab_talkview *v) {
     clear(v);
+    begin_list(&v->lines);
+    begin_list(&v->messages);
     v->is_open = 1;
     v->waits = v->is_heard = 0;
 }
@@ -175,6 +202,8 @@ void lab_talkview_wait(lab_talkview *v) {
 void lab_talkview_finish(lab_talkview *v) {
     if (v->answer) finish_answer(v); /* (as far as it came) */
     stop_waiting(v);
+    lab_json_close(&v->lines, ']');
+    lab_json_close(&v->messages, ']');
     v->is_open = 0;
     show_buttons(v);
 }
@@ -220,4 +249,6 @@ void lab_talkview_free(lab_talkview *v) {
     if (v->card.panel && !nodis_node_parent(v->card.panel)) nodis_node_free(v->card.panel);
     lab_text_free(&v->piece);
     lab_text_free(&v->all);
+    lab_text_free(&v->lines.out);
+    lab_text_free(&v->messages.out);
 }

@@ -14,9 +14,8 @@ shows its answer.
 
 Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
 with the same meaning, but for a saved password (below). What is wrong with the file it says in plain words, without the
-path and the number of the line that `neuromz` gives. What a server answers shows in its words, without the error's name
-(`invalid_name`) and without references to the protocol. Lab opens the default profile: a server, or this computer
-(`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when it is lost.
+path and the number of the line that `neuromz` gives. What a server answers shows exactly as it wrote it. Lab opens the
+default profile: a server, or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when it is lost.
 A server locks out who fails too often. So a token or a password that it refused Lab does not try again by itself, until
 Lab closes, also not after another profile was used meanwhile: only when another one is saved in Settings or typed, or
 with "Retry now". Nor does it go on by itself when the server has locked the login out for a while, or takes none that
@@ -246,8 +245,8 @@ search shows only the jobs in one state, as `--state`, or those in the queue, as
 | "Save as…" on a prediction's page | `jobs output ID --out FILE` |
 
 They are there for one's own jobs, and for all jobs for the project's owners and the server's admins. A reader whose
-login may train has "Cancel…", "Retry", "Pause" and "Resume" for their own jobs; any other reader only looks. Those with
-a * can be done with several at once.
+login may train has "Cancel…", "Retry", "Pause", "Resume", "Start first" and "Start before…" for their own jobs; any
+other reader only looks. Those with a * can be done with several at once.
 
 The state of a job has the same colour everywhere: running is blue, with a dot, on a row that is a little lighter;
 paused is orange, failed and interrupted are red, queued is grey, cancelled is dark grey, and succeeded is as other
@@ -299,6 +298,19 @@ waits for its turn, the result says so.
 
 A chat goes on until "End chat". Its options hold for all of it, "New conversation" is `/reset`, and the command shows
 what was said as `--say`. It is one of the results when it has ended.
+
+"Copy" at a result copies it as JSON, a list with one object: the model, the version, the mode, what was given, every
+option by its name in `neuromz`, the seed, the command and the output. "Copy all" copies all results that way, the
+newest first, and "Export" saves the same list to a file. The images of a result are saved first, into a folder that the
+user picks (for "Export" the file's), and the output has their paths; no file there is replaced.
+
+| Mode | "output" |
+|---|---|
+| `generate` | the text that the model wrote; for more than one a list with the seed of each; for images their files |
+| `chat` | the messages in their order, each with `from` (`user`, `model`, or `note` for what Lab says) and `text` |
+| `predict`, `test` | the table, an object for each row with the titles of the columns |
+
+An option without a value is `true`, one that is given several times is a list.
 
 A role that only reads can run all of these, but cannot send files to a server: it has the server's datasets.
 
