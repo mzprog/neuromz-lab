@@ -183,6 +183,8 @@ typedef struct piece {
     unsigned long long before; /* when the last one was read */
 } piece;
 
+/* When the user stops it, the connection goes, as when `neuromz` is interrupted: then the server keeps what it got.
+ * (Else the protocol library tells the server that the upload is given up, and the server deletes all of it.) */
 static long read_piece(void *user, void *out, size_t max) {
     piece *p = user;
     unsigned long long now = SDL_GetTicks();
@@ -195,7 +197,9 @@ static long read_piece(void *user, void *out, size_t max) {
     p->left -= (long long)n;
     p->u->moved += (long long)n;
     p->u->sent.done += (long long)n;
-    return lab_upload_tell(p->u, LAB_SENT_SENDING, NULL) ? -1 : (long)n;
+    if (!lab_upload_tell(p->u, LAB_SENT_SENDING, NULL)) return (long)n;
+    lab_server_close(p->u->v);
+    return -1;
 }
 
 /* Open a file of this size to send it from here on. 0 = ok; -1 = *e says why not. */

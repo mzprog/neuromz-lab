@@ -518,8 +518,18 @@ static void at_half(void) {
     CHECK(!in_window(page()->start) && in_window(page()->cancel));
     activate(page()->cancel, SDLK_RETURN);
 }
+/* it says so when the connection went, once all is there that was on its way */
+static int has_server_kept(void) {
+    char path[1024], *log;
+    int has_it;
+    in_dir(path, sizeof path, "gpu/server.log");
+    log = SDL_LoadFile(path, NULL);
+    has_it = log && strstr(log, "its bytes are kept for a resume");
+    SDL_free(log);
+    return has_it;
+}
 static long long kept;
-static int is_cancelled(void) { return !page()->is_sending && is_checked(); }
+static int is_cancelled(void) { return !page()->is_sending && is_checked() && has_server_kept(); }
 static void at_cancelled(void) {
     CHECK(has(page()->outcome, "The upload is stopped, and no training was started"));
     CHECK(!in_window(page()->bar) && !in_window(page()->cancel) && may_start() && !count_jobs());
@@ -527,7 +537,7 @@ static void at_cancelled(void) {
     CHECK(kept > 0);
     start_large();
 }
-/* It goes on from what the server has kept (more of it may have come since); also while the user is on another page. */
+/* It goes on from what the server has kept; also while the user is on another page. */
 static int is_resumed(void) { return is_sending("Sending large.csv: "); }
 static void leave_and_return(void) {
     char path[1024];
