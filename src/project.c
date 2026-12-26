@@ -366,6 +366,7 @@ static void build_tabs(lab_project_view *v) {
     v->upload = lab_quiet_button(v->uploads, "Upload…");
     lab_str(v->upload, "tooltip", "Send files of this computer to the project, as datasets");
     lab_on_click(v->upload, on_upload, v);
+    lab_num(v->tab[LAB_ITEMS_DATASETS], "gap", theme_of(v)->spacing[2]);
     lab_detach(v->uploads);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }

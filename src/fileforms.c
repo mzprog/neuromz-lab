@@ -102,7 +102,7 @@ static void fill_datasets(lab_form *f) {
                     "sent again.");
     lab_form_sources(f, "No files yet", "day1.csv, day*.csv, a folder, @LIST");
     lab_form_choice(f, formats);
-    lab_form_checkbox(f, "Send the images that a CSV names in its column image");
+    lab_form_checkbox(f, "Send the images that a CSV names, too");
 }
 
 /* ----------------------------------------------------------------- a model */
@@ -216,7 +216,7 @@ static void import_here(lab_form *f) {
 static void fill_import_here(lab_form *f) {
     lab_form_say(f, IMPORT_TEXT);
     lab_form_file(f, "File or folder", "", LAB_FORM_READS_ANY);
-    lab_form_file(f, "Save to (beside it, when it is empty)", "", LAB_FORM_SAVES);
+    lab_form_file(f, "Save to (or else beside it)", "", LAB_FORM_SAVES);
     lab_form_checkbox(f, "Replace the file if it is there");
 }
 
@@ -253,7 +253,7 @@ static void fill_pack(lab_form *f) {
     lab_form_say(f, "A .nmzd holds the numbers of a CSV in binary: it is read faster, and is smaller than long "
                     "decimals.");
     lab_form_file(f, "CSV file", "", LAB_FORM_READS);
-    lab_form_file(f, "Save to (beside it, when it is empty)", "", LAB_FORM_SAVES);
+    lab_form_file(f, "Save to (or else beside it)", "", LAB_FORM_SAVES);
     lab_form_choice(f, headers);
     lab_form_input(f, "Delimiter (as it looks, when it is empty)", "");
     lab_form_input(f, "Columns to keep as float64: names, auto, digits", "");

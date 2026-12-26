@@ -4,6 +4,11 @@
 #include "ui.h"
 
 #include <nmzp.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -287,7 +292,9 @@ void with_server(void) {
 }
 
 void go_by_relay(void) {
+    const int bytes = 65536; /* the system would take many MiB at once, which then count as sent */
     open_silent_port();
+    CHECK(setsockopt(listener, SOL_SOCKET, SO_RCVBUF, (const char *)&bytes, sizeof bytes) == 0);
     write_profile(silent_port, "token = " TOKEN);
     slow = SDL_CreateThread(relay_all, "relays", NULL);
     CHECK(slow != NULL);

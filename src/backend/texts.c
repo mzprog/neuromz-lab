@@ -278,9 +278,11 @@ static void find_ways(comparison *c) {
         const compared *m = &c->all[i];
         const int is_lstm = m->sv.c != NULL;
         series *s = &c->ways[c->way_count++];
+        char label[sizeof s->label];
         s->v = m->sv.h;
-        if (is_transformer(m)) snprintf(s->label, sizeof s->label, "%c gpt x", 'A' + i);
-        else snprintf(s->label, sizeof s->label, "%c %s h", 'A' + i, m->sv.kind);
+        if (is_transformer(m)) snprintf(label, sizeof label, "%c gpt x", 'A' + i);
+        else snprintf(label, sizeof label, "%c %s h", 'A' + i, m->sv.kind);
+        memcpy(s->label, label, sizeof label);
         c->transformers += is_transformer(m);
         if (is_lstm) {
             s = &c->ways[c->way_count++];

@@ -202,8 +202,8 @@ static void check_line(const nodis_node *top, const nodis_node *under) {
 
 static void at_list(void) {
     CHECK(app->pages.current == LAB_PAGE_MODELS && in_window(page()->new_model));
-    CHECK(same_text(texts(page()->head), "|Models|New model"));
-        CHECK(has(page()->about, "|The models of the project music"));
+    CHECK(same_text(texts(page()->head), "|Models|Import…|Upload…|New model"));
+    CHECK(has(page()->about, "|The models of the project music"));
     check_line(page()->head, page()->list_view);
     CHECK(same_text(rows_in(list()), " names xor") && total_has(list(), "|2 models"));
     cli_in_music("models", "list", NULL, NULL);
