@@ -1,0 +1,78 @@
+/* layer.h — the neuromz program's commands, run by its command layer (neuromz-client) as the program runs them: the
+ * same command line, the same checks, requests and messages (layer.c). Lab gives the layer what a terminal would: the
+ * password the user typed, a stop, and somewhere for the text and the progress to go. */
+#ifndef LAB_LAYER_H
+#define LAB_LAYER_H
+
+#include "command.h"
+#include "jsonread.h"
+#include "status.h"
+#include "text.h"
+
+#include <neuromz_client.h>
+#include <signal.h>
+
+/* who runs it: the profile and its login */
+typedef struct lab_login {
+    const char *profile;  /* "": the default one */
+    const char *password; /* the one the user gave for this run; NULL: none (the profile says where it is) */
+    const char *config;   /* the client configuration to read; NULL: the one of the neuromz program */
+} lab_login;
+
+/* what Lab hears while it runs; any may be NULL */
+typedef struct lab_layer_calls {
+    void *user;
+    /* not 0: what can be stopped stops (a training after its batch, a generation, an upload) */
+    int (*stop)(void *user);
+    /* a long command's progress, as the program's line shows it, and bytes on their way */
+    void (*progress)(const nmzc_progress *p, void *user);
+    /* the text as it comes: stream NMZC_OUT or NMZC_ERR */
+    void (*text)(void *user, int stream, const char *text, size_t n);
+    /* the next line the command reads (chat, `predict --rows -`), malloc'd; NULL: the end */
+    char *(*read_line)(void *user);
+    /* a chat's answer begins (1), after the agent's prefix, and ends (0), or fails (-1: an error follows) */
+    void (*turn)(int begins, void *user);
+    /* a server's job that the command follows is in another state (waiting: why it waits, or NULL) */
+    void (*job)(const char *job, const char *state, const char *waiting, void *user);
+    /* set by another thread to stop it: the layer is asked to (nmzc_request_stop), also while it waits for the server,
+     * which the stop callback does not break off (NULL: none) */
+    const volatile sig_atomic_t *stop_flag;
+    /* the command runs as at a terminal: a chat greets, and goes on after a line that fails */
+    int interactive;
+    /* a new password, for the command that asks for one (`user create`, `user passwd`) */
+    const char *secret;
+} lab_layer_calls;
+
+/* what came of it */
+typedef struct lab_layer_ran {
+    int rc;            /* the program's exit code: 0 = it worked */
+    lab_text out, err; /* what it wrote: its output, and its messages ("error: ...", "note: ...") */
+    json *step;        /* its result, the step object of `--json` (NULL: none came) */
+    char error[1200];  /* why it failed, in words: what the server wrote when it refused, else the program's message */
+    int reached;       /* a server answered, and refused or failed the request */
+    int code;          /* then its error's code (NMZP_E_*) */
+    long retry_after_s; /* a login that was locked out: when to try again */
+    char sending[1024]; /* the last file that it sent to the server ("": none) */
+    char followed[32];  /* the last job of the server that it followed ("": none) */
+    int detached;       /* it was stopped while it followed that job, which goes on there */
+} lab_layer_ran;
+
+/* Run `neuromz [--profile P] [--project X] [-m MODEL] WORD ARGS...`: project and model may be "" (or NULL). The
+ * command's words are c's, as the UI shows them. 0 = it worked; else *out says why not. */
+int lab_layer_run(const lab_login *l, const char *project, const char *model, const char *word, const lab_command *c,
+                  const lab_layer_calls *calls, lab_layer_ran *out);
+/* the same with the words alone: argv[0] is the command */
+int lab_layer_run_words(const lab_login *l, const char *project, const char *model, int argc, const char *const *argv,
+                        const lab_layer_calls *calls, lab_layer_ran *out);
+/* and with `-o SAVE` (NULL: none): the model is saved there after the command */
+int lab_layer_run_saving(const lab_login *l, const char *project, const char *model, const char *save, int argc,
+                         const char *const *argv, const lab_layer_calls *calls, lab_layer_ran *out);
+void lab_layer_ran_free(lab_layer_ran *r);
+
+/* A file on its way, as Lab tells it: 1 = p is that (NMZC_PROGRESS_BYTES), and *s says how far it is. */
+int lab_layer_sent(const nmzc_progress *p, lab_sent *s);
+
+/* the text of a field of the step, or "" */
+const char *lab_layer_text(const lab_layer_ran *r, const char *key);
+
+#endif /* LAB_LAYER_H */

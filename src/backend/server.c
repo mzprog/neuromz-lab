@@ -2,6 +2,9 @@
 #include "server.h"
 
 #include "backend.h"
+#include "guard.h"
+
+#include <SDL3/SDL.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -43,6 +46,8 @@ static void hide_port(const nmzp_client *c, char *text) {
 
 /* before a request is sent: whether there is a connection for it already */
 static int begin_send(lab_server *v, lab_request *r) {
+    if (!v->client.connected && lab_guard) /* (the tests': before it connects) */
+        lab_guard(SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), v->client.host);
     if (!v->client.connected) /* its greeting and the login say them anew */
         v->client.server[0] = v->client.auth_used[0] = '\0';
     nmzp_mw_end_map(&r->w);
@@ -70,25 +75,6 @@ int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_wr
                          nmzp_error *e) {
     int connected = begin_send(v, r);
     return end_send(v, r, nmzp_call_download(&v->client, &r->b, head, write, user, e), connected, e);
-}
-
-int lab_request_upload(lab_server *v, lab_request *r, const void *data, size_t size, nmzp_error *e) {
-    int connected;
-    nmzp_mw_kint(&r->w, "size", (long long)size);
-    connected = begin_send(v, r);
-    return end_send(v, r, nmzp_call_upload_mem(&v->client, &r->b, data, size, NULL, e), connected, e);
-}
-
-int lab_request_stream(lab_server *v, lab_request *r, long long size, long long count, int level, nmzp_read_fn read,
-                       void *user, nmzp_error *e) {
-    int connected, status, timeout_ms = v->client.timeout_ms;
-    v->client.timeout_ms = LAB_WORK_ANSWER_MS;
-    nmzp_mw_kint(&r->w, "size", size);
-    connected = begin_send(v, r);
-    if (level) status = nmzp_call_upload_zstd(&v->client, &r->b, (uint64_t)count, level, read, user, NULL, e, NULL);
-    else status = nmzp_call_upload(&v->client, &r->b, (uint64_t)count, read, user, NULL, e);
-    v->client.timeout_ms = timeout_ms;
-    return end_send(v, r, status, connected, e);
 }
 
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {

@@ -26,8 +26,5 @@ FILE *lab_platform_open(const char *path, const char *mode);
 void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n);
 /* Run a command in the system's shell and take the first line it prints. 0 = it ended well. */
 int lab_platform_command_line(const char *command, char *out, size_t n);
-/* Run one to its end, and take all that it prints into *said, to free (NULL: there is no memory for it). Returns the
- * code that it ended with; -1 = it could not run. */
-int lab_platform_run(const char *command, char **said);
 
 #endif /* LAB_PLATFORM_H */

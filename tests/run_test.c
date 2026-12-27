@@ -3,7 +3,7 @@
  * numbers, figures and images. What is wrong is said beside the field, and the program refuses it, too.
  *
  *   run_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR        (see run_scenario) */
-#include "jsonread.h"
+#include "backend/jsonread.h"
 #include "runpage.h"
 #include "ui.h"
 
@@ -113,7 +113,7 @@ static const example examples[] = {
      "\"seed\": 1"},
     {"file", small, file_deeds,
      "neuromz -m lab.a predict --data %/day1.csv --limit 10 --out %/out.csv --inputs b,a --tag try --tag two",
-     {"out.csv"}, "Wrote",
+     {"out.csv"}, "predict -> ", /* (the program's words for the file that it wrote) */
      "\"input\": \"%/day1.csv\",\"data\": \"%/day1.csv\",\"limit\": 10,\"out\": \"%/out.csv\",\"inputs\": \"b,"
      "a\",\"tag\": [\"try\",\"two\"],\"seed\": 1"},
     {"dataset", small, dataset_deeds, "neuromz -m lab.a test points --batch 16", {NULL}, "Loss",

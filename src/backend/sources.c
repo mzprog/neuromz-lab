@@ -227,16 +227,6 @@ int lab_source_is_csv(const char *path) {
     return strlen(path) > 4 && (ends_with(path, ".csv") || ends_with(path, ".CSV"));
 }
 
-int lab_source_nmzd(const char *path) {
-    static const unsigned char magic[8] = {0x89, 'N', 'M', 'Z', 'D', '\r', '\n', 0x1a};
-    unsigned char head[12];
-    SDL_IOStream *file = SDL_IOFromFile(path, "rb");
-    size_t n = file ? SDL_ReadIO(file, head, sizeof head) : 0;
-    if (file) SDL_CloseIO(file);
-    if (n < sizeof magic || memcmp(head, magic, sizeof magic)) return 0;
-    return n < sizeof head ? 1 : (int)(head[8] | (unsigned)head[9] << 8 | (unsigned)head[10] << 16);
-}
-
 /* "mnist", "mnist:train" or "mnist:test" */
 static int is_set(const char *spec, const char *name) {
     size_t n = strlen(name);

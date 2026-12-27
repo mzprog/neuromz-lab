@@ -1,58 +1,15 @@
-/* submit.c — a training that a server does: the files that it needs, and then the request of the neuromz program. */
+/* submit.c — a training that a server does: the neuromz program's `train ... --detach`, run by its command layer,
+ * which sends the files that the server lacks and asks for the job (or the plan of jobs). */
 #include "submit.h"
 
+#include "layer.h"
 #include "order.h"
-#include "sending.h"
-#include "server.h"
 
-#include <stdarg.h>
+#include <nmzp.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct names {
-    char (*all)[200]; /* of the datasets: the data, the validation, and what the normalization is fitted on */
-    size_t count;
-} names;
-
-typedef struct submission {
-    lab_server *v;
-    const lab_config *c;
-    const lab_training *t;
-    const lab_order *o;
-    lab_upload *u;
-    names data;
-    int cuts; /* the server cuts data that is too large for one job */
-} submission;
-
-/* --------------------------------------------------- what the server can */
-
-static int is_curriculum(const lab_order *o) { return o->shuffle_files_from > 0; }
-
-/* An older server does not know all of this. 0 = this one does. */
-static int check_server(const submission *s, nmzp_error *e) {
-    const lab_order *o = s->o;
-    const struct {
-        int needed;
-        const char *capability;
-    } needs[] = {
-        {o->checkpoint_epochs >= 0, "job-metrics"},
-        {o->checkpoint_minutes >= 0, "checkpoint-minutes"},
-        {o->as != NULL, "train-updates"},
-        {o->label != NULL, "model-versions"},
-        {o->stages, "train-plans"},
-        {o->sample != NULL, "train-sample"},
-        {o->data.count > 1 || o->shuffle_files || o->normalize_from || o->normalize_groups, "train-datasets"},
-        {is_curriculum(o), "train-curriculum"},
-        {o->validation.count > 1, "train-validations"},
-    };
-    size_t i;
-    for (i = 0; i < sizeof needs / sizeof needs[0]; i++)
-        if (needs[i].needed && lab_server_can(s->v, needs[i].capability, e)) return -1;
-    return lab_check_order(s->v, o, &s->t->traits, e);
-}
-
-/* --------------------------------------------------------------- the data */
 
 /* the i-th of all that the training reads; NULL: that were all */
 static const char *source_at(const lab_order *o, size_t i, int *part) {
@@ -69,98 +26,15 @@ static const char *source_at(const lab_order *o, size_t i, int *part) {
     return i == o->validation.count ? o->normalize_from : NULL;
 }
 
-static int bring_all(submission *s, int *part, nmzp_error *e) {
-    const char *spec;
-    size_t i;
-    s->data.all = calloc(s->o->data.count + s->o->validation.count + 1, sizeof *s->data.all);
-    if (!s->data.all) return lab_no_memory(e);
-    for (i = 0; (spec = source_at(s->o, i, part)) != NULL; i++) lab_expect_data(s->u, spec, 0);
-    for (i = 0; (spec = source_at(s->o, i, part)) != NULL; i++) {
-        if (lab_send_data(s->u, &s->t->traits, spec, 0, s->data.all[i], sizeof *s->data.all, e)) return -1;
-        s->data.count++;
-    }
-    *part = LAB_PART_NONE;
-    return 0;
+/* the file sent is the source: the same path, or that path ends with the source's (a folder's file, a pattern's) */
+static int is_that_file(const char *sent, const char *source) {
+    size_t n = strlen(sent), k = strlen(source);
+    if (!strcmp(sent, source)) return 1;
+    return k && k < n && !strcmp(sent + n - k, source) && (sent[n - k - 1] == '/' || sent[n - k - 1] == '\\');
 }
-
-/* ------------------------------------------------------------ the request */
-
-static void put_texts(nmzp_mw *w, const char *key, char (*all)[200], size_t count) {
-    size_t i;
-    nmzp_mw_key(w, key);
-    nmzp_mw_arr(w);
-    for (i = 0; i < count; i++) nmzp_mw_str(w, all[i]);
-    nmzp_mw_end_arr(w);
-}
-
-static void put_labels(nmzp_mw *w, const char *label) {
-    char one[64];
-    if (!strchr(label, ',')) {
-        nmzp_mw_kstr(w, "as", label);
-        return;
-    }
-    nmzp_mw_key(w, "labels");
-    nmzp_mw_arr(w);
-    for (;;) {
-        size_t n = strcspn(label, ",");
-        snprintf(one, sizeof one, "%.*s", (int)n, label);
-        nmzp_mw_str(w, one);
-        if (!label[n]) break;
-        label += n + 1;
-    }
-    nmzp_mw_end_arr(w);
-}
-
-/* the options of the program that are not its `train`'s alone */
-static void put_extras(nmzp_mw *w, const submission *s) {
-    const lab_order *o = s->o;
-    if (o->device) nmzp_mw_kstr(w, "device", o->device);
-    if (s->c->save[0]) nmzp_mw_kstr(w, "save", s->c->save);
-    if (o->limit > 0) nmzp_mw_kint(w, "limit", o->limit);
-    if (o->header >= 0) nmzp_mw_kbool(w, "header", o->header);
-    lab_put_driver(w, s->v, s->c, o);
-    lab_put_queue(w, o);
-}
-
-static int request(const submission *s, nmzp_val **answer, nmzp_error *e) {
-    const lab_order *o = s->o;
-    size_t i, n = o->data.count, checks = o->validation.count;
-    lab_request r;
-    lab_request_begin(&r, "jobs.train", s->v->project);
-    nmzp_mw_key(&r.w, "args");
-    nmzp_mw_arr(&r.w);
-    for (i = 0; i < o->options.count; i++) nmzp_mw_str(&r.w, o->options.args[i]);
-    nmzp_mw_end_arr(&r.w);
-    if (o->checkpoint_epochs >= 0) nmzp_mw_kint(&r.w, "checkpoint_every", o->checkpoint_epochs);
-    if (o->checkpoint_minutes >= 0) nmzp_mw_kint(&r.w, "checkpoint_minutes", o->checkpoint_minutes);
-    if (o->as) nmzp_mw_kstr(&r.w, "output_model", o->as);
-    if (o->label) put_labels(&r.w, o->label);
-    if (o->stages || s->cuts) {
-        nmzp_mw_kbool(&r.w, "stages", o->stages);
-        nmzp_mw_kbool(&r.w, "split", s->cuts);
-    }
-    if (o->sample) nmzp_mw_kstr(&r.w, "sample", o->sample);
-    if (o->sample_length) nmzp_mw_kint(&r.w, "sample_length", o->sample_length);
-    nmzp_mw_kstr(&r.w, "model", s->t->model);
-    if (n == 1) nmzp_mw_kstr(&r.w, "dataset", s->data.all[0]);
-    else put_texts(&r.w, "datasets", s->data.all, n);
-    if (o->shuffle_files) nmzp_mw_kbool(&r.w, "shuffle_files", 1);
-    if (o->shuffle_files_from) nmzp_mw_kint(&r.w, "shuffle_files_from", o->shuffle_files_from);
-    if (o->has_seed) nmzp_mw_kint(&r.w, "seed", (long long)o->seed);
-    if (o->normalize_from) nmzp_mw_kstr(&r.w, "normalize_from", s->data.all[n + checks]);
-    if (o->normalize_groups) nmzp_mw_kstr(&r.w, "normalize_groups", o->normalize_groups);
-    lab_put_selection(&r.w, o, s->t->traits.is_diffusion);
-    if (o->keep_alive) nmzp_mw_kstr(&r.w, "keep_alive", o->keep_alive);
-    if (checks == 1) nmzp_mw_kstr(&r.w, "validation", s->data.all[n]);
-    if (checks > 1) put_texts(&r.w, "validations", s->data.all + n, checks);
-    put_extras(&r.w, s);
-    return lab_request_send(s->v, &r, answer, e);
-}
-
-/* ------------------------------------------------------------ the refusal */
 
 /* the part of the form that a refusal is about, as far as its words tell */
-static int find_part(const submission *s, const nmzp_error *e) {
+static int find_part(const lab_training *t, const lab_order *o, const lab_layer_ran *e) {
     static const char *const words[][2] = {
         {"max_epochs", "--epochs"},   {"epochs", "--epochs"},          {"label", "--label"},
         {"version", "--label"},       {"keep_alive", "--keep-alive"},  {"tag", "--tag"},
@@ -169,160 +43,96 @@ static int find_part(const submission *s, const nmzp_error *e) {
         {"targets", "--targets"},     {"normalization", "--normalize-from"}, {"gpu_driver", "--gpu-driver"},
         {"sample", "--sample"},       {"curriculum", "--shuffle-files-from"},
     };
-    const lab_command *c = &s->t->command;
+    const lab_command *c = &t->command;
     size_t i, at = lab_command_find(c, "--as");
     int part;
-    if (e->code <= 0) return LAB_PART_NONE;
+    if (!e->reached || e->code <= 0) return LAB_PART_NONE;
     if (e->code == NMZP_E_CONFLICT && at < c->count) return c->parts[at];
+    for (i = 0; e->sending[0] && strstr(e->error, "upload") && source_at(o, i, &part); i++) /* (of the file sent) */
+        if (is_that_file(e->sending, source_at(o, i, &part))) return part;
     for (i = 0; i < c->count; i++)
-        if (!strncmp(c->args[i], "--", 2) && strstr(e->message, c->args[i])) return c->parts[i];
-    for (i = 0; i < s->data.count; i++)
-        if (strstr(e->message, s->data.all[i])) return source_at(s->o, i, &part) ? part : LAB_PART_NONE;
+        if (!strncmp(c->args[i], "--", 2) && strstr(e->error, c->args[i])) return c->parts[i];
+    for (i = 0; source_at(o, i, &part); i++)
+        if (strstr(e->error, source_at(o, i, &part))) return part;
     for (i = 0; i < sizeof words / sizeof words[0]; i++) {
         at = lab_command_find(c, words[i][1]);
-        if (at < c->count && strstr(e->message, words[i][0])) return c->parts[at];
+        if (at < c->count && strstr(e->error, words[i][0])) return c->parts[at];
     }
     return LAB_PART_NONE;
 }
 
-/* ---------------------------------------------------------------- the plan */
+/* ------------------------------------------------------------- what started */
 
-#if defined(__GNUC__)
-__attribute__((format(printf, 2, 3)))
-#endif
-static void say(lab_started *out, const char *format, ...) {
-    size_t used = strlen(out->plan);
-    va_list args;
-    va_start(args, format);
-    vsnprintf(out->plan + used, sizeof out->plan - used, format, args);
-    va_end(args);
-}
-
-static const char *text_or(const nmzp_val *v, const char *key, const char *other) {
-    const char *text = nmzp_get_str(v, key);
-    return text ? text : other;
-}
-
-/* "50 MB", as the program writes a size */
-static void size_text(long long bytes, char *out, size_t n) {
-    static const char *const units[] = {"B", "KB", "MB", "GB"};
-    double value = (double)bytes;
-    int unit = 0;
-    for (; value >= 1024 && unit < 3; unit++) value /= 1024;
-    snprintf(out, n, "%.*f %s", unit == 3 || (unit && value < 10) ? 1 : 0, value, units[unit]);
-}
-
-/* how one of the datasets is cut */
-static void say_parts(const submission *s, const nmzp_val *plan, const nmzp_val *d, lab_started *out) {
-    long long bytes = lab_get_int(d, "bytes", 0), rows = lab_get_int(d, "rows", 0), parts = lab_get_int(d, "parts", 1);
-    long long most = lab_get_int(plan, "split_rows", 0);
-    char name[400], all[32], each[32];
-    if (parts < 2) return;
-    snprintf(name, sizeof name, "%s", text_or(d, "dataset", "?"));
-    lab_upload_name_files(s->u, name, sizeof name);
-    size_text(bytes, all, sizeof all);
-    size_text(bytes / parts, each, sizeof each);
-    say(out, "split: %s (%s", name, all);
-    if (rows > 0) say(out, ", %lld rows", rows);
-    say(out, ") into %lld parts of about %s (the server's limits: %lld MiB", parts, each,
-        lab_get_int(plan, "split_mb", 0));
-    if (rows > 0 && most > 0) say(out, ", %lld rows", most);
-    say(out, " a stage)\n");
-}
-
-/* The plan in the words of the program; but a dataset that was a file here is called as that. */
-static void say_plan(const submission *s, const nmzp_val *plan, long long epochs, lab_started *out) {
-    const nmzp_val *items = nmzp_get(plan, "items"), *datasets = nmzp_get(plan, "datasets");
-    const lab_sources *checks = &s->o->validation;
-    size_t i, at = lab_command_find(&s->o->options, "--epochs");
-    if (at + 1 < s->o->options.count) epochs = atoll(s->o->options.args[at + 1]);
-    say(out, "%d stages on model %s", out->jobs, out->model);
-    if (items && items->n)
-        say(out, " (versions %s ... %s)", text_or(items->items[0], "label", "?"),
-            text_or(items->items[items->n - 1], "label", "?"));
-    if (epochs > 0) say(out, ", %lld epoch%s each", epochs, epochs == 1 ? "" : "s");
-    say(out, ", each from the one before; one learning-rate schedule over all of them\n");
-    for (i = 0; datasets && i < datasets->n; i++) say_parts(s, plan, datasets->items[i], out);
-    if (datasets && datasets->n > 1) say(out, "data: %d datasets in this order\n", (int)datasets->n);
-    if (checks->count == 1) say(out, "validation: %s, the same for every stage\n", checks->all[0]);
-    if (checks->count > 1)
-        say(out, "validation: %d files (%s ...), the same for every stage\n", (int)checks->count, checks->all[0]);
-    say(out, "jobs %s ... %s, batch %s", out->first, out->last, out->batch);
-}
-
-/* the job, or the plan with its jobs */
-static void read_answer(const submission *s, const nmzp_val *a, long long epochs, lab_started *out) {
-    const nmzp_val *plan = nmzp_get(a, "plan"), *jobs = nmzp_get(a, "jobs");
-    const char *copy = s->o->as;
-    snprintf(out->model, sizeof out->model, "%s", copy ? copy : s->t->model);
-    out->jobs = plan && jobs ? (int)jobs->n : 1;
-    if (plan && jobs && jobs->n) {
-        lab_get_text(jobs->items[0], "id", out->first, sizeof out->first);
-        lab_get_text(jobs->items[jobs->n - 1], "id", out->last, sizeof out->last);
-        lab_get_text(plan, "batch", out->batch, sizeof out->batch);
-    } else {
-        lab_get_text(a, "id", out->first, sizeof out->first);
-        lab_get_text(a, "id", out->last, sizeof out->last);
+/* the job, or the plan with its jobs: its lines as the program writes them, and their jobs and batch read there */
+static void read_started(const lab_training *t, const lab_order *o, const lab_layer_ran *r, lab_started *out) {
+    const char *text = lab_text_of(&r->out), *line;
+    snprintf(out->model, sizeof out->model, "%s", o->as ? o->as : t->model);
+    out->jobs = 1;
+    for (line = text; *line; line += strcspn(line, "\n"), line += *line == '\n') {
+        char first[32], last[32], batch[32] = "";
+        int n;
+        if (!strncmp(line, "Plan: ", 6) && sscanf(line + 6, "%d", &n) == 1) out->jobs = n;
+        if (sscanf(line, " jobs %31s ... %31[^,\n], batch %31[^ \n]", first, last, batch) >= 2) {
+            snprintf(out->first, sizeof out->first, "%s", first);
+            snprintf(out->last, sizeof out->last, "%s", last);
+            snprintf(out->batch, sizeof out->batch, "%s", batch);
+        }
     }
-    if (out->jobs > 1) say_plan(s, plan, epochs, out);
-    else if (copy) say(out, "Model %s: a copy of %s, trained by job %s", copy, s->t->model, out->first);
-    else say(out, "Job %s trains %s", out->first, out->model);
+    if (out->jobs > 1) { /* the plan's paragraph: its first line, then its own lines (indented), without the indent */
+        const char *plan = strstr(text, "Plan: ");
+        size_t used = 0;
+        for (line = plan ? plan + 6 : NULL; line && *line && used < sizeof out->plan - 1;) {
+            size_t n = strcspn(line, "\n");
+            used += (size_t)snprintf(out->plan + used, sizeof out->plan - used, "%s%.*s", used ? "\n" : "", (int)n, line);
+            line += n + (line[n] == '\n');
+            if (strncmp(line, "  ", 2)) break; /* (what follows is the program's of its jobs) */
+            line += strspn(line, " ");
+        }
+        return;
+    }
+    snprintf(out->first, sizeof out->first, "%s", lab_layer_text(r, "job"));
+    snprintf(out->last, sizeof out->last, "%s", out->first);
+    if (o->as)
+        snprintf(out->plan, sizeof out->plan, "Model %s: a copy of %s, trained by job %s", o->as, t->model, out->first);
+    else snprintf(out->plan, sizeof out->plan, "Job %s trains %s", out->first, out->model);
 }
 
 /* --------------------------------------------------------------- all of it */
 
-static int submit(submission *s, long long epochs, lab_started *out, int *part, nmzp_error *e) {
-    nmzp_val *a;
-    if (lab_server_connect(s->v, e) || check_server(s, e)) return -1;
-    s->cuts = nmzp_client_has(&s->v->client, "train-plans") && !s->o->no_split && !s->o->limit;
-    if (bring_all(s, part, e)) return -1;
-    if (lab_upload_tell(s->u, LAB_SENT_ASKING, e)) return -1;
-    s->v->client.timeout_ms = LAB_WORK_ANSWER_MS;
-    if (request(s, &a, e)) {
-        *part = find_part(s, e);
-        return -1;
-    }
-    read_answer(s, a, epochs, out);
-    nmzp_val_free(a);
-    return 0;
-}
-
-int lab_submit_run(const lab_config *c, const lab_training *t, long long epochs, lab_sent_fn fn, void *user,
-                   lab_started *out, int *part, char *err, size_t errn) {
+int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_calls *calls, lab_started *out,
+                   int *part, char *err, size_t errn) {
+    lab_login l = {c->profile, c->password, NULL};
     lab_order *o = malloc(sizeof *o);
-    lab_server *v = malloc(sizeof *v);
+    const char **words = calloc(t->command.count + 2, sizeof *words);
     lab_startable checked;
-    lab_config with = *c; /* what the training itself says goes before the profile */
-    lab_upload u;
-    submission s = {0};
-    nmzp_error e;
-    int failed = -1;
+    lab_layer_ran r;
+    size_t i;
+    int n = 0, failed = -1;
     memset(out, 0, sizeof *out);
-    memset(&e, 0, sizeof e);
     *part = LAB_PART_NONE;
-    if (!o || !v) {
+    if (!o || !words) {
         snprintf(err, errn, "Out of memory");
     } else if (lab_order_read(o, t, NULL, &checked)) {
         snprintf(err, errn, "%s", checked.error);
         *part = checked.part;
         lab_order_free(o);
     } else {
-        if (o->no_compress) snprintf(with.compress, sizeof with.compress, "no");
-        lab_server_init(v, &with);
-        lab_upload_init(&u, v, &with, fn, user);
-        s.v = v;
-        s.c = &with;
-        s.t = t;
-        s.o = o;
-        s.u = &u;
-        failed = submit(&s, epochs, out, part, &e);
-        if (failed) lab_error_text(&e, err, errn);
-        lab_upload_free(&u);
-        lab_server_close(v);
-        free(s.data.all);
+        words[n++] = "train";
+        for (i = 0; i < t->command.count; i++) words[n++] = t->command.args[i];
+        words[n++] = "--detach";
+        failed = lab_layer_run_words(&l, c->project, t->model, n, words, calls, &r);
+        if (failed && lab_layer_text(&r, "job")[0] && !strcmp(lab_layer_text(&r, "state"), "failed"))
+            failed = 0; /* the job was made and failed as it prepared: its page tells why, as for one that fails later */
+        if (failed) {
+            snprintf(err, errn, "%s", r.error);
+            *part = find_part(t, o, &r);
+        } else {
+            read_started(t, o, &r, out);
+        }
+        lab_layer_ran_free(&r);
         lab_order_free(o);
     }
-    free(v);
+    free(words);
     free(o);
     return failed ? -1 : 0;
 }

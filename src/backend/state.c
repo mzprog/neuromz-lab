@@ -85,7 +85,3 @@ static int change(const char *conf, const char *was, const char *now, const char
 int lab_state_move(const char *conf, const char *was, const char *now, lab_message *m) {
     return change(conf, was, now, NULL, m);
 }
-
-int lab_state_remember(const char *conf, const char *profile, const char *project, lab_message *m) {
-    return change(conf, profile, profile, project, m);
-}

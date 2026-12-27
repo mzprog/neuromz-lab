@@ -3,7 +3,9 @@
 #include "modelforms.h"
 
 #include "app.h"
+#include "backend/backend.h"
 #include "backend/name.h"
+#include "format.h"
 #include "backend/platform.h"
 
 #include <SDL3/SDL.h>
@@ -135,13 +137,40 @@ static void fill_rename(lab_form *f) {
 static int check_grow(lab_form *f, char *why, size_t n) {
     const lab_model_target *x = f->user;
     const char *blocks = lab_form_value(f, GROW_BLOCKS), *name = lab_form_value(f, GROW_NAME);
-    long long add;
+    long long add = 0;
     if (*blocks && (!read_number(blocks, 1, &add) || add > MAX_BLOCKS)) {
         snprintf(why, n, "The blocks are a whole number from 1 to %d", MAX_BLOCKS);
         return -1;
     }
     if (*name && (x->is_file ? check_new_file(f, GROW_NAME, 0, why, n) : lab_name_problem(name, why, n))) return -1;
+    if (*blocks && x->is_measured && x->grow_params > 0) { /* as the New model page tells it */
+        long long params = x->params + add * x->grow_params;
+        char count[32], weights[32], now[32];
+        lab_format_count(params, count, sizeof count);
+        lab_format_bytes(params * (long long)sizeof(float), weights, sizeof weights);
+        lab_format_count(x->params, now, sizeof now);
+        snprintf(f->hint, sizeof f->hint, "It becomes %s parameters · %s of weights (now %s)", count, weights, now);
+    } else if (x->is_measured && !x->grow_params) {
+        snprintf(why, n, "This model has no Transformer blocks to grow by");
+        return -1;
+    }
     return *blocks && (*name || x->may_change) ? 0 : -1;
+}
+
+/* its structure is read: what it becomes is known */
+static void on_measured(const lab_model *m, const char *error, void *user) {
+    lab_form *f = user;
+    lab_model_target *x = f->user;
+    if (!f->dialog || x->action != LAB_MODEL_GROW || !m) return; /* (it is gone, or cannot be told) */
+    (void)error;
+    x->is_measured = 1;
+    x->params = m->about.params;
+    x->grow_params = m->grow_params;
+    if (!x->params) {
+        size_t i;
+        for (i = 0; i < m->layer_count; i++) x->params += m->layers[i].params;
+    }
+    lab_form_check(f);
 }
 
 static void on_grown(const char *error, void *user) {
@@ -161,7 +190,10 @@ static void grow(lab_form *f) {
 }
 
 static void fill_grow(lab_form *f) {
-    int in_place = ((const lab_model_target *)f->user)->may_change;
+    lab_model_target *x = f->user;
+    int in_place = x->may_change;
+    x->is_measured = 0;
+    lab_backend_read_model(f->app->backend, x->is_file, x->project, x->name, on_measured, f);
     lab_form_say(f, "Adds Transformer blocks. The model answers as before until it is trained on.");
     lab_form_input(f, "Blocks to add", "1");
     if (((const lab_model_target *)f->user)->is_file) {

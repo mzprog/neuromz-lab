@@ -22,8 +22,6 @@ void lab_sources_free(lab_sources *s);
 const char *lab_source_file_name(const char *path);
 /* by its name */
 int lab_source_is_csv(const char *path);
-/* the version of a .nmzd file; 0: it is none */
-int lab_source_nmzd(const char *path);
 int lab_source_is_file(const char *path);
 
 /* what a name stands for besides a file */

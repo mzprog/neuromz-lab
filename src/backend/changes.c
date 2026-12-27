@@ -1,305 +1,230 @@
-/* changes.c — what is changed on a server, as the neuromz program's commands do it (change.h): the same requests, with
- * the same arguments. The server decides whether the user may, and what it refuses. */
-#include "changefile.h"
-#include "command.h"
-#include "server.h"
+/* changes.c — what is changed, on a server or in a model's file on this computer: each change is the neuromz program's
+ * command for it, run by the command layer, which checks it, asks the server and says what went wrong. */
+#include "changes.h"
 
-#include <SDL3/SDL_iostream.h>
-#include <neuromz.h>
+#include "platform.h"
+#include "trainer.h"
+
+#include <SDL3/SDL_filesystem.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* a text that is a whole number, all of it */
-static int is_whole(const char *text, long long *out) {
-    char *end;
-    *out = strtoll(text, &end, 10);
-    return *text && !*end;
+#define MOST_WORDS 24
+
+/* the words of a command */
+typedef struct words {
+    const char *at[MOST_WORDS];
+    int n;
+    char numbers[4][32]; /* (for those that are numbers) */
+    int numbered;
+} words;
+
+static void add(words *w, const char *word) {
+    if (w->n < MOST_WORDS) w->at[w->n++] = word ? word : "";
 }
 
-/* `settings set`: inherit, unlimited, a number, or a rule for a retention */
-static void put_limit(nmzp_mw *w, const char *value) {
-    long long number;
-    if (!strcmp(value, "inherit")) nmzp_mw_knil(w, "value");
-    else if (!strcmp(value, "unlimited")) nmzp_mw_kint(w, "value", 0);
-    else if (is_whole(value, &number)) nmzp_mw_kint(w, "value", number);
-    else nmzp_mw_kstr(w, "value", value);
+static void add_number(words *w, long long number, const char *unit) {
+    char *at = w->numbers[w->numbered++ % 4];
+    snprintf(at, sizeof w->numbers[0], "%lld%s", number, unit);
+    add(w, at);
 }
 
-/* `set`: one of the settings that are stored with a model. -1 = *e says what is wrong with the value. */
-static int put_setting(lab_server *v, nmzp_mw *w, const char *name, const char *value, nmzp_error *e) {
-    static const struct {
-        const char *name, *key, *capability;
-    } texts[] = {{"end", "end", "generate-settings"},
-                 {"chat-user", "chat_user", "chat"},
-                 {"chat-agent", "chat_agent", "chat"}};
-    long long length = 0;
-    double temperature = 0;
-    const char *wrong;
-    char text[1000];
-    size_t i;
-    for (i = 0; i < sizeof texts / sizeof texts[0]; i++) {
-        if (strcmp(name, texts[i].name)) continue;
-        if (lab_server_can(v, texts[i].capability, e)) return -1;
-        snprintf(text, sizeof text, "%s", value);
-        lab_text_unescape(text);
-        nmzp_mw_kstr(w, texts[i].key, text);
-        return 0;
+/* an option and its value, when the value is not "" */
+static void add_if(words *w, const char *option, const char *value) {
+    if (!value || !value[0]) return;
+    add(w, option);
+    add(w, value);
+}
+
+int lab_change_is_of_file(lab_change_kind kind) {
+    return kind == LAB_CHANGE_COPY || kind == LAB_CHANGE_GROW || kind == LAB_CHANGE_REINIT || kind == LAB_CHANGE_SET;
+}
+
+/* which change is in a project: its model, its dataset or its batch */
+static int is_in_project(lab_change_kind kind) {
+    return (kind >= LAB_CHANGE_LOAD && kind <= LAB_CHANGE_DERIVE && kind != LAB_CHANGE_UNLOAD) ||
+           kind == LAB_CHANGE_CREATE_BATCH || kind == LAB_CHANGE_PRUNE;
+}
+
+/* the command of a change on a server; *model: the one it acts on with -m */
+static void server_words(const lab_change *c, words *w, const char **model) {
+    *model = "";
+    switch (c->kind) {
+    case LAB_CHANGE_CREATE: add(w, "project"), add(w, "create"), add(w, c->name), add_if(w, "--owner", c->value); break;
+    case LAB_CHANGE_USE: add(w, "project"), add(w, "use"), add(w, c->name[0] ? c->name : "-"); break;
+    case LAB_CHANGE_DELETE:
+        add(w, "project"), add(w, "delete"), add(w, c->name);
+        if (c->flag) add(w, "--force");
+        break;
+    case LAB_CHANGE_GRANT: add(w, "grant"), add(w, c->other), add(w, c->value), add_if(w, "--project", c->name); break;
+    case LAB_CHANGE_REVOKE: add(w, "revoke"), add(w, c->other), add_if(w, "--project", c->name); break;
+    case LAB_CHANGE_LIMIT:
+    case LAB_CHANGE_USER_LIMIT:
+        add(w, "settings"), add(w, "set"), add(w, c->other), add(w, c->value);
+        add_if(w, c->kind == LAB_CHANGE_LIMIT ? "--project" : "--user", c->name);
+        break;
+    case LAB_CHANGE_LOAD: add(w, "load"), add(w, c->name); break;
+    case LAB_CHANGE_COPY:
+        add(w, "models"), add(w, "copy"), add(w, c->name), add(w, c->other);
+        if (c->flag) add(w, "--overwrite");
+        break;
+    case LAB_CHANGE_RENAME: add(w, "models"), add(w, "rename"), add(w, c->name), add(w, c->other); break;
+    case LAB_CHANGE_GROW:
+        add(w, "models"), add(w, "grow"), add(w, c->name), add(w, "--add"), add_number(w, c->number, "");
+        add_if(w, "--as", c->other);
+        break;
+    case LAB_CHANGE_REINIT:
+        *model = c->name;
+        add(w, "reinit");
+        if (c->number >= 0) add_number(w, c->number, "");
+        break;
+    case LAB_CHANGE_SET: *model = c->name, add(w, "set"), add(w, c->other), add(w, c->value); break;
+    case LAB_CHANGE_DELETE_MODEL: add(w, "models"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_DELETE_LATEST: add(w, "models"), add(w, "delete"), add(w, "--latest"), add(w, c->name); break;
+    case LAB_CHANGE_DELETE_DATASET: add(w, "datasets"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_DERIVE:
+        add(w, "datasets"), add(w, "derive"), add(w, c->other), add(w, "--from"), add(w, c->name);
+        add(w, "--columns-file"), add(w, c->value);
+        break;
+    case LAB_CHANGE_CANCEL: add(w, "jobs"), add(w, "cancel"), add(w, c->name); break;
+    case LAB_CHANGE_RETRY: add(w, "jobs"), add(w, "retry"), add(w, c->name); break;
+    case LAB_CHANGE_DELETE_JOB: add(w, "jobs"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_PAUSE: add(w, "jobs"), add(w, "pause"), add(w, c->name); break;
+    case LAB_CHANGE_RESUME: add(w, "jobs"), add(w, "resume"), add(w, c->name); break;
+    case LAB_CHANGE_MOVE:
+        add(w, "jobs"), add(w, "move"), add(w, c->name);
+        if (c->other[0]) add(w, "--before"), add(w, c->other);
+        else add(w, "--first");
+        break;
+    case LAB_CHANGE_PRUNE:
+        add(w, "jobs"), add(w, "prune");
+        add_if(w, "--tag", c->name), add_if(w, "--model", c->other), add_if(w, "--state", c->value);
+        if (c->number > 0) add(w, "--older-than"), add_number(w, c->number, "s");
+        if (c->flag) add(w, "--dry-run");
+        if (c->project && !strcmp(c->project, LAB_ALL_PROJECTS)) add(w, "--all-projects");
+        break;
+    case LAB_CHANGE_CREATE_BATCH:
+        add(w, "batch"), add(w, "create");
+        if (c->name[0]) add(w, c->name);
+        if (c->number > 0) add(w, "--jobs"), add_number(w, c->number, "");
+        break;
+    case LAB_CHANGE_CANCEL_BATCH: add(w, "batch"), add(w, "cancel"), add(w, c->name); break;
+    case LAB_CHANGE_DELETE_BATCH: add(w, "batch"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_CREATE_USER:
+        add(w, "user"), add(w, "create"), add(w, c->name);
+        if (c->flag) add(w, "--admin");
+        add(w, c->value[0] ? "--password-stdin" : "--no-password");
+        break;
+    case LAB_CHANGE_PASSWORD:
+        add(w, "user"), add(w, "passwd");
+        if (c->name[0]) add(w, c->name);
+        add(w, "--password-stdin");
+        break;
+    case LAB_CHANGE_DELETE_USER: add(w, "user"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_CREATE_TOKEN:
+        add(w, "token"), add(w, "create"), add(w, c->name), add_if(w, "--user", c->other);
+        add_if(w, "--scope", c->value);
+        if (c->number > 0) add(w, "--expires-hours"), add_number(w, c->number, "");
+        break;
+    case LAB_CHANGE_DELETE_TOKEN: {
+        const char *name = strchr(c->name, '/');
+        add(w, "token"), add(w, "delete"), add(w, name ? name + 1 : c->name);
+        if (name) { /* (USER/NAME: the user's part, in its own buffer) */
+            char *user = w->numbers[w->numbered++ % 4];
+            snprintf(user, sizeof w->numbers[0], "%.*s", (int)(name - c->name), c->name);
+            add(w, "--user"), add(w, user);
+        }
+        break;
     }
-    if (!strcmp(name, "normalize")) {
-        nmzp_mw_kstr(w, "normalize", value);
-        return 0;
+    case LAB_CHANGE_RELEASE: add(w, "release"); break;
+    default: break;
     }
-    if (!strcmp(name, "length")) {
-        wrong = lab_read_length(value, &length);
-        if (wrong) return lab_refuse(e, wrong);
-        nmzp_mw_kint(w, "length", length);
-        return lab_server_can(v, "generate-settings", e);
-    }
-    if (!strcmp(name, "temperature")) {
-        wrong = lab_read_temperature(value, &temperature);
-        if (wrong) return lab_refuse(e, wrong);
-        nmzp_mw_kfloat(w, "temperature", temperature);
-        return lab_server_can(v, "generate-settings", e);
-    }
-    nmzp_mw_key(w, "settings");
-    nmzp_mw_map(w);
-    nmzp_mw_kstr(w, name, value);
-    nmzp_mw_end_map(w);
-    return lab_server_can(v, "training-settings", e);
 }
 
-/* how a kind is asked for: these have a name each */
-static const struct {
-    const char *op;
-    const char *other, *value, *flag; /* the arguments that those fields are; NULL: it has none, or not so simply */
-    const char *capability;           /* what the server must be able to do; NULL: all can */
-    int in_project;                   /* its name is one in a project */
-} asks[LAB_CHANGE_COUNT] = {
-    [LAB_CHANGE_CREATE] = {"projects.create", NULL, "owner", NULL, NULL, 0},
-    [LAB_CHANGE_USE] = {"projects.describe", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_DELETE] = {"projects.delete", NULL, NULL, "force", NULL, 0},
-    [LAB_CHANGE_GRANT] = {"projects.grant", "user", "role", NULL, NULL, 0},
-    [LAB_CHANGE_REVOKE] = {"projects.revoke", "user", NULL, NULL, NULL, 0},
-    [LAB_CHANGE_LIMIT] = {"settings.set", "key", NULL, NULL, NULL, 0},
-    [LAB_CHANGE_LOAD] = {"models.describe", NULL, NULL, NULL, NULL, 1},
-    [LAB_CHANGE_COPY] = {"models.copy", "new_name", NULL, "overwrite", "model-copy", 1},
-    [LAB_CHANGE_RENAME] = {"models.rename", "new_name", NULL, NULL, "model-rename", 1},
-    [LAB_CHANGE_GROW] = {"models.grow", "new_name", NULL, NULL, "model-grow", 1},
-    [LAB_CHANGE_REINIT] = {"models.reinit", NULL, NULL, NULL, "model-ops", 1},
-    [LAB_CHANGE_SET] = {"models.set", NULL, NULL, NULL, "model-ops", 1},
-    [LAB_CHANGE_DELETE_MODEL] = {"models.delete", NULL, NULL, NULL, NULL, 1},
-    [LAB_CHANGE_DELETE_LATEST] = {"models.delete", NULL, NULL, "latest", "model-delete", 1},
-    [LAB_CHANGE_DELETE_DATASET] = {"datasets.delete", NULL, NULL, NULL, NULL, 1},
-    [LAB_CHANGE_DERIVE] = {"datasets.derive", NULL, NULL, NULL, "datasets-derive", 1},
-    [LAB_CHANGE_CANCEL] = {"jobs.cancel", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_RETRY] = {"jobs.retry", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_DELETE_JOB] = {"jobs.delete", NULL, NULL, NULL, "jobs-delete", 0},
-    [LAB_CHANGE_PAUSE] = {"jobs.pause", NULL, NULL, NULL, "job-queue", 0},
-    [LAB_CHANGE_RESUME] = {"jobs.resume", NULL, NULL, NULL, "job-queue", 0},
-    [LAB_CHANGE_MOVE] = {"jobs.move", "before", NULL, NULL, "job-queue", 0},
-    [LAB_CHANGE_PRUNE] = {"jobs.prune", "model", "state", "dry_run", "jobs-prune", 0},
-    [LAB_CHANGE_CREATE_BATCH] = {"batches.create", NULL, NULL, NULL, "batches", 1},
-    [LAB_CHANGE_CANCEL_BATCH] = {"batches.cancel", NULL, NULL, NULL, "batches", 0},
-    [LAB_CHANGE_DELETE_BATCH] = {"batches.delete", NULL, NULL, NULL, "jobs-delete", 0},
-    [LAB_CHANGE_CREATE_USER] = {"users.create", NULL, NULL, "admin", NULL, 0},
-    [LAB_CHANGE_PASSWORD] = {"users.passwd", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_DELETE_USER] = {"users.delete", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_USER_LIMIT] = {"settings.set", "key", NULL, NULL, NULL, 0},
-    [LAB_CHANGE_CREATE_TOKEN] = {"tokens.create", "user", "scope", NULL, NULL, 0},
-    [LAB_CHANGE_DELETE_TOKEN] = {"tokens.delete", NULL, NULL, NULL, NULL, 0},
-    [LAB_CHANGE_RELEASE] = {"server.release", NULL, NULL, NULL, "gpu-release", 0},
-};
-
-/* the arguments of c, after its name */
-static int put_arguments(lab_server *v, nmzp_mw *w, const lab_change *c, nmzp_error *e) {
-    if (asks[c->kind].other && c->other[0]) nmzp_mw_kstr(w, asks[c->kind].other, c->other);
-    if (asks[c->kind].value && c->value[0]) nmzp_mw_kstr(w, asks[c->kind].value, c->value);
-    if (asks[c->kind].flag && c->flag) nmzp_mw_kbool(w, asks[c->kind].flag, 1);
-    if (asks[c->kind].in_project && asks[c->kind].other && c->other[0])
-        nmzp_mw_kstr(w, "save", "server"); /* (a model that the user names is the server's) */
-    if (c->kind == LAB_CHANGE_MOVE && !c->other[0]) nmzp_mw_kbool(w, "first", 1);
-    if (c->kind == LAB_CHANGE_LIMIT || c->kind == LAB_CHANGE_USER_LIMIT) put_limit(w, c->value);
-    if (c->kind == LAB_CHANGE_GROW) nmzp_mw_kint(w, "add", c->number);
-    if (c->kind == LAB_CHANGE_REINIT)
-        nmzp_mw_kint(w, "seed", c->number >= 0 ? c->number : (long long)nmz_random_seed());
-    return c->kind == LAB_CHANGE_SET ? put_setting(v, w, c->other, c->value, e) : 0;
-}
-
-/* the argument that says what the change is about */
-static const char *name_key(lab_change_kind kind) {
-    if (kind == LAB_CHANGE_LIMIT) return "project";
-    if (kind == LAB_CHANGE_USER_LIMIT) return "user";
-    return kind >= LAB_CHANGE_CANCEL && kind <= LAB_CHANGE_DELETE_BATCH ? "id" : "name";
-}
-
-static int request_change(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    const char *project = !asks[c->kind].in_project ? "" : c->project[0] ? c->project : v->project;
-    lab_request_begin(&r, asks[c->kind].op, project);
-    nmzp_mw_kstr(&r.w, name_key(c->kind), c->name);
-    if (put_arguments(v, &r.w, c, e)) {
-        nmzp_buf_free(&r.b);
-        return -1;
+/* The same on this computer: the model is the file c->name in the folder c->project. -1 = out->error says why it is
+ * not made. */
+static int file_words(const lab_change *c, words *w, const char **model, const char **save, char *path, char *new_path,
+                      size_t n, lab_changed *out) {
+    lab_trainer_find(c->project, c->name, path, n);
+    if (c->other[0]) lab_platform_resolve(c->other, c->project, new_path, n);
+    *model = "";
+    *save = NULL;
+    if (c->kind == LAB_CHANGE_COPY && c->number) { /* (a copy without the optimizer's state) */
+        if (!c->flag && SDL_GetPathInfo(new_path, NULL)) {
+            snprintf(out->error, sizeof out->error, "%.1100s exists (--overwrite replaces it)", new_path);
+            return -1;
+        }
+        *model = path, add(w, "save"), add(w, new_path), add(w, "--no-optimizer");
+    } else if (c->kind == LAB_CHANGE_COPY) {
+        add(w, "models"), add(w, "copy"), add(w, path), add(w, new_path);
+        if (c->flag) add(w, "--overwrite");
+    } else if (c->kind == LAB_CHANGE_GROW) {
+        add(w, "models"), add(w, "grow"), add(w, path), add(w, "--add"), add_number(w, c->number, "");
+        if (c->other[0]) add(w, "--as"), add(w, new_path);
+    } else if (c->kind == LAB_CHANGE_REINIT) {
+        *model = path, *save = path, add(w, "reinit");
+        if (c->number >= 0) add_number(w, c->number, "");
+    } else {
+        *model = path, *save = path, add(w, "set"), add(w, c->other), add(w, c->value);
     }
-    return lab_request_send(v, &r, NULL, e);
+    return 0;
 }
 
-/* `datasets derive`: the columns are in a file of this computer. */
-static int derive(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    size_t size;
-    void *data = SDL_LoadFile(c->value, &size);
+/* the token that `token create` printed, once */
+static void find_token(const lab_layer_ran *r, char *out, size_t n) {
+    const char *at = strstr(lab_text_of(&r->out), "nmz_");
+    size_t k = at ? 4 + strspn(at + 4, "0123456789abcdef") : 0;
+    *out = '\0';
+    if (at && k > 4 && k < n) snprintf(out, n, "%.*s", (int)k, at);
+}
+
+static void take_result(const lab_change *c, const lab_layer_ran *r, lab_changed *out) {
+    if (c->kind == LAB_CHANGE_PRUNE) {
+        const json *p = json_get(r->step, "pruned");
+        out->pruned.jobs = json_get(p, "deleted") ? json_get(p, "deleted")->count : 0;
+        out->pruned.batches = json_get(p, "batches") ? json_get(p, "batches")->count : 0;
+        out->pruned.followed = strtoll(json_text(json_get(p, "followed")), NULL, 10);
+    }
+    if (c->kind == LAB_CHANGE_CREATE_BATCH) snprintf(out->made, sizeof out->made, "%s", lab_layer_text(r, "batch"));
+    if (c->kind == LAB_CHANGE_CREATE_TOKEN) find_token(r, out->secret, sizeof out->secret);
+    if (c->kind == LAB_CHANGE_RELEASE) {
+        out->released.freed_mb = strtod(lab_layer_text(r, "freed_mb"), NULL);
+        out->released.held_mb = strtod(lab_layer_text(r, "held_mb"), NULL);
+        out->released.has_ended = json_get(r->step, "context_released") &&
+                                  json_get(r->step, "context_released")->kind == 't';
+    }
+}
+
+int lab_change_run(const lab_login *l, const char *project, int is_local, const lab_change *c, lab_changed *out) {
+    words w;
+    lab_layer_ran r;
+    lab_layer_calls calls;
+    const char *model = "", *in = "", *save = NULL;
+    char path[1200], new_path[1200] = "";
     int failed;
-    if (!data) return lab_refuse(e, "The file with the columns cannot be read");
-    lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
-    nmzp_mw_kstr(&r.w, "name", c->other);
-    nmzp_mw_kstr(&r.w, "from", c->name);
-    failed = lab_request_upload(v, &r, data, size, e);
-    SDL_free(data);
-    return failed;
-}
-
-/* `jobs prune`: what it did is kept for the status. */
-static int prune(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *deleted, *batches;
-    int is_all = !strcmp(c->project, LAB_ALL_PROJECTS);
-    if (is_all) lab_request_begin(&r, asks[c->kind].op, "");
-    else lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
-    if (is_all) nmzp_mw_kbool(&r.w, "all_projects", 1);
-    if (c->name[0]) nmzp_mw_kstr(&r.w, "tag", c->name);
-    if (c->number > 0) nmzp_mw_kint(&r.w, "older_than", c->number);
-    if (put_arguments(v, &r.w, c, e) || lab_request_send(v, &r, &a, e)) return -1;
-    deleted = nmzp_get(a, "deleted");
-    batches = nmzp_get(a, "batches");
-    v->pruned.jobs = deleted ? deleted->n : 0;
-    v->pruned.batches = batches ? batches->n : 0;
-    v->pruned.followed = lab_get_int(a, "followed", 0);
-    nmzp_val_free(a);
-    return 0;
-}
-
-/* `batch create`: the server names it, and that is kept for the status. */
-static int create_batch(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    if (c->number > 0 && lab_server_can(v, "hold-limits", e)) return -1;
-    lab_request_begin(&r, asks[c->kind].op, c->project[0] ? c->project : v->project);
-    if (c->name[0]) nmzp_mw_kstr(&r.w, "label", c->name);
-    if (c->number > 0) nmzp_mw_kint(&r.w, "jobs", c->number);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    lab_get_text(nmzp_get(a, "batch"), "id", v->made, sizeof v->made);
-    nmzp_val_free(a);
-    return 0;
-}
-
-/* the rounds of PBKDF2 that the server wants for a new password */
-static int ask_iterations(lab_server *v, long long *out, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    lab_request_begin(&r, "server.capabilities", "");
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    *out = lab_get_int(nmzp_get(a, "authentication"), "password_iterations", 600000);
-    if (*out < (long long)NMZP_PW_MIN_ITERATIONS) *out = NMZP_PW_MIN_ITERATIONS;
-    nmzp_val_free(a);
-    return 0;
-}
-
-/* `user create` and `user passwd`: the password stays here, and what the server checks it with is sent. */
-static int change_user(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    unsigned char salt[16];
-    nmzp_pw_key k;
-    long long iterations = 0;
-    if (c->value[0] && ask_iterations(v, &iterations, e)) return -1;
-    if (c->value[0] && nmzp_random(salt, sizeof salt))
-        return lab_refuse(e, "The random generator of the system failed");
-    lab_request_begin(&r, asks[c->kind].op, "");
-    if (c->name[0]) nmzp_mw_kstr(&r.w, "name", c->name);
-    if (put_arguments(v, &r.w, c, e)) return -1;
-    if (c->value[0]) {
-        nmzp_pw_keys(c->value, strlen(c->value), salt, sizeof salt, (unsigned long)iterations, &k);
-        nmzp_mw_kbin(&r.w, "salt", salt, sizeof salt);
-        nmzp_mw_kint(&r.w, "iterations", iterations);
-        nmzp_mw_kbin(&r.w, "stored_key", k.stored_key, sizeof k.stored_key);
-        nmzp_mw_kbin(&r.w, "server_key", k.server_key, sizeof k.server_key);
-        memset(&k, 0, sizeof k);
+    memset(out, 0, sizeof *out);
+    memset(&w, 0, sizeof w);
+    memset(&calls, 0, sizeof calls);
+    if (is_local && lab_change_is_of_file(c->kind)) {
+        if (file_words(c, &w, &model, &save, path, new_path, sizeof path, out)) return -1;
+    } else {
+        server_words(c, &w, &model);
+        if (is_in_project(c->kind) && !(c->project && !strcmp(c->project, LAB_ALL_PROJECTS)))
+            in = c->project && c->project[0] ? c->project : project;
     }
-    return lab_request_send(v, &r, NULL, e);
-}
-
-/* `token create`: it is made here, and only its SHA-256 is sent. */
-static int create_token(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    unsigned char random[24], key[32];
-    char hex[49], token[sizeof v->secret];
-    int failed;
-    if (nmzp_random(random, sizeof random)) return lab_refuse(e, "The random generator of the system failed");
-    nmzp_hex(random, sizeof random, hex);
-    snprintf(token, sizeof token, "nmz_%s", hex);
-    nmzp_auth_key(token, strlen(token), key);
-    lab_request_begin(&r, asks[c->kind].op, "");
-    nmzp_mw_kstr(&r.w, "name", c->name);
-    nmzp_mw_kbin(&r.w, "key", key, sizeof key);
-    if (c->number > 0) nmzp_mw_kint(&r.w, "expires_hours", c->number);
-    failed = put_arguments(v, &r.w, c, e) || lab_request_send(v, &r, NULL, e);
-    if (!failed) memcpy(v->secret, token, sizeof token);
-    memset(token, 0, sizeof token);
+    if (c->kind == LAB_CHANGE_CREATE_USER || c->kind == LAB_CHANGE_PASSWORD) calls.secret = c->value;
+    failed = lab_layer_run_saving(l, in, model, save, w.n, w.at, &calls, &r);
+    if (!failed && c->kind == LAB_CHANGE_CANCEL && !strcmp(lab_layer_text(&r, "cancelled"), "0")) {
+        /* it had ended: the program says so ("Job j1 has already succeeded") and counts it as not cancelled */
+        const char *said = lab_text_of(&r.out);
+        snprintf(r.error, sizeof r.error, "%.*s", (int)strcspn(said, "\n"), said);
+        failed = -1;
+    }
+    if (!failed) take_result(c, &r, out);
+    else snprintf(out->error, sizeof out->error, "%s", r.error);
+    out->reached = r.reached;
+    lab_layer_ran_free(&r);
     return failed ? -1 : 0;
-}
-
-static int delete_token(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    const char *name = strchr(c->name, '/');
-    char user[65];
-    if (!name) return lab_refuse(e, "A token has a user");
-    snprintf(user, sizeof user, "%.*s", (int)(name - c->name), c->name);
-    lab_request_begin(&r, asks[c->kind].op, "");
-    nmzp_mw_kstr(&r.w, "name", name + 1);
-    nmzp_mw_kstr(&r.w, "user", user);
-    return lab_request_send(v, &r, NULL, e);
-}
-
-static int release(lab_server *v, const lab_change *c, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    lab_request_begin(&r, asks[c->kind].op, "");
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    memset(&v->released, 0, sizeof v->released);
-    nmzp_get_num(a, "freed_mb", &v->released.freed_mb);
-    nmzp_get_num(a, "held_mb", &v->released.held_mb);
-    nmzp_get_bool(a, "context_released", &v->released.has_ended);
-    nmzp_val_free(a);
-    return 0;
-}
-
-/* The job was cancelled before, as by the cancelling of one that it waited for: that is what is wanted. */
-static int is_cancelled(lab_server *v, const char *id) {
-    nmzp_val *a;
-    nmzp_error ignored;
-    char state[24];
-    if (lab_server_ask_job(v, id, 0, &a, &ignored)) return 0;
-    lab_get_text(a, "state", state, sizeof state);
-    nmzp_val_free(a);
-    return !strcmp(state, "cancelled");
-}
-
-int lab_server_change(lab_server *v, const lab_change *c, nmzp_error *e) {
-    int failed = 0;
-    if (asks[c->kind].capability && lab_server_can(v, asks[c->kind].capability, e)) return -1;
-    if (c->kind == LAB_CHANGE_DERIVE) failed = derive(v, c, e);
-    else if (c->kind == LAB_CHANGE_PRUNE) failed = prune(v, c, e);
-    else if (c->kind == LAB_CHANGE_CREATE_BATCH) failed = create_batch(v, c, e);
-    else if (c->kind == LAB_CHANGE_CREATE_USER || c->kind == LAB_CHANGE_PASSWORD) failed = change_user(v, c, e);
-    else if (c->kind == LAB_CHANGE_CREATE_TOKEN) failed = create_token(v, c, e);
-    else if (c->kind == LAB_CHANGE_DELETE_TOKEN) failed = delete_token(v, c, e);
-    else if (c->kind == LAB_CHANGE_RELEASE) failed = release(v, c, e);
-    else if (c->name[0]) failed = request_change(v, c, e); /* (the user's default project is always there) */
-    if (failed && c->kind == LAB_CHANGE_CANCEL && e->code == NMZP_E_CONFLICT) failed = !is_cancelled(v, c->name);
-    if (failed) return -1;
-    if (c->kind == LAB_CHANGE_USE) snprintf(v->project, sizeof v->project, "%s", c->name);
-    return 0;
 }

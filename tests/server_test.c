@@ -4,7 +4,7 @@
  *
  *   server_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "format.h"
-#include "jsonread.h"
+#include "backend/jsonread.h"
 #include "shown.h"
 #include "ui.h"
 

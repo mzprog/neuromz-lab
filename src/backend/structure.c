@@ -214,7 +214,12 @@ static int read_net(nmz_net *net, lab_model *m) {
             m->layers[i].params += (long long)nmz_layer_param_value(l, k)->size;
     }
     m->layer_count = (size_t)n;
-    return add_settings(m, net);
+    if (add_settings(m, net)) return -1;
+    { /* what one more Transformer block adds: the library grows the structure (it computes nothing) */
+        size_t before = nmz_net_param_count(net);
+        if (nmz_net_grow(net, 1) == NMZ_OK) m->grow_params = (long long)(nmz_net_param_count(net) - before);
+    }
+    return 0;
 }
 
 int lab_structure_read_file(const char *path, lab_model *m, char *err, size_t errn) {
@@ -244,16 +249,3 @@ int lab_structure_read(const void *file, size_t size, lab_model *m, char *err, s
     return failed;
 }
 
-int lab_structure_open(const void *file, size_t size, struct nmz_net **net, char *err, size_t errn) {
-    char path[1100];
-    int failed;
-    *net = NULL;
-    if (lab_platform_temporary_file(file, size, path, sizeof path)) {
-        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
-        return -1;
-    }
-    failed = nmz_net_load_structure(net, path) != NMZ_OK;
-    if (failed) snprintf(err, errn, "%s", nmz_last_error());
-    SDL_RemovePath(path);
-    return failed ? -1 : 0;
-}

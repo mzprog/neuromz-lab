@@ -14,6 +14,9 @@ typedef struct json {
 
 /* To free; NULL: it is no JSON, or an object has a key twice. */
 json *json_read(const char *text);
+/* the same, but an object may have a key twice: json_get gives the first (the program's step of `train` on files
+ * names each file's upload_bytes, one after the other) */
+json *json_read_repeats(const char *text);
 void json_free(json *j);
 /* NULL: there is none (j NULL is allowed) */
 const json *json_at(const json *j, size_t i);

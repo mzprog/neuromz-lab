@@ -7,7 +7,8 @@
 #
 # Nodis comes from a local checkout, NODIS_LOCAL_PATH (default ../../nodis, relative to this folder); it is
 # built in this build tree and never changed. It finds SDL3, SDL3_ttf and SDL3_image, or fetches them. The same for the
-# NeuroMZ library and protocol: NMZ_LOCAL_PATH and NMZP_LOCAL_PATH (default ../neuromz, ../neuromz-protocol).
+# NeuroMZ library, protocol and command layer: NMZ_LOCAL_PATH, NMZP_LOCAL_PATH and NMZC_LOCAL_PATH (default ../neuromz,
+# ../neuromz-protocol, ../neuromz-client). Lab runs the neuromz program's commands through the layer.
 # NMZ_CUDA=ON builds the library's CUDA module, for the GPU of this computer.
 cmake_minimum_required(VERSION 3.24)
 project(neuromz_lab VERSION 2.0.0 DESCRIPTION "Desktop program for the NeuroMZ library" LANGUAGES C)
@@ -15,6 +16,7 @@ project(neuromz_lab VERSION 2.0.0 DESCRIPTION "Desktop program for the NeuroMZ l
 set(NODIS_LOCAL_PATH "../../nodis" CACHE PATH "The checkout of the Nodis library (branch main)")
 set(NMZ_LOCAL_PATH "../neuromz" CACHE PATH "The checkout of the NeuroMZ library")
 set(NMZP_LOCAL_PATH "../neuromz-protocol" CACHE PATH "The checkout of neuromz-protocol")
+set(NMZC_LOCAL_PATH "../neuromz-client" CACHE PATH "The checkout of neuromz-client, the command layer")
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend (the devices of this computer include its NVIDIA GPU)" OFF)
 option(LAB_WERROR "Treat compiler warnings in NeuroMZ Lab as errors" ON)
@@ -56,12 +58,14 @@ endfunction()
 lab_checkout(NODIS_LOCAL_PATH "Nodis" include/nodis/nodis.h _nodis)
 lab_checkout(NMZ_LOCAL_PATH "NeuroMZ library" include/neuromz.h _neuromz)
 lab_checkout(NMZP_LOCAL_PATH "NeuroMZ protocol" include/nmzp.h _protocol)
+lab_checkout(NMZC_LOCAL_PATH "NeuroMZ command layer" include/neuromz_client.h _client)
 if(NMZ_CUDA)
   enable_language(CUDA) # for the module, loaded at run time: the program links nothing of CUDA
 endif()
 add_subdirectory("${_nodis}" _deps/nodis)
 add_subdirectory("${_neuromz}" _deps/neuromz)
 add_subdirectory("${_protocol}" _deps/neuromz-protocol)
+add_subdirectory("${_client}" _deps/neuromz-client) # (it uses the two above)
 
 # ------------------------------------------------------------- the presets
 # Those that come with NeuroMZ, the files of neuromz-cli/presets: built into shipped_presets.c (lab_shipped_presets).
@@ -85,24 +89,23 @@ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c CONTENT "${_
 # ----------------------------------------------------------------- the app
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
-add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/backend/changefile.c
-                               src/backend/changes.c src/backend/check.c src/backend/chore.c
-                               src/backend/command.c src/backend/conffile.c src/backend/config.c
-                               src/backend/create.c src/backend/describe.c src/backend/devices.c
-                               src/backend/download.c src/backend/importance.c src/backend/job.c src/backend/jobs.c
-                               src/backend/json.c src/backend/library.c src/backend/loader.c src/backend/look.c
-                               src/backend/lookthere.c src/backend/models.c src/backend/name.c src/backend/order.c
-                               src/backend/plan.c src/backend/platform.c src/backend/presets.c src/backend/profile.c
+add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/backend/changes.c src/backend/check.c
+                               src/backend/chore.c src/backend/command.c src/backend/conffile.c
+                               src/backend/config.c src/backend/create.c src/backend/devices.c
+                               src/backend/download.c src/backend/job.c src/backend/jobs.c src/backend/json.c
+                               src/backend/jsonread.c src/backend/layer.c src/backend/library.c
+                               src/backend/models.c src/backend/name.c src/backend/order.c src/backend/plan.c
+                               src/backend/platform.c src/backend/presets.c src/backend/profile.c
                                src/backend/projects.c src/backend/record.c src/backend/refusals.c
-                               src/backend/result.c src/backend/rights.c src/backend/runhere.c src/backend/runner.c
-                               src/backend/runthere.c src/backend/sending.c src/backend/server.c src/backend/shows.c
+                               src/backend/result.c src/backend/rights.c src/backend/runner.c src/backend/server.c
                                src/backend/site.c src/backend/sources.c src/backend/state.c src/backend/states.c
                                src/backend/structure.c src/backend/submit.c src/backend/talk.c src/backend/text.c
-                               src/backend/texts.c src/backend/trainer.c src/backend/upload.c
+                               src/backend/trainer.c
                                ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
 target_include_directories(lab_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-dev")
-target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz::neuromz nmzp::nmzp SDL3::SDL3 lab_flags)
+target_link_libraries(lab_backend PUBLIC nodis::nodis PRIVATE neuromz_client::neuromz_client neuromz::neuromz nmzp::nmzp
+                                                         SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
                            src/changer.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
@@ -163,7 +166,7 @@ function(lab_test_program var repo program out)
   ExternalProject_Add(${program}_program EXCLUDE_FROM_ALL ON
       SOURCE_DIR "${PROJECT_SOURCE_DIR}/../${repo}" BINARY_DIR "${_dir}"
       CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DNMZ_LOCAL_PATH=${_neuromz}
-                 -DNMZP_LOCAL_PATH=${_protocol} -DNMZS_BUILD_TESTS=OFF
+                 -DNMZP_LOCAL_PATH=${_protocol} -DNMZ_CLIENT_LOCAL_PATH=${_client} -DNMZS_BUILD_TESTS=OFF
       BUILD_ALWAYS ON INSTALL_COMMAND "")
   if(CMAKE_CONFIGURATION_TYPES) # (Visual Studio and Xcode: a folder for each configuration)
     string(APPEND _dir "/$<CONFIG>")
@@ -173,20 +176,41 @@ endfunction()
 lab_test_program(LAB_CLI_PROGRAM neuromz-cli neuromz _cli_program)
 lab_test_program(LAB_SERVER_PROGRAM neuromz-server neuromz-server _server_program)
 
+# The guard of the tests (tests/testing.c): a test program refuses to start unless NEUROMZ_CLIENT_CONFIG and HOME are in
+# the temporary folder, and refuses any profile on one of these hosts, while it runs too. Every test is given a
+# configuration that is not there and a home folder of its own in LAB_TEST_GUARD.
+if(WIN32)
+  set(_temp "$ENV{TEMP}")
+elseif(DEFINED ENV{TMPDIR} AND NOT "$ENV{TMPDIR}" STREQUAL "")
+  set(_temp "$ENV{TMPDIR}")
+else()
+  set(_temp "/tmp")
+endif()
+set(LAB_TEST_GUARD "${_temp}/neuromz-lab-guard" CACHE PATH
+    "The tests' own NEUROMZ_CLIENT_CONFIG and HOME, before each sets its own (in the temporary folder)")
+set(LAB_TEST_FORBIDDEN_HOSTS "192.168.100.26;forbidden.invalid" CACHE STRING
+    "Hosts that no test may reach: the production server, and the guard test's own (.invalid is never a host)")
+string(REPLACE ";" "," _forbidden_hosts "${LAB_TEST_FORBIDDEN_HOSTS}")
+list(GET LAB_TEST_FORBIDDEN_HOSTS 0 _forbidden_host)
+
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c tests/made.c
-            tests/runpage.c tests/jsonread.c)
-target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE nmzp::nmzp lab_flags)
+            tests/runpage.c)
+target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE neuromz::neuromz nmzp::nmzp lab_flags)
+target_compile_definitions(lab_testing PRIVATE LAB_TEST_FORBIDDEN_HOSTS="${_forbidden_hosts}")
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
           newmodel_test train_test run_test look_test jobs_test batches_test files_test here_test server_test
-          switch_test settings_test size_test)
+          switch_test settings_test size_test guard_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
+  if(t STREQUAL "guard_test")
+    target_link_libraries(${t} PRIVATE lab_backend neuromz_client::neuromz_client) # (it calls the layer)
+  endif()
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
                       models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
-                      here_test server_test switch_test size_test
+                      here_test server_test switch_test size_test guard_test
                       PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -308,6 +332,39 @@ set_tests_properties(${LAB_TESTS} PROPERTIES TIMEOUT 240 FIXTURES_REQUIRED files
 set_tests_properties(home-figures jobs-plan PROPERTIES RUN_SERIAL ON)
 # (they measure how long the window takes: with less beside them)
 set_tests_properties(items-smooth models-many jobs-many PROPERTIES PROCESSORS 3)
+# the guard's: every test starts in the temporary folder, never with the user's configuration or home folder
+file(MAKE_DIRECTORY "${LAB_TEST_GUARD}/home")
+set(_guarded "NEUROMZ_CLIENT_CONFIG=${LAB_TEST_GUARD}/no-such-folder/client.conf" "HOME=${LAB_TEST_GUARD}/home")
+set_property(TEST clean ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT ${_guarded})
+# and it refuses: without the variable, outside the temporary folder, a profile on a host that no test may reach (before
+# main()); a configuration written with one, a command of the layer and a connection of Lab to one (while it runs)
+file(WRITE "${LAB_TEST_GUARD}/forbidden/client.conf"
+     "default = production\n[production]\nhost = ${_forbidden_host}\nport = 6769\n[local]\nmode = local\n")
+file(WRITE "${LAB_TEST_GUARD}/forbidden-port/client.conf" "[gpu]\nhost = ${_forbidden_host}:6769\n")
+add_test(NAME guard-unset COMMAND smoke_test)
+set_tests_properties(guard-unset PROPERTIES ENVIRONMENT "HOME=${LAB_TEST_GUARD}/home"
+                     ENVIRONMENT_MODIFICATION "NEUROMZ_CLIENT_CONFIG=unset:"
+                     PASS_REGULAR_EXPRESSION "guard: refuses to start: NEUROMZ_CLIENT_CONFIG is not set")
+add_test(NAME guard-config COMMAND smoke_test)
+set_tests_properties(guard-config PROPERTIES
+                     ENVIRONMENT "NEUROMZ_CLIENT_CONFIG=${CMAKE_BINARY_DIR}/guard/client.conf;HOME=${LAB_TEST_GUARD}/home"
+                     PASS_REGULAR_EXPRESSION "guard: refuses to start: NEUROMZ_CLIENT_CONFIG .* is not inside the temporary")
+add_test(NAME guard-home COMMAND smoke_test)
+set_tests_properties(guard-home PROPERTIES
+                     ENVIRONMENT "NEUROMZ_CLIENT_CONFIG=${LAB_TEST_GUARD}/no-such-folder/client.conf;HOME=${CMAKE_BINARY_DIR}"
+                     PASS_REGULAR_EXPRESSION "guard: refuses to start: HOME .* is not inside the temporary folder")
+foreach(f forbidden forbidden-port)
+  add_test(NAME guard-${f} COMMAND smoke_test)
+  set_tests_properties(guard-${f} PROPERTIES
+                       ENVIRONMENT "NEUROMZ_CLIENT_CONFIG=${LAB_TEST_GUARD}/${f}/client.conf;HOME=${LAB_TEST_GUARD}/home"
+                       PASS_REGULAR_EXPRESSION "guard: refuses to start: the profile [a-z]+ of .* is on ${_forbidden_host},")
+endforeach()
+foreach(m write layer connect)
+  add_test(NAME guard-${m} COMMAND guard_test ${m} ${LAB_TEST_DIR}/guard-${m})
+  set_tests_properties(guard-${m} PROPERTIES FIXTURES_REQUIRED files ENVIRONMENT "${_guarded}"
+                       PASS_REGULAR_EXPRESSION "guard: refuses (to write|the command|to connect): ")
+endforeach()
+
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT
                "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
@@ -318,7 +375,7 @@ if(NOT MSVC AND NOT LAB_SANITIZE)
   add_custom_target(sanitize
       COMMAND ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR} -B ${PROJECT_SOURCE_DIR}/build-san -DCMAKE_BUILD_TYPE=Debug
               -DLAB_SANITIZE=ON -DNODIS_LOCAL_PATH=${_nodis} -DNMZ_LOCAL_PATH=${_neuromz} -DNMZP_LOCAL_PATH=${_protocol}
-              -DLAB_CLI_PROGRAM=${LAB_CLI_PROGRAM} -DLAB_SERVER_PROGRAM=${LAB_SERVER_PROGRAM}
+              -DNMZC_LOCAL_PATH=${_client} -DLAB_CLI_PROGRAM=${LAB_CLI_PROGRAM} -DLAB_SERVER_PROGRAM=${LAB_SERVER_PROGRAM}
               -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
       COMMAND ${CMAKE_COMMAND} --build ${PROJECT_SOURCE_DIR}/build-san
       COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${PROJECT_SOURCE_DIR}/build-san --output-on-failure

@@ -189,6 +189,8 @@ typedef struct lab_model {
     lab_stored *versions;  /* the newest first; none for a version */
     lab_job *jobs;         /* the newest first */
     size_t fact_count, layer_count, setting_count, version_count, job_count;
+    long long grow_params; /* the parameters that one more Transformer block adds, as `models grow` adds it; 0: the
+                              model has no blocks */
 } lab_model;
 
 /* a job that works: the figures that the neuromz program's `jobs wait` shows */

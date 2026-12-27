@@ -389,10 +389,26 @@ static void grow(void) {
     CHECK(same_as_theirs());
     activate(one()->actions[LAB_MODEL_GROW], SDLK_RETURN);
 }
+/* the dialog tells what the model becomes, as the program's `models grow` says it */
+static char grow_hint[1200];
+static int is_measured(void) { return is_form() && strstr(texts(app->form.note), "It becomes "); }
+static void send_measured(void) {
+    snprintf(grow_hint, sizeof grow_hint, "%s", texts(app->form.note));
+    press_send();
+}
 static int is_grown(void) { return said("lab@1 has more blocks now"); }
 static void grow_new(void) {
     const char *const same[] = {cli_program, "models", "grow", in_models("theirs.nmz"), "--add", "1", NULL};
-    run_well(same);
+    int code = -1;
+    char *text = run_program(same, "", &code), want[200];
+    const char *count = text ? strrchr(text, '(') : NULL;
+    CHECK(code == 0 && count && strstr(count, " parameters)"));
+    if (count) {
+        snprintf(want, sizeof want, "It becomes %.*s parameters ·", (int)strcspn(count + 1, " "), count + 1);
+        CHECK(strstr(grow_hint, want) != NULL);
+        if (!strstr(grow_hint, want)) fprintf(stderr, "  the dialog said: %s\n  the program: %s\n", grow_hint, text);
+    }
+    SDL_free(text);
     CHECK(same_as_theirs());
     activate(one()->actions[LAB_MODEL_GROW], SDLK_RETURN);
 }
@@ -452,7 +468,7 @@ int main(int argc, char **argv) {
          {{connected, open_file}, {is_file, show_settings_tab}, {are_settings, edit_rate}, {is_form, type_much},
           {is_refused, type_rate}, {is_rate, edit_end}, {is_form, type_end}, {is_end, edit_length},
           {is_form, type_length}, {is_length, reinitialize}, {is_form, type_seed}, {is_reinitialized, grow},
-          {is_form, press_send}, {is_grown, grow_new}, {is_form, type_taken}, {is_taken, type_free},
+          {is_measured, send_measured}, {is_grown, grow_new}, {is_form, type_taken}, {is_taken, type_free},
           {is_free, press_send}, {is_new_there, copy_it}, {is_form, copy_whole}, {is_copied, copy_again},
           {is_form, copy_small}, {is_small_wanted, replace_it}, {is_free, press_send}, {is_copied, at_small}}},
     };

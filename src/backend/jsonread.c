@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static json *read_value(const char **p);
+static json *read_value(const char **p, int repeats);
 
 static void skip(const char **p) { *p += strspn(*p, " \t\r\n"); }
 
@@ -98,7 +98,7 @@ static int add(json *j, json *item) {
     return 1;
 }
 
-static int read_items(const char **p, json *j) {
+static int read_items(const char **p, json *j, int repeats) {
     char end = j->kind == '{' ? '}' : ']';
     if (take(p, end)) return 1;
     do {
@@ -106,12 +106,12 @@ static int read_items(const char **p, json *j) {
         json *item;
         if (j->kind == '{') {
             key = take(p, '"') ? read_string(p) : NULL;
-            if (!key || !take(p, ':') || json_get(j, key)) {
+            if (!key || !take(p, ':') || (!repeats && json_get(j, key))) {
                 free(key);
                 return 0;
             }
         }
-        item = read_value(p);
+        item = read_value(p, repeats);
         if (item) item->key = key;
         else free(key);
         if (!add(j, item)) return 0;
@@ -119,7 +119,7 @@ static int read_items(const char **p, json *j) {
     return take(p, end);
 }
 
-static json *read_value(const char **p) {
+static json *read_value(const char **p, int repeats) {
     json *j = calloc(1, sizeof *j);
     int is_ok = 0;
     if (!j) return NULL;
@@ -127,7 +127,7 @@ static json *read_value(const char **p) {
     j->kind = **p;
     if (**p == '{' || **p == '[') {
         ++*p;
-        is_ok = read_items(p, j);
+        is_ok = read_items(p, j, repeats);
     } else if (**p == '"') {
         ++*p;
         j->text = read_string(p);
@@ -144,14 +144,17 @@ static json *read_value(const char **p) {
     return NULL;
 }
 
-json *json_read(const char *text) {
+static json *read_all(const char *text, int repeats) {
     const char *p = text;
-    json *j = read_value(&p);
+    json *j = read_value(&p, repeats);
     skip(&p);
     if (!*p) return j;
     json_free(j);
     return NULL;
 }
+
+json *json_read(const char *text) { return read_all(text, 0); }
+json *json_read_repeats(const char *text) { return read_all(text, 1); }
 
 void json_free(json *j) {
     size_t i;

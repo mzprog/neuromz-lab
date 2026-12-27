@@ -1,22 +1,19 @@
-/* chore.c — uploads, imports and `pack`, as the neuromz program does them: what a server gets goes over a connection
- * of its own; what is done here is done by the NeuroMZ library. */
+/* chore.c — uploads, imports and `pack`: each is the neuromz program's command, run by its command layer, which sends
+ * what a server lacks (resuming what it holds of a file) and tells what came of it. */
 #include "chore.h"
 
-#include "create.h"
-#include "library.h"
+#include "layer.h"
 #include "name.h"
+#include "server.h"
 #include "sources.h"
-#include "upload.h"
 
 #include <SDL3/SDL.h>
-#include <neuromz.h>
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define MOST_FILES 16 /* of an import, as the protocol has it */
 
 /* -------------------------------------------------------------- the order */
 
@@ -78,273 +75,225 @@ static void tell(lab_chored *out, const char *format, ...) {
     out->text = all;
 }
 
-/* as the program writes a count */
-static const char *count_text(long long count, char *out, size_t n) {
-    if (count < 10000) snprintf(out, n, "%lld", count);
-    else if (count < 1000000) snprintf(out, n, "%.1fK", (double)count / 1e3);
-    else if (count < 1000000000) snprintf(out, n, "%.1fM", (double)count / 1e6);
-    else snprintf(out, n, "%.2fB", (double)count / 1e9);
-    return out;
-}
-
-static void tell_import(lab_chored *out, const char *path, const char *name, long long params, long long context,
-                        const char *dequantised) {
-    char count[32];
-    tell(out, "Imported %s as %s: %s parameters, context %lld tokens", path, name,
-         count_text(params, count, sizeof count), context);
-    if (dequantised[0]) tell(out, "Weights dequantised to float32 from %s", dequantised);
-}
-
-/* ------------------------------------------------------------ on a server */
-
-typedef struct work {
-    lab_server *v;
-    lab_upload *u;
-    const lab_config *c;
-    const lab_chore *x;
-    lab_chored *out;
-    char name[80];   /* of the model */
-    lab_chored good; /* of files that are sent, those that are there, */
-    int count;       /* so many */
-} work;
-
-static int send_dataset(work *w, const char *path, nmzp_error *e) {
-    const char *format = w->x->format;
-    char name[200];
-    int version = lab_source_nmzd(path), failed;
-    if (!lab_source_is_file(path)) return lab_refuse(e, "There is no such file");
-    if (!format[0] && !version && w->x->with_images && lab_source_is_csv(path))
-        failed = lab_upload_images(w->u, path, name, sizeof name, e);
-    else {
-        if (!format[0]) format = version ? "nmzd" : "csv";
-        if (!strcmp(format, "nmzd") && version > 1 && lab_server_can(w->v, "nmzd-f64", e)) return -1;
-        failed = lab_upload_file(w->u, path, format, NULL, name, sizeof name, e);
+/* the line without " on server HOST:PORT", which Lab tells in its own words */
+static void drop_server(char *line) {
+    char *at = line;
+    while ((at = strstr(at, " on server ")) != NULL) {
+        char *word = at + 11, *colon;
+        size_t k = strcspn(word, " ,;)");
+        while (k && word[k - 1] == ':') k--; /* ("on server HOST:PORT: ...") */
+        colon = memchr(word, ':', k);
+        if (!colon || colon + 1 >= word + k || !isdigit((unsigned char)colon[1])) {
+            at = word;
+            continue;
+        }
+        memmove(at, word + k, strlen(word + k) + 1);
     }
-    if (failed) return -1;
-    snprintf(w->out->name, sizeof w->out->name, "%s", name);
-    tell(&w->good, "%s is the dataset %s", lab_source_file_name(path), name);
-    w->count++;
-    return 0;
 }
 
-/* Each is tried, whatever becomes of the others, while there is a connection. */
-static int send_datasets(work *w, nmzp_error *e) {
-    lab_sources all = {0};
-    char why[1100] = "";
-    size_t i, failed = 0;
-    int is_broken = 0;
-    for (i = 0; i < w->x->files.count && !is_broken; i++)
-        is_broken = lab_sources_add(&all, w->x->files.args[i], (int)i, why, sizeof why);
-    if (is_broken || !all.count) {
-        lab_sources_free(&all);
-        return lab_refuse(e, is_broken ? why : "There is no such file");
+/* what the command wrote, without the line that names the server, nor where it is */
+static void tell_output(lab_chored *out, const lab_layer_ran *r) {
+    char *text = lab_copy_of(lab_text_of(&r->out), r->out.n + 1), *line, *next;
+    for (line = text; line && *line; line = next) {
+        next = line + strcspn(line, "\n");
+        if (*next) *next++ = '\0';
+        drop_server(line);
+        if (strncmp(line, "=> ", 3)) tell(out, "%s", line);
     }
-    for (i = 0; i < all.count; i++) lab_upload_expect(w->u, all.all[i]);
-    for (i = 0; i < all.count && !w->u->stopped; i++) {
-        if (!send_dataset(w, all.all[i], e)) continue;
-        failed++;
-        if (w->u->stopped) break;
-        lab_error_text(e, why, sizeof why);
-        if (all.count > 1) tell(w->out, "%s: %s", lab_source_file_name(all.all[i]), why);
-        if (e->code <= 0 && !w->v->client.connected) break;
+    free(text);
+}
+
+/* the reason of the k-th file that was refused: the program's k-th "error: " line, without the server it names */
+static void refusal(const lab_layer_ran *r, size_t k, char *out, size_t n) {
+    const char *at = lab_text_of(&r->err), *line;
+    *out = '\0';
+    for (line = at; *line; line += strcspn(line, "\n"), line += *line == '\n') {
+        const char *why = line + 7, *server;
+        size_t len = strcspn(line, "\n");
+        if (strncmp(line, "error: ", 7) || k--) continue;
+        server = strstr(why, "server ");
+        if (server && server < line + len && (server = strstr(server, ": ")) != NULL && server < line + len)
+            why = server + 2; /* ("error: server HOST:PORT: ...") */
+        snprintf(out, n, "%.*s", (int)(line + len - why), why);
+        return;
     }
-    if (failed && all.count > 1 && !w->u->stopped) {
-        snprintf(why, sizeof why, "%d of %d files are uploaded", w->count, (int)all.count);
-        lab_refuse(e, why);
+}
+
+/* each file that was sent, as Lab says it: "day1.csv is the dataset day1-csv-..."; when one was refused, why each was
+ * and how many are there, in err (0: all are) */
+static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char *err, size_t errn) {
+    const json *all = json_get(r->step, "datasets");
+    lab_chored good = {0}, bad = {0};
+    size_t i, sent = 0, refused = 0;
+    for (i = 0; all && i < all->count; i++) {
+        const json *one = all->items[i], *ok = json_get(one, "ok");
+        const char *file = lab_source_file_name(json_text(json_get(one, "file")));
+        if (ok && ok->kind == 't') {
+            snprintf(out->name, sizeof out->name, "%s", json_text(json_get(one, "name")));
+            tell(&good, "%s is the dataset %s", file, out->name);
+            sent++;
+        } else {
+            char why[1200];
+            refusal(r, refused++, why, sizeof why);
+            tell(&bad, "%s: %s", file, why[0] ? why : r->error);
+        }
     }
-    if (failed) free(w->good.text); /* (what went wrong is told) */
-    else w->out->text = w->good.text;
-    lab_sources_free(&all);
-    return failed ? -1 : 0;
-}
-
-static int send_model(work *w, nmzp_error *e) {
-    const char *path = w->x->files.args[0], *file = lab_source_file_name(path);
-    int was_there;
-    lab_upload_expect(w->u, path);
-    if (lab_upload_model(w->u, path, w->name, w->x->overwrite, w->c->save, &was_there, e)) return -1;
-    snprintf(w->out->name, sizeof w->out->name, "%s", w->name);
-    if (was_there) tell(w->out, "%s is on the server already, as the model %s", file, w->name);
-    else tell(w->out, "%s is uploaded as the model %s", file, w->name);
-    return 0;
-}
-
-typedef struct parts {
-    nmz_import_file *all;
-    int count;
-    char at[400]; /* what to import below their folder */
-    char hex[MOST_FILES][65];
-    long long size[MOST_FILES];
-} parts;
-
-static int request_import(work *w, const parts *p, nmzp_val **answer, nmzp_error *e) {
-    lab_request r;
-    int i;
-    lab_request_begin(&r, "models.import", w->v->project);
-    nmzp_mw_kstr(&r.w, "name", w->name);
-    nmzp_mw_kstr(&r.w, "import", p->at);
-    if (w->x->overwrite) nmzp_mw_kbool(&r.w, "overwrite", 1);
-    if (w->c->save[0]) nmzp_mw_kstr(&r.w, "save", w->c->save);
-    nmzp_mw_key(&r.w, "files");
-    nmzp_mw_arr(&r.w);
-    for (i = 0; i < p->count; i++) {
-        nmzp_mw_map(&r.w);
-        nmzp_mw_kstr(&r.w, "path", p->all[i].rel);
-        nmzp_mw_kstr(&r.w, "sha256", p->hex[i]);
-        nmzp_mw_kint(&r.w, "size", p->size[i]);
-        nmzp_mw_end_map(&r.w);
+    if (!refused) {
+        out->text = good.text;
+        return 0;
     }
-    nmzp_mw_end_arr(&r.w);
-    w->v->client.timeout_ms = LAB_WORK_ANSWER_MS;
-    return lab_request_send(w->v, &r, answer, e);
-}
-
-/* A name in use is said before anything is sent. 0 = it is free. */
-static int check_name(work *w, nmzp_error *e) {
-    lab_request r;
-    char text[200];
-    if (w->x->overwrite) return 0;
-    lab_request_begin(&r, "models.describe", w->v->project);
-    nmzp_mw_kstr(&r.w, "name", w->name);
-    snprintf(text, sizeof text, "There is a model %s already", w->name);
-    if (!lab_request_send(w->v, &r, NULL, e)) return lab_refuse(e, text);
-    return w->v->client.connected ? 0 : -1;
-}
-
-static int import_there(work *w, nmzp_error *e) {
-    const char *path = w->x->files.args[0];
-    parts p = {0};
-    nmzp_val *a;
-    char dequantised[200];
-    int i, failed;
-    if (lab_server_can(w->v, "model-import", e)) return -1;
-    lab_library_lock();
-    failed = nmz_import_files(path, &p.all, &p.count, p.at, sizeof p.at) != NMZ_OK;
-    if (failed) lab_refuse(e, nmz_last_error());
-    lab_library_unlock();
-    if (!failed && p.count > MOST_FILES) failed = lab_refuse(e, "It has more than 16 files");
-    if (!failed) failed = check_name(w, e);
-    for (i = 0; i < p.count && !failed; i++) lab_upload_expect(w->u, p.all[i].path);
-    for (i = 0; i < p.count && !failed; i++)
-        failed = lab_upload_part(w->u, p.all[i].path, w->name, p.hex[i], &p.size[i], e);
-    if (!failed) failed = lab_upload_tell(w->u, LAB_SENT_ASKING, e) || request_import(w, &p, &a, e);
-    free(p.all);
-    if (failed) return -1;
-    lab_get_text(a, "dequantised", dequantised, sizeof dequantised);
-    snprintf(w->out->name, sizeof w->out->name, "%s", w->name);
-    tell_import(w->out, path, w->name, lab_get_int(a, "params", 0), lab_get_int(a, "context", 0), dequantised);
-    nmzp_val_free(a);
-    return 0;
-}
-
-static int run_there(const lab_config *c, const lab_chore *x, lab_sent_fn fn, void *user, lab_chored *out, char *err,
-                     size_t errn) {
-    lab_server *v = malloc(sizeof *v);
-    lab_upload u;
-    nmzp_error e;
-    work w = {0};
-    int failed;
-    if (!v) {
-        snprintf(err, errn, "Out of memory");
-        return -1;
+    free(good.text); /* (what went wrong is told) */
+    if (all->count > 1) {
+        out->text = bad.text;
+        snprintf(err, errn, "%d of %d files are uploaded", (int)sent, (int)all->count);
+    } else {
+        free(bad.text);
+        snprintf(err, errn, "%s", r->error);
     }
-    memset(&e, 0, sizeof e);
-    lab_server_init(v, c);
-    lab_upload_init(&u, v, c, fn, user);
-    w.v = v;
-    w.u = &u;
-    w.c = c;
-    w.x = x;
-    w.out = out;
-    snprintf(w.name, sizeof w.name, "%s", x->name);
-    if (!w.name[0] && x->files.count)
-        lab_chore_model_name(x->files.args[0], x->kind == LAB_CHORE_IMPORT, w.name, sizeof w.name);
-    if (!w.name[0]) lab_name_new_model(w.name, sizeof w.name);
-    failed = lab_server_connect(v, &e);
-    if (!failed && x->kind == LAB_CHORE_DATASETS) failed = send_datasets(&w, &e);
-    else if (!failed) failed = x->kind == LAB_CHORE_MODEL ? send_model(&w, &e) : import_there(&w, &e);
-    if (failed) lab_error_text(&e, err, errn);
-    lab_upload_free(&u);
-    lab_server_close(v);
-    free(v);
-    return failed ? -1 : 0;
+    return -1;
 }
 
-/* -------------------------------------------------------- on this computer */
+/* ----------------------------------------------------------- the commands */
 
-static long long size_of(const char *path) {
-    SDL_PathInfo info;
-    return SDL_GetPathInfo(path, &info) ? (long long)info.size : 0;
+#define MOST_WORDS 40
+
+typedef struct words {
+    const char *at[MOST_WORDS];
+    int n;
+} words;
+
+static void add(words *w, const char *word) {
+    if (w->n < MOST_WORDS) w->at[w->n++] = word;
 }
 
-/* (a file in the way is refused before the work) */
+/* (a file in the way is refused before the work: the command would take its place) */
 static int is_in_the_way(const lab_chore *x, char *err, size_t errn) {
     if (x->overwrite || !SDL_GetPathInfo(x->path, NULL)) return 0;
     snprintf(err, errn, "%s is there already", x->path);
     return 1;
 }
 
-static int import_here(const lab_chore *x, lab_chored *out, char *err, size_t errn) {
-    const char *path = x->files.args[0];
-    nmz_import_report report = {0};
-    nmz_net *net = NULL;
-    int failed;
-    if (is_in_the_way(x, err, errn)) return -1;
-    lab_library_lock();
-    failed = nmz_import_ex(&net, path, NULL, NULL, &report) != NMZ_OK || nmz_net_save(net, x->path) != NMZ_OK;
-    if (failed) snprintf(err, errn, "%s", nmz_last_error());
-    else
-        tell_import(out, path, x->path, (long long)nmz_net_param_count(net), nmz_net_context_length(net),
-                    report.dequantised);
-    nmz_net_free(net);
-    lab_library_unlock();
-    return failed ? -1 : 0;
-}
+/* how much of a file is read at a time for its hash */
+#define HASH_PIECE (1 << 16)
 
-static void tell_packed(lab_chored *out, const lab_chore *x, const nmz_table *t) {
-    const char *path = x->files.args[0];
-    long long from = size_of(path), to = size_of(x->path);
-    char names[1200] = "";
-    size_t used = 0;
-    int c, wide = 0;
-    for (c = 0; c < nmz_table_cols(t); c++) {
-        if (!nmz_table_col_f64(t, c)) continue;
-        if (used < sizeof names) used += (size_t)snprintf(names + used, sizeof names - used, "%s%s", wide ? ", " : "",
-                                                          nmz_table_col_name(t, c));
-        wide++;
+/* the SHA-256 of a file, read a piece at a time (a model can be big); "" when it cannot be read */
+static void hash_of(const char *path, char out[65]) {
+    static const char hex[] = "0123456789abcdef";
+    SDL_IOStream *in = SDL_IOFromFile(path, "rb");
+    unsigned char *piece = in ? malloc(HASH_PIECE) : NULL, sum[32];
+    nmzp_sha256 s;
+    size_t n;
+    int i;
+    *out = '\0';
+    if (piece) {
+        nmzp_sha256_init(&s);
+        while ((n = SDL_ReadIO(in, piece, HASH_PIECE)) > 0) nmzp_sha256_update(&s, piece, n);
+        if (SDL_GetIOStatus(in) == SDL_IO_STATUS_EOF) {
+            nmzp_sha256_final(&s, sum);
+            for (i = 0; i < 32; i++) out[2 * i] = hex[sum[i] >> 4], out[2 * i + 1] = hex[sum[i] & 15];
+            out[64] = '\0';
+        }
     }
-    tell(out, "Packed %s into %s: %d rows x %d columns, %lld -> %lld bytes (%.0f%%)", path, x->path,
-         nmz_table_rows(t), nmz_table_cols(t), from, to, from > 0 ? 100.0 * (double)to / (double)from : 0.0);
-    if (wide) tell(out, "Columns with 64 bits, which NeuroMZ before 2.0.0 refuses: %s", names);
+    free(piece);
+    if (in) SDL_CloseIO(in);
 }
 
-static int pack(const lab_chore *x, lab_chored *out, char *err, size_t errn) {
-    nmz_table_opts o = nmz_table_defaults();
-    nmz_table *t = NULL;
-    int failed;
-    if (is_in_the_way(x, err, errn)) return -1;
-    if (x->delimiter[0]) o.delimiter = strcmp(x->delimiter, "\\t") ? x->delimiter[0] : '\t';
-    lab_library_lock();
-    failed = nmz_table_load(&t, x->files.args[0], &o) != NMZ_OK ||
-             nmz_table_save_nmzd_f64(t, x->header, x->wide[0] ? x->wide : NULL, x->path) != NMZ_OK;
-    nmz_table_free(t);
-    t = NULL;
-    failed = failed || nmz_table_load(&t, x->path, NULL) != NMZ_OK;
-    if (failed) snprintf(err, errn, "%s", nmz_last_error());
-    else tell_packed(out, x, t);
-    nmz_table_free(t);
-    lab_library_unlock();
-    return failed ? -1 : 0;
+/* `load FILE` replaces a model of that name: unless that is wanted, it is refused when there is one, but not when it
+ * holds this file already (the program keeps it as it is) */
+static int is_taken(const lab_login *l, const char *project, const char *name, const char *path, char *err,
+                    size_t errn) {
+    static const char *const list[] = {"models", "list"};
+    lab_layer_ran r;
+    const json *all;
+    char hash[65] = "";
+    size_t i;
+    int taken = 0;
+    if (lab_layer_run_words(l, project, "", 2, list, NULL, &r)) {
+        snprintf(err, errn, "%s", r.error);
+        lab_layer_ran_free(&r);
+        return 1;
+    }
+    all = json_get(r.step, "models");
+    for (i = 0; all && i < all->count && !taken; i++) {
+        const json *one = all->items[i];
+        if (strcmp(json_text(json_get(one, "name")), name)) continue;
+        if (!hash[0]) hash_of(path, hash);
+        taken = !hash[0] || strcmp(json_text(json_get(one, "upload_sha256")), hash) != 0;
+        if (!taken) break; /* (the same file) */
+    }
+    lab_layer_ran_free(&r);
+    if (taken) snprintf(err, errn, "There is a model %s already", name);
+    return taken;
 }
 
-int lab_chore_run(const lab_config *c, const lab_chore *x, lab_sent_fn fn, void *user, lab_chored *out, char *err,
+static int words_for(const lab_chore *x, words *w, char *err, size_t errn) {
+    size_t i;
+    switch (x->kind) {
+    case LAB_CHORE_DATASETS:
+        add(w, "datasets"), add(w, "upload");
+        for (i = 0; i < x->files.count && i < MOST_WORDS - 8; i++) add(w, x->files.args[i]);
+        if (x->format[0]) add(w, "--format"), add(w, x->format);
+        if (x->with_images) add(w, "--images");
+        return 0;
+    case LAB_CHORE_MODEL: add(w, "load"), add(w, x->files.args[0]); return 0;
+    case LAB_CHORE_IMPORT:
+        if (x->is_local && is_in_the_way(x, err, errn)) return -1;
+        add(w, "import"), add(w, x->files.args[0]);
+        if (!x->is_local && x->name[0]) add(w, "--name"), add(w, x->name);
+        if (!x->is_local && x->overwrite) add(w, "--overwrite");
+        return 0;
+    case LAB_CHORE_PACK:
+        if (is_in_the_way(x, err, errn)) return -1;
+        add(w, "pack"), add(w, x->files.args[0]), add(w, "--out"), add(w, x->path);
+        if (x->header >= 0) add(w, x->header ? "--header" : "--no-header");
+        if (x->delimiter[0]) add(w, "--delimiter"), add(w, x->delimiter);
+        if (x->wide[0]) add(w, "--f64-columns"), add(w, x->wide);
+        return 0;
+    }
+    return 0;
+}
+
+int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls *calls, lab_chored *out, char *err,
                   size_t errn) {
+    lab_login l = {c->profile, c->password, NULL};
+    const char *project = x->project[0] ? x->project : c->project;
+    lab_layer_ran r;
+    words w = {0};
+    char name[80] = "";
+    int failed;
     memset(out, 0, sizeof *out);
     if (!x->files.count) {
         snprintf(err, errn, "There is no file");
         return -1;
     }
-    if (x->kind == LAB_CHORE_PACK) return pack(x, out, err, errn);
-    if (x->kind == LAB_CHORE_IMPORT && x->is_local) return import_here(x, out, err, errn);
-    return run_there(c, x, fn, user, out, err, errn);
+    if (words_for(x, &w, err, errn)) return -1;
+    if (x->kind == LAB_CHORE_MODEL || (x->kind == LAB_CHORE_IMPORT && !x->is_local)) { /* (Lab says so itself) */
+        if (x->kind == LAB_CHORE_IMPORT && x->name[0]) snprintf(name, sizeof name, "%s", x->name);
+        else lab_chore_model_name(x->files.args[0], x->kind == LAB_CHORE_IMPORT, name, sizeof name);
+        if (!x->overwrite && name[0] && is_taken(&l, project, name, x->files.args[0], err, errn)) return -1;
+    }
+    if (x->kind == LAB_CHORE_PACK || (x->kind == LAB_CHORE_IMPORT && x->is_local))
+        failed = lab_layer_run_saving(&l, "", "", x->kind == LAB_CHORE_IMPORT ? x->path : NULL, w.n, w.at, calls, &r);
+    else failed = lab_layer_run_words(&l, project, "", w.n, w.at, calls, &r);
+    if (x->kind == LAB_CHORE_DATASETS && json_get(r.step, "datasets")) {
+        const int refused = tell_datasets(&r, out, err, errn);
+        if (failed && !refused) snprintf(err, errn, "%s", r.error); /* (before a file was tried) */
+        failed = failed || refused;
+        lab_layer_ran_free(&r);
+        return failed ? -1 : 0;
+    }
+    if (x->kind != LAB_CHORE_PACK) {
+        snprintf(out->name, sizeof out->name, "%s", lab_layer_text(&r, "name"));
+    }
+    if (x->kind == LAB_CHORE_MODEL && !failed) {
+        const json *sent = json_get(r.step, "uploaded");
+        const char *file = lab_source_file_name(x->files.args[0]);
+        if (sent && sent->kind == 'f') tell(out, "%s is on the server already, as the model %s", file, out->name);
+        else tell(out, "%s is uploaded as the model %s", file, out->name);
+    } else {
+        tell_output(out, &r);
+    }
+    if (failed) snprintf(err, errn, "%s", r.error);
+    lab_layer_ran_free(&r);
+    return failed ? -1 : 0;
 }

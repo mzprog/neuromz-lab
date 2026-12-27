@@ -28,12 +28,6 @@ static void set_up(const lab_config *c) {
     nmz_cuda_module_set(c->cuda_module);
 }
 
-void lab_devices_prepare(const lab_config *c) {
-    SDL_LockMutex(mutex);
-    set_up(c);
-    SDL_UnlockMutex(mutex);
-}
-
 static double mib(size_t bytes) { return (double)bytes / 1048576.0; }
 
 void lab_devices_describe(const lab_config *c, void (*say)(void *user, const char *name, const char *value),

@@ -804,17 +804,32 @@ static void type_blocks(void) {
     fill(0, "0");
 }
 static int is_wrong(void) { return !can_send() && texts(app->form.note)[0]; }
+/* the dialog tells what the model becomes, as the program's `models grow` says it */
+static char grow_hint[1200];
+static int is_measured(void) { return is_form() && strstr(texts(app->form.note), "It becomes "); }
 static void type_right(void) {
     CHECK(has(app->form.note, "|The blocks are a whole number from 1 to 1000"));
     fill(0, "2");
+}
+static int is_two(void) { return is_form() && strstr(texts(app->form.note), "It becomes ") && !is_wrong(); }
+static void name_big(void) {
+    snprintf(grow_hint, sizeof grow_hint, "%s", texts(app->form.note));
     press(SDLK_TAB);
     type_text("lab-big");
     press(SDLK_RETURN);
 }
 static int is_made(void) { return said("lab-big is made: the model with more blocks"); }
 static void at_made(void) {
-    static const char *const same[] = {"models", "grow", "names", "--add", "2", "--as", "cli-big", NULL};
-    run_in_music(same);
+    const char *const same[] = {cli_program, "--profile", "gpu", "--project", "music", "models", "grow", "names",
+                                "--add", "2", "--as", "cli-big", NULL};
+    const char *text = cli_run(same), *count = strrchr(text, '(');
+    char want[200];
+    CHECK(count && strstr(count, " parameters)"));
+    if (count) {
+        snprintf(want, sizeof want, "It becomes %.*s parameters ·", (int)strcspn(count + 1, " "), count + 1);
+        CHECK(strstr(grow_hint, want) != NULL);
+        if (!strstr(grow_hint, want)) fprintf(stderr, "  the dialog said: %s\n  the program: %s\n", grow_hint, text);
+    }
     CHECK(same_models("lab-big", "cli-big") && !same_models("lab-big", "names"));
     click_grow();
 }
@@ -942,7 +957,11 @@ static void type_nowhere(void) {
     fill_path("no-folder/lab.nmz");
     press(SDLK_RETURN);
 }
-static int is_not_written(void) { return !app->form.is_waiting && strstr(texts(app->form.note), "cannot be written"); }
+/* (in the words of the program's `save`: the command layer's) */
+static int is_not_written(void) {
+    return !app->form.is_waiting && strstr(texts(app->form.note), "cannot write ") &&
+           strstr(texts(app->form.note), "no-folder/lab.nmz.part");
+}
 
 /* -------------------------------------------------- steps: what one may do */
 
@@ -1111,8 +1130,8 @@ static const scenario scenarios[] = {
       {is_last, delete_model}, {is_asked, refuse}, {is_not_asked, delete_again}, {is_asked, agree},
       {is_model_gone, at_model_gone}}},
     {"grow", with_music, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, click_names}, {is_names, click_grow}, {is_form, type_blocks},
-      {is_wrong, type_right}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, to_versions},
+     {{connected, go_to_page}, {is_list, click_names}, {is_names, click_grow}, {is_measured, type_blocks},
+      {is_wrong, type_right}, {is_two, name_big}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, to_versions},
       {are_versions, click_second_version}, {is_second, load_version}, {is_version_loaded, at_version_loaded},
       {is_unloaded, at_unloaded}, {is_gone, at_gone}, {is_list, at_without_xor}}},
     {"download", with_music, LONG_MS, LONG_MS,

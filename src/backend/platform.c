@@ -197,20 +197,3 @@ int lab_platform_command_line(const char *command, char *out, size_t n) {
     out[strcspn(out, "\r\n")] = '\0';
     return close_command(p) == 0 ? 0 : -1;
 }
-
-int lab_platform_run(const char *command, char **said) {
-    FILE *p = open_command(command);
-    lab_text all = {0};
-    char some[4096];
-    size_t n;
-    int code;
-    *said = NULL;
-    if (!p) return -1;
-    while ((n = fread(some, 1, sizeof some, p)) > 0) lab_text_add(&all, some, n);
-    *said = all.s;
-    code = close_command(p);
-#if !defined(_WIN32)
-    if (code != -1) code = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
-#endif
-    return code;
-}

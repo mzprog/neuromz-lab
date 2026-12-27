@@ -173,6 +173,9 @@ says what it takes and does not close while the value is refused.
 All but "Edit" are on the model's page and in the "⋯" menu of its row. Those with a * can be done with several at once,
 as on a project's page: models in the list, and versions in their tab.
 
+While the number of blocks is typed, "Grow…" says what the model becomes: its parameters, as the library counts them
+for the model with those blocks more (what `models grow` then says), and the size of its weights.
+
 Who may change a model are its owner, the project's owners and the server's admins. A saved version never changes: it
 can be loaded, copied, grown into a new model, downloaded and deleted. The questions before something is deleted name
 it, and the versions that go with it.
@@ -383,6 +386,11 @@ It needs CMake 3.24, a C11 compiler and these checkouts. Nodis finds SDL3, SDL3_
 | Nodis, branch `main` | `../../nodis` | `-DNODIS_LOCAL_PATH=PATH` |
 | neuromz | `../neuromz` | `-DNMZ_LOCAL_PATH=PATH` |
 | neuromz-protocol | `../neuromz-protocol` | `-DNMZP_LOCAL_PATH=PATH` |
+| neuromz-client, the command layer | `../neuromz-client` | `-DNMZC_LOCAL_PATH=PATH` |
+
+Every command Lab runs, of a model, a training, a run or a change, is the `neuromz` program's command, run by its
+command layer (neuromz-client): the command that a page shows as "The same command" is the one that runs, with the
+same checks, results and messages.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -429,6 +437,15 @@ look at every page in the window's least size, which Lab works out from its own 
 side menu and a long command on a screen that is lower than that, also with a display scale of 2. Both programs are
 built from `../neuromz-cli` and `../neuromz-server`, or named with `-DLAB_CLI_PROGRAM=FILE` and
 `-DLAB_SERVER_PROGRAM=FILE`.
+
+No test may reach your own configuration, or a server that is not its own. Each test program has a guard
+(`tests/testing.c`) that refuses to start unless `NEUROMZ_CLIENT_CONFIG` and `HOME` are inside the temporary folder
+(`TMPDIR`, else `/tmp`; `TEMP` on Windows), and refuses a configuration with a profile on one of the hosts in
+`-DLAB_TEST_FORBIDDEN_HOSTS=...` (the production server by default). ctest gives every test such a configuration (one
+that is not there) and a home folder in `LAB_TEST_GUARD`, before the test sets its own. While a test runs, the guard
+also watches the variables it sets, the configurations it writes, every command of the command layer and every
+connection of Lab, and ends the test on a host in that list. The `guard-*` tests prove that it refuses each of these.
+Run a test program by hand only with those two variables set to a folder in the temporary folder.
 
 ```sh
 ctest --test-dir build --output-on-failure -j4
@@ -481,20 +498,19 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/backend/jobs.c`, `src/backend/job.c`, `src/backend/plan.c`, `src/backend/states.c` | the jobs of a project, and the one that runs; all about one; the plan of a model; what the states mean |
 | `src/backend/projects.c`, `src/backend/site.c` | the projects of a server, and all about one; the server itself, its users and their tokens |
 | `src/backend/models.c`, `src/backend/structure.c` | the models of a project, and all about one; its layers and settings, as the library reads them |
-| `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it |
-| `src/backend/order.c`, `src/backend/sources.c` | the command of a training, by the rules of `neuromz`; the files and names that it takes as data |
-| `src/backend/submit.c`, `src/backend/upload.c` | a training on a server: its jobs or its plan; files as datasets of a server |
-| `src/backend/sending.c` | what a request has of the data: its files, sent before it, and how they are read |
-| `src/backend/trainer.c`, `src/backend/loader.c` | a training on this computer; data of this computer, read for a model |
-| `src/backend/asking.c`, `src/backend/runner.c` | the command of a run, by the rules of `neuromz`; a run |
-| `src/backend/runhere.c`, `src/backend/runthere.c` | a run on this computer; by a server |
-| `src/backend/look.c`, `src/backend/shows.c`, `src/backend/texts.c`, `src/backend/importance.c`, `src/backend/describe.c`, `src/backend/lookthere.c` | what "Look inside" shows: a sample's pass, the parts of a model, what it does with a text, its inputs, the model in a few lines; what a server computes of these |
+| `src/backend/command.c`, `src/backend/check.c`, `src/backend/create.c` | the command of a new model; what the library says of it; the model made from it (`new`) |
+| `src/backend/layer.c`, `src/backend/jsonread.c` | a `neuromz` command run by the command layer: its output, messages, progress and result; the result's JSON, read |
+| `src/backend/order.c`, `src/backend/sources.c` | the parts of a training's command that the form marks; the files and names that it takes as data |
+| `src/backend/submit.c` | a training on a server (`train ... --detach`): its jobs or its plan |
+| `src/backend/trainer.c` | a training on this computer (`train`) |
+| `src/backend/chore.c` | files sent as datasets or models (`datasets upload`, `load`, `import`), and `pack` |
+| `src/backend/asking.c`, `src/backend/runner.c` | what a run's form lacks, said by its fields; a run and "Look inside", here or by a server, and its result |
 | `src/backend/record.c`, `src/backend/json.c` | a result as JSON |
-| `src/backend/talk.c` | a chat, here or by a server |
+| `src/backend/talk.c` | a chat (`chat`), here or by a server |
 | `src/backend/result.c`, `src/backend/text.c` | what came of a run; a text that grows |
 | `src/backend/library.c`, `src/backend/presets.c` | NeuroMZ's library, for one thread at a time; the presets of `neuromz` |
-| `src/backend/changes.c`, `src/backend/changefile.c`, `src/backend/rights.c` | the changes on a server; those to a model's file on this computer; which role may make them |
-| `src/backend/download.c` | downloads a model, or the output of a job, into a file |
+| `src/backend/changes.c`, `src/backend/rights.c` | the changes on a server and to a model's file on this computer, each by its command; which role may make them |
+| `src/backend/download.c` | downloads a model (`save`), or the output of a job (`jobs output`), into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |
 | `src/backend/devices.c` | the devices of this computer |
 | `src/backend/platform.c` | what differs between systems |

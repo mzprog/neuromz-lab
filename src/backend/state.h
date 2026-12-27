@@ -12,7 +12,5 @@ void lab_state_project(const char *conf, const char *profile, char *out, size_t 
 /* What is remembered for the profile `was` is remembered for `now` instead, or ("") for none any more; every other
  * line stays. 0 = ok; -1 = the file stays as it is. */
 int lab_state_move(const char *conf, const char *was, const char *now, lab_message *m);
-/* Remember this project for the profile, or ("") none any more, as `neuromz project use` does. As lab_state_move. */
-int lab_state_remember(const char *conf, const char *profile, const char *project, lab_message *m);
 
 #endif /* LAB_STATE_H */

@@ -1,0 +1,263 @@
+/* layer.c — the neuromz program's commands, run by its command layer: each in a context of its own, as one run of the
+ * program with that command line. */
+#include "layer.h"
+
+#include "guard.h"
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* how often a stop flag is looked at while a command runs */
+#define STOP_LOOK_MS 50
+
+/* It asks the layer to stop while the flag is set (the layer clears its own when stoppable work begins). */
+typedef struct watcher {
+    nmzc_ctx *ctx;
+    const volatile sig_atomic_t *flag;
+    SDL_AtomicInt done;
+} watcher;
+
+static int watch_stop(void *data) {
+    watcher *w = data;
+    while (!SDL_GetAtomicInt(&w->done)) {
+        if (*w->flag) nmzc_request_stop(w->ctx); /* (safe from any thread) */
+        SDL_Delay(STOP_LOOK_MS);
+    }
+    return 0;
+}
+
+typedef struct running {
+    const lab_login *login;
+    const lab_layer_calls *calls;
+    lab_layer_ran *out;
+    char detach_message[400]; /* what the layer writes when it lets the job go (Lab says so in its own words) */
+} running;
+
+static void on_write(void *user, int stream, const char *text, size_t n) {
+    running *r = user;
+    if (r->detach_message[0] && n == strlen(r->detach_message) && !memcmp(text, r->detach_message, n)) {
+        r->out->detached = 1; /* ("(detached: job J goes on on server HOST:PORT; ...)") */
+        return;
+    }
+    if (stream == NMZC_OUT) lab_text_add(&r->out->out, text, n);
+    else if (stream == NMZC_ERR) lab_text_add(&r->out->err, text, n);
+    else return; /* (NEUROMZ_TIMING's lines) */
+    if (r->calls && r->calls->text) r->calls->text(r->calls->user, stream, text, n);
+}
+
+static void on_event(void *user, const nmzc_event *ev) {
+    running *r = user;
+    if (ev->kind == NMZC_EVENT_PROGRESS && ev->progress->what == NMZC_PROGRESS_BYTES &&
+        ev->progress->transfer == NMZC_TRANSFER_SENDING && ev->progress->file)
+        snprintf(r->out->sending, sizeof r->out->sending, "%s", ev->progress->file);
+    if (ev->kind == NMZC_EVENT_PROGRESS && r->calls && r->calls->progress)
+        r->calls->progress(ev->progress, r->calls->user);
+    if (ev->kind == NMZC_EVENT_TURN && r->calls && r->calls->turn)
+        r->calls->turn(ev->on ? 1 : ev->stop ? -1 : 0, r->calls->user);
+    if (ev->kind == NMZC_EVENT_STOPPABLE && ev->stop == NMZC_STOP_DETACH && ev->on && ev->message)
+        snprintf(r->detach_message, sizeof r->detach_message, "%s", ev->message);
+    if (ev->kind == NMZC_EVENT_JOB && ev->job) snprintf(r->out->followed, sizeof r->out->followed, "%s", ev->job);
+    if (ev->kind == NMZC_EVENT_JOB && r->calls && r->calls->job)
+        r->calls->job(ev->job, ev->state, ev->waiting, r->calls->user);
+}
+
+static int on_stop(void *user) {
+    running *r = user;
+    return r->calls && r->calls->stop && r->calls->stop(r->calls->user);
+}
+
+static char *on_line(void *user) {
+    running *r = user;
+    return r->calls && r->calls->read_line ? r->calls->read_line(r->calls->user) : NULL;
+}
+
+static int on_secret(void *user, const char *prompt, char *out, size_t n) {
+    running *r = user;
+    (void)prompt;
+    if (!r->calls || !r->calls->secret || strlen(r->calls->secret) >= n) return -1;
+    snprintf(out, n, "%s", r->calls->secret);
+    return 0;
+}
+
+static const char *on_getenv(void *user, const char *name) {
+    running *r = user;
+    if (r->login->config && !strcmp(name, "NEUROMZ_CLIENT_CONFIG")) return r->login->config;
+    return SDL_getenv(name); /* (Lab's environment, as config.c reads it: not the C runtime's, which SDL does not change) */
+}
+
+lab_guard_fn lab_guard;
+
+/* the first line of the messages that is an error, without "error: " */
+static void first_error(const lab_text *err, char *out, size_t n) {
+    const char *at = lab_text_of(err), *line = strstr(at, "error: ");
+    size_t k;
+    if (!line) line = at;
+    else line += strlen("error: ");
+    k = strcspn(line, "\n");
+    snprintf(out, n, "%.*s", (int)k, line);
+}
+
+/* No server was reached: Lab says so as its own connection does ("cannot connect to HOST: why"), without the
+ * program's "server HOST:PORT (profile P):" before it, nor the port (the user sets those in the settings). */
+static void unreached_words(char *error, size_t n) {
+    static const char lead[] = "cannot connect to ";
+    char *at = strstr(error, lead), *host, *colon, words[sizeof ((lab_layer_ran *)0)->error];
+    size_t digits;
+    if (!at) return;
+    host = at + strlen(lead);
+    colon = host + strcspn(host, ": ");
+    if (*host == '[') colon = host + strcspn(host, "]") + (host[strcspn(host, "]")] == ']');
+    digits = *colon == ':' ? strspn(colon + 1, "0123456789") : 0;
+    if (digits) snprintf(words, sizeof words, "%.*s%s", (int)(colon - at), at, colon + 1 + digits);
+    else snprintf(words, sizeof words, "%s", at);
+    snprintf(error, n, "%s", words);
+}
+
+static void take_failure(nmzc_ctx *ctx, lab_layer_ran *out) {
+    nmzc_failure f;
+    nmzc_failure_get(ctx, &f);
+    out->reached = f.reached;
+    out->code = f.code;
+    out->retry_after_s = f.retry_after_s;
+    if (f.reached && f.server_message[0]) snprintf(out->error, sizeof out->error, "%s", f.server_message);
+    else if (f.message[0]) snprintf(out->error, sizeof out->error, "%s", f.message);
+    else first_error(&out->err, out->error, sizeof out->error);
+    if (!out->error[0]) snprintf(out->error, sizeof out->error, "The command failed (exit code %d)", out->rc);
+    if (!f.reached) unreached_words(out->error, sizeof out->error);
+}
+
+int lab_layer_run_words(const lab_login *l, const char *project, const char *model, int argc, const char *const *argv,
+                        const lab_layer_calls *calls, lab_layer_ran *out) {
+    return lab_layer_run_saving(l, project, model, NULL, argc, argv, calls, out);
+}
+
+int lab_layer_run_saving(const lab_login *l, const char *project, const char *model, const char *save, int argc,
+                         const char *const *argv, const lab_layer_calls *calls, lab_layer_ran *out) {
+    running r;
+    nmzc_callbacks cb;
+    nmzc_options o;
+    nmzc_ctx *ctx;
+    watcher w;
+    SDL_Thread *looking = NULL;
+    char **words;
+    int n = 0, i, shell = 0;
+    memset(out, 0, sizeof *out);
+    memset(&r, 0, sizeof r);
+    r.login = l;
+    r.calls = calls;
+    r.out = out;
+    memset(&cb, 0, sizeof cb);
+    cb.user = &r;
+    cb.write = on_write;
+    cb.event = on_event;
+    cb.stop = on_stop;
+    cb.read_line = on_line;
+    cb.read_secret = on_secret;
+    cb.getenv = on_getenv;
+    memset(&o, 0, sizeof o);
+    o.program = "neuromz-lab";
+    o.program_version = LAB_VERSION;
+    o.progress = 1;
+    o.stdin_terminal = calls && calls->interactive;
+    o.stop_name = ""; /* ("Stopped ...": Lab has a button, and no Ctrl-C) */
+    o.password_in_config = 1; /* (Lab keeps one there when the user says so) */
+    if (lab_guard) /* (the tests': before the layer reads the configuration) */
+        lab_guard(l->config ? l->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL);
+    words = calloc((size_t)argc + 10, sizeof *words);
+    ctx = words ? nmzc_create(&cb, &o) : NULL;
+    if (!ctx) {
+        free(words);
+        out->rc = 1;
+        snprintf(out->error, sizeof out->error, "There is no memory for it");
+        return -1;
+    }
+    if (l->password && l->password[0]) nmzc_set_password(ctx, l->password);
+    words[n++] = (char *)"neuromz";
+    words[n++] = (char *)"--quiet"; /* (no "=> server HOST:PORT" line: Lab names its server in its own words) */
+    if (l->profile && l->profile[0]) {
+        words[n++] = (char *)"--profile";
+        words[n++] = (char *)l->profile;
+    }
+    if (project && project[0]) {
+        words[n++] = (char *)"--project";
+        words[n++] = (char *)project;
+    }
+    if (model && model[0]) {
+        words[n++] = (char *)"-m";
+        words[n++] = (char *)model;
+    }
+    if (save) {
+        words[n++] = (char *)"-o";
+        words[n++] = (char *)save;
+    }
+    for (i = 0; i < argc; i++) words[n++] = (char *)argv[i];
+    if (calls && calls->stop_flag) {
+        w.ctx = ctx;
+        w.flag = calls->stop_flag;
+        SDL_SetAtomicInt(&w.done, 0);
+        looking = SDL_CreateThread(watch_stop, "lab-stop", &w); /* (NULL: then the stop callback alone) */
+    }
+    out->rc = nmzc_start(ctx, n, words, &shell);
+    if (looking) {
+        SDL_SetAtomicInt(&w.done, 1);
+        SDL_WaitThread(looking, NULL);
+    }
+    if (nmzc_result(ctx)[0]) out->step = json_read_repeats(nmzc_result(ctx));
+    if (out->rc) take_failure(ctx, out);
+    nmzc_finish(ctx, out->rc);
+    nmzc_destroy(ctx);
+    free(words);
+    if (out->out.is_broken || out->err.is_broken) {
+        out->rc = out->rc ? out->rc : 1;
+        snprintf(out->error, sizeof out->error, "There is no memory for all that the command wrote");
+    }
+    return out->rc ? -1 : 0;
+}
+
+int lab_layer_run(const lab_login *l, const char *project, const char *model, const char *word, const lab_command *c,
+                  const lab_layer_calls *calls, lab_layer_ran *out) {
+    const char **argv;
+    size_t i;
+    int failed;
+    if (c->is_broken || !(argv = malloc((c->count + 1) * sizeof *argv))) {
+        memset(out, 0, sizeof *out);
+        out->rc = 1;
+        snprintf(out->error, sizeof out->error, "There is no memory for it");
+        return -1;
+    }
+    argv[0] = word;
+    for (i = 0; i < c->count; i++) argv[i + 1] = c->args[i];
+    failed = lab_layer_run_words(l, project, model, (int)c->count + 1, argv, calls, out);
+    free(argv);
+    return failed;
+}
+
+int lab_layer_sent(const nmzc_progress *p, lab_sent *s) {
+    const char *name;
+    if (p->what != NMZC_PROGRESS_BYTES) return 0;
+    memset(s, 0, sizeof *s);
+    s->state = p->transfer == NMZC_TRANSFER_READING ? LAB_SENT_READING
+               : p->done >= p->size && p->size ? LAB_SENT_ASKING : LAB_SENT_SENDING;
+    name = p->file ? p->file : "";
+    if (strrchr(name, '/')) name = strrchr(name, '/') + 1;
+    if (strrchr(name, '\\')) name = strrchr(name, '\\') + 1;
+    snprintf(s->file, sizeof s->file, "%s", name);
+    s->k = s->count = 1;
+    s->done = p->done;
+    s->size = p->size;
+    s->left_s = p->done > 0 && p->elapsed >= 1 && p->size > p->done
+                    ? p->elapsed * (double)(p->size - p->done) / (double)p->done : -1;
+    return 1;
+}
+
+void lab_layer_ran_free(lab_layer_ran *r) {
+    lab_text_free(&r->out);
+    lab_text_free(&r->err);
+    json_free(r->step);
+    memset(r, 0, sizeof *r);
+}
+
+const char *lab_layer_text(const lab_layer_ran *r, const char *key) { return json_text(json_get(r->step, key)); }

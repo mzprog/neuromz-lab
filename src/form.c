@@ -59,7 +59,7 @@ static void set_waiting(lab_form *f, int waiting) {
     }
 }
 
-static void check(lab_form *f) {
+void lab_form_check(lab_form *f) {
     char why[300] = "";
     f->hint[0] = '\0';
     f->is_right = !f->kind->check(f, why, sizeof why);
@@ -67,6 +67,8 @@ static void check(lab_form *f) {
     else note(f, f->hint, nodis_window_theme(f->app->win)->text_muted);
     set_waiting(f, f->is_waiting);
 }
+
+static void check(lab_form *f) { lab_form_check(f); }
 
 /* before the dialog goes */
 static void forget(lab_form *f) {

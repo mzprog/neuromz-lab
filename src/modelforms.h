@@ -34,6 +34,9 @@ typedef struct lab_model_target {
     lab_model_action action; /* what is done */
     char other[1024];        /* the name that this gives, or the path of the new file */
     char path[1024];         /* the file of a download */
+    int is_measured;         /* what follows is known, from the model's structure: */
+    long long params;        /* its parameters now, */
+    long long grow_params;   /* and what one more block adds; 0: it has none */
 } lab_model_target;
 
 /* Open the dialog of an action that asks for something: copy, grow, rename, reinit, download. */

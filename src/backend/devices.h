@@ -11,9 +11,6 @@ int lab_devices_init(void);
  * Several threads may call it. */
 void lab_devices_read(const lab_config *c, lab_status *s);
 
-/* Before the library computes here: where the GPU's modules are, as c says. */
-void lab_devices_prepare(const lab_config *c);
-
 /* What `show device --full` says besides, with those preferences: call say(user, name, value) for each. */
 void lab_devices_describe(const lab_config *c, void (*say)(void *user, const char *name, const char *value),
                           void *user);

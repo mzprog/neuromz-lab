@@ -6,7 +6,7 @@
  *   batches_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "format.h"
 #include "jobcells.h"
-#include "jsonread.h"
+#include "backend/jsonread.h"
 #include "shown.h"
 #include "ui.h"
 
@@ -267,11 +267,26 @@ static void at_music_again(void) { /* the side menu opens it with nothing chosen
 /* --------------------------------------------------------- steps: batches */
 
 static void show_batches(void) { show_tab(1); }
+/* The program's line says what Lab's does, but a running batch's mini-batches done: the program is asked after Lab,
+ * so it may tell more of them. */
+static int says_batch(const char *all, const lab_batch *b, const char *held) {
+    char head[200], tail[200];
+    const char *at;
+    snprintf(head, sizeof head, "  %-8s %-11s jobs %lld/%lld finished%s, ", b->id, b->state, b->finished, b->jobs, held);
+    snprintf(tail, sizeof tail, "/%lld%s mini-batches  %s  ", b->total, b->is_open ? "+" : "", b->owner);
+    at = strstr(all, head);
+    if (!at) return 0;
+    at += strlen(head);
+    if (strtoll(at, NULL, 10) != b->done && (strcmp(b->state, "running") || strtoll(at, NULL, 10) < b->done)) return 0;
+    at += strspn(at, "0123456789");
+    return !strncmp(at, tail, strlen(tail));
+}
+
 /* each row says what the program's line says */
 static void check_batches(void) {
     const lab_jobs *j = app->status->jobs;
     size_t i;
-    cli_in_music("batch", "list", NULL, NULL);
+    const char *all = cli_in_music("batch", "list", NULL, NULL);
     CHECK(row_count(batch_list()) == j->batch_count);
     for (i = 0; i < j->batch_count; i++) {
         const lab_batch *b = &j->batches[i];
@@ -279,7 +294,7 @@ static void check_batches(void) {
         if (b->held) snprintf(held, sizeof held, ", %lld held for room in the queue", b->held);
         snprintf(want, sizeof want, "  %-8s %-11s jobs %lld/%lld finished%s, %lld/%lld%s mini-batches  %s  ", b->id,
                  b->state, b->finished, b->jobs, held, b->done, b->total, b->is_open ? "+" : "", b->owner);
-        CHECK(cli_says(want) && (!b->label[0] || cli_says(b->label)));
+        CHECK((says_batch(all, b, held) || cli_says(want)) && (!b->label[0] || cli_says(b->label)));
         lab_batch_jobs(b, jobs, sizeof jobs);
         snprintf(row, sizeof row, "|%s|", b->id);
         CHECK(has(row_in(batch_list(), b->id), row) && has(row_in(batch_list(), b->id), jobs));

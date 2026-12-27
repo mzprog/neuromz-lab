@@ -79,6 +79,8 @@ void lab_form_sending(lab_form *f, const lab_sent *s, const char *asking);
 int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n);
 /* It is done: the dialog closes. Or (error not NULL) it could not be: the dialog says why. */
 void lab_form_end(lab_form *f, const char *error);
+/* Check it again, as after a change of a field: what it is about may be known better now. */
+void lab_form_check(lab_form *f);
 /* Free what is not in the tree now: before the window. */
 void lab_form_free(lab_form *f);
 

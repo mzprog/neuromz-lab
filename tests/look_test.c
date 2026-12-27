@@ -3,7 +3,7 @@
  * computer, and with -there after its name on a server.
  *
  *   look_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR       (see run_scenario) */
-#include "jsonread.h"
+#include "backend/jsonread.h"
 #include "runpage.h"
 #include "ui.h"
 

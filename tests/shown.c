@@ -6,6 +6,8 @@
 
 #include "format.h"
 
+#include <neuromz.h>
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -536,10 +538,25 @@ int same_files(const char *a, const char *b) {
     SDL_free(pb);
     return same;
 }
+/* the file saved again without its app_data: the server keeps there which job wrote it (j1 or j2), not the model */
+static void without_app_data(const char *file, const char *as) {
+    char path[1024];
+    nmz_net *net = NULL;
+    in_dir(path, sizeof path, as);
+    SDL_RemovePath(path); /* (an earlier one is not this) */
+    in_dir(path, sizeof path, file);
+    if (nmz_net_load(&net, path) != NMZ_OK) return; /* (then it is not there, and not the same) */
+    nmz_net_set_app_data(net, NULL);
+    in_dir(path, sizeof path, as);
+    nmz_net_save(net, path);
+    nmz_net_free(net);
+}
 int same_models(const char *a, const char *b) {
     save_model(a, "a.nmz");
     save_model(b, "b.nmz");
-    return same_files("a.nmz", "b.nmz");
+    without_app_data("a.nmz", "a-model.nmz");
+    without_app_data("b.nmz", "b-model.nmz");
+    return same_files("a-model.nmz", "b-model.nmz");
 }
 
 int cli_has_result(const char *key, double value) {

@@ -148,6 +148,14 @@ void lab_backend_stop_chore(lab_backend *b);
 typedef void (*lab_exported_fn)(const char *error, const char *text, void *user);
 void lab_backend_export(lab_backend *b, lab_export *x, lab_exported_fn fn, void *user);
 
+/* Read all about one model beside all else, for a dialog about it: the file NAME(.nmz) in the folder `where`, or a
+ * model of the project `where` ("": the one in use). fn gets it on the window's loop (model NULL: error says why
+ * not), unless lab_backend_forget_model or another read came first. */
+typedef void (*lab_model_fn)(const lab_model *model, const char *error, void *user);
+void lab_backend_read_model(lab_backend *b, int is_file, const char *where, const char *name, lab_model_fn fn,
+                            void *user);
+void lab_backend_forget_model(lab_backend *b);
+
 /* Download a model of the project in use into a file, and replace that if it is there (`save FILE`), or without the
  * optimizer's state (`--no-optimizer`), one at a time. progress is called now and then; size 0: not known yet. */
 void lab_backend_download(lab_backend *b, const char *model, const char *path, int without_optimizer,
