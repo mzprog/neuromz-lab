@@ -681,8 +681,16 @@ void lab_train_show(lab_train *p, const lab_status *s) {
 }
 
 void lab_train_open(lab_train *p) {
+    lab_sourcelist_offer(&p->data, &p->subject.datasets); /* (lab_train_leave freed them) */
+    lab_sourcelist_offer(&p->validation, &p->subject.datasets);
     if (p->app->status) lab_train_show(p, p->app->status);
     if (!p->is_checked && !p->timer) refresh(p); /* (it is checked only while it shows) */
+}
+
+void lab_train_leave(lab_train *p) {
+    static const lab_command nothing;
+    lab_sourcelist_offer(&p->data, &nothing); /* (a project's datasets may be many: their options are made again) */
+    lab_sourcelist_offer(&p->validation, &nothing);
 }
 
 void lab_train_choose(lab_train *p, const char *model) {

@@ -685,7 +685,9 @@ static int all_heroes(void) {
 static void open_states_plan(void) {
     static const lab_jobs_wanted w = {.model = "xor", .batch = "b9"};
     lab_app_open_plan(app, &w);
-    CHECK(is_loading(plan()->loading, plan()->known, "Loading the plan"));
+    /* the stages that the list has show at once, before the server tells the rest */
+    CHECK(plan()->early && plan()->early->count == 4 && !nodis_node_parent(plan()->loading));
+    CHECK(nodis_node_parent(plan()->known) && has(plan()->hero.facts, "|4 stages · "));
 }
 static int is_states_plan(void) { return is_plan() && row_count(&plan()->stages) == 4; }
 static void at_states_plan(void) {

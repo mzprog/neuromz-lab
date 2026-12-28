@@ -13,8 +13,10 @@ shows its answer.
 ## The connection
 
 Lab reads the same file as `neuromz`, `~/.config/neuromz/client.conf` or the one that `NEUROMZ_CLIENT_CONFIG` names,
-with the same meaning, but for a saved password (below). What is wrong with the file it says in plain words, without the
-path and the number of the line that `neuromz` gives. What a server answers shows exactly as it wrote it. Lab opens the
+with the same meaning: it reads it, and talks to the server, through NeuroMZ's command layer (neuromz-client), so it
+decides as `neuromz` does. What is wrong with the file it says in plain words, without the
+path and the number of the line that `neuromz` gives. A server's answer is waited for 10 s, or as long as the profile's
+`reply_timeout_ms` says. What a server answers shows exactly as it wrote it. Lab opens the
 default profile: a server, or this computer (`mode = local`, or no default profile). It checks the connection every 30 s, and tries again as often when it is lost.
 A server locks out who fails too often. So a token or a password that it refused Lab does not try again by itself, until
 Lab closes, also not after another profile was used meanwhile: only when another one is saved in Settings or typed, or
@@ -27,8 +29,8 @@ profile, whatever it is doing, and connects as at the start. It holds until Lab 
 A profile with `user =` gets its password from its key `password`, or else as with `neuromz`: from `password_command`,
 `password_env` or the variable `NEUROMZ_PASSWORD`. When there is none, Lab asks for it, and asks again when the server
 refuses it. The password is kept until Lab closes. With "Save password" it goes into the file, as readable text, once
-the server has taken it. **`neuromz` refuses a profile that has the key `password`** ("a password is never kept in
-client.conf"); the file's other profiles still work with it.
+the server has taken it. `neuromz` takes a saved password too (from NeuroMZ 2.3.0); its `--user` and `--token` come
+before it.
 
 ## Settings
 
@@ -207,8 +209,10 @@ each of them, and one for the layers after they are joined.
 The command under the form is the one to give to `neuromz` for the same model; it can be selected and copied. A moment
 after each change NeuroMZ's own library reads it, without making the model: what is wrong shows beside the field or the
 layer that it is about, in the library's own words, and "Create" waits until nothing is. The number of parameters, the
-size of the weights and the memory for training come from the library too. A very large model is counted from a smaller
-one, with the layers that repeat left out, and has no figure for its training; and when only the server knows the size
+size of the weights and the memory for training come from the library too. A model is made here only to be counted
+while it takes at most 512 MiB (`check_memory_mb = N` at the top of `client.conf`, before any profile, sets another
+size); a larger one is counted from a smaller one, with the layers that repeat left out, while that takes at most
+1024 MiB (`check_short_memory_mb`), and has no figure for its training; and when only the server knows the size
 of a vocabulary, the page says so.
 
 "Create" makes the model in the project in use. A text for the vocabulary goes to the server first, under the name that
@@ -512,9 +516,9 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/backend/changes.c`, `src/backend/rights.c` | the changes on a server and to a model's file on this computer, each by its command; which role may make them |
 | `src/backend/download.c` | downloads a model (`save`), or the output of a job (`jobs output`), into a file |
 | `src/backend/name.c` | what is wrong with a name, in words |
-| `src/backend/devices.c` | the devices of this computer |
+| `src/backend/devices.c` | the devices of this computer, as `show device --full` tells them (the command layer's) |
 | `src/backend/platform.c` | what differs between systems |
-| `presets/` | the presets that come with NeuroMZ, the same files as in `neuromz-cli`, built into the program |
+| `src/backend/presets.c` | the presets, as the command layer keeps them (those that come with NeuroMZ are its own) |
 | `fonts/` | Inter and JetBrains Mono, copied next to the program |
 | `icons/` | the icons that Lab uses, from Lucide, copied next to the program too |
 | `tests/*_test.c` | the tests; `tests/testing.c` is what they share, `tests/scenario.c` runs the app with servers, `tests/shown.c` compares it with `neuromz`, `tests/made.c` makes models and data |

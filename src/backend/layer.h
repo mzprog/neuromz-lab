@@ -12,6 +12,14 @@
 #include <neuromz_client.h>
 #include <signal.h>
 
+/* A context of the layer that only reads: the client configuration (this file; NULL: NEUROMZ_CLIENT_CONFIG or the
+ * system's place), and a server when it is started on a profile; it writes nothing anywhere, asks nobody for a
+ * password, and its connections go past the tests' guard. NULL: no memory. Free with lab_reader_close. */
+typedef struct lab_reader lab_reader;
+lab_reader *lab_reader_open(const char *config);
+nmzc_ctx *lab_reader_ctx(const lab_reader *r);
+void lab_reader_close(lab_reader *r);
+
 /* who runs it: the profile and its login */
 typedef struct lab_login {
     const char *profile;  /* "": the default one */

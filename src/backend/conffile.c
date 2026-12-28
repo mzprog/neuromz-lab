@@ -36,71 +36,43 @@ int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...) {
     return -1;
 }
 
-static char *trim(char *s) {
-    char *end;
-    while (*s == ' ' || *s == '\t') s++;
-    end = s + strlen(s);
-    while (end > s && strchr(" \t\r\n", end[-1])) *--end = '\0';
-    return s;
-}
-
 void lab_conf_begin(lab_conffile *f, const char *path, const char *text) {
     memset(f, 0, sizeof *f);
     f->path = path;
     f->text = text;
+    f->read.text = text;
 }
 
-char *lab_conf_line(lab_conffile *f) {
-    const char *from = f->text + f->next;
-    size_t n = 0;
-    char *s;
-    if (!*from) return NULL;
-    while (from[n] && n < sizeof f->line - 1 && (!n || from[n - 1] != '\n')) n++;
-    memcpy(f->line, from, n);
-    f->line[n] = '\0';
-    f->at = f->next;
-    f->next += n;
-    f->number++;
-    s = trim(f->line);
-    if (f->number == 1 && !strncmp(s, "\xEF\xBB\xBF", 3)) s += 3; /* a UTF-8 byte order mark */
-    return s;
+/* the layer's line, into f */
+static int next(lab_conffile *f) {
+    f->kind = nmzc_conf_line_next(&f->read);
+    f->at = f->read.at;
+    f->next = f->read.next;
+    f->number = f->read.number;
+    memcpy(f->section, f->read.section, sizeof f->section);
+    f->line = f->read.line;
+    f->key = f->read.key;
+    f->value = f->read.value;
+    return f->kind;
 }
+
+char *lab_conf_line(lab_conffile *f) { return next(f) == NMZC_CONF_END ? NULL : f->read.trimmed; }
 
 int lab_conf_split(lab_conffile *f, char *line) {
-    char *eq = strchr(line, '=');
-    if (!eq) return -1;
-    *eq = '\0';
-    f->key = trim(line);
-    f->value = trim(eq + 1);
-    return 0;
+    (void)line; /* (the layer has split it) */
+    return f->kind == NMZC_CONF_KEY ? 0 : -1;
 }
 
 lab_conf_item lab_conf_next(lab_conffile *f, lab_message *m) {
-    char *s, *comment;
-    while ((s = lab_conf_line(f)) != NULL) {
-        if (!*s || *s == '#' || *s == ';') continue;
-        if (*s == '[') {
-            char *close = strchr(s, ']');
-            if (!close || (size_t)(close - s - 1) >= sizeof f->section) {
-                lab_fail_at(m, f, "a bad [profile] line");
-                lab_blame(m, f, "A line in client.conf does not name a profile as it should: [name]");
-                return LAB_CONF_BROKEN;
-            }
-            *close = '\0';
-            memcpy(f->section, s + 1, (size_t)(close - s));
-            f->value = s + 1;
-            return LAB_CONF_SECTION;
-        }
-        if (lab_conf_split(f, s)) {
-            lab_fail_at(m, f, "expected KEY = VALUE");
-            lab_blame(m, f, "A line in client.conf is not of the form: name = value");
-            return LAB_CONF_BROKEN;
-        }
-        if ((comment = strstr(f->value, " #")) != NULL) {
-            *comment = '\0';
-            f->value = trim(f->value);
-        }
-        return LAB_CONF_KEY;
+    int kind;
+    while ((kind = next(f)) == NMZC_CONF_OTHER) {
     }
-    return LAB_CONF_END;
+    if (kind == NMZC_CONF_BROKEN) {
+        lab_fail_at(m, f, f->read.problem);
+        lab_blame(m, f, "%s",
+                  f->read.problem[0] == 'a' ? "A line in client.conf does not name a profile as it should: [name]"
+                                            : "A line in client.conf is not of the form: name = value");
+        return LAB_CONF_BROKEN;
+    }
+    return kind == NMZC_CONF_SECTION ? LAB_CONF_SECTION : kind == NMZC_CONF_KEY ? LAB_CONF_KEY : LAB_CONF_END;
 }

@@ -27,14 +27,6 @@ static void find_project(const char *path, const char *text, const char *profile
             snprintf(out, n, "%s", f.value);
 }
 
-void lab_state_project(const char *conf, const char *profile, char *out, size_t n) {
-    char path[1100], *text;
-    path_of(conf, path, sizeof path);
-    if (!(text = SDL_LoadFile(path, NULL))) return;
-    find_project(path, text, profile, out, n);
-    SDL_free(text);
-}
-
 /* The text without the lines of both profiles, and then the line of `now` with the project, if it is not "". (A line
  * that is left of an older profile with that name is not about this one.) To free; NULL: no memory. */
 static char *changed(const char *path, const char *text, const char *was, const char *now, const char *project) {

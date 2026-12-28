@@ -12,6 +12,7 @@
  * its own: the checks go on beside it. The check of a new model is one, too, and the making of it. A change of the
  * configuration is one as well: a busy disk may take seconds. */
 #include "backend.h"
+#include "memory.h"
 
 #include "config.h"
 #include "changes.h"
@@ -214,12 +215,14 @@ typedef struct session {
     unsigned long long reported; /* and when the UI was told last; */
     int is_posted;           /* or it will be told soon, with all that is new by then */
     lab_status *next;        /* the newest status, not delivered yet */
+    int want_whole;          /* the next status brings the whole plan (the window could not take a part of it) */
 
     /* the thread's own */
     pending *finished;     /* what has changed: the next status shown brings it */
     int used;              /* the user chose a project here: */
     char project[65];      /* this one ("": their default one), whatever the configuration says */
     char loaded[130];      /* the model that is loaded, in the project of this name; "": none */
+    unsigned long long plan_sent; /* the plan (its serial) of the last status shown, whole or what changed; 0: none */
     char loaded_in[65];
 } session;
 
@@ -235,6 +238,7 @@ struct lab_backend {
     int check_ms, job_ms;
     lab_status_fn fn;
     void *user;
+    int give_back; /* a plan was left: memory is given back with the next status too (the thread frees its own then) */
     session *now;  /* the one in use */
     session *test; /* the test that runs; NULL: none */
     session *download; /* the same */
@@ -416,11 +420,34 @@ static void deliver(void *user) {
     made = n->made;
     n->made = NULL;
     SDL_UnlockMutex(n->mutex);
+    if (s && s->plan && s->plan->is_change) { /* only what changed: into the plan that the window has */
+        lab_plan *base = b->shown ? b->shown->plan : NULL;
+        if (base && !lab_plan_apply(base, s->plan)) {
+            s->plan = base;
+            b->shown->plan = NULL;
+        } else { /* (it is not of that plan: the next status brings it whole) */
+            lab_plan_free(s->plan);
+            s->plan = NULL;
+            status_free(s);
+            s = NULL;
+            SDL_LockMutex(n->mutex);
+            n->want_whole = 1;
+            SDL_UnlockMutex(n->mutex);
+        }
+    }
     if (s && s->ask_password) forget_password(b, s->profile); /* the one that was refused */
     if (s) { /* (else an earlier call took it, or another session posted this one) */
+        int had_plan = b->shown && b->shown->plan && b->shown->plan->count;
         b->fn(s, b->user);
         status_free(b->shown);
         b->shown = s;
+        if (had_plan && !(s->plan && s->plan->count)) { /* (the monitor's plan is left) */
+            lab_give_back_memory();
+            b->give_back = 1;
+        } else if (b->give_back) {
+            b->give_back = 0;
+            lab_give_back_memory();
+        }
     }
     while ((x = take(&made)) != NULL) {
         if (x->worked && x->change.kind == LAB_CHANGE_PASSWORD && b->shown && (!x->name[0] ||
@@ -433,11 +460,47 @@ static void deliver(void *user) {
     if (b->shown) memset(b->shown->secret, 0, sizeof b->shown->secret); /* (who asked for it has it) */
 }
 
-/* on the thread; once the session is stopped, the window is not touched */
-static void show(session *n, const lab_status *s) {
-    lab_status *copy = status_copy(s);
-    if (!copy) return; /* no memory: the next one, then */
+/* The plan of a status that is not delivered yet takes in a newer one's change; 0: it is the newer's now, -1: no memory */
+static int join_plans(lab_status *older, lab_status *newer) {
+    lab_plan *was = older->plan;
+    if (!was) return -1; /* (none: the status before it had none, and the thread sends it whole then) */
+    if (was->is_change) return lab_plan_join(was, newer->plan);
+    if (lab_plan_apply(was, newer->plan)) return -1;
+    newer->plan = was;
+    older->plan = NULL;
+    return 0;
+}
+
+/* on the thread; once the session is stopped, the window is not touched. Of a plan that the window has, the status
+ * brings only the stages that changed since (a plan of 129 stages is not copied for each look). */
+static void show(session *n, lab_status *s) {
+    lab_plan *own = s->plan, *part = NULL;
+    lab_status *copy;
+    int whole;
     SDL_LockMutex(n->mutex);
+    whole = n->want_whole || !own || own->serial != n->plan_sent;
+    n->want_whole = 0;
+    SDL_UnlockMutex(n->mutex);
+    if (!whole && (part = lab_plan_change(own)) == NULL) whole = 1;
+    s->plan = part ? NULL : own;
+    copy = status_copy(s);
+    s->plan = own;
+    if (!copy) { /* no memory: the next one, then, whole */
+        lab_plan_free(part);
+        n->plan_sent = 0;
+        return;
+    }
+    if (part) copy->plan = part;
+    else if (own) lab_plan_settle(own);
+    n->plan_sent = own ? own->serial : 0;
+    SDL_LockMutex(n->mutex);
+    if (n->next && part && join_plans(n->next, copy)) { /* (the window takes the one before, and then a whole one) */
+        status_free(copy);
+        n->want_whole = 1;
+        SDL_UnlockMutex(n->mutex);
+        n->plan_sent = 0;
+        return;
+    }
     status_free(n->next);
     n->next = copy;
     append(&n->made, n->finished);
@@ -657,7 +720,7 @@ static pending *make_changes(session *n, lab_server *v, lab_status *s, pending *
     pending *next;
     make_change(n, v, s, x, e);
     while (x->goes_on && (next = next_change(n)) != NULL) {
-        if (v && !v->client.connected && !x->worked) {
+        if (v && !lab_server_is_connected(v) && !x->worked) {
             memcpy(next->error, x->error, sizeof next->error);
             append(&n->finished, next);
         } else {
@@ -880,7 +943,11 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
         snprintf(s->error, sizeof s->error, "out of memory");
         return run_nothing(n, s, LAB_FAILURE_UNREACHED, lab_clock());
     }
-    lab_server_init(v, c);
+    if (lab_server_init(v, c)) {
+        free(v);
+        snprintf(s->error, sizeof s->error, "out of memory");
+        return run_nothing(n, s, LAB_FAILURE_UNREACHED, lab_clock());
+    }
     keep_login(n, c);
     why = run_checks(n, c, v, s, source);
     lab_server_close(v);
@@ -899,7 +966,10 @@ static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, cha
     }
     if (find_password(n, c, &source, out, size)) return 0;
     memset(&e, 0, sizeof e);
-    lab_server_init(v, c);
+    if (lab_server_init_unsaved(v, c)) {
+        snprintf(out, size, "Out of memory");
+        return 0;
+    }
     failure = lab_server_hello(v, s, &e);
     if (failure) lab_error_text(&e, out, size);
     else snprintf(out, size, "It works: %s %s, as %s", s->server, s->version, s->user);
@@ -1249,6 +1319,7 @@ static void run_reading(session *n) {
         lab_trainer_find(x->where, x->name, path, sizeof path);
         x->model = lab_model_of_file(path, x->name);
         works = x->model && !x->model->error[0];
+        if (works) snprintf(x->model->structure_path, sizeof x->model->structure_path, "%s", path);
         snprintf(why, sizeof why, "%s", x->model ? x->model->error : "Out of memory");
     } else {
         lab_server *v = malloc(sizeof *v);
@@ -1257,8 +1328,9 @@ static void run_reading(session *n) {
         memset(&e, 0, sizeof e);
         works = v != NULL;
         if (v) {
-            lab_server_init(v, n->errand.login);
-            works = !lab_server_connect(v, &e) && !lab_server_models(v, x->where[0] ? x->where : n->errand.login->project, &all, &e) &&
+            works = !lab_server_init(v, n->errand.login);
+            if (works) v->keep_structure = 1;
+            works = works && !lab_server_connect(v, &e) && !lab_server_models(v, x->where[0] ? x->where : n->errand.login->project, &all, &e) &&
                     !lab_server_model(v, all, x->name, NULL, &x->model, &e);
             if (!works) lab_error_text(&e, why, sizeof why);
             lab_models_free(all);
@@ -1291,6 +1363,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
+    s->timeout_ms = c->reply_timeout_ms > 0 ? c->reply_timeout_ms : LAB_TIMEOUT_S * 1000LL;
     if (c->local) lab_platform_user(s->user, sizeof s->user);
     else snprintf(s->user, sizeof s->user, "%s", c->user); /* (the server names a token's) */
     show(n, s);

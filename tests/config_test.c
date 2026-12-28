@@ -62,7 +62,7 @@ static const sample samples[] = {
      .want = {.profile = "a", .host = "127.0.0.1", .port = 1}},
     {.what = "mode = local after a host",
      .text = "default = a\n[a]\nhost = 127.0.0.1:1\nmode = local\n",
-     .want = {.profile = "a", .local = 1, .host = "127.0.0.1", .port = 1}},
+     .want = {.profile = "a", .local = 1}}, /* (as the program: this computer, and no server) */
     {.what = "a user, a password from a command, a project",
      .text = "default = a\n[a]\nhost = 127.0.0.1:1\nuser = sam\npassword_command = echo secret\n"
              "project = music\nsave = client\n",
@@ -94,7 +94,7 @@ static const sample samples[] = {
     {.what = "this computer, which no profile names", .text = "default = a\n[a]\nhost = 127.0.0.1:1\n",
      .profile = "local", .want = {.profile = "local", .local = 1}},
     {.what = "a profile that is not there", .text = "default = a\n[a]\nhost = 127.0.0.1:1\n[b]\n", .profile = "b",
-     .error = "no [b] in "},
+     .error = "--profile b: no [b] in "},
 
     {.what = "no =", .text = "default = a\n[a]\nhost\n", .error = ":3: expected KEY = VALUE"},
     {.what = "no = in a profile that is not used",
@@ -111,10 +111,10 @@ static const sample samples[] = {
      .error = ":3: project is a name (A-Z a-z 0-9 . _ -)"},
     {.what = "save", .text = "default = a\n[a]\nsave = here\n", .error = ":3: save is server or client"},
     {.what = "an unknown key", .text = "default = a\n[a]\ncolour = red\n",
-     .error = ":3: unknown key 'colour' (mode, host, port, token, user, password_env, password_command, project, "
+     .error = ":3: unknown key 'colour' (mode, host, port, token, user, password, password_env, password_command, project, "
               "save)"},
     {.what = "cuda_module in a profile", .text = "default = a\n[a]\ncuda_module = /y\n",
-     .error = ":3: unknown key 'cuda_module' (mode, host, port, token, user, password_env, password_command, project, "
+     .error = ":3: unknown key 'cuda_module' (mode, host, port, token, user, password, password_env, password_command, project, "
               "save)"},
     {.what = "no host", .text = "default = a\n[a]\ntoken = x\nmode = remote\n", .error = "the profile a has no host"},
     {.what = "compress", .text = "compress = maybe\n", .error = "client.conf: compress is yes or no, not 'maybe'"},
@@ -129,7 +129,9 @@ static void check_program(const char *profile, const lab_config *c, const char *
     const char *const args[] = {program, "--verbose", "show", "device", profile ? "--profile" : NULL, profile, NULL};
     char want[2048];
     int code = 0;
-    char *said = run_program(args, NULL, &code);
+    char *said;
+    if (!error && !c->local) return; /* (it would connect: to no server that the test started) */
+    said = run_program(args, NULL, &code);
     if (error) {
         CHECK(said && strncmp(said, "error: ", strlen("error: ")) == 0);
         snprintf(want, sizeof want, "%s\n", error);
@@ -234,14 +236,17 @@ static void check_list(const char *text, const char *want) {
 
 /* NEUROMZ_CLIENT_CONFIG, else the system's place */
 static void check_path(void) {
-    char path[1024];
+    char path[1024], xdg[1024], want[1100];
+    const char *temp = SDL_getenv("TMPDIR") && SDL_getenv("TMPDIR")[0] ? SDL_getenv("TMPDIR") : "/tmp";
     lab_config_path(path, sizeof path);
     CHECK(same_text(path, conf));
 #if !defined(_WIN32)
+    snprintf(xdg, sizeof xdg, "%s/neuromz-lab-xdg", temp); /* (the guard takes none outside the temporary folder) */
+    snprintf(want, sizeof want, "%s/neuromz/client.conf", xdg);
     set_variable("NEUROMZ_CLIENT_CONFIG", NULL);
-    set_variable("XDG_CONFIG_HOME", "/xdg");
+    set_variable("XDG_CONFIG_HOME", xdg);
     lab_config_path(path, sizeof path);
-    CHECK(same_text(path, "/xdg/neuromz/client.conf"));
+    CHECK(same_text(path, want));
     set_variable("XDG_CONFIG_HOME", NULL);
     set_variable("HOME", "/home/sam");
     lab_config_path(path, sizeof path);
@@ -249,21 +254,42 @@ static void check_path(void) {
 #endif
 }
 
-/* Lab reads it; the program refuses a profile that has one, and only that. */
+/* Lab and the program read it, by the same reader: a saved password is the profile's user's (the program's own tests
+ * sign in with one). */
 static void check_saved_password(void) {
     static const char text[] = "default = a\n[a]\nhost = 127.0.0.1:1\nuser = sam\npassword = a b;c # mine\n"
                                "password_command = exit 3\n[b]\nhost = 127.0.0.1:1\n";
     lab_config c;
-    char err[1200], want[1200];
+    char err[1200];
     lab_message m = {err, sizeof err, NULL};
     set_variable("NEUROMZ_PROJECT", NULL);
     CHECK(write_private(conf, text) == 0);
     CHECK(lab_config_read(conf, "", &c, &m) == 0 && same_text(c.password, "a b;c"));
     CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
-    snprintf(want, sizeof want, "%s:5: a password is never kept in client.conf", conf);
-    check_program(NULL, &c, want);
-    CHECK(lab_config_read(conf, "b", &c, &m) == 0);
-    check_program("b", &c, NULL);
+    CHECK(lab_config_read(conf, "b", &c, &m) == 0 && !c.password[0]);
+}
+
+/* Lab's own keys before the profiles: the budgets of the command check (the program passes over them) */
+static void check_lab_numbers(void) {
+    static const struct {
+        const char *text;
+        long long want;
+    } cases[] = {
+        {"check_memory_mb = 64\n[a]\nhost = h\n", 64},
+        {"check_memory_mb = 64 # small\n", 64},
+        {"[a]\ncheck_memory_mb = 9\n", 512},      /* (in a profile: not Lab's) */
+        {"check_memory_mb = 0\n", 512},            /* (from 1 on) */
+        {"check_memory_mb = many\n", 512},
+        {"", 512},
+        {"check_memory_mb = 1\ncheck_memory_mb = 2048\n", 2048}, /* (the last one) */
+    };
+    size_t i;
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        CHECK(write_private(conf, cases[i].text) == 0);
+        CHECK(lab_config_lab_number("check_memory_mb", 512) == cases[i].want);
+    }
+    SDL_RemovePath(conf);
+    CHECK(lab_config_lab_number("check_memory_mb", 512) == 512); /* (no file) */
 }
 
 static void check_password(void) {
@@ -336,6 +362,7 @@ int main(int argc, char **argv) {
     }
     check_password();
     check_saved_password();
+    check_lab_numbers();
     check_path();
     check_names();
     return checks_done("config");

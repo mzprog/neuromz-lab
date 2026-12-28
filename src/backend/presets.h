@@ -11,12 +11,8 @@ typedef struct lab_preset {
     int is_edited;     /* the user's copy of one that comes with NeuroMZ, which has another version now */
 } lab_preset;
 
-/* one that comes with NeuroMZ: its file (made by CMakeLists.txt of the folder presets/, the same files as the neuromz
- * program's); the last has no name */
-typedef struct lab_shipped_preset {
-    const char *name, *text;
-} lab_shipped_preset;
-extern const lab_shipped_preset lab_shipped_presets[];
+/* the name of the i-th one that comes with NeuroMZ (the program's); NULL after the last */
+const char *lab_presets_shipped(size_t i);
 
 /* Before the presets are used, as the neuromz program: those that come with NeuroMZ are written, if they never were;
  * and one that the user did not edit is brought up to date. 0 = ok; -1 = err says why not. */

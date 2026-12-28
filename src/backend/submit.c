@@ -63,20 +63,18 @@ static int find_part(const lab_training *t, const lab_order *o, const lab_layer_
 
 /* ------------------------------------------------------------- what started */
 
-/* the job, or the plan with its jobs: its lines as the program writes them, and their jobs and batch read there */
+/* the job, or the plan with its jobs: its jobs and batch from the program's step (`--json`'s "jobs", the ids of a plan's
+ * stages, and "job", the last one, with its batch), its lines as the program writes them to show */
 static void read_started(const lab_training *t, const lab_order *o, const lab_layer_ran *r, lab_started *out) {
     const char *text = lab_text_of(&r->out), *line;
+    const json *jobs = json_get(r->step, "jobs"), *job = json_get(r->step, "job");
     snprintf(out->model, sizeof out->model, "%s", o->as ? o->as : t->model);
     out->jobs = 1;
-    for (line = text; *line; line += strcspn(line, "\n"), line += *line == '\n') {
-        char first[32], last[32], batch[32] = "";
-        int n;
-        if (!strncmp(line, "Plan: ", 6) && sscanf(line + 6, "%d", &n) == 1) out->jobs = n;
-        if (sscanf(line, " jobs %31s ... %31[^,\n], batch %31[^ \n]", first, last, batch) >= 2) {
-            snprintf(out->first, sizeof out->first, "%s", first);
-            snprintf(out->last, sizeof out->last, "%s", last);
-            snprintf(out->batch, sizeof out->batch, "%s", batch);
-        }
+    if (jobs && jobs->kind == '[' && jobs->count > 1) {
+        out->jobs = (int)jobs->count;
+        snprintf(out->first, sizeof out->first, "%s", json_text(json_at(jobs, 0)));
+        snprintf(out->last, sizeof out->last, "%s", json_text(json_at(jobs, jobs->count - 1)));
+        snprintf(out->batch, sizeof out->batch, "%s", json_text(json_get(job, "batch")));
     }
     if (out->jobs > 1) { /* the plan's paragraph: its first line, then its own lines (indented), without the indent */
         const char *plan = strstr(text, "Plan: ");

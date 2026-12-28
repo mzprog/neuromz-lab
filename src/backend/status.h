@@ -191,7 +191,14 @@ typedef struct lab_model {
     size_t fact_count, layer_count, setting_count, version_count, job_count;
     long long grow_params; /* the parameters that one more Transformer block adds, as `models grow` adds it; 0: the
                               model has no blocks */
+    /* (read for a dialog: its structure, to grow it by the library) the file as the server sent it, or its path */
+    void *structure;
+    size_t structure_size;
+    char structure_path[1200];
 } lab_model;
+
+void lab_model_free(lab_model *m);
+lab_model *lab_model_copy(const lab_model *m); /* NULL: no memory */
 
 /* a job that works: the figures that the neuromz program's `jobs wait` shows */
 typedef struct lab_live {
@@ -295,6 +302,7 @@ typedef struct lab_stage {
     lab_job job;
     long long k;       /* its place, from 1 */
     char failure[800]; /* why it failed; "" */
+    int is_changed;    /* (the backend's: since the last status, which then brings only such stages) */
 } lab_stage;
 
 /* the plan of a model as `jobs wait MODEL` shows it: the jobs of the batch of its oldest job that has not ended, or of
@@ -307,6 +315,11 @@ typedef struct lab_plan {
     size_t count;
     long long total;   /* the stages that the plan has */
     lab_live live;     /* of the stage that works */
+    /* (the backend's, between its thread and the window's loop: the plan of the status before, of which only these
+     * stages have changed, in `stages`; the UI never sees one) */
+    size_t *changed, changed_count;
+    int is_change;
+    unsigned long long serial; /* (which plan it is: each that is read anew has its own) */
 } lab_plan;
 
 /* a line about the server, on the card with this title */
@@ -398,6 +411,7 @@ typedef struct lab_status {
     char profile[64]; /* the one in use */
     char default_profile[64]; /* and the one that the neuromz program uses when none is named */
     char host[256];   /* LAB_THIS_COMPUTER for a local profile; "" when the config could not be read */
+    long long timeout_ms; /* how long an answer is waited for (the profile's) */
     int local;        /* the profile is this computer, not a server */
 
     /* The rest is known from the first connection on, new with each check, and stays when the connection is lost. */

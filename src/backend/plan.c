@@ -4,6 +4,7 @@
 
 #include "states.h"
 
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,46 +12,94 @@
 void lab_plan_free(lab_plan *p) {
     if (!p) return;
     free(p->stages);
+    free(p->changed);
     free(p);
 }
 
 lab_plan *lab_plan_copy(const lab_plan *p) {
     lab_plan *c = lab_copy_of(p, sizeof *p);
+    size_t n = p->is_change ? p->changed_count : p->count;
     if (!c) return NULL;
-    c->stages = lab_copy_of(p->stages, p->count * sizeof *p->stages);
-    if (c->stages) return c;
-    free(c);
+    c->stages = lab_copy_of(p->stages, n * sizeof *p->stages);
+    c->changed = p->is_change ? lab_copy_of(p->changed, p->changed_count * sizeof *p->changed) : NULL;
+    if (c->stages && (!p->is_change || c->changed)) return c;
+    lab_plan_free(c);
     return NULL;
+}
+
+lab_plan *lab_plan_change(lab_plan *p) {
+    lab_plan *c = lab_copy_of(p, sizeof *p);
+    size_t i, n = 0;
+    if (!c) return NULL;
+    for (i = 0; i < p->count; i++) n += p->stages[i].is_changed != 0;
+    c->stages = malloc((n + 1) * sizeof *c->stages);
+    c->changed = malloc((n + 1) * sizeof *c->changed);
+    c->is_change = 1;
+    c->changed_count = 0;
+    if (!c->stages || !c->changed) {
+        lab_plan_free(c);
+        return NULL;
+    }
+    for (i = 0; i < p->count; i++) {
+        if (!p->stages[i].is_changed) continue;
+        c->stages[c->changed_count] = p->stages[i];
+        c->changed[c->changed_count++] = i;
+        p->stages[i].is_changed = 0;
+    }
+    return c;
+}
+
+void lab_plan_settle(lab_plan *p) {
+    size_t i;
+    for (i = 0; i < p->count; i++) p->stages[i].is_changed = 0;
+}
+
+int lab_plan_apply(lab_plan *base, lab_plan *change) {
+    lab_stage *stages = base->stages;
+    size_t i, count = base->count;
+    if (!change->is_change || change->serial != base->serial || change->count != count) return -1;
+    for (i = 0; i < change->changed_count; i++)
+        if (change->changed[i] < count) stages[change->changed[i]] = change->stages[i];
+    free(change->stages);
+    free(change->changed);
+    *base = *change; /* (what is not a stage, as it is now) */
+    base->stages = stages;
+    base->count = count;
+    base->changed = NULL;
+    base->changed_count = 0;
+    base->is_change = 0;
+    free(change);
+    return 0;
+}
+
+int lab_plan_join(lab_plan *older, lab_plan *newer) {
+    size_t i, k, n = older->changed_count + newer->changed_count;
+    lab_stage *stages;
+    size_t *changed;
+    if (!older->is_change || !newer->is_change) return -1;
+    stages = realloc(newer->stages, (n + 1) * sizeof *stages);
+    if (stages) newer->stages = stages;
+    changed = realloc(newer->changed, (n + 1) * sizeof *changed);
+    if (changed) newer->changed = changed;
+    if (!stages || !changed || older->serial != newer->serial) return -1;
+    for (i = 0; i < older->changed_count; i++) { /* those that the newer one has not changed again */
+        for (k = 0; k < newer->changed_count && newer->changed[k] != older->changed[i]; k++) {
+        }
+        if (k < newer->changed_count) continue;
+        newer->stages[newer->changed_count] = older->stages[i];
+        newer->changed[newer->changed_count++] = older->changed[i];
+    }
+    return 0;
 }
 
 /* ---------------------------------------------------------- which jobs */
 
-static int is_on(const lab_job *j, const char *model) { return !j->is_gone && !strcmp(j->model, model); }
-
-/* The batch of the model's oldest job that has not ended, or else of its newest plan. "": that job is in no plan, or
- * there is none of both. */
-static void choose_batch(lab_plan *p, const lab_job *all, size_t count) {
-    const lab_job *first = NULL;
-    size_t i;
-    for (i = count; i-- > 0 && !first;) /* the oldest first */
-        if (is_on(&all[i], p->model) && !lab_job_has_ended(all[i].state)) first = &all[i];
-    for (i = 0; i < count && !first; i++)
-        if (is_on(&all[i], p->model) && all[i].stage) first = &all[i];
-    if (first && first->stage) snprintf(p->batch, sizeof p->batch, "%s", first->batch);
-}
-
-/* It was among them at the last look: then it stays, also when it has ended. */
-static int was_there(const lab_plan *before, const char *id) {
+/* It was among them at the last look: the stage it was. */
+static const lab_stage *was_there(const lab_plan *before, const char *id) {
     size_t i;
     for (i = 0; before && i < before->count; i++)
-        if (!strcmp(before->stages[i].job.id, id)) return 1;
-    return 0;
-}
-
-static int belongs(const lab_plan *p, const lab_plan *before, const lab_job *j) {
-    if (!is_on(j, p->model)) return 0;
-    if (p->batch[0]) return j->stage && !strcmp(j->batch, p->batch);
-    return !lab_job_has_ended(j->state) || was_there(before, j->id);
+        if (!strcmp(before->stages[i].job.id, id)) return &before->stages[i];
+    return NULL;
 }
 
 static int in_order(const void *pa, const void *pb) {
@@ -58,19 +107,36 @@ static int in_order(const void *pa, const void *pb) {
     return a->k < b->k ? -1 : a->k > b->k;
 }
 
-static int take_stages(lab_plan *p, const lab_plan *before, const lab_job *all, size_t count) {
-    size_t i;
-    p->stages = calloc(count + 1, sizeof *p->stages);
+/* The jobs that the layer took for the plan (nmzc_plan, as `jobs wait MODEL` takes them), as stages. A model's jobs of
+ * no plan are those that have not ended; those of the last look stay, also when they have ended. */
+static int take_stages(lab_plan *p, const lab_plan *before, const nmzp_val *jobs) {
+    size_t i, n = jobs ? jobs->n : 0, more = 0;
+    for (i = 0; !p->batch[0] && before && i < before->count; i++) more++;
+    p->stages = calloc(n + more + 1, sizeof *p->stages);
     if (!p->stages) return -1;
-    for (i = count; i-- > 0;) {
-        lab_stage *x = &p->stages[p->count];
-        if (!belongs(p, before, &all[i])) continue;
-        x->job = all[i];
-        x->k = p->batch[0] ? x->job.stage : (long long)++p->total;
+    for (i = 0; i < n; i++) {
+        lab_stage *x = &p->stages[p->count++];
+        lab_read_job(jobs->items[i], &x->job);
+        x->k = p->batch[0] ? x->job.stage : 0;
         if (p->batch[0]) p->total = x->job.stages;
-        p->count++;
     }
-    qsort(p->stages, p->count, sizeof *p->stages, in_order);
+    for (i = 0; !p->batch[0] && before && i < before->count; i++) {
+        size_t k;
+        for (k = 0; k < n && strcmp(p->stages[k].job.id, before->stages[i].job.id); k++) {
+        }
+        if (k == n) p->stages[p->count++] = before->stages[i]; /* (it has ended since: look_at_all asks) */
+    }
+    if (!p->batch[0]) { /* in turn: the oldest first, as if each were a stage */
+        for (i = 0; i < p->count; i++) {
+            const lab_stage *was = was_there(before, p->stages[i].job.id);
+            p->stages[i].k = was ? was->k : 0;
+        }
+        for (i = 0; i < p->count; i++)
+            if (!p->stages[i].k) p->stages[i].k = (long long)(p->count + i + 1); /* (after those of before) */
+        qsort(p->stages, p->count, sizeof *p->stages, in_order);
+        for (i = 0; i < p->count; i++) p->stages[i].k = (long long)i + 1;
+        p->total = (long long)p->count;
+    }
     return 0;
 }
 
@@ -99,6 +165,7 @@ static int look_at(lab_server *v, lab_plan *p, size_t i, nmzp_error *e) {
     if (lab_server_ask_job(v, x->job.id, 0, &item, e)) return -1;
     lab_read_job(item, &x->job);
     read_failure(item, x);
+    x->is_changed = 1;
     for (k = 0; k < p->count; k++) {
         if (strcmp(p->stages[k].job.state, "succeeded")) continue;
         pace.s += p->stages[k].job.elapsed_s;
@@ -129,12 +196,28 @@ static int look_at_all(lab_server *v, lab_plan *p, const lab_plan *before, nmzp_
             if (!strcmp(before->stages[k].job.id, x->job.id) && !strcmp(before->stages[k].job.state, x->job.state))
                 memcpy(x->failure, before->stages[k].failure, sizeof x->failure);
         if ((i == at || (!strcmp(x->job.state, "failed") && !x->failure[0])) && look_at(v, p, i, e)) return -1;
+        if (!p->batch[0] && i != at && !lab_job_has_ended(x->job.state) && look_at(v, p, i, e)) return -1;
     }
     if (at == p->count) p->live.id[0] = '\0';
     return 0;
 }
 
 /* ------------------------------------------------------------------ all of it */
+
+/* The same plan, read again, with the same stages: it stays the one that the window has, and only the stages that
+ * differ are new to it. */
+static void keep_what_is_known(lab_plan *p, const lab_plan *before) {
+    size_t i;
+    if (!before || before->count != p->count || strcmp(before->batch, p->batch)) return;
+    for (i = 0; i < p->count; i++)
+        if (strcmp(before->stages[i].job.id, p->stages[i].job.id)) return;
+    p->serial = before->serial;
+    for (i = 0; i < p->count; i++) {
+        const lab_stage *was = &before->stages[i];
+        lab_stage *x = &p->stages[i];
+        x->is_changed = memcmp(&x->job, &was->job, sizeof x->job) || x->k != was->k || strcmp(x->failure, was->failure);
+    }
+}
 
 /* it is still about what is wanted */
 static int is_same(const lab_plan *before, const lab_jobs_wanted *w, const char *project) {
@@ -144,20 +227,21 @@ static int is_same(const lab_plan *before, const lab_jobs_wanted *w, const char 
 
 int lab_server_plan(lab_server *v, const lab_jobs_wanted *w, const lab_plan *before, lab_plan **out, nmzp_error *e) {
     lab_plan *p = calloc(1, sizeof *p);
-    lab_job *all = NULL;
-    size_t count = 0;
+    nmzp_val *jobs = NULL;
     int failed;
     *out = NULL;
+    static SDL_AtomicInt serials;
     if (!p) return lab_no_memory(e);
+    p->serial = (unsigned long long)SDL_AddAtomicInt(&serials, 1) + 1;
     snprintf(p->model, sizeof p->model, "%s", w->model);
     snprintf(p->project, sizeof p->project, "%s", w->project);
     if (!is_same(before, w, p->project)) before = NULL;
-    snprintf(p->batch, sizeof p->batch, "%s", before ? before->batch : w->batch);
-    failed = lab_server_list_jobs(v, p->project, &all, &count, e);
-    if (!failed && !before && !p->batch[0]) choose_batch(p, all, count);
-    if (!failed && take_stages(p, before, all, count)) failed = lab_no_memory(e);
+    failed = lab_server_plan_jobs(v, p->project[0] ? p->project : v->project, p->model, before ? before->batch : w->batch,
+                                  p->batch, sizeof p->batch, &jobs, e);
+    if (!failed && take_stages(p, before, jobs)) failed = lab_no_memory(e);
+    nmzp_val_free(jobs);
     if (!failed) failed = look_at_all(v, p, before, e);
-    free(all);
+    if (!failed) keep_what_is_known(p, before);
     if (failed) failed = lab_note_refusal(v, e, p->error, sizeof p->error);
     if (failed) lab_plan_free(p);
     else *out = p;
@@ -166,13 +250,25 @@ int lab_server_plan(lab_server *v, const lab_jobs_wanted *w, const lab_plan *bef
 
 int lab_server_follow_plan(lab_server *v, lab_plan **plan, nmzp_error *e) {
     lab_jobs_wanted w = {0};
-    size_t at = current(*plan);
+    size_t at = current(*plan), next;
     lab_plan *now;
     int failed;
     if (at == (*plan)->count) return 0;
     failed = look_at(v, *plan, at, e);
-    if (failed && !v->client.connected) return -1;
+    if (failed && !lab_server_is_connected(v)) return -1;
     if (!failed && !lab_job_has_ended((*plan)->stages[at].job.state)) return 0;
+    /* It has ended: the next stage that is known is asked about, and only it. Only a plan that has more stages than
+     * those (or a model's jobs of no plan, which more may join), or one whose stage did not succeed (the server ends
+     * the others then), is read again. */
+    while (!failed && !strcmp((*plan)->stages[at].job.state, "succeeded") && (next = current(*plan)) < (*plan)->count) {
+        at = next;
+        failed = look_at(v, *plan, at, e);
+        if (!failed && !lab_job_has_ended((*plan)->stages[at].job.state)) return 0;
+    }
+    if (failed && !lab_server_is_connected(v)) return -1;
+    if (!failed && (*plan)->batch[0] && (long long)(*plan)->count >= (*plan)->total &&
+        current(*plan) == (*plan)->count && !strcmp((*plan)->stages[at].job.state, "succeeded"))
+        return 0; /* (all have ended, as they should) */
     snprintf(w.model, sizeof w.model, "%s", (*plan)->model);
     snprintf(w.project, sizeof w.project, "%s", (*plan)->project);
     snprintf(w.batch, sizeof w.batch, "%s", (*plan)->batch);

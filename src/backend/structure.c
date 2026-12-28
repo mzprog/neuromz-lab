@@ -10,6 +10,7 @@
 #include <neuromz_layer.h>
 
 #include <stdarg.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,6 +235,34 @@ int lab_structure_read_file(const char *path, lab_model *m, char *err, size_t er
     }
     nmz_net_free(net);
     lab_library_unlock();
+    return failed ? -1 : 0;
+}
+
+int lab_structure_grown(const lab_model *m, long long add, long long *params, long long *bytes, char *err,
+                        size_t errn) {
+    char path[1200];
+    nmz_net *net = NULL;
+    int failed, is_temporary = !m->structure_path[0];
+    if (!m->structure && !m->structure_path[0]) {
+        snprintf(err, errn, "The structure of the model is not known");
+        return -1;
+    }
+    if (is_temporary && lab_platform_temporary_file(m->structure, m->structure_size, path, sizeof path)) {
+        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
+        return -1;
+    }
+    if (!is_temporary) snprintf(path, sizeof path, "%s", m->structure_path);
+    lab_library_lock();
+    failed = nmz_net_load_structure(&net, path) != NMZ_OK ||
+             nmz_net_grow(net, add > INT_MAX ? INT_MAX : (int)add) != NMZ_OK; /* (the library says what is too many) */
+    if (failed) snprintf(err, errn, "%s", nmz_last_error());
+    if (!failed) {
+        *params = (long long)nmz_net_param_count(net);
+        *bytes = (long long)nmz_net_param_bytes(net);
+    }
+    nmz_net_free(net);
+    lab_library_unlock();
+    if (is_temporary) SDL_RemovePath(path);
     return failed ? -1 : 0;
 }
 

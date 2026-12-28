@@ -24,10 +24,14 @@ typedef struct lab_config {
     char cpu_kernels[16], gpu_driver[16];          /* "": the library's default */
     char cudnn_path[1024], cuda_module[1024];      /* "": where the library looks for them */
     char compress[8], compress_level[8];           /* uploads: "yes" or "no"; "1".."19"; "": the default */
+    long long reply_timeout_ms; /* how long an answer is waited for: client.conf's reply_timeout_ms, else Lab's */
 } lab_config;
 
 /* where it is: NEUROMZ_CLIENT_CONFIG, or the system's place for it */
 void lab_config_path(char *out, size_t n);
+/* A key of client.conf before any profile that is Lab's alone (the neuromz program passes over it), as a whole number
+ * from 1 on; `otherwise` when the file has none, or one that is not such a number. */
+long long lab_config_lab_number(const char *key, long long otherwise);
 /* Read a profile from the file at path, as the program's --profile NAME ("": the default one). "local" is always
  * there. 0 = read (no file: this computer); -1 = it is not there, or broken: m says why as the program does
  * ("PATH:LINE: what is wrong"), and its fault in words. */

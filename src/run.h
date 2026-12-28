@@ -63,6 +63,8 @@ void lab_run_free(lab_run_page *p);
 void lab_run_show(lab_run_page *p, const lab_status *s);
 /* The page comes to the front. */
 void lab_run_open(lab_run_page *p);
+/* The page is left: what it shows of the project is freed, and lab_run_open makes it again. */
+void lab_run_leave(lab_run_page *p);
 /* as lab_subject_choose */
 void lab_run_choose(lab_run_page *p, const char *model);
 

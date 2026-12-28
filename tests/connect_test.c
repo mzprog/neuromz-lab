@@ -212,6 +212,7 @@ static void listen_full(void) {
     char err[200];
     nmzp_socket s;
     with_silence();
+    check_connect(HOST, silent_port);
     while (caller_count < (int)COUNT(callers) &&
            (s = nmzp_connect(HOST, silent_port, 200, err, sizeof err)) != NMZP_NO_SOCKET)
         callers[caller_count++] = s;

@@ -544,6 +544,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
 
 void lab_model_view_free(lab_model_view *v) {
     int i;
+    lab_model_target_free(&v->target);
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->layers);

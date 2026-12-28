@@ -379,6 +379,8 @@ static void at_monitor(void) {
     CHECK(count_jobs() == now->jobs);
     if (now->jobs > 1) {
         CHECK(!strcmp(app->jobs.plan.wanted.model, name) && in_window(app->jobs.plan.told.panel));
+        /* the plan's batch, from the program's step (its last job's), not from its text */
+        CHECK(app->jobs.plan.wanted.batch[0] == 'b' && strspn(app->jobs.plan.wanted.batch + 1, "0123456789") > 0);
         snprintf(told, sizeof told, "%s", texts(app->jobs.plan.told_text) + 1);
         snprintf(text, sizeof text, "%d stages on model lab.a", now->jobs);
         CHECK(!strncmp(told, text, strlen(text)));

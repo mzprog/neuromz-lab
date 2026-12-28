@@ -518,6 +518,7 @@ void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nod
 
 void lab_items_free(lab_items *x) {
     int k;
+    lab_model_target_free(&x->model);
     for (k = 0; k < LAB_ITEM_ACTIONS; k++) nodis_node_free(x->bulk[k]);
     lab_table_free(&x->table);
     lab_item_forget(x);

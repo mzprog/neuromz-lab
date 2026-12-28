@@ -7,14 +7,13 @@
 #include "backend/name.h"
 #include "format.h"
 #include "backend/platform.h"
+#include "backend/structure.h"
 
 #include <SDL3/SDL.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define MAX_BLOCKS 1000 /* that a model grows by at once */
 
 /* the fields */
 enum { COPY_NAME = 0, COPY_REPLACE, COPY_WITHOUT_OPTIMIZER /* (a file) */ };
@@ -138,16 +137,17 @@ static int check_grow(lab_form *f, char *why, size_t n) {
     const lab_model_target *x = f->user;
     const char *blocks = lab_form_value(f, GROW_BLOCKS), *name = lab_form_value(f, GROW_NAME);
     long long add = 0;
-    if (*blocks && (!read_number(blocks, 1, &add) || add > MAX_BLOCKS)) {
-        snprintf(why, n, "The blocks are a whole number from 1 to %d", MAX_BLOCKS);
+    if (*blocks && !read_number(blocks, 1, &add)) {
+        snprintf(why, n, "The blocks are a whole number, 1 or more");
         return -1;
     }
     if (*name && (x->is_file ? check_new_file(f, GROW_NAME, 0, why, n) : lab_name_problem(name, why, n))) return -1;
-    if (*blocks && x->is_measured && x->grow_params > 0) { /* as the New model page tells it */
-        long long params = x->params + add * x->grow_params;
+    if (*blocks && x->is_measured && x->grow_params > 0) { /* as the New model page tells it: by the library */
+        long long params = 0, bytes = 0;
         char count[32], weights[32], now[32];
+        if (!x->measured || lab_structure_grown(x->measured, add, &params, &bytes, why, n)) return -1;
         lab_format_count(params, count, sizeof count);
-        lab_format_bytes(params * (long long)sizeof(float), weights, sizeof weights);
+        lab_format_bytes(bytes, weights, sizeof weights);
         lab_format_count(x->params, now, sizeof now);
         snprintf(f->hint, sizeof f->hint, "It becomes %s parameters · %s of weights (now %s)", count, weights, now);
     } else if (x->is_measured && !x->grow_params) {
@@ -164,6 +164,8 @@ static void on_measured(const lab_model *m, const char *error, void *user) {
     if (!f->dialog || x->action != LAB_MODEL_GROW || !m) return; /* (it is gone, or cannot be told) */
     (void)error;
     x->is_measured = 1;
+    lab_model_target_free(x);
+    x->measured = lab_model_copy(m); /* (none: no memory, and what it becomes is not told) */
     x->params = m->about.params;
     x->grow_params = m->grow_params;
     if (!x->params) {
@@ -189,10 +191,16 @@ static void grow(lab_form *f) {
     send(f, &c, on_grown);
 }
 
+void lab_model_target_free(lab_model_target *x) {
+    lab_model_free(x->measured);
+    x->measured = NULL;
+}
+
 static void fill_grow(lab_form *f) {
     lab_model_target *x = f->user;
     int in_place = x->may_change;
     x->is_measured = 0;
+    lab_model_target_free(x);
     lab_backend_read_model(f->app->backend, x->is_file, x->project, x->name, on_measured, f);
     lab_form_say(f, "Adds Transformer blocks. The model answers as before until it is trained on.");
     lab_form_input(f, "Blocks to add", "1");

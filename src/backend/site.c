@@ -384,7 +384,7 @@ static int read_storage(lab_server *v, lab_site *x, const char *user, nmzp_error
     lab_storage *s = &x->storage;
     size_t i, n;
     int failed;
-    if (!nmzp_client_has(&v->client, "storage")) return 0;
+    if (!lab_server_has(v, "storage")) return 0;
     lab_request_begin(&r, "storage.usage", "");
     if (user[0]) nmzp_mw_kstr(&r.w, "user", user);
     nmzp_mw_kbool(&r.w, "detail", 1);
@@ -435,7 +435,7 @@ int lab_server_site(lab_server *v, const lab_status *s, const char *user, lab_si
     *out = NULL;
     if (!x) return lab_no_memory(e);
     snprintf(x->user, sizeof x->user, "%s", user[0] ? user : s->user);
-    x->can_release = nmzp_client_has(&v->client, "gpu-release");
+    x->can_release = lab_server_has(v, "gpu-release");
     failed = read_facts(v, x, e) ||
              (s->has_users && (read_users(v, x, s->is_admin, e) || read_tokens(v, x, s->is_admin, e))) ||
              read_level(v, NULL, x->system, &x->system_count, e) || read_storage(v, x, user, e) ||

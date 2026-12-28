@@ -235,7 +235,8 @@ static void show_connecting(lab_home *h, const lab_status *s) {
     lab_wrap(lab_heading(h->connecting, text, t->font_title));
     snprintf(text, sizeof text, "Profile %s · asking the server for its status, your projects and storage", s->profile);
     lab_paragraph(h->connecting, text, t->text_muted);
-    snprintf(text, sizeof text, "Times out after %d s", LAB_TIMEOUT_S);
+    if (s->timeout_ms % 1000) snprintf(text, sizeof text, "Times out after %lld ms", s->timeout_ms);
+    else snprintf(text, sizeof text, "Times out after %lld s", s->timeout_ms / 1000);
     lab_muted(h->connecting, text, t);
     for (n = nodis_node_first_child(h->connecting); n; n = nodis_node_next_sibling(n))
         lab_str(n, "text_align", "center");

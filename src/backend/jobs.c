@@ -21,22 +21,33 @@ static int text_is(const nmzp_val *map, const char *key, const char *want) {
 
 /* -------------------------------------------------------------- the lists */
 
-/* a job that waits: when it is its turn, and which one of the list it is */
+/* a job that waits, and which one of the list it is */
 typedef struct waiting {
-    double order;
+    const nmzp_val *job;
     size_t i;
 } waiting;
 
-static int in_turn(const void *pa, const void *pb) {
+static int by_address(const void *pa, const void *pb) {
     const waiting *a = pa, *b = pb;
-    return a->order < b->order ? -1 : a->order > b->order;
+    return a->job < b->job ? -1 : a->job > b->job;
 }
 
-/* what `jobs queue` shows: the least order starts first */
-static void number_queue(lab_job *all, waiting *queue, size_t count) {
+/* what `jobs queue` shows, in the layer's order (nmzc_queue_order): the place of each */
+static int number_queue(lab_job *all, waiting *queue, size_t count) {
+    const nmzp_val **order = malloc((count + 1) * sizeof *order);
     size_t k;
-    qsort(queue, count, sizeof *queue, in_turn);
-    for (k = 0; k < count; k++) all[queue[k].i].place = (long long)k + 1;
+    if (!order) return -1;
+    for (k = 0; k < count; k++) order[k] = queue[k].job;
+    nmzc_queue_order((const struct nmzp_val **)order, count);
+    qsort(queue, count, sizeof *queue, by_address);
+    for (k = 0; k < count; k++) {
+        waiting key, *at;
+        key.job = order[k];
+        at = bsearch(&key, queue, count, sizeof *queue, by_address);
+        if (at) all[at->i].place = (long long)k + 1;
+    }
+    free((void *)order);
+    return 0;
 }
 
 void lab_read_job(const nmzp_val *item, lab_job *j) {
@@ -83,22 +94,32 @@ static void begin_list(lab_request *r, const char *project) {
 int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size_t *count, nmzp_error *e) {
     char cursor[200] = "";
     waiting *queue = NULL;
-    size_t waits = 0;
+    nmzp_val **pages = NULL; /* (kept until the queue is in order: its jobs are in them) */
+    size_t waits = 0, page_count = 0, i;
+    int failed = 0;
     *count = 0;
     do {
         lab_request r;
-        nmzp_val *a;
+        nmzp_val *a, **kept;
         const nmzp_val *items;
         lab_job *more;
         waiting *longer;
-        size_t i, n;
+        size_t n;
         begin_list(&r, project);
         nmzp_mw_kint(&r.w, "limit", PAGE);
         if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
         if (lab_request_send(v, &r, &a, e)) {
-            free(queue);
-            return -1;
+            failed = -1;
+            break;
         }
+        kept = realloc(pages, (page_count + 1) * sizeof *kept);
+        if (!kept) {
+            nmzp_val_free(a);
+            failed = lab_no_memory(e);
+            break;
+        }
+        pages = kept;
+        pages[page_count++] = a;
         items = nmzp_get(a, "items");
         n = items ? items->n : 0;
         more = realloc(*out, (*count + n + 1) * sizeof *more);
@@ -108,21 +129,19 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
         for (i = 0; more && longer && i < n; i++) {
             lab_read_job(items->items[i], &more[*count]);
             if (lab_job_waits(more[*count].state)) {
-                queue[waits].order = lab_get_number(items->items[i], "order");
+                queue[waits].job = items->items[i];
                 queue[waits++].i = *count;
             }
             ++*count;
         }
         lab_get_text(a, "next", cursor, sizeof cursor);
-        nmzp_val_free(a);
-        if (!more || !longer) {
-            free(queue);
-            return lab_no_memory(e);
-        }
-    } while (cursor[0]);
-    number_queue(*out, queue, waits);
+        if (!more || !longer) failed = lab_no_memory(e);
+    } while (!failed && cursor[0]);
+    if (!failed && number_queue(*out, queue, waits)) failed = lab_no_memory(e);
+    for (i = 0; i < page_count; i++) nmzp_val_free(pages[i]);
+    free(pages);
     free(queue);
-    return 0;
+    return failed;
 }
 
 void lab_jobs_free(lab_jobs *j) {
@@ -163,7 +182,7 @@ static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
     char cursor[80] = "";
     lab_batch *all = NULL;
     size_t count = 0;
-    if (!nmzp_client_has(&v->client, "batches")) return 0;
+    if (!lab_server_has(v, "batches")) return 0;
     do {
         lab_request r;
         nmzp_val *a;
@@ -230,7 +249,7 @@ int lab_server_ask_job(lab_server *v, const char *id, int with_history, nmzp_val
     if (with_history && lab_server_connect(v, e)) return -1;
     lab_request_begin(&r, "jobs.status", ""); /* (an id is one of the whole server) */
     nmzp_mw_kstr(&r.w, "id", id);
-    if (with_history && nmzp_client_has(&v->client, "job-metrics")) nmzp_mw_kbool(&r.w, "history", 1);
+    if (with_history && lab_server_has(v, "job-metrics")) nmzp_mw_kbool(&r.w, "history", 1);
     return lab_request_send(v, &r, out, e);
 }
 
@@ -445,8 +464,8 @@ static int follow_running(lab_server *v, lab_jobs *all, int *is_whole, nmzp_erro
 static int follow_list(lab_server *v, lab_jobs **all, nmzp_error *e) {
     lab_jobs *now;
     int is_whole;
-    if (follow_running(v, *all, &is_whole, e)) return v->client.connected ? 0 : -1;
-    if (is_whole) return has_open_batch(*all) && list_batches(v, *all, e) && !v->client.connected ? -1 : 0;
+    if (follow_running(v, *all, &is_whole, e)) return lab_server_is_connected(v) ? 0 : -1;
+    if (is_whole) return has_open_batch(*all) && list_batches(v, *all, e) && !lab_server_is_connected(v) ? -1 : 0;
     if (lab_server_jobs(v, (*all)->project, (*all)->is_everywhere, &now, e)) return -1;
     lab_jobs_free(*all);
     *all = now;

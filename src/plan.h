@@ -27,6 +27,7 @@ typedef struct lab_plan_view {
     lab_table stages;
 
     lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
+    lab_plan *early;        /* the stages that the window knew of when it was opened, shown until the server tells */
 } lab_plan_view;
 
 void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_theme *t);

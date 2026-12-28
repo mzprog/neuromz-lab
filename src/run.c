@@ -788,9 +788,15 @@ void lab_run_show(lab_run_page *p, const lab_status *s) {
 }
 
 void lab_run_open(lab_run_page *p) {
+    lab_sourcelist_offer(&p->data, &p->subject.datasets); /* (lab_run_leave freed them) */
     if (p->app->status) lab_run_show(p, p->app->status);
     lab_results_open(&p->results);
     if (!p->is_checked && !p->timer) refresh(p); /* (it is checked only while it shows) */
+}
+
+void lab_run_leave(lab_run_page *p) {
+    static const lab_command nothing;
+    lab_sourcelist_offer(&p->data, &nothing); /* (a project's datasets may be many: their options are made again) */
 }
 
 void lab_run_choose(lab_run_page *p, const char *model) {

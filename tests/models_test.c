@@ -807,11 +807,19 @@ static int is_wrong(void) { return !can_send() && texts(app->form.note)[0]; }
 /* the dialog tells what the model becomes, as the program's `models grow` says it */
 static char grow_hint[1200];
 static int is_measured(void) { return is_form() && strstr(texts(app->form.note), "It becomes "); }
+static void type_many(void) {
+    CHECK(has(app->form.note, "|The blocks are a whole number, 1 or more"));
+    fill(0, "1001"); /* (no bound: the library tells what it becomes) */
+}
+static int is_many(void) { return is_form() && has(app->form.note, "|It becomes ") && !is_wrong(); }
 static void type_right(void) {
-    CHECK(has(app->form.note, "|The blocks are a whole number from 1 to 1000"));
+    const char *note = texts(app->form.note);
+    CHECK(strstr(note, "It becomes ") && strstr(note, " parameters · ") && strstr(note, " of weights (now "));
     fill(0, "2");
 }
-static int is_two(void) { return is_form() && strstr(texts(app->form.note), "It becomes ") && !is_wrong(); }
+static int is_two(void) {
+    return is_form() && strstr(texts(app->form.note), "It becomes ") && !is_wrong() && !strcmp(lab_form_value(&app->form, 0), "2");
+}
 static void name_big(void) {
     snprintf(grow_hint, sizeof grow_hint, "%s", texts(app->form.note));
     press(SDLK_TAB);
@@ -1131,7 +1139,7 @@ static const scenario scenarios[] = {
       {is_model_gone, at_model_gone}}},
     {"grow", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_names}, {is_names, click_grow}, {is_measured, type_blocks},
-      {is_wrong, type_right}, {is_two, name_big}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, to_versions},
+      {is_wrong, type_many}, {is_many, type_right}, {is_two, name_big}, {is_made, at_made}, {is_form, type_one}, {is_grown, at_grown}, {is_xor, to_versions},
       {are_versions, click_second_version}, {is_second, load_version}, {is_version_loaded, at_version_loaded},
       {is_unloaded, at_unloaded}, {is_gone, at_gone}, {is_list, at_without_xor}}},
     {"download", with_music, LONG_MS, LONG_MS,

@@ -9,6 +9,7 @@
  * is not trained here; a text on the server is not here to be read. A text with as many different characters stands in
  * for them. */
 #include "check.h"
+#include "config.h"
 
 #include "library.h"
 #include "name.h"
@@ -23,8 +24,8 @@
 #include <string.h>
 
 #define NOTHING 1                           /* of memory: a model is only read, not made */
-#define MOST_MEMORY ((size_t)512 << 20)     /* that a model may take here, only to be counted, */
-#define MOST_FOR_SHORT ((size_t)1 << 30)    /* and one without the layers that repeat */
+#define MOST_MEMORY_MB 512    /* that a model may take here, only to be counted (client.conf's check_memory_mb), */
+#define MOST_FOR_SHORT_MB 1024 /* and one without the layers that repeat (check_short_memory_mb) */
 #define MOST_CHARACTERS 1000000             /* of a text that stands in, as many as a tokenizer's tokens */
 #define FIRST_CHARACTER 0x4E00              /* they are characters that no option changes: from here on, */
 #define LAST_CHARACTER 0x9FFF
@@ -38,6 +39,7 @@ typedef struct checker {
     lab_known_text text;  /* what is known of the text for which it stands in */
     int is_guess;         /* nobody here knows how many characters that has */
     size_t needs;         /* the bytes of the parameters, as the library said last; 0: it did not */
+    size_t most, most_for_short; /* MOST_MEMORY_MB and MOST_FOR_SHORT_MB, or what client.conf says, in bytes */
     char error[1000];     /* the library's */
     lab_checked *out;
 } checker;
@@ -465,7 +467,7 @@ static long long count_short(checker *k, const run *runs, size_t count, size_t t
     s.count = count;
     s.twice = twice;
     lab_command_copy(&c, &k->command, keep_short, &s);
-    status = c.is_broken ? NMZ_ERR_NOMEM : make(k, &c, MOST_FOR_SHORT, net);
+    status = c.is_broken ? NMZ_ERR_NOMEM : make(k, &c, k->most_for_short, net);
     lab_command_free(&c);
     if (status != NMZ_OK) return status == NMZ_ERR_NOMEM ? -1 : -2;
     return (long long)nmz_net_param_count(*net);
@@ -504,7 +506,7 @@ static int count_large(checker *k) {
 static int count_all(checker *k) {
     lab_checked *out = k->out;
     nmz_net *net;
-    nmz_status s = make(k, &k->command, MOST_MEMORY, &net);
+    nmz_status s = make(k, &k->command, k->most, &net);
     int is_valid = s == NMZ_OK;
     if (s == NMZ_ERR_NOMEM && k->needs) out->weights = (long long)k->needs;
     if (s == NMZ_ERR_NOMEM) return count_large(k);
@@ -557,6 +559,8 @@ void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {
     if (!k) return;
     k->wish = w;
     k->out = out;
+    k->most = (size_t)lab_config_lab_number("check_memory_mb", MOST_MEMORY_MB) << 20;
+    k->most_for_short = (size_t)lab_config_lab_number("check_short_memory_mb", MOST_FOR_SHORT_MB) << 20;
     lab_command_copy(&k->command, &w->command, NULL, NULL);
     prepare_tokenizer(k);
     if (!k->command.is_broken) {

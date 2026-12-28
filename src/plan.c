@@ -7,6 +7,7 @@
 #include "backend/states.h"
 #include "format.h"
 #include "jobcells.h"
+#include "backend/memory.h"
 #include "ui.h"
 
 #include <math.h>
@@ -33,7 +34,59 @@ static int is_told(const lab_plan_view *v, const lab_status *s) {
 /* what is known of the open plan; NULL: nothing yet, or the server does not show it */
 static const lab_plan *known(const lab_plan_view *v) {
     const lab_status *s = v->app->status;
-    return is_told(v, s) && !s->plan->error[0] ? s->plan : NULL;
+    if (!is_told(v, s)) return v->early;
+    return !s->plan->error[0] ? s->plan : NULL;
+}
+
+/* (the view's own: it has only its stages) */
+static void free_early(lab_plan_view *v) {
+    if (v->early) free(v->early->stages);
+    free(v->early);
+    v->early = NULL;
+}
+
+static int by_stage(const void *pa, const void *pb) {
+    const lab_stage *a = pa, *b = pb;
+    return a->k < b->k ? -1 : a->k > b->k;
+}
+
+/* The stages that the window knows of already: the jobs of the list in the batch that is wanted, or in that of the job
+ * it is opened from. NULL: none (or no memory). The server's plan takes its place once it is told. */
+static lab_plan *early_plan(const lab_status *s, const lab_jobs_wanted *w, const char *job) {
+    const lab_jobs *list = s ? s->jobs : NULL;
+    const char *batch = w->batch;
+    lab_plan *p;
+    size_t i;
+    if (!list || list->error[0]) return NULL;
+    for (i = 0; !batch[0] && *job && i < list->count; i++)
+        if (!strcmp(list->all[i].id, job)) batch = list->all[i].batch;
+    if (!batch[0] && *job && s->job && !strcmp(s->job->job.id, job)) batch = s->job->job.batch;
+    if (!batch[0] || (p = calloc(1, sizeof *p)) == NULL) return NULL;
+    p->stages = malloc((list->count + 1) * sizeof *p->stages);
+    if (!p->stages) {
+        free(p);
+        return NULL;
+    }
+    snprintf(p->model, sizeof p->model, "%s", w->model);
+    snprintf(p->project, sizeof p->project, "%s", w->project[0] ? w->project : list->project);
+    snprintf(p->batch, sizeof p->batch, "%s", batch);
+    for (i = 0; i < list->count; i++) {
+        const lab_job *j = &list->all[i];
+        lab_stage *x;
+        if (strcmp(j->batch, batch) || strcmp(j->model, w->model) || !j->stage) continue;
+        x = &p->stages[p->count++];
+        memset(x, 0, sizeof *x);
+        x->job = *j;
+        x->k = j->stage;
+        p->total = j->stages;
+    }
+    if (!p->count) {
+        free(p->stages);
+        free(p);
+        return NULL;
+    }
+    qsort(p->stages, p->count, sizeof *p->stages, by_stage);
+    return p;
 }
 
 static void on_back(nodis_event *ev, void *user) {
@@ -182,8 +235,12 @@ static void build_chart(lab_plan_view *v, const nodis_theme *t) {
 }
 
 void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_theme *t) {
+    (void)t;
+    v->app = app; /* (its nodes are made when a plan is opened, and freed when it is left) */
+}
+
+static void build_nodes(lab_plan_view *v, struct lab_app *app, const nodis_theme *t) {
     nodis_node *head;
-    v->app = app;
     lab_check(nodis_node_create(&v->view, "plan"));
     lab_num(v->view, "grow", 1);
     head = lab_page_head(v->view, t);
@@ -210,6 +267,9 @@ void lab_plan_view_build(lab_plan_view *v, struct lab_app *app, const nodis_them
 }
 
 void lab_plan_view_free(lab_plan_view *v) {
+    struct lab_app *app = v->app;
+    lab_jobs_wanted wanted = v->wanted;
+    free_early(v);
     lab_table_free(&v->stages);
     nodis_node_free(v->told.panel);
     nodis_node_free(v->live.panel);
@@ -217,6 +277,9 @@ void lab_plan_view_free(lab_plan_view *v) {
     nodis_node_free(v->known);
     nodis_node_free(v->loading);
     nodis_node_free(v->view);
+    memset(v, 0, sizeof *v); /* (no node: none is shown) */
+    v->app = app;
+    v->wanted = wanted;
 }
 
 /* ---------------------------------------------------------------- showing */
@@ -228,9 +291,15 @@ static void say(lab_plan_view *v, const char *text, nodis_color color) {
 }
 
 void lab_plan_view_show(lab_plan_view *v, const lab_status *s) {
-    const lab_plan *p = known(v);
+    const lab_plan *p;
+    if (!v->view) return; /* (none is open) */
+    p = known(v);
     lab_table_hold(&v->stages);
-    if (!is_told(v, s)) return;
+    if (!is_told(v, s)) {
+        if (v->early) show_all(v, v->early); /* (what the window knew stays, until the server tells) */
+        return;
+    }
+    free_early(v); /* (the server's now) */
     lab_detach(v->loading);
     if (p) show_all(v, p);
     say(v, p ? "" : s->plan->error, theme_of(v)->danger_text);
@@ -250,14 +319,21 @@ static void show_way(lab_plan_view *v, const char *job) {
 }
 
 void lab_plan_view_tell(lab_plan_view *v, const char *text) {
+    if (!v->view) return;
     lab_str(v->told_text, "text", text);
     lab_place(v->content, v->told.panel, nodis_node_parent(v->known) ? v->known : v->loading, *text != '\0');
 }
 
 void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *job) {
     static const lab_jobs_wanted nothing;
-    lab_num(v->scroll, "offset_y", 0);
+    int was_open = v->view != NULL;
     v->wanted = w ? *w : nothing;
+    lab_plan_view_free(v); /* (another one is built anew, with nothing of the one before) */
+    if (!w || !w->model[0]) {
+        if (was_open) lab_give_back_memory(); /* (the monitor is left) */
+        return;
+    }
+    build_nodes(v, v->app, theme_of(v));
     show_way(v, job);
     lab_str(v->hero.title, "text", v->wanted.model);
     lab_str(v->hero.facts, "text", "");
@@ -267,4 +343,11 @@ void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *
     lab_detach(v->known);
     lab_place(v->content, v->loading, NULL, v->wanted.model[0] != '\0');
     say(v, "", theme_of(v)->text_muted);
+    free_early(v);
+    v->early = w ? early_plan(v->app->status, &v->wanted, job) : NULL;
+    if (v->early) { /* at once, and the rest as it comes */
+        lab_detach(v->loading);
+        show_all(v, v->early);
+        lab_place(v->content, v->known, NULL, 1);
+    }
 }

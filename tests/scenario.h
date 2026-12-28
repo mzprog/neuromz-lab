@@ -64,6 +64,8 @@ void copy_first_job_as_stage(int number, const char *batch, int k, int n, const 
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
 /* a port that takes connections and says nothing */
 void open_silent_port(void);
+/* a port of this test where nothing listens (it listened there, and stopped): a server that cannot be reached */
+int closed_port(void);
 /* the client configuration: the profile `gpu`, on this port and with this login, by default; and this computer */
 void write_profile(int port, const char *login);
 

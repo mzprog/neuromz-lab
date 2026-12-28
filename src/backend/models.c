@@ -86,6 +86,7 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
 
 void lab_model_free(lab_model *m) {
     if (!m) return;
+    free(m->structure);
     free(m->facts);
     free(m->layers);
     free(m->settings);
@@ -102,7 +103,8 @@ lab_model *lab_model_copy(const lab_model *m) {
     c->settings = lab_copy_of(m->settings, m->setting_count * sizeof *m->settings);
     c->versions = lab_copy_of(m->versions, m->version_count * sizeof *m->versions);
     c->jobs = lab_copy_of(m->jobs, m->job_count * sizeof *m->jobs);
-    if (c->facts && c->layers && c->settings && c->versions && c->jobs) return c;
+    c->structure = m->structure ? lab_copy_of(m->structure, m->structure_size) : NULL;
+    if (c->facts && c->layers && c->settings && c->versions && c->jobs && !c->structure == !m->structure) return c;
     lab_model_free(c);
     return NULL;
 }
@@ -122,6 +124,11 @@ static int read_structure(lab_server *v, lab_model *m, nmzp_error *e) {
     failed = lab_request_download(v, &r, &head, nmzp_write_to_buf, &data, e);
     nmzp_val_free(head);
     if (!failed && lab_structure_read(data.data, data.len, m, why, sizeof why)) failed = lab_refuse(e, why);
+    if (!failed && v->keep_structure) { /* (the model's for a dialog: it keeps it) */
+        m->structure = data.data;
+        m->structure_size = data.len;
+        nmzp_buf_init(&data);
+    }
     nmzp_buf_free(&data);
     return failed;
 }
@@ -208,7 +215,7 @@ static int find_loss(lab_server *v, lab_stored *x, const lab_model *before, nmzp
         x->val = was->val;
         return 0;
     }
-    if (lab_server_ask_job(v, x->made_by, 0, &item, e)) return v->client.connected ? 0 : -1;
+    if (lab_server_ask_job(v, x->made_by, 0, &item, e)) return lab_server_is_connected(v) ? 0 : -1;
     lab_read_job(item, &j);
     take_loss(x, &j);
     nmzp_val_free(item);

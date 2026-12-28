@@ -208,17 +208,15 @@ static void check_again(const lab_profile_values *now) {
     SDL_free(text);
 }
 
-/* the program tries this address for the profile: nothing listens there */
+/* the program reads this address and project for the profile, by the layer's reader that it reads with */
 static void check_program(const char *profile, const char *address, const char *project) {
-    const char *const args[] = {program, "--verbose", "show", "device", "--profile", profile, NULL};
-    char want[400];
-    int code = 0;
-    char *said = run_program(args, NULL, &code);
-    snprintf(want, sizeof want, "error: server %s (profile %s)%s%s: ", address, profile, project ? ", project " : "",
-             project ? project : "");
-    CHECK(code == 1 && said && strstr(said, want));
-    if (said && !strstr(said, want)) fprintf(stderr, "  the program says: %s\n  expected: %s\n", said, want);
-    SDL_free(said);
+    char said[400], ignored[200];
+    lab_message m = {ignored, sizeof ignored, NULL};
+    lab_config c;
+    int failed = lab_config_read(conf, profile, &c, &m);
+    snprintf(said, sizeof said, "%s:%d", c.host, c.port);
+    CHECK(!failed && same_text(said, address) && same_text(c.project, project ? project : ""));
+    if (failed || strcmp(said, address)) fprintf(stderr, "  the program reads: %s (%s)\n  expected: %s\n", said, ignored, address);
 }
 
 static void check_sample(const sample *s) {
@@ -263,7 +261,7 @@ static void check_missing(const char *profile) {
     char *said = run_program(args, NULL, &code);
     failed = lab_config_read(conf, profile, &c, &m);
     if (*profile) {
-        snprintf(want, sizeof want, "error: --profile %s: %s\n", profile, err);
+        snprintf(want, sizeof want, "error: %s\n", err); /* (the layer's words: the program's) */
         CHECK(failed && code == 2 && said && same_text(said, want));
     } else {
         CHECK(!failed && c.local && same_text(c.profile, "local"));

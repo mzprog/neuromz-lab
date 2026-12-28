@@ -2,6 +2,7 @@
  * program with that command line. */
 #include "layer.h"
 
+#include "backend.h"
 #include "guard.h"
 
 #include <SDL3/SDL.h>
@@ -90,6 +91,78 @@ static const char *on_getenv(void *user, const char *name) {
 
 lab_guard_fn lab_guard;
 
+static int on_connect(void *user, const char *host, int port) {
+    running *r = user;
+    if (lab_guard) /* (the tests': it ends the program when it refuses) */
+        lab_guard(r->login->config ? r->login->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), host,
+                  port);
+    return 0;
+}
+
+/* ------------------------------------------------------------- a reader */
+
+struct lab_reader {
+    nmzc_ctx *ctx;
+    int has_config;
+    char config[1100];
+};
+
+static const char *reader_getenv(void *user, const char *name) {
+    const lab_reader *r = user;
+    if (r->has_config && !strcmp(name, "NEUROMZ_CLIENT_CONFIG")) return r->config;
+    return SDL_getenv(name);
+}
+
+static void reader_write(void *user, int stream, const char *text, size_t n) {
+    (void)user, (void)stream, (void)text, (void)n;
+}
+
+static int reader_secret(void *user, const char *prompt, char *out, size_t n) {
+    (void)user, (void)prompt, (void)out, (void)n;
+    return -1; /* (Lab asks in a dialog of its own, and gives the layer what was typed) */
+}
+
+static int reader_connect(void *user, const char *host, int port) {
+    const lab_reader *r = user;
+    if (lab_guard) lab_guard(r->has_config ? r->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), host, port);
+    return 0;
+}
+
+lab_reader *lab_reader_open(const char *config) {
+    lab_reader *r = calloc(1, sizeof *r);
+    nmzc_callbacks cb;
+    nmzc_options o;
+    if (!r) return NULL;
+    if (config) {
+        r->has_config = 1;
+        snprintf(r->config, sizeof r->config, "%s", config);
+    }
+    if (lab_guard) lab_guard(r->has_config ? r->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL, 0);
+    memset(&cb, 0, sizeof cb);
+    cb.user = r;
+    cb.write = reader_write;
+    cb.read_secret = reader_secret;
+    cb.getenv = reader_getenv;
+    cb.connect = reader_connect;
+    memset(&o, 0, sizeof o);
+    o.program = "neuromz-lab";
+    o.program_version = LAB_VERSION;
+    o.no_run_object = 1; /* (it lives as long as a profile is used) */
+    o.reply_timeout_ms = LAB_TIMEOUT_S * 1000; /* (Lab's default; client.conf's reply_timeout_ms, as for the program) */
+    r->ctx = nmzc_create(&cb, &o);
+    if (r->ctx) return r;
+    free(r);
+    return NULL;
+}
+
+nmzc_ctx *lab_reader_ctx(const lab_reader *r) { return r->ctx; }
+
+void lab_reader_close(lab_reader *r) {
+    if (!r) return;
+    nmzc_destroy(r->ctx);
+    free(r);
+}
+
 /* the first line of the messages that is an error, without "error: " */
 static void first_error(const lab_text *err, char *out, size_t n) {
     const char *at = lab_text_of(err), *line = strstr(at, "error: ");
@@ -157,15 +230,15 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
     cb.read_line = on_line;
     cb.read_secret = on_secret;
     cb.getenv = on_getenv;
+    cb.connect = on_connect;
     memset(&o, 0, sizeof o);
     o.program = "neuromz-lab";
     o.program_version = LAB_VERSION;
     o.progress = 1;
     o.stdin_terminal = calls && calls->interactive;
     o.stop_name = ""; /* ("Stopped ...": Lab has a button, and no Ctrl-C) */
-    o.password_in_config = 1; /* (Lab keeps one there when the user says so) */
     if (lab_guard) /* (the tests': before the layer reads the configuration) */
-        lab_guard(l->config ? l->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL);
+        lab_guard(l->config ? l->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL, 0);
     words = calloc((size_t)argc + 10, sizeof *words);
     ctx = words ? nmzc_create(&cb, &o) : NULL;
     if (!ctx) {

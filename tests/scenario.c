@@ -79,6 +79,7 @@ void start_server(test_server *v) {
         SDL_Delay(20);
     }
     CHECK(v->port > 0 && v->port != NMZP_DEFAULT_PORT);
+    if (v->port > 0) allow_port(v->port);
 }
 
 void stop_server(test_server *v) {
@@ -97,6 +98,7 @@ void as_admin(const test_server *v, const char *op, const char *const *args, con
     int failed;
     CHECK(c != NULL);
     if (!c) return;
+    check_connect(HOST, v->port);
     nmzp_client_init(c, HOST, v->port, NULL);
     nmzp_client_login(c, "boss", PASSWORD);
     nmzp_buf_init(&b);
@@ -214,6 +216,18 @@ void open_silent_port(void) {
     char err[200];
     listener = nmzp_listen(HOST, 0, 1, &silent_port, err, sizeof err);
     CHECK(listener != NMZP_NO_SOCKET);
+    if (listener != NMZP_NO_SOCKET) allow_port(silent_port);
+}
+
+int closed_port(void) {
+    char err[200];
+    int port = 0;
+    nmzp_socket s = nmzp_listen(HOST, 0, 1, &port, err, sizeof err);
+    CHECK(s != NMZP_NO_SOCKET);
+    if (s == NMZP_NO_SOCKET) return 1;
+    nmzp_close(s);
+    allow_port(port);
+    return port;
 }
 
 /* What comes from one socket, to the other; a piece takes each_ms, and a full one full_ms more. 0 = one of them is
@@ -229,7 +243,9 @@ static int pass_on(nmzp_socket from, nmzp_socket to, int each_ms, int full_ms) {
 /* one connection to the server `gpu`, by a slow way */
 static int SDLCALL relay(void *user) {
     char err[200];
-    nmzp_socket *client = user, server = nmzp_connect(HOST, gpu.port, PORT_WAIT_MS, err, sizeof err);
+    nmzp_socket *client = user, server;
+    check_connect(HOST, gpu.port);
+    server = nmzp_connect(HOST, gpu.port, PORT_WAIT_MS, err, sizeof err);
     while (pass_on(*client, server, 0, upload_ms) && pass_on(server, *client, SLOW_MS, 0)) {
     }
     nmzp_close(*client);
@@ -478,6 +494,7 @@ int run_scenario(int argc, char **argv, const scenario *all, size_t n) {
         return 2;
     }
     server_program = argv[2];
+    guard_server_program(server_program);
     cli_program = argv[3];
     dir = argv[4];
     in_dir(conf, sizeof conf, "client.conf");

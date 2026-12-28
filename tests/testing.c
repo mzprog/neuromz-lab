@@ -5,6 +5,10 @@
 #include "testing.h"
 
 #include "backend/guard.h"
+#include "backend/layer.h"
+
+#include <neuromz_client.h>
+#include <nmzp.h>
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -19,17 +23,18 @@
 #endif
 
 /* ----------------------------------------------------------------- the guard */
-/* No test may reach the user's own client configuration, or a server that no test may reach (the production server:
- * LAB_TEST_FORBIDDEN_HOSTS, CMake's). Before main() a test program refuses to start unless NEUROMZ_CLIENT_CONFIG and
- * HOME are inside the temporary folder and that configuration names none of those hosts; while it runs, the variables
- * it sets, the files it writes, every command of the layer and every connection of Lab are watched the same way. A
- * refusal ends the program with exit code 2 and a line that begins "guard: refuses". */
-
-#ifndef LAB_TEST_FORBIDDEN_HOSTS
-#error "LAB_TEST_FORBIDDEN_HOSTS: the hosts that no test may reach, separated by commas (CMakeLists.txt sets them)"
-#endif
+/* No test may reach the user's own client configuration, or a server that the test did not start itself. Before
+ * main() a test program refuses to start unless NEUROMZ_CLIENT_CONFIG and HOME are inside the temporary folder, and
+ * XDG_CONFIG_HOME (which Lab and the layer read first) is not set or is there too. While it runs, the variables it
+ * sets, every command of the layer, every connection (of the layer, and the tests' own) and every program it starts
+ * are watched: a connection may go only to this computer (127.0.0.1, ::1, localhost), on the port of a server that
+ * the test started (allow_port). A refusal ends the program with exit code 2 and a line that begins "guard: refuses". */
 
 static char temp_root[1100], own_home[1100], own_config[1200];
+static int *ports;           /* the ports of the servers that the test started, */
+static size_t port_count;    /* so many */
+static char **server_programs; /* the programs that are servers: they connect to none */
+static size_t server_program_count;
 
 static void refuse(const char *what, const char *format, ...) {
     va_list args;
@@ -40,6 +45,34 @@ static void refuse(const char *what, const char *format, ...) {
     fprintf(stderr, "\n");
     fflush(stderr);
     exit(2);
+}
+
+void allow_port(int port) {
+    int *more = realloc(ports, (port_count + 1) * sizeof *more);
+    if (!more) refuse("to go on", "there is no memory for the list of the test's servers");
+    ports = more;
+    ports[port_count++] = port;
+}
+
+void guard_server_program(const char *path) {
+    char **more = realloc(server_programs, (server_program_count + 1) * sizeof *more);
+    if (!more || !(more[server_program_count] = SDL_strdup(path)))
+        refuse("to go on", "there is no memory for the list of the server programs");
+    server_programs = more;
+    server_program_count++;
+}
+
+static int is_loopback(const char *host) {
+    return !SDL_strcasecmp(host, "127.0.0.1") || !SDL_strcasecmp(host, "localhost") || !strcmp(host, "::1") ||
+           !strcmp(host, "[::1]");
+}
+
+void check_connect(const char *host, int port) {
+    size_t i;
+    for (i = 0; i < port_count && ports[i] != port; i++) {
+    }
+    if (!host || !is_loopback(host) || i == port_count)
+        refuse("to connect", "%s port %d is not a server that this test started", host ? host : "(no host)", port);
 }
 
 #if !defined(_WIN32)
@@ -86,70 +119,48 @@ static int is_in(const char *path, const char *root) {
     return n && !strncmp(whole, root, n) && (!whole[n] || whole[n] == '/' || whole[n] == '\\');
 }
 
-/* a host no test may reach, as one is written (with its port or not); NULL: it is none */
-static const char *forbidden(const char *host) {
-    static char one[256];
-    const char *at = LAB_TEST_FORBIDDEN_HOSTS;
-    size_t n = strcspn(host, ":"), k;
-    if (host[0] == '[') n = strcspn(host, "]") + 1; /* ([::1]:port) */
-    while (*at) {
-        k = strcspn(at, ",");
-        if (k && k == n && !SDL_strncasecmp(at, host, n)) {
-            snprintf(one, sizeof one, "%.*s", (int)k, at);
-            return one;
+/* the server that a host as it is written names, with this port when it has none */
+static void check_written(const char *written, int port) {
+    char host[300];
+    int p = port;
+    const char *colon = written[0] == '[' ? strstr(written, "]:") : strchr(written, ':');
+    if (nmzp_parse_hostport(written, host, sizeof host, &p)) return; /* (the program refuses it: it connects nowhere) */
+    if (!colon || (written[0] != '[' && strchr(colon + 1, ':'))) p = port; /* (it names no port: an IPv6 address) */
+    if (p < 1 || p > 65535) return; /* (the program refuses it) */
+    check_connect(host, p);
+}
+
+/* The client programs that a test starts: the server they would reach, by --host, or by the profile that they use
+ * (--profile, or the default one) of the configuration at config. */
+static void check_program_server(const char *const *args, const char *config) {
+    char profile[200] = "";
+    size_t i;
+    for (i = 1; args[i]; i++) {
+        if (!strcmp(args[i], "--host") && args[i + 1]) {
+            check_written(args[i + 1], NMZP_DEFAULT_PORT);
+            return; /* (no profile then) */
         }
-        at += k + (at[k] == ',');
-    }
-    return NULL;
-}
-
-/* the first profile of a configuration's text with such a host: its name into profile, the host returned */
-static const char *forbidden_in(const char *text, char *profile, size_t n) {
-    const char *line = text;
-    snprintf(profile, n, "(above the profiles)");
-    while (line && *line) {
-        const char *end = line + strcspn(line, "\r\n"), *eq;
-        char key[64], value[300];
-        while (line < end && isspace((unsigned char)*line)) line++;
-        if (*line == '[' && memchr(line, ']', (size_t)(end - line)))
-            snprintf(profile, n, "%.*s", (int)(strchr(line, ']') - line - 1), line + 1);
-        else if ((eq = memchr(line, '=', (size_t)(end - line))) != NULL) {
-            const char *v = eq + 1;
-            size_t kn = (size_t)(eq - line), vn;
-            while (kn && isspace((unsigned char)line[kn - 1])) kn--;
-            while (v < end && isspace((unsigned char)*v)) v++;
-            vn = (size_t)(end - v);
-            while (vn && isspace((unsigned char)v[vn - 1])) vn--;
-            snprintf(key, sizeof key, "%.*s", (int)kn, line);
-            snprintf(value, sizeof value, "%.*s", (int)vn, v);
-            if (!strcmp(key, "host") && forbidden(value)) return forbidden(value);
+        if (!strncmp(args[i], "--host=", 7)) {
+            check_written(args[i] + 7, NMZP_DEFAULT_PORT);
+            return;
         }
-        line = *end ? end + 1 : end;
+        if (!strcmp(args[i], "--profile") && args[i + 1]) snprintf(profile, sizeof profile, "%s", args[i + 1]);
+        if (!strncmp(args[i], "--profile=", 10)) snprintf(profile, sizeof profile, "%s", args[i] + 10);
     }
-    return NULL;
+    { /* the profile, read by the layer's reader, as the program reads it: one that it refuses connects nowhere */
+        lab_reader *r = lab_reader_open(config);
+        nmzc_profile p;
+        char ignored[1200];
+        int line, failed = !r || nmzc_profile_read(lab_reader_ctx(r), profile, &p, ignored, sizeof ignored, &line);
+        lab_reader_close(r);
+        if (!failed && !p.local) check_connect(p.host, p.port);
+        memset(&p, 0, sizeof p);
+    }
 }
 
-static void check_file(const char *what, const char *config) {
-    char profile[200], *text;
-    const char *host;
-    FILE *f = config && config[0] ? fopen(config, "rb") : NULL;
-    long size;
-    if (!f) return;
-    if (fseek(f, 0, SEEK_END) || (size = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) || !(text = calloc(1, (size_t)size + 1))) {
-        fclose(f);
-        refuse(what, "%s cannot be read to check it", config);
-        return;
-    }
-    if (fread(text, 1, (size_t)size, f) != (size_t)size) size = -1;
-    fclose(f);
-    host = size < 0 ? NULL : forbidden_in(text, profile, sizeof profile);
-    free(text);
-    if (size < 0) refuse(what, "%s cannot be read to check it", config);
-    if (host) refuse(what, "the profile %s of %s is on %s, which no test may reach", profile, config, host);
-}
-
-/* a configuration and a home folder that a test may use: never the user's own */
-static void check_paths(const char *what, const char *config, const char *home) {
+/* a configuration, a home folder and XDG_CONFIG_HOME that a test may use: never the user's own; the variable not
+ * set, or in the temporary folder */
+static void check_paths(const char *what, const char *config, const char *home, const char *xdg) {
     char whole[1100];
     if (config && config[0] && own_config[0] && is_in(config, own_config))
         refuse(what, "%s is the user's own client configuration", config);
@@ -158,19 +169,13 @@ static void check_paths(const char *what, const char *config, const char *home) 
         if (!strcmp(whole, own_home) || is_in(own_config, whole))
             refuse(what, "HOME (%s) is the user's own home folder", home);
     }
-    if (!config || !config[0]) { /* (then the one in the home folder) */
-        char inside[1200];
-        snprintf(inside, sizeof inside, "%s/.config/neuromz/client.conf", home && home[0] ? home : ".");
-        check_file(what, inside);
-    } else {
-        check_file(what, config);
-    }
+    if (xdg && xdg[0] && !is_in(xdg, temp_root))
+        refuse(what, "XDG_CONFIG_HOME (%s) is not inside the temporary folder %s", xdg, temp_root);
 }
 
-static void watch(const char *config, const char *home, const char *host) {
-    const char *bad = host ? forbidden(host) : NULL;
-    if (bad) refuse("to connect", "%s is a host that no test may reach", bad);
-    check_paths("the command", config, home);
+static void watch(const char *config, const char *home, const char *host, int port) {
+    check_paths("the command", config, home, SDL_getenv("XDG_CONFIG_HOME"));
+    if (host) check_connect(host, port);
 }
 
 static void temp_folder(void) {
@@ -198,7 +203,7 @@ static void guard_at_start(void) {
         refuse("to start", "NEUROMZ_CLIENT_CONFIG (%s) is not inside the temporary folder %s", config, temp_root);
     if (!home || !home[0]) refuse("to start", "HOME is not set: it must be a folder in %s", temp_root);
     if (!is_in(home, temp_root)) refuse("to start", "HOME (%s) is not inside the temporary folder %s", home, temp_root);
-    check_paths("to start", config, home);
+    check_paths("to start", config, home, getenv("XDG_CONFIG_HOME"));
     lab_guard = watch;
 }
 
@@ -344,9 +349,6 @@ void close_window(void) {
 /* ----------------------------------------------------- files and programs */
 
 int write_private(const char *path, const char *text) {
-    char profile[200];
-    const char *host = forbidden_in(text, profile, sizeof profile);
-    if (host) refuse("to write", "%s: the profile %s is on %s, which no test may reach", path, profile, host);
     if (!SDL_SaveFile(path, text, strlen(text))) return -1;
 #if !defined(_WIN32)
     if (chmod(path, 0600)) return -1;
@@ -356,15 +358,27 @@ int write_private(const char *path, const char *text) {
 
 void set_variable(const char *name, const char *value) {
     SDL_Environment *env = SDL_GetEnvironment();
-    if (value && !strcmp(name, "NEUROMZ_CLIENT_CONFIG")) check_paths("to set it", value, SDL_getenv("HOME"));
-    if (value && !strcmp(name, "HOME")) check_paths("to set it", SDL_getenv("NEUROMZ_CLIENT_CONFIG"), value);
+    if (value && !strcmp(name, "NEUROMZ_CLIENT_CONFIG"))
+        check_paths("to set it", value, SDL_getenv("HOME"), SDL_getenv("XDG_CONFIG_HOME"));
+    if (value && !strcmp(name, "HOME"))
+        check_paths("to set it", SDL_getenv("NEUROMZ_CLIENT_CONFIG"), value, SDL_getenv("XDG_CONFIG_HOME"));
+    if (value && !strcmp(name, "XDG_CONFIG_HOME"))
+        check_paths("to set it", SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), value);
     if (value) CHECK(SDL_SetEnvironmentVariable(env, name, value, true));
     else CHECK(SDL_UnsetEnvironmentVariable(env, name));
 }
 
 SDL_Process *start_program(const char *const *args, const char *input, int want_output) {
-    SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_PropertiesID p;
     SDL_Process *process;
+    const char *config = SDL_getenv("NEUROMZ_CLIENT_CONFIG");
+    size_t i;
+    /* (again: what the program will read, and the server it will reach) */
+    check_paths("to start a program", config, SDL_getenv("HOME"), SDL_getenv("XDG_CONFIG_HOME"));
+    for (i = 0; i < server_program_count && strcmp(server_programs[i], args[0]); i++) {
+    }
+    if (i == server_program_count) check_program_server(args, config);
+    p = SDL_CreateProperties();
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, SDL_GetEnvironment());
     SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,

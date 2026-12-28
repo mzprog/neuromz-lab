@@ -167,7 +167,7 @@ int lab_server_details(lab_server *v, const char *name, lab_details **out, nmzp_
              lab_server_list(v, name, 1, &d->models, &d->model_count, e) ||
              lab_server_list(v, name, 0, &d->datasets, &d->dataset_count, e) ||
              lab_server_list_jobs(v, name, &d->jobs, &d->job_count, e) || read_settings(v, d, e);
-    if (failed && e->code > 0 && v->client.connected) { /* the server is there, and says no */
+    if (failed && e->code > 0 && lab_server_is_connected(v)) { /* the server is there, and says no */
         lab_error_text(e, d->error, sizeof d->error);
         failed = 0;
     }

@@ -40,6 +40,12 @@ void close_window(void);
 
 /* ---------------------------------------------------- files and programs */
 
+/* The guard (testing.c): this port is a server's that the test started, and a connection to it on this computer may
+ * be made; a program at this path is a server, which connects to none; a connection that the test makes itself is
+ * refused (the program ends) unless it is to such a server. */
+void allow_port(int port);
+void guard_server_program(const char *path);
+void check_connect(const char *host, int port);
 /* write a text file that only its user may read; 0 = ok */
 int write_private(const char *path, const char *text);
 /* set (or with NULL unset) a variable, for this test and the programs it starts */

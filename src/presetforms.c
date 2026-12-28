@@ -76,13 +76,15 @@ static void restore(lab_form *f) {
 
 void lab_preset_restore_open(lab_presetforms *x) {
     static const lab_form_kind kind = {"Restore presets", "Restore", "Restoring…", check_nothing, restore, NULL};
-    static const char *names[66];
+    static const char **names; /* (the form keeps them while it is open: they stay, as the program's) */
     lab_form *f = &x->app->form;
-    size_t i;
+    size_t i, count = 0;
+    while (lab_presets_shipped(count)) count++;
+    free((void *)names);
+    names = calloc(count + 2, sizeof *names);
+    if (!names) return;
     names[0] = EVERY_ONE;
-    for (i = 0; i < sizeof names / sizeof *names - 2 && lab_shipped_presets[i].name; i++)
-        names[i + 1] = lab_shipped_presets[i].name;
-    names[i + 1] = NULL;
+    for (i = 0; i < count; i++) names[i + 1] = lab_presets_shipped(i);
     lab_form_begin(f, x->app, &kind, x);
     lab_form_say(f, "Writes the presets that come with NeuroMZ again: those that you deleted or changed are as they "
                     "were. Your own presets stay.");
@@ -102,13 +104,13 @@ static void on_answer(nodis_window *win, nodis_dialog_result result, void *user)
 }
 
 void lab_preset_ask_delete(lab_presetforms *x, const char *name) {
-    const lab_shipped_preset *all = lab_shipped_presets;
     char title[120];
+    size_t i = 0;
     snprintf(x->name, sizeof x->name, "%s", name);
-    while (all->name && strcmp(all->name, name)) all++;
+    while (lab_presets_shipped(i) && strcmp(lab_presets_shipped(i), name)) i++;
     snprintf(title, sizeof title, "Delete the preset %s?", x->name);
     lab_check(nodis_window_confirm(x->app->win, title,
-                                   all->name ? "It comes with NeuroMZ: \"Restore presets…\" writes it again. Models "
+                                   lab_presets_shipped(i) ? "It comes with NeuroMZ: \"Restore presets…\" writes it again. Models "
                                                "that were made from it stay."
                                              : "Models that were made from it stay. This cannot be undone.",
                                    "Delete", NULL, NODIS_CONFIRM_DANGER, on_answer, x));

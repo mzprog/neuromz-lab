@@ -37,7 +37,11 @@ typedef struct lab_model_target {
     int is_measured;         /* what follows is known, from the model's structure: */
     long long params;        /* its parameters now, */
     long long grow_params;   /* and what one more block adds; 0: it has none */
+    struct lab_model *measured; /* the model read for that (its structure: the library grows it); NULL */
 } lab_model_target;
+
+/* Free what the last dialog kept. */
+void lab_model_target_free(lab_model_target *x);
 
 /* Open the dialog of an action that asks for something: copy, grow, rename, reinit, download. */
 void lab_model_form_open(lab_model_target *x, lab_model_action a);

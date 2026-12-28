@@ -423,7 +423,14 @@ static void check_job_columns(void) {
     check_columns(&app->jobs.batch_items.table);
     check_columns(&app->jobs.one.ranks);
     check_columns(&app->jobs.one.epoch_rows);
-    check_columns(&app->jobs.plan.stages);
+    { /* (a plan's view is made when one is open, and freed when it is left) */
+        lab_jobs_wanted w;
+        memset(&w, 0, sizeof w);
+        snprintf(w.model, sizeof w.model, "%s", LONG_MODEL);
+        lab_plan_view_open(&app->jobs.plan, &w, "");
+        check_columns(&app->jobs.plan.stages);
+        lab_plan_view_open(&app->jobs.plan, NULL, "");
+    }
     lab_focus(app->jobs.prune);
     press(SDLK_RETURN);
 }
@@ -760,7 +767,7 @@ static void with_silent_long(void) {
     write_long(silent_port, "");
 }
 static void with_broken(void) { write_long(1, "token and more of it\n"); }
-static void with_nobody(void) { write_long(1, ""); }
+static void with_nobody(void) { write_long(closed_port(), ""); }
 static void with_user(void) {
     with_server();
     write_profile(gpu.port, "user = boss");

@@ -3,6 +3,7 @@
 #ifndef LAB_CONFFILE_H
 #define LAB_CONFFILE_H
 
+#include <neuromz_client.h>
 #include <stddef.h>
 
 /* where a function writes what went wrong */
@@ -19,14 +20,17 @@ typedef struct lab_message {
     lab_fault *fault; /* NULL: not wanted */
 } lab_message;
 
-/* a file being read, line by line; a line longer than the buffer comes in pieces, as with fgets */
+/* a file being read, line by line, by the layer's reader (nmzc_conf_line_next): a line longer than the buffer comes in
+ * pieces, as with fgets */
 typedef struct lab_conffile {
     const char *path, *text;
     size_t at, next;  /* in the text: the line read last begins at `at` and ends at `next` (with its "\n") */
     int number;       /* of that line, from 1 */
     char section[64]; /* it is in this one; "": above the profiles */
-    char *key, *value; /* in line */
-    char line[1024];
+    char *key, *value; /* in the layer's line */
+    char *line;        /* the line, as it is cut */
+    nmzc_conf_line read; /* (the layer's) */
+    int kind;
 } lab_conffile;
 
 typedef enum lab_conf_item {

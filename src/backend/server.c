@@ -2,7 +2,7 @@
 #include "server.h"
 
 #include "backend.h"
-#include "guard.h"
+#include "layer.h"
 
 #include <SDL3/SDL.h>
 
@@ -11,21 +11,71 @@
 #include <stdlib.h>
 #include <string.h>
 
-void lab_server_init(lab_server *v, const lab_config *c) {
+/* the layer's context on the profile, started without a command: `neuromz --quiet --profile P`, or with the values */
+static int start(lab_server *v, const lab_config *c, int unsaved) {
+    char host[300], *argv[12];
+    int argc = 0, shell = 0;
     memset(v, 0, sizeof *v);
-    nmzp_client_init(&v->client, c->host, c->port, c->token);
-    if (c->user[0]) nmzp_client_login(&v->client, c->user, c->password);
-    snprintf(v->client.name, sizeof v->client.name, "neuromz-lab");
-    snprintf(v->client.version, sizeof v->client.version, "%s", LAB_VERSION);
-    v->client.timeout_ms = v->client.connect_timeout_ms = LAB_TIMEOUT_S * 1000;
     snprintf(v->project, sizeof v->project, "%s", c->project);
+    v->reader = lab_reader_open(NULL);
+    if (!v->reader) return -1;
+    argv[argc++] = (char *)"neuromz";
+    argv[argc++] = (char *)"--quiet";
+    if (unsaved) {
+        snprintf(host, sizeof host, strchr(c->host, ':') ? "[%s]:%d" : "%s:%d", c->host, c->port);
+        argv[argc++] = (char *)"--host";
+        argv[argc++] = host;
+        if (c->user[0]) {
+            argv[argc++] = (char *)"--user";
+            argv[argc++] = (char *)c->user;
+        } else if (c->token[0]) {
+            argv[argc++] = (char *)"--token";
+            argv[argc++] = (char *)c->token;
+        }
+    } else {
+        argv[argc++] = (char *)"--profile";
+        argv[argc++] = (char *)c->profile;
+    }
+    if (c->project[0]) {
+        argv[argc++] = (char *)"--project";
+        argv[argc++] = (char *)c->project;
+    }
+    argv[argc] = NULL;
+    if (c->password[0]) nmzc_set_password(lab_reader_ctx(v->reader), c->password);
+    if (nmzc_start(lab_reader_ctx(v->reader), argc, argv, &shell)) { /* (the configuration was read before: it is right) */
+        lab_reader_close(v->reader);
+        v->reader = NULL;
+        return -1;
+    }
+    return 0;
 }
+
+int lab_server_init(lab_server *v, const lab_config *c) { return start(v, c, 0); }
+int lab_server_init_unsaved(lab_server *v, const lab_config *c) { return start(v, c, 1); }
 
 void lab_server_renew(lab_server *v, const char *user, const char *password) {
-    nmzp_client_login(&v->client, user, password);
+    (void)user; /* (the profile's) */
+    if (!v->reader) return;
+    nmzc_set_password(lab_reader_ctx(v->reader), password);
+    nmzc_disconnect(lab_reader_ctx(v->reader)); /* (the next request signs in with it) */
 }
 
-void lab_server_close(lab_server *v) { nmzp_client_close(&v->client); }
+void lab_server_close(lab_server *v) {
+    if (v->reader) nmzc_finish(lab_reader_ctx(v->reader), 0);
+    lab_reader_close(v->reader);
+    v->reader = NULL;
+}
+
+int lab_server_is_connected(const lab_server *v) {
+    nmzc_link l;
+    if (!v->reader) return 0;
+    nmzc_link_get(lab_reader_ctx(v->reader), &l);
+    return l.connected;
+}
+
+int lab_server_has(lab_server *v, const char *capability) {
+    return v->reader && nmzc_has(lab_reader_ctx(v->reader), capability) == 1;
+}
 
 /* --------------------------------------------------------------- requests */
 
@@ -37,44 +87,77 @@ void lab_request_begin(lab_request *r, const char *op, const char *project) {
     if (project[0]) nmzp_mw_kstr(&r->w, "project", project);
 }
 
-/* "host:6769 closed the connection" without the port, which Lab shows only where the user sets it */
-static void hide_port(const nmzp_client *c, char *text) {
-    char address[sizeof c->host + 16], *at;
-    size_t n = (size_t)snprintf(address, sizeof address, "%s:%d", c->host, c->port), host = strlen(c->host);
-    for (; (at = strstr(text, address)) != NULL; text = at + host) memmove(at + host, at + n, strlen(at + n) + 1);
-}
-
-/* before a request is sent: whether there is a connection for it already */
-static int begin_send(lab_server *v, lab_request *r) {
-    if (!v->client.connected && lab_guard) /* (the tests': before it connects) */
-        lab_guard(SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), v->client.host);
-    if (!v->client.connected) /* its greeting and the login say them anew */
-        v->client.server[0] = v->client.auth_used[0] = '\0';
-    nmzp_mw_end_map(&r->w);
-    return v->client.connected;
-}
-
-/* after it: note why it failed, if it did */
-static int end_send(lab_server *v, lab_request *r, int failed, int connected, nmzp_error *e) {
-    nmzp_buf_free(&r->b);
-    if (failed) {
-        int greeted = !connected && v->client.server[0];
-        v->answered = e->code > 0 || greeted; /* (a server's errors have a code) */
-        v->needs_login = e->code <= 0 && greeted && !v->client.auth_used[0];
-        if (e->code <= 0) hide_port(&v->client, e->message); /* (what a server writes stays as it is) */
+/* "server HOST:PORT (profile P): cannot connect to HOST:PORT: why" as Lab says it: without the program's naming of the
+ * server before it, nor the port (the user sets those in the settings) */
+static void own_words(const lab_server *v, const char *said, char *out, size_t n) {
+    nmzc_session s;
+    char address[300], *at, *text;
+    const char *from = said;
+    size_t k, host;
+    nmzc_session_get(lab_reader_ctx(v->reader), &s);
+    if (!strncmp(said, "server ", 7)) { /* "server ADDRESS[ (profile P)][, user U][, project X]: " */
+        const char *past = said + 7 + strcspn(said + 7, " :"), *end;
+        if (*past == ':' && past[1] >= '0' && past[1] <= '9') past += 1 + strspn(past + 1, "0123456789"); /* (its port) */
+        if (*past == ' ' && past[1] == '(' && strchr(past, ')')) past = strchr(past, ')') + 1;
+        if ((end = strstr(past, ": ")) != NULL) from = end + 2;
     }
-    return failed ? -1 : 0;
+    snprintf(out, n, "%.*s", (int)(n - 1), from);
+    k = (size_t)snprintf(address, sizeof address, "%s:%d", s.host ? s.host : "", s.port);
+    host = s.host ? strlen(s.host) : 0;
+    for (text = out; host && (at = strstr(text, address)) != NULL; text = at + host)
+        memmove(at + host, at + k, strlen(at + k) + 1);
+}
+
+/* after a request (sent with a connection that was there, or not): why it failed, if it did */
+static int ended(lab_server *v, int was_connected, int rc, nmzp_error *e) {
+    nmzc_failure f;
+    nmzc_link l;
+    if (!rc) return 0;
+    nmzc_failure_get(lab_reader_ctx(v->reader), &f);
+    nmzc_link_get(lab_reader_ctx(v->reader), &l);
+    memset(e, 0, sizeof *e);
+    e->code = f.reached ? f.code : -1;
+    snprintf(e->name, sizeof e->name, "%.*s", (int)sizeof e->name - 1, f.name);
+    snprintf(e->job, sizeof e->job, "%.*s", (int)sizeof e->job - 1, f.job);
+    e->retry_after_s = f.retry_after_s;
+    if (f.reached) snprintf(e->message, sizeof e->message, "%s", f.server_message); /* (as the server wrote it) */
+    else own_words(v, f.message, e->message, sizeof e->message);
+    l.greeted = l.greeted && !was_connected; /* (one that was there greeted before, and is gone now) */
+    v->answered = f.reached || l.greeted;
+    v->needs_login = !f.reached && l.greeted && !l.auth[0];
+    return -1;
 }
 
 int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *e) {
-    int connected = begin_send(v, r);
-    return end_send(v, r, nmzp_call(&v->client, &r->b, out, e), connected, e);
+    nmzp_val *answer = NULL;
+    int rc;
+    nmzp_mw_end_map(&r->w);
+    int was = lab_server_is_connected(v);
+    rc = v->reader ? nmzc_ask(lab_reader_ctx(v->reader), r->b.data, r->b.len, &answer) : -1;
+    nmzp_buf_free(&r->b);
+    if (!v->reader) return lab_no_memory(e);
+    if (out) *out = answer;
+    else nmzp_val_free(answer);
+    return ended(v, was, rc, e);
+}
+
+int lab_server_plan_jobs(lab_server *v, const char *project, const char *model, const char *batch_in, char *batch,
+                         size_t n, nmzp_val **jobs, nmzp_error *e) {
+    int was = lab_server_is_connected(v);
+    int rc = v->reader ? nmzc_plan(lab_reader_ctx(v->reader), project, model, batch_in, batch, n, jobs) : -1;
+    if (!v->reader) return lab_no_memory(e);
+    return ended(v, was, rc, e);
 }
 
 int lab_request_download(lab_server *v, lab_request *r, nmzp_val **head, nmzp_write_fn write, void *user,
                          nmzp_error *e) {
-    int connected = begin_send(v, r);
-    return end_send(v, r, nmzp_call_download(&v->client, &r->b, head, write, user, e), connected, e);
+    int rc;
+    nmzp_mw_end_map(&r->w);
+    int was = lab_server_is_connected(v);
+    rc = v->reader ? nmzc_ask_download(lab_reader_ctx(v->reader), r->b.data, r->b.len, head, write, user) : -1;
+    nmzp_buf_free(&r->b);
+    if (!v->reader) return lab_no_memory(e);
+    return ended(v, was, rc, e);
 }
 
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n) {
@@ -106,21 +189,21 @@ int lab_refuse(nmzp_error *e, const char *text) {
 int lab_no_memory(nmzp_error *e) { return lab_refuse(e, "out of memory"); }
 
 int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n) {
-    if (!v->client.connected) return -1;
+    if (!lab_server_is_connected(v)) return -1;
     lab_error_text(e, error, n);
     return 0;
 }
 
 int lab_server_connect(lab_server *v, nmzp_error *e) {
     lab_request r;
-    if (v->client.connected) return 0;
+    if (lab_server_is_connected(v)) return 0;
     lab_request_begin(&r, "server.info", "");
     return lab_request_send(v, &r, NULL, e);
 }
 
 int lab_server_can(lab_server *v, const char *capability, nmzp_error *e) {
     if (lab_server_connect(v, e)) return -1;
-    return nmzp_client_has(&v->client, capability) ? 0 : lab_refuse(e, "The server is too old for this: it needs a "
+    return lab_server_has(v, capability) ? 0 : lab_refuse(e, "The server is too old for this: it needs a "
                                                                        "newer neuromz-server");
 }
 
@@ -225,7 +308,7 @@ static int read_quota(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
     s->quota_mb = -1;
-    if (!nmzp_client_has(&v->client, "storage")) return 0;
+    if (!lab_server_has(v, "storage")) return 0;
     lab_request_begin(&r, "storage.usage", v->project);
     if (lab_request_send(v, &r, &a, e)) return -1;
     nmzp_get_int(a, "quota_mb", &s->quota_mb);

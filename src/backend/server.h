@@ -16,8 +16,10 @@ typedef struct lab_pace {
     int stages;
 } lab_pace;
 
+typedef struct lab_reader lab_reader;
 typedef struct lab_server {
-    nmzp_client client;
+    lab_reader *reader; /* the command layer's context on the profile: its connection is this one */
+    int keep_structure; /* a model's structure that is read stays with it (lab_model's) */
     char project[65];  /* the profile's ("": the user's default) */
     int answered;      /* the last request that failed: the server was there, and said no or was refused itself */
     int needs_login;   /* ... and no login was sent: the server takes none that the profile has */
@@ -31,8 +33,16 @@ typedef struct lab_server {
 
 /* The user has another password now: sign in with this one when the connection is made anew. */
 void lab_server_renew(lab_server *v, const char *user, const char *password);
-/* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. */
-void lab_server_init(lab_server *v, const lab_config *c);
+/* Prepare the connection that the configuration describes, its password in it; nothing is sent yet. The command layer
+ * makes it as the neuromz program would: the profile of the file (or, for a profile that is not saved, its values as
+ * the command line's --host, --token, --user and --project). 0 = ok; -1 = no memory. */
+int lab_server_init(lab_server *v, const lab_config *c);
+/* the same, with the values of c whether the file has them or not */
+int lab_server_init_unsaved(lab_server *v, const lab_config *c);
+/* There is a connection now. */
+int lab_server_is_connected(const lab_server *v);
+/* The server has this capability (it is connected to for it). */
+int lab_server_has(lab_server *v, const char *capability);
 void lab_server_close(lab_server *v);
 
 /* These connect if need be. 0 = ok; -1 = *e says why not. */
@@ -61,8 +71,6 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
                      nmzp_error *e);
 /* All about a model that is a file of this computer; what is wrong with it is in its error. NULL: no memory. */
 lab_model *lab_model_of_file(const char *path, const char *name);
-void lab_model_free(lab_model *m);
-lab_model *lab_model_copy(const lab_model *m);
 
 /* Ask for the jobs and the batches of a project, or (is_everywhere) the jobs of all that the user sees: *out, to free,
  * as the next ones; an error of the server is in it, as above. */
@@ -73,10 +81,22 @@ lab_jobs *lab_jobs_copy(const lab_jobs *j);
 int lab_server_job(lab_server *v, const char *id, const lab_job_details *before, lab_job_details **out, nmzp_error *e);
 void lab_job_details_free(lab_job_details *d);
 lab_job_details *lab_job_details_copy(const lab_job_details *d);
+/* The jobs of a model's plan, as the neuromz program's `jobs wait MODEL` takes them (the layer's nmzc_plan), in a
+ * project ("": the profile's): *jobs, an array of them, to free; its batch into batch. */
+int lab_server_plan_jobs(lab_server *v, const char *project, const char *model, const char *batch_in, char *batch,
+                         size_t n, nmzp_val **jobs, nmzp_error *e);
 /* Ask for the plan of a model. `before` (or NULL) is what was known of it: it stays about the same jobs. */
 int lab_server_plan(lab_server *v, const lab_jobs_wanted *w, const lab_plan *before, lab_plan **out, nmzp_error *e);
 void lab_plan_free(lab_plan *p);
 lab_plan *lab_plan_copy(const lab_plan *p);
+/* For a status that follows one with the plan: only what changed since (lab_plan's is_change), and from now on all is
+ * as it was in that one (settle: the whole plan went with it). NULL: no memory. */
+lab_plan *lab_plan_change(lab_plan *p);
+void lab_plan_settle(lab_plan *p);
+/* The change into the plan it follows (which takes it over, and frees it); -1: it is not of that plan. */
+int lab_plan_apply(lab_plan *base, lab_plan *change);
+/* Two changes, one after the other, as the newer one (the older stays the caller's); -1: no memory. */
+int lab_plan_join(lab_plan *older, lab_plan *newer);
 /* Bring what the status has of these three up to date: the job, else the plan, else the list. It asks only about the
  * jobs that work, and about all when others work than before. */
 int lab_server_follow_jobs(lab_server *v, lab_status *s, nmzp_error *e);

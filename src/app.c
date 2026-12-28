@@ -3,6 +3,7 @@
 
 #include "assets.h"
 #include "ui.h"
+#include "backend/memory.h"
 
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_video.h>
@@ -215,12 +216,18 @@ void lab_app_free(lab_app *app) {
 }
 
 void lab_app_show(lab_app *app, lab_page page) {
+    /* What the Jobs page has open is freed when it is left: back on it, the list shows (as from the side menu) */
+    lab_page was = app->pages.current;
+    if (was == LAB_PAGE_JOBS && page != LAB_PAGE_JOBS) lab_jobs_page_leave(&app->jobs);
+    if (was == LAB_PAGE_TRAIN && page != LAB_PAGE_TRAIN) lab_train_leave(&app->train);
+    if (was == LAB_PAGE_RUN && page != LAB_PAGE_RUN) lab_run_leave(&app->run);
     lab_pages_show(&app->pages, page);
     lab_sidemenu_select(&app->sidemenu, nodis_window_theme(app->win), page);
     lab_app_follow(app);
     if (page == LAB_PAGE_NEW_MODEL) lab_newmodel_open(&app->new_model);
     if (page == LAB_PAGE_TRAIN) lab_train_open(&app->train);
     if (page == LAB_PAGE_RUN) lab_run_open(&app->run);
+    if (was != page) lab_give_back_memory(); /* (what the page left had made is freed) */
 }
 
 void lab_app_show_top(lab_app *app, lab_page page) {

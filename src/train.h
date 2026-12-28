@@ -57,6 +57,8 @@ void lab_train_free(lab_train *p);
 void lab_train_show(lab_train *p, const lab_status *s);
 /* The page comes to the front. */
 void lab_train_open(lab_train *p);
+/* The page is left: what it shows of the project is freed, and lab_train_open makes it again. */
+void lab_train_leave(lab_train *p);
 /* It is about this model now (NAME, NAME@LABEL, or the path of a file); "": the page is opened from the side menu, and
  * the model stays. */
 void lab_train_choose(lab_train *p, const char *model);
