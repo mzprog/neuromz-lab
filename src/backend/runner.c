@@ -438,7 +438,7 @@ static void take_result(const lab_running *r, const lab_ask *a, const lab_layer_
     out->is_stopped = stopped || (interrupted && interrupted->kind == 't');
     out->seed = has(step, "seed") ? strtoull(json_text(json_get(step, "seed")), NULL, 10)
                 : a->o.has_seed ? a->o.seed : USUAL_SEED;
-    snprintf(out->job, sizeof out->job, "%s", lab_layer_text(ran, "job")[0] ? lab_layer_text(ran, "job") : ran->followed);
+    snprintf(out->job, sizeof out->job, "%s", lab_layer_job(ran)[0] ? lab_layer_job(ran) : ran->followed);
     if (ran->detached && out->job[0]) { /* stopped while it waited for the job: that goes on */
         lab_text goes = {0};
         lab_text_say(&goes, "%sJob %s goes on, on the server: its page has the %s when it is done\n",

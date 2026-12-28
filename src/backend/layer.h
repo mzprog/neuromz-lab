@@ -74,5 +74,7 @@ int lab_layer_sent(const nmzc_progress *p, lab_sent *s);
 
 /* the text of a field of the step, or "" */
 const char *lab_layer_text(const lab_layer_ran *r, const char *key);
+/* the id of the step's job, or "": its "job" is the job object (`--detach`, 2.3.0) or the id (a job followed) */
+const char *lab_layer_job(const lab_layer_ran *r);
 
 #endif /* LAB_LAYER_H */

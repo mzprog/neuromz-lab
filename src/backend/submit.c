@@ -90,7 +90,7 @@ static void read_started(const lab_training *t, const lab_order *o, const lab_la
         }
         return;
     }
-    snprintf(out->first, sizeof out->first, "%s", lab_layer_text(r, "job"));
+    snprintf(out->first, sizeof out->first, "%s", lab_layer_job(r));
     snprintf(out->last, sizeof out->last, "%s", out->first);
     if (o->as)
         snprintf(out->plan, sizeof out->plan, "Model %s: a copy of %s, trained by job %s", o->as, t->model, out->first);
@@ -121,7 +121,7 @@ int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_c
         for (i = 0; i < t->command.count; i++) words[n++] = t->command.args[i];
         words[n++] = "--detach";
         failed = lab_layer_run_words(&l, c->project, t->model, n, words, calls, &r);
-        if (failed && lab_layer_text(&r, "job")[0] && !strcmp(lab_layer_text(&r, "state"), "failed"))
+        if (failed && lab_layer_job(&r)[0] && !strcmp(lab_layer_text(&r, "state"), "failed"))
             failed = 0; /* the job was made and failed as it prepared: its page tells why, as for one that fails later */
         if (failed) {
             snprintf(err, errn, "%s", r.error);

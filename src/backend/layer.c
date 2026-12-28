@@ -261,3 +261,8 @@ void lab_layer_ran_free(lab_layer_ran *r) {
 }
 
 const char *lab_layer_text(const lab_layer_ran *r, const char *key) { return json_text(json_get(r->step, key)); }
+
+const char *lab_layer_job(const lab_layer_ran *r) {
+    const json *j = json_get(r->step, "job");
+    return json_get(j, "id") ? json_text(json_get(j, "id")) : json_text(j);
+}

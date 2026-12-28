@@ -586,14 +586,21 @@ static void at_stopped(void) {
     SDL_SetClipboardText("");
     activate(button_of(last()->card.head, "Copy"), SDLK_RETURN);
 }
-/* What it wrote until then is copied, and that it was stopped. */
+/* What it wrote until then is copied (the step's text: without the line the stop added), and that it was
+ * stopped. */
 static void at_stopped_json(void) {
     char *text = SDL_GetClipboardText();
     json *all = json_read(text);
     const json *one = json_at(all, 0);
+    const char *all_out = lab_text_of(&last()->written), *said = json_text(json_get(one, "output")), *at, *seg;
+    const char *stop = NULL;
     CHECK(one && json_get(one, "stopped") && json_get(one, "stopped")->kind == 't');
     CHECK(!strcmp(json_text(json_get(one, "input")), "The rain"));
-    CHECK(!strncmp(lab_text_of(&last()->written) + 8, json_text(json_get(one, "output")), last()->written.n - 9));
+    /* the last "Stopped" line, in all of the text (a model's text may have a NUL: not where a string ends) */
+    for (seg = all_out; seg < all_out + last()->written.n; seg += strlen(seg) + 1)
+        for (at = seg; (at = strstr(at, "\nStopped")) != NULL; at++) stop = at;
+    CHECK(stop && stop > all_out + 8 && !strncmp(all_out + 8, said, (size_t)(stop - all_out - 8)) &&
+          !said[stop - all_out - 8]);
     json_free(all);
     SDL_free(text);
     close_window();
