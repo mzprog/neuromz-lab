@@ -113,6 +113,15 @@ static const lab_item_action token_actions[] = {
     {0},
 };
 
+/* as `project use` and `project delete` (without --force: one that holds something stays, and the server says so) */
+static const lab_item_action project_actions[] = {
+    {LAB_CHANGE_USE, "Use", 0, 0, NULL, NULL, NULL, "the current project now", NULL},
+    {LAB_CHANGE_DELETE, "Delete…", 1, 1, "Delete %s?", "Delete",
+     "One that holds models or datasets stays: open it to delete it with all that is in it." NEVER_BACK, "deleted",
+     NULL},
+    {0},
+};
+
 static const lab_item_action no_actions[] = {{0}};
 
 const lab_item_action *lab_item_actions(lab_item_kind kind) {
@@ -121,20 +130,20 @@ const lab_item_action *lab_item_actions(lab_item_kind kind) {
         [LAB_ITEMS_CURRENT] = current_actions, [LAB_ITEMS_VERSIONS] = version_actions,
         [LAB_ITEMS_QUEUE] = job_actions, [LAB_ITEMS_JOB] = job_actions,
         [LAB_ITEMS_BATCHES] = batch_actions, [LAB_ITEMS_USERS] = user_actions, [LAB_ITEMS_TOKENS] = token_actions,
-        [LAB_ITEMS_KEPT] = no_actions,
+        [LAB_ITEMS_KEPT] = no_actions, [LAB_ITEMS_PROJECTS] = project_actions,
     };
     return all[kind];
 }
 
-static int deletes(const lab_item_action *a) {
-    return a->change == LAB_CHANGE_DELETE_MODEL || a->change == LAB_CHANGE_DELETE_LATEST ||
+int lab_item_deletes(const lab_item_action *a) {
+    return a->change == LAB_CHANGE_DELETE || a->change == LAB_CHANGE_DELETE_MODEL || a->change == LAB_CHANGE_DELETE_LATEST ||
            a->change == LAB_CHANGE_DELETE_DATASET || a->change == LAB_CHANGE_DELETE_JOB ||
            a->change == LAB_CHANGE_DELETE_BATCH || a->change == LAB_CHANGE_DELETE_USER ||
            a->change == LAB_CHANGE_DELETE_TOKEN;
 }
 
 nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a) {
-    return deletes(a) ? lab_danger_button(parent, a->text) : lab_quiet_button(parent, a->text);
+    return lab_item_deletes(a) ? lab_danger_button(parent, a->text) : lab_quiet_button(parent, a->text);
 }
 
 /* ------------------------------------------------------- what may be done */
@@ -200,6 +209,8 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
     case LAB_CHANGE_RESUME:
     case LAB_CHANGE_MOVE:
         return lab_may_steer(s, lab_item_role(d, x->kind, i), d->jobs[i].owner) && job_fits(&d->jobs[i], a->change);
+    case LAB_CHANGE_USE: return strcmp(d->projects[i].name, s->role_project) != 0;
+    case LAB_CHANGE_DELETE: return lab_may_delete_project(s, d->projects[i].role, d->projects[i].name);
     case LAB_CHANGE_PASSWORD: return lab_may_set_password(s, d->users[i].name);
     case LAB_CHANGE_DELETE_USER: return s->is_admin && !(d->users[i].is_admin && count_admins(d) == 1);
     case LAB_CHANGE_DELETE_TOKEN: return s->is_admin || !strcmp(d->tokens[i].user, s->user);
@@ -266,6 +277,7 @@ static void finish(lab_items *x) {
     if (is_one) snprintf(text, sizeof text, "%s is %s", x->tasks[0].name, x->doing->done);
     else if (!x->failed) snprintf(text, sizeof text, "%s %s are %s", all, word_for(x, done), x->doing->done);
     else snprintf(text, sizeof text, "%s of %s %s are %s", some, all, word_for(x, 2), x->doing->done);
+    lab_detach(x->busy);
     if (lab_changer_end(x->changer, is_one ? x->tasks[0].error : x->failed ? text : NULL, text)) {
         for (i = 0; i < x->task_count; i++)
             if (!x->tasks[i].error) lab_names_set(&x->table.selected, x->tasks[i].name, 0);
@@ -302,6 +314,8 @@ static void run(void *user) {
     lab_format_count((long long)x->task_count, count, sizeof count);
     if (x->task_count == 1) snprintf(text, sizeof text, "Working on %s…", x->tasks[0].name);
     else snprintf(text, sizeof text, "Working on %s %s…", count, word_for(x, x->task_count));
+    lab_str(x->busy, "text", text);
+    if (x->with_selected && nodis_node_parent(x->table.tools)) lab_attach(x->table.tools, x->busy); /* (where it was asked) */
     lab_changer_start(x->changer, text, all, x->task_count, on_done, x);
     free(all);
 }
@@ -364,7 +378,7 @@ static void ask(lab_items *x) {
     list.text[list.length - 1] = '\0';
     lab_changer_ask(x->changer, title, list.text, x->doing->yes,
                     x->doing->change == LAB_CHANGE_CANCEL || x->doing->change == LAB_CHANGE_CANCEL_BATCH ? "No" : NULL,
-                    deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
+                    lab_item_deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
                     run, x);
     free(list.text);
 }
@@ -447,6 +461,7 @@ void lab_item_do(lab_items *x, const lab_item_action *a, int with_selected) {
     size_t i;
     if (!d) return;
     snprintf(x->project, sizeof x->project, "%s", d->name);
+    x->with_selected = with_selected;
     if (a->open) {
         i = lab_table_find(&x->table, x->name);
         if (i < x->table.count) a->open(x, i); /* (else it is gone meanwhile) */

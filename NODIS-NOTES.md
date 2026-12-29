@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 04a127b; from note 24 on, commit f1dd15f. The notes that Nodis has answered since say so
+Seen with Nodis 0.1.0, commit 04a127b; from note 24 on, commit f1dd15f; notes 35 to 37 with commit 2903898. The notes that Nodis has answered since say so
 at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
@@ -276,7 +276,7 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   in a handler of NODIS_EVENT_TYPE_RESIZE.
 - **Fixed in Nodis:** 62dd580, nodis_table_set_rows: a cell is a node, and rows can come and go with
   nodis_table_refresh; and 638c8f7, "selection", behind selected rows. Lab uses it for all its tables. The widths of
-  the columns Lab still works out itself (note 26).
+  the columns are resolved too: see note 26.
 
 ## 23. A chart's ticks for whole numbers, and for values close together
 
@@ -433,3 +433,38 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
   text: then it stays as it is until the model is done.
 - **Fixed in Nodis:** 6890a07, nodis_textview_append goes on in the last line, and a "\n" ends one. Resolved: Lab
   appends each piece as it comes, and the scroll position and the selection stay.
+
+## 35. A table's column is at least 40 wide
+
+- **Kind:** missing feature
+- **Where:** nodis_table_add_column and nodis_table_set_column_width, seen with commit 2903898
+- **Tried:** a column of checkboxes, only as wide as a checkbox and the room around it.
+- **Expected:** a column as narrow as the application asks, or a least width that comes from what its cells hold.
+- **Actual:** every column is at least 40 logical pixels wide: a narrower width becomes 40.
+- **Steps:** nodis_table_add_column with a width of 24; nodis_table_get_column_width says 40.
+- **Blocking:** no. Lab gives its column of checkboxes 40 (CHECK_WIDTH in `src/table.c`), and counts those 40 in the
+  least width of each table.
+
+## 36. The window cannot tell how high its screen lets it be
+
+- **Kind:** missing feature
+- **Where:** nodis_window, seen with commit 2903898
+- **Tried:** the window's least height: all of the side menu; on a screen that is lower than that, as high as fits.
+- **Expected:** a function that tells the usable height of the window's display in logical pixels, without the
+  taskbars and the window's frame, as nodis_window_create works it out for itself.
+- **Actual:** there is none; nodis_window_scale tells only the scale.
+- **Steps:** with a display scale of 2 on a screen 1080 pixels high, ask how high the window may be.
+- **Blocking:** no. Lab asks SDL itself: SDL_GetWindows for its window, SDL_GetDisplayUsableBounds,
+  SDL_GetWindowBordersSize and SDL_GetWindowPixelDensity, with nodis_window_scale (screen_height in `src/app.c`).
+
+## 37. A text that is cut short does not show whole in a tooltip
+
+- **Kind:** missing feature
+- **Where:** the "text" prop of labels and buttons, seen with commit 2903898
+- **Tried:** the cells of a table, whose texts can be longer than their column: the whole text when the mouse is on
+  one that is cut.
+- **Expected:** a prop, or the default, that gives a node whose text is cut short a tooltip with all of it.
+- **Actual:** the text ends in "…", and nothing tells the application that it was cut, or shows the rest.
+- **Steps:** a "label" 60 wide with a text 200 wide; put the mouse on it.
+- **Blocking:** no. Lab measures the text of each cell with nodis_window_measure_text against the room of its column,
+  and sets "tooltip" to the whole text when it does not fit (write_cell in `src/table.c`).

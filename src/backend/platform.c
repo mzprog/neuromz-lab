@@ -8,12 +8,15 @@
 
 #include <SDL3/SDL.h>
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#if !defined(_WIN32)
-#include <errno.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -39,15 +42,20 @@ int lab_platform_open_to_others(const char *path, unsigned *mode) {
 }
 
 int lab_platform_replace_file(const char *path, const char *text, int is_private) {
+    (void)is_private;
+    lab_platform_clear_why();
     if (SDL_SaveFile(path, text, strlen(text))) return 0;
-    SDL_SetError("the system does not let it be changed"); /* (SDL's message has the path in it) */
+    SDL_SetError("%s", lab_platform_why()); /* (SDL's message has the path in it) */
     return -1;
 }
 
 int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) { /* (the folder is the user's) */
     snprintf(path, n, "%s\\neuromz-lab-%08x%08x.tmp", env_or("TEMP", "."), (unsigned)SDL_rand_bits(),
              (unsigned)SDL_GetTicksNS());
-    return SDL_SaveFile(path, data, size) ? 0 : -1;
+    lab_platform_clear_why();
+    if (SDL_SaveFile(path, data, size)) return 0;
+    SDL_SetError("%s", lab_platform_why());
+    return -1;
 }
 
 static FILE *open_command(const char *command) {
@@ -128,8 +136,9 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
         if (folder && *folder) SDL_CreateDirectory(folder);
         SDL_free(folder);
     }
+    errno = 0;
     failed = replace_file(file ? file : path, text, is_private);
-    if (failed) SDL_SetError("%s", strerror(errno));
+    if (failed) SDL_SetError("%s", lab_platform_why());
     free(file);
     return failed;
 }
@@ -137,9 +146,10 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
 int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) {
     int fd, failed;
     snprintf(path, n, "%s/neuromz-lab-XXXXXX", env_or("TMPDIR", "/tmp"));
+    errno = 0;
     fd = mkstemp(path);
     failed = fd < 0 || write_all(fd, data, size);
-    if (failed) SDL_SetError("%s", strerror(errno));
+    if (failed) SDL_SetError("%s", lab_platform_why());
     if (fd >= 0) close(fd);
     if (failed && fd >= 0) unlink(path);
     return failed ? -1 : 0;
@@ -150,6 +160,52 @@ static FILE *open_command(const char *command) { return popen(command, "r"); }
 #define close_command pclose
 
 #endif
+
+/* ------------------------------------------------ why a file could not be used */
+
+void lab_platform_clear_why(void) {
+    errno = 0;
+#if defined(_WIN32)
+    SetLastError(0);
+#endif
+}
+
+const char *lab_platform_why(void) {
+    int e = errno;
+#if defined(_WIN32)
+    switch (GetLastError()) { /* (SDL uses the system's calls there, which do not set errno) */
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND: return "it, or its folder, is not there";
+    case ERROR_ACCESS_DENIED: return "Lab may not use it there";
+    case ERROR_SHARING_VIOLATION: return "another program is using it";
+    case ERROR_WRITE_PROTECT: return "the disk can only be read";
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL: return "the disk is full";
+    case ERROR_FILENAME_EXCED_RANGE: return "its name is too long";
+    default: break;
+    }
+#endif
+    switch (e) {
+    case ENOENT:
+    case ENOTDIR: return "it, or its folder, is not there";
+    case EACCES:
+    case EPERM: return "Lab may not use it there";
+    case ENOSPC: return "the disk is full";
+#if defined(EDQUOT)
+    case EDQUOT: return "the user's part of the disk is full";
+#endif
+#if defined(EROFS)
+    case EROFS: return "the disk can only be read";
+#endif
+    case EISDIR: return "it is a folder";
+    case ENAMETOOLONG: return "its name is too long";
+    case EMFILE:
+    case ENFILE: return "too many files are open";
+    case EIO: return "the disk could not be read or written";
+    case ENOMEM: return "out of memory";
+    default: return "the system did not let it be done";
+    }
+}
 
 /* it says itself where it starts */
 static int is_absolute(const char *path) {

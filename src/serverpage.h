@@ -4,6 +4,7 @@
 #define LAB_SERVERPAGE_H
 
 #include "blank.h"
+#include "card.h"
 #include "changer.h"
 #include "chooser.h"
 #include "items.h"
@@ -23,8 +24,9 @@ typedef struct lab_server_page {
     struct lab_app *app;
     nodis_node *page;      /* it has the head and under it the view or the message */
     nodis_node *title;
-    nodis_node *own_password, *release; /* in the head, for who may */
     nodis_node *view, *content;
+    lab_hero hero;         /* the server: its address, and what one is there; with these, for who may: */
+    nodis_node *own_password, *release;
     nodis_node *about;     /* why there is nothing to see */
     nodis_node *asking;    /* until it told of another user, too */
     nodis_node *loading;   /* until the server told, in place of these: */

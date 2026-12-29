@@ -4,11 +4,14 @@
 #include "plan.h"
 
 #include "app.h"
+#include "backend/json.h"
 #include "backend/states.h"
 #include "format.h"
 #include "jobcells.h"
 #include "backend/memory.h"
 #include "ui.h"
+
+#include <SDL3/SDL.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -18,7 +21,6 @@
 #define TITLE_MIN_WIDTH 240
 #define OUTCOME_MIN_WIDTH 200
 #define CHART_HEIGHT 220
-#define STAGES_PAGE 100 /* so many show at once */
 
 static const nodis_theme *theme_of(const lab_plan_view *v) { return nodis_window_theme(v->app->win); }
 
@@ -86,6 +88,39 @@ static lab_plan *early_plan(const lab_status *s, const lab_jobs_wanted *w, const
         return NULL;
     }
     qsort(p->stages, p->count, sizeof *p->stages, by_stage);
+    return p;
+}
+
+/* Without a list (from Home, say): the stage of the user's job that runs, and how far it is. */
+static lab_plan *early_from_live(const lab_status *s, const lab_jobs_wanted *w, const char *job) {
+    const lab_live *l = s ? &s->live : NULL;
+    lab_plan *p;
+    lab_job *j;
+    if (!l || !l->id[0] || !l->stage || !l->batch[0] || strcmp(l->model, w->model)) return NULL;
+    if ((w->batch[0] && strcmp(w->batch, l->batch)) || (*job && strcmp(job, l->id))) return NULL;
+    if ((p = calloc(1, sizeof *p)) == NULL) return NULL;
+    if ((p->stages = calloc(1, sizeof *p->stages)) == NULL) {
+        free(p);
+        return NULL;
+    }
+    snprintf(p->model, sizeof p->model, "%s", w->model);
+    snprintf(p->project, sizeof p->project, "%s", w->project[0] ? w->project : s->role_project);
+    snprintf(p->batch, sizeof p->batch, "%s", l->batch);
+    p->total = l->stages;
+    p->live = *l;
+    p->count = 1;
+    p->stages[0].k = l->stage;
+    j = &p->stages[0].job;
+    snprintf(j->id, sizeof j->id, "%s", l->id);
+    snprintf(j->state, sizeof j->state, "running");
+    snprintf(j->owner, sizeof j->owner, "%s", s->user);
+    snprintf(j->model, sizeof j->model, "%s", l->model);
+    snprintf(j->batch, sizeof j->batch, "%s", l->batch);
+    snprintf(j->project, sizeof j->project, "%s", p->project);
+    j->stage = l->stage;
+    j->stages = l->stages;
+    j->done = l->done;
+    j->loss = j->val = NAN;
     return p;
 }
 
@@ -163,7 +198,7 @@ static const lab_table_kind stages_kind = {
      {"Validation loss", 130, 0, 1, 670, STAGE_VAL},
      {"Time", 170, 0, 0, 0, STAGE_TIME}},
     7, 0, 0, NULL, -1, stage_name, NULL, stage_cell, stage_number, NULL, NULL, open_stage, NULL, NULL, NULL, NULL,
-    STAGES_PAGE, stage_state};
+    0, stage_state}; /* (in pages as the other tables) */
 
 /* ------------------------------------------------------------ what it says */
 
@@ -172,6 +207,7 @@ static void show_hero(lab_plan_view *v, const lab_plan *p) {
     size_t i, ended = 0;
     int works = p->live.id[0] != '\0';
     for (i = 0; i < p->count; i++) ended += lab_job_has_ended(p->stages[i].job.state) != 0;
+    if (works && p->live.stage > 0 && ended < (size_t)p->live.stage - 1) ended = (size_t)p->live.stage - 1; /* (before) */
     lab_clear(v->hero.marks);
     if (p->count)
         lab_state_mark(v->hero.marks, works ? "running" : ended == p->count ? "ended" : "waiting", theme_of(v));
@@ -205,6 +241,8 @@ static size_t draw_losses(lab_plan_view *v, const lab_plan *p) {
     return n;
 }
 
+static void show_copying(lab_plan_view *v, const lab_plan *p);
+
 static void show_all(lab_plan_view *v, const lab_plan *p) {
     const nodis_theme *t = theme_of(v);
     char title[80];
@@ -218,7 +256,180 @@ static void show_all(lab_plan_view *v, const lab_plan *p) {
     lab_place(v->known, v->losses.panel, v->stages.view, draw_losses(v, p) > 1);
     lab_place(v->known, v->live.panel, nodis_node_parent(v->losses.panel) ? v->losses.panel : v->stages.view,
               p->live.id[0] != '\0');
+    show_copying(v, p);
     lab_table_show(&v->stages, p->count);
+}
+
+/* ------------------------------------------------------- copy and export */
+
+static void json_time(lab_json *j, const char *key, long long seconds) {
+    lab_json_key(j, key);
+    if (seconds > 0) lab_json_unsigned(j, (unsigned long long)seconds);
+    else lab_json_null(j);
+}
+
+static void json_loss(lab_json *j, const char *key, double loss) {
+    char text[40];
+    lab_json_key(j, key);
+    if (isnan(loss)) {
+        lab_json_null(j);
+        return;
+    }
+    snprintf(text, sizeof text, "%.9g", loss);
+    lab_json_number(j, text);
+}
+
+/* The plan, with all its stages or (only not NULL) that one: what its table shows, as JSON. NULL: no memory. */
+static char *plan_json(const lab_plan *p, const lab_stage *only) {
+    lab_json j = {0};
+    size_t i;
+    lab_json_open(&j, '{');
+    lab_json_key(&j, "project");
+    lab_json_string(&j, p->project);
+    lab_json_key(&j, "model");
+    lab_json_string(&j, p->model);
+    lab_json_key(&j, "batch");
+    if (p->batch[0]) lab_json_string(&j, p->batch);
+    else lab_json_null(&j);
+    lab_json_key(&j, "stages");
+    lab_json_unsigned(&j, (unsigned long long)(p->total > 0 ? p->total : 0));
+    lab_json_key(&j, "jobs");
+    lab_json_open(&j, '[');
+    for (i = 0; i < p->count; i++) {
+        const lab_stage *x = &p->stages[i];
+        if (only && x != only) continue;
+        lab_json_open(&j, '{');
+        lab_json_key(&j, "stage");
+        lab_json_unsigned(&j, (unsigned long long)(x->k > 0 ? x->k : 0));
+        lab_json_key(&j, "job");
+        lab_json_string(&j, x->job.id);
+        lab_json_key(&j, "state");
+        lab_json_string(&j, x->job.state);
+        lab_json_key(&j, "version");
+        if (x->job.version[0]) lab_json_string(&j, x->job.version);
+        else lab_json_null(&j);
+        json_loss(&j, "loss", loss_of(p, x));
+        json_loss(&j, "val_loss", val_of(p, x));
+        json_time(&j, "created", x->job.created);
+        json_time(&j, "started", x->job.started);
+        json_time(&j, "finished", x->job.finished);
+        lab_json_key(&j, "failure");
+        if (x->failure[0]) lab_json_string(&j, x->failure);
+        else lab_json_null(&j);
+        lab_json_close(&j, '}');
+    }
+    lab_json_close(&j, ']');
+    lab_json_close(&j, '}');
+    lab_text_add(&j.out, "\n", 1);
+    if (j.out.is_broken) lab_text_free(&j.out);
+    return j.out.s;
+}
+
+static void note(lab_plan_view *v, const char *text, int is_wrong) {
+    const nodis_theme *t = theme_of(v);
+    lab_str(v->note, "text", text);
+    lab_color(v->note, "color", is_wrong ? t->danger_text : t->text_muted);
+}
+
+/* the buttons, as it is now */
+static void show_copying(lab_plan_view *v, const lab_plan *p) {
+    int may = p && p->count && !v->is_exporting;
+    lab_place(v->hero.buttons, v->copy_all, v->save, p && p->count);
+    lab_place(v->hero.buttons, v->save, NULL, p && p->count);
+    lab_place(v->hero.buttons, v->note, v->copy_all, p && p->count);
+    lab_place(v->live.head, v->copy, NULL, p && p->live.id[0]);
+    lab_enable(v->copy_all, may);
+    lab_enable(v->save, may);
+    lab_enable(v->copy, may);
+}
+
+static void end_export(lab_plan_view *v) {
+    lab_export_free(v->export);
+    v->export = NULL;
+    v->is_exporting = 0;
+    if (v->view) show_copying(v, known(v) ? known(v) : v->early);
+}
+
+static void on_exported(const char *error, const char *text, void *user) {
+    lab_plan_view *v = user;
+    int is_copy = v->is_copy;
+    end_export(v);
+    if (!v->view) return; /* (the monitor was left meanwhile) */
+    if (error) note(v, error, 1);
+    else if (is_copy && !SDL_SetClipboardText(text)) note(v, LAB_NO_CLIPBOARD, 1);
+    else note(v, v->saved, 0);
+}
+
+/* It has its place: write it. */
+static void write_export(lab_plan_view *v) {
+    lab_export *x = v->export;
+    v->export = NULL;
+    note(v, v->is_copy ? "Copying…" : "Exporting…", 0);
+    lab_backend_export(v->app->backend, x, on_exported, v);
+}
+
+static void on_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
+    lab_plan_view *v = user;
+    size_t n;
+    (void)win;
+    if (!v->export) return; /* (the monitor was left meanwhile) */
+    if (status != NODIS_OK || !count) {
+        end_export(v);
+        note(v, status != NODIS_OK ? lab_no_file_dialog() : "", status != NODIS_OK);
+        return;
+    }
+    n = strlen(paths[0]);
+    snprintf(v->export->file, sizeof v->export->file, "%s%s", paths[0],
+             n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json");
+    snprintf(v->saved, sizeof v->saved, "The plan is in %s", v->export->file);
+    write_export(v);
+}
+
+/* All its stages, or only this one: to the clipboard, or into a file that the user chooses. */
+static void start_export(lab_plan_view *v, const lab_stage *only, int is_copy) {
+    static const nodis_file_filter filter = {"JSON", "json"};
+    const lab_plan *p = known(v) ? known(v) : v->early;
+    char name[200];
+    lab_export *x;
+    if (v->is_exporting || !p || !p->count) return;
+    x = calloc(1, sizeof *x);
+    if (x) x->text = plan_json(p, only);
+    if (!x || !x->text) {
+        free(x);
+        note(v, "Out of memory", 1);
+        return;
+    }
+    v->export = x;
+    v->is_copy = is_copy;
+    v->is_exporting = 1;
+    show_copying(v, p);
+    if (is_copy) {
+        snprintf(v->saved, sizeof v->saved, only ? "Stage %lld is copied" : "The plan is copied", only ? only->k : 0LL);
+        write_export(v);
+        return;
+    }
+    note(v, "Choosing a file…", 0);
+    snprintf(name, sizeof name, "plan-%s.json", p->model[0] ? p->model : v->wanted.model);
+    lab_check(nodis_window_save_file(v->app->win, &filter, 1, name, on_file, v));
+}
+
+static void on_copy(nodis_event *ev, void *user) {
+    lab_plan_view *v = user;
+    const lab_plan *p = known(v) ? known(v) : v->early;
+    size_t i;
+    (void)ev;
+    for (i = 0; p && i < p->count; i++)
+        if (is_live(p, &p->stages[i])) start_export(v, &p->stages[i], 1);
+}
+
+static void on_copy_all(nodis_event *ev, void *user) {
+    (void)ev;
+    start_export(user, NULL, 1);
+}
+
+static void on_save(nodis_event *ev, void *user) {
+    (void)ev;
+    start_export(user, NULL, 0);
 }
 
 /* --------------------------------------------------------------- building */
@@ -229,6 +440,7 @@ static void build_chart(lab_plan_view *v, const nodis_theme *t) {
     v->chart = lab_node(v->losses.body, "chart");
     lab_num(v->chart, "height", CHART_HEIGHT);
     lab_str(v->chart, "x_label", "stage");
+    lab_str(v->chart, "legend", "top"); /* (above the plot: it covers nothing) */
     lab_check(nodis_node_set_bool(v->chart, "x_integer_ticks", 1)); /* 1, 2, 3 */
     lab_check(nodis_chart_add_series(v->chart, "Loss", t->accent, &v->loss));
     lab_check(nodis_chart_add_series(v->chart, "Validation loss", t->warning, &v->val));
@@ -253,6 +465,13 @@ static void build_nodes(lab_plan_view *v, struct lab_app *app, const nodis_theme
     lab_num(v->scroll, "grow", 1);
     v->content = lab_page_content(v->scroll, t);
     lab_hero_build(&v->hero, v->content, TITLE_MIN_WIDTH, t);
+    v->note = lab_wrap(lab_muted(v->hero.buttons, "", t));
+    v->copy_all = lab_quiet_button(v->hero.buttons, "Copy all");
+    lab_str(v->copy_all, "tooltip", "Copy the plan and all its stages as JSON");
+    lab_on_click(v->copy_all, on_copy_all, v);
+    v->save = lab_quiet_button(v->hero.buttons, "Export");
+    lab_str(v->save, "tooltip", "Save the plan and all its stages as a JSON file");
+    lab_on_click(v->save, on_save, v);
     lab_card_build(&v->told, "What the server has queued", t);
     lab_num(v->told.panel, "grow", 0);
     v->told_text = lab_paragraph(v->told.body, "", t->text);
@@ -260,6 +479,10 @@ static void build_nodes(lab_plan_view *v, struct lab_app *app, const nodis_theme
     lab_num(v->known, "gap", t->spacing[4]);
     lab_live_build(&v->live, t);
     lab_num(v->live.panel, "grow", 0);
+    lab_spacer(v->live.head);
+    v->copy = lab_quiet_button(v->live.head, "Copy");
+    lab_str(v->copy, "tooltip", "Copy this stage as JSON");
+    lab_on_click(v->copy, on_copy, v);
     build_chart(v, t);
     lab_table_build(&v->stages, app->win, v->known, &stages_kind, v);
     lab_detach(v->known);
@@ -270,6 +493,11 @@ void lab_plan_view_free(lab_plan_view *v) {
     struct lab_app *app = v->app;
     lab_jobs_wanted wanted = v->wanted;
     free_early(v);
+    lab_export_free(v->export); /* (a file was being chosen: what comes of that is dropped) */
+    if (!nodis_node_parent(v->note)) nodis_node_free(v->note);
+    if (!nodis_node_parent(v->copy_all)) nodis_node_free(v->copy_all);
+    if (!nodis_node_parent(v->save)) nodis_node_free(v->save);
+    if (!nodis_node_parent(v->copy)) nodis_node_free(v->copy);
     lab_table_free(&v->stages);
     nodis_node_free(v->told.panel);
     nodis_node_free(v->live.panel);
@@ -345,6 +573,7 @@ void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *
     say(v, "", theme_of(v)->text_muted);
     free_early(v);
     v->early = w ? early_plan(v->app->status, &v->wanted, job) : NULL;
+    if (w && !v->early) v->early = early_from_live(v->app->status, &v->wanted, job);
     if (v->early) { /* at once, and the rest as it comes */
         lab_detach(v->loading);
         show_all(v, v->early);

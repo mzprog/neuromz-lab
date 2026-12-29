@@ -1,6 +1,7 @@
-/* setform.c — the row under a card's settings that changes one of them, and the lines over it. */
+/* setform.c — the dialog that changes one of a card's settings, and the lines of the card. */
 #include "setform.h"
 
+#include "app.h"
 #include "card.h"
 #include "format.h"
 #include "ui.h"
@@ -8,111 +9,85 @@
 #include <stdio.h>
 #include <string.h>
 
-#define KEY_WIDTH 190
-#define VALUE_MIN_WIDTH 90
+enum { FIELD_KEY = 0, FIELD_VALUE, FIELD_INHERIT };
 
-static const char *text_of(const nodis_node *n) {
-    const char *text = "";
-    nodis_node_get_string(n, "value", &text);
-    return text;
-}
-
-/* the one that is chosen; 0: none is */
-static int find_chosen(const lab_setform *f, lab_set_choice *x) {
-    size_t i;
-    for (i = 0; f->choice(f->user, i, x); i++)
-        if (!strcmp(x->key, text_of(f->key))) return 1;
-    return 0;
-}
-
-void lab_setform_reset(lab_setform *f) {
-    lab_set_choice x;
-    if (!find_chosen(f, &x)) return;
-    lab_str(f->value, "value", x.value);
-    lab_str(f->hint, "text", x.hint);
-}
-
-static void on_choose(nodis_event *ev, void *user) {
-    (void)ev;
-    lab_setform_reset(user);
-}
-
-static void on_set(nodis_event *ev, void *user) {
-    lab_setform *f = user;
-    unsigned state = nodis_node_state(f->set);
-    (void)ev;
-    if (!(state & NODIS_STATE_DISABLED)) f->fn(f->user, text_of(f->key), text_of(f->value)); /* (Enter) */
-}
-
-static void on_inherit(nodis_event *ev, void *user) {
+static void on_open(nodis_event *ev, void *user) {
     lab_setform *f = user;
     (void)ev;
-    f->fn(f->user, text_of(f->key), "inherit");
+    lab_setform_open(f, f->title);
 }
 
-void lab_setform_build(lab_setform *f, nodis_node *panel, lab_set_choice_fn choice, lab_set_fn fn, void *user,
-                       const nodis_theme *t) {
-    nodis_node *row;
+void lab_setform_build(lab_setform *f, struct lab_app *app, nodis_node *panel, const char *button, lab_set_choice_fn choice,
+                       lab_set_fn fn, void *user, const char *inherits, const nodis_theme *t) {
+    (void)t;
+    f->app = app;
     f->panel = panel;
     f->choice = choice;
     f->fn = fn;
     f->user = user;
-    lab_check(nodis_node_create(&f->view, "setform"));
-    lab_num(f->view, "gap", t->spacing[2]);
-    row = lab_row(f->view, "form");
-    lab_check(nodis_node_set_bool(row, "flex_wrap", 1));
-    lab_num(row, "gap", t->spacing[2]);
-    f->key = lab_node(row, "dropdown");
-    lab_num(f->key, "width", KEY_WIDTH);
-    lab_check(nodis_node_add_handler(f->key, NODIS_EVENT_TYPE_CHANGE, on_choose, f));
-    f->value = lab_node(row, "input");
-    lab_num(f->value, "grow", 1);
-    lab_num(f->value, "min_width", VALUE_MIN_WIDTH);
-    lab_check(nodis_node_add_handler(f->value, NODIS_EVENT_TYPE_SUBMIT, on_set, f));
-    f->set = lab_quiet_button(row, "Set");
-    lab_on_click(f->set, on_set, f);
-    f->inherit = lab_quiet_button(row, "Inherit");
-    lab_str(f->inherit, "tooltip", "The project sets none itself: the server's value holds");
-    lab_on_click(f->inherit, on_inherit, f);
-    f->hint = lab_wrap(lab_muted(f->view, "", t));
+    f->inherits = inherits;
+    f->button = lab_quiet_button(panel, button);
+    lab_on_click(f->button, on_open, f);
+    lab_detach(f->button);
 }
 
 void lab_setform_free(lab_setform *f) {
-    if (!nodis_node_parent(f->view)) nodis_node_free(f->view);
+    if (!nodis_node_parent(f->button)) nodis_node_free(f->button);
 }
 
-/* the options are the choices there are */
-static int is_same(const lab_setform *f) {
-    nodis_node *n = nodis_node_first_child(f->key);
-    lab_set_choice x;
+void lab_setform_show(lab_setform *f, int shown) { lab_place(f->panel, f->button, NULL, shown); }
+
+void lab_setform_enable(lab_setform *f, int enabled) { lab_enable(f->button, enabled); }
+
+/* the one that is chosen in the dialog */
+static const lab_set_choice *chosen(const lab_setform *f, const lab_form *form) {
+    const char *label = lab_form_value(form, FIELD_KEY);
     size_t i;
-    for (i = 0; f->choice(f->user, i, &x); i++, n = nodis_node_next_sibling(n))
-        if (!n || strcmp(text_of(n), x.key)) return 0;
-    return !n;
+    for (i = 0; i < f->count; i++)
+        if (!strcmp(f->all[i].label, label)) return &f->all[i];
+    return NULL;
 }
 
-static void write_choices(lab_setform *f) {
-    lab_set_choice x;
-    size_t i;
-    lab_clear(f->key);
-    for (i = 0; f->choice(f->user, i, &x); i++) {
-        nodis_node *n = lab_node(f->key, "option");
-        lab_str(n, "value", x.key);
-        lab_str(n, "text", x.label);
+/* Another one is chosen: its value shows. (Inherited, what is typed is not sent.) */
+static int check(lab_form *form, char *why, size_t n) {
+    lab_setform *f = form->user;
+    const lab_set_choice *x = chosen(f, form);
+    int inherits = lab_form_is_checked(form, FIELD_INHERIT);
+    (void)why, (void)n;
+    if (!x) return -1;
+    if (strcmp(f->chosen, x->key)) {
+        snprintf(f->chosen, sizeof f->chosen, "%s", x->key);
+        lab_str(form->fields[FIELD_VALUE], "value", x->value);
     }
-    if (!find_chosen(f, &x) && f->choice(f->user, 0, &x)) lab_str(f->key, "value", x.key);
-    lab_setform_reset(f);
+    snprintf(form->hint, sizeof form->hint, "%s", x->hint);
+    return inherits || *lab_form_value(form, FIELD_VALUE) ? 0 : -1; /* (an empty value is no mistake yet) */
 }
 
-void lab_setform_show(lab_setform *f, int shown) {
-    if (shown && !is_same(f)) write_choices(f);
-    lab_place(f->panel, f->view, NULL, shown);
+static void submit(lab_form *form) {
+    lab_setform *f = form->user;
+    const lab_set_choice *x = chosen(f, form);
+    f->fn(f->user, x->key, lab_form_is_checked(form, FIELD_INHERIT) ? "inherit" : lab_form_value(form, FIELD_VALUE));
 }
 
-void lab_setform_enable(lab_setform *f, int enabled) {
-    lab_enable(f->set, enabled);
-    lab_enable(f->inherit, enabled);
+void lab_setform_open(lab_setform *f, const char *title) {
+    static const lab_form_kind kind = {NULL, "Set", "Setting…", check, submit, NULL};
+    lab_form *form = &f->app->form;
+    if (title != f->title) snprintf(f->title, sizeof f->title, "%s", title);
+    for (f->count = 0; f->count < LAB_MAX_SETTINGS && f->choice(f->user, f->count, &f->all[f->count]); f->count++)
+        f->labels[f->count] = f->all[f->count].label;
+    f->labels[f->count] = NULL;
+    if (!f->count) return;
+    f->kind = kind;
+    f->kind.title = f->title;
+    snprintf(f->chosen, sizeof f->chosen, "%s", f->all[0].key);
+    lab_form_begin(form, f->app, &f->kind, f);
+    lab_form_choice(form, f->labels);
+    lab_form_input(form, "Value", f->all[0].value);
+    lab_form_checkbox(form, f->inherits);
+    lab_form_show(form);
 }
+
+void lab_setform_end(lab_setform *f, const char *error) { lab_form_end(&f->app->form, error); }
 
 /* --------------------------------------------------- the settings themselves */
 

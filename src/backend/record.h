@@ -22,6 +22,7 @@ int lab_record_has_images(const lab_record *k);
 typedef struct lab_export {
     lab_record **all;
     size_t count;
+    char *text;      /* written as it is, in place of the records, if not NULL (malloc'd; freed with it) */
     char folder[1024];
     char file[1024]; /* for the text; "": it goes into no file */
 } lab_export;

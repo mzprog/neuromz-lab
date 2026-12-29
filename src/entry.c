@@ -43,7 +43,7 @@ static void on_change(nodis_event *ev, void *user) {
 static void on_path(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
     lab_entry *e = user;
     (void)win;
-    if (status != NODIS_OK) lab_entry_say(e, nodis_last_error());
+    if (status != NODIS_OK) lab_entry_say(e, lab_no_file_dialog());
     if (!count) return;
     lab_str(e->control, "value", paths[0]);
     e->changed(e->user);

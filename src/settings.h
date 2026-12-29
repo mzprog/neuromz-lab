@@ -8,6 +8,9 @@
 
 struct lab_app;
 
+/* what a save asked for from elsewhere came to: error NULL, it is saved */
+typedef void (*lab_settings_fn)(const char *error, void *user);
+
 /* a text that is hidden behind dots until its button is clicked */
 typedef struct lab_secret {
     nodis_node *field, *input, *show;
@@ -37,6 +40,8 @@ typedef struct lab_settings {
     int goes_on;            /* then `wanted` is to show */
     lab_profile_values saved; /* what is written into it */
     void (*agreed)(struct lab_settings *s); /* what the open question is about; NULL: none is open */
+    lab_settings_fn then;   /* told when the save that lab_settings_save began is over; NULL: none */
+    void *then_user;
 } lab_settings;
 
 /* Build it in its page, under the title. */
@@ -51,6 +56,12 @@ void lab_settings_correct(lab_settings *s, const lab_status *status);
 double lab_settings_min_width(const nodis_theme *t);
 /* Begin a new profile; what is not saved in the form is asked about first. */
 void lab_settings_add(lab_settings *s);
+/* Something in the form is not saved. */
+int lab_settings_is_changed(lab_settings *s);
+/* Save what is in the form, as its Save button does; then fn(NULL, or why it could not be, user). */
+void lab_settings_save(lab_settings *s, lab_settings_fn fn, void *user);
+/* Forget what is not saved: the form shows the profile as it is in the file. */
+void lab_settings_discard(lab_settings *s);
 /* Show which profiles there are; the form stays as it is. */
 void lab_settings_show(lab_settings *s, const lab_status *status);
 

@@ -106,7 +106,7 @@ static void on_exported(const char *error, const char *text, void *user) {
     if (error) r->told(error, 1, r->user);
     else if (!r->is_copy) r->told(r->saved, 0, r->user);
     else if (SDL_SetClipboardText(text)) r->told(r->saved, 0, r->user);
-    else r->told(SDL_GetError(), 1, r->user);
+    else r->told(LAB_NO_CLIPBOARD, 1, r->user);
 }
 
 /* It has its places: write it. */
@@ -122,7 +122,7 @@ static void write_export(lab_results *r) {
 
 static void refuse_export(lab_results *r, nodis_status status) {
     end_export(r);
-    if (status != NODIS_OK) r->told(nodis_last_error(), 1, r->user);
+    if (status != NODIS_OK) r->told(lab_no_file_dialog(), 1, r->user);
 }
 
 static void on_folder(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {

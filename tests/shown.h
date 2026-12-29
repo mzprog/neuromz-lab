@@ -12,6 +12,10 @@ const char *texts(const nodis_node *n);
 /* n shows this text, with others or not */
 int has(const nodis_node *n, const char *want);
 int in_window(const nodis_node *n);
+/* It is in the window, and some of it is where the window shows it (within each scroll that it is in). */
+int is_seen(const nodis_node *n);
+/* a spinner that is seen (what says that something is going on), or NULL */
+const nodis_node *shown_spinner(void);
 int has_focus(const nodis_node *n);
 /* the text that follows `name` in n ("" when there is none) */
 void value_in(const nodis_node *n, const char *name, char *out, size_t size);

@@ -87,7 +87,7 @@ void lab_app_follow(lab_app *app) {
         lab_backend_open_models(app->backend, 1, model, folder);
         return;
     }
-    lab_backend_open_project(app->backend, app->projects.one.name);
+    lab_backend_open_project(app->backend, app->pages.current == LAB_PAGE_PROJECTS ? app->projects.one.name : "");
     if (app->pages.current == LAB_PAGE_NEW_MODEL) lab_backend_open_models(app->backend, 1, "", "");
     else lab_backend_open_models(app->backend, app->pages.current == LAB_PAGE_MODELS, app->models.one.name,
                                  app->models.folder);
@@ -99,8 +99,43 @@ nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interv
     return app->backend ? NODIS_OK : NODIS_ERR_NOMEM;
 }
 
+static void switch_now(lab_app *app) {
+    lab_check(lab_backend_switch(app->backend, app->switching) ? NODIS_ERR_NOMEM : NODIS_OK);
+}
+
+static int check_switch(lab_form *f, char *why, size_t n) {
+    (void)f, (void)why, (void)n;
+    return 0;
+}
+
+static void on_saved_then_switch(const char *error, void *user) {
+    lab_form *f = user;
+    if (!error) switch_now(f->app);
+    lab_form_end(f, error);
+}
+
+static void save_then_switch(lab_form *f) { lab_settings_save(&f->app->settings, on_saved_then_switch, f); }
+
+static void discard_then_switch(lab_form *f) {
+    lab_settings_discard(&f->app->settings);
+    switch_now(f->app);
+}
+
 void lab_app_switch(lab_app *app, const char *profile) {
-    lab_check(lab_backend_switch(app->backend, profile) ? NODIS_ERR_NOMEM : NODIS_OK);
+    static const lab_form_kind kind = {"Save the changes in Settings?", "Save", "Saving…", check_switch,
+                                       save_then_switch, NULL};
+    char text[300];
+    snprintf(app->switching, sizeof app->switching, "%s", profile);
+    if (!lab_settings_is_changed(&app->settings)) {
+        switch_now(app);
+        return;
+    }
+    snprintf(text, sizeof text, "The Settings form has changes that are not saved. Save them or discard them before "
+                                "switching to %s.", profile);
+    lab_form_begin(&app->form, app, &kind, NULL);
+    lab_form_say(&app->form, text);
+    lab_form_buttons(&app->form, "Go back", "Discard", discard_then_switch);
+    lab_form_show(&app->form);
 }
 
 /* ----------------------------------------------------------- the window */
@@ -210,6 +245,7 @@ void lab_app_free(lab_app *app) {
     lab_server_page_free(&app->server);
     lab_settings_free(&app->settings);
     lab_form_free(&app->form);
+    lab_statusbar_free(&app->statusbar);
     lab_pages_free(&app->pages);
     nodis_window_free(app->win);
     free(app);
@@ -222,6 +258,8 @@ void lab_app_show(lab_app *app, lab_page page) {
     if (was == LAB_PAGE_TRAIN && page != LAB_PAGE_TRAIN) lab_train_leave(&app->train);
     if (was == LAB_PAGE_RUN && page != LAB_PAGE_RUN) lab_run_leave(&app->run);
     lab_pages_show(&app->pages, page);
+    if (was == LAB_PAGE_JOBS && page != LAB_PAGE_JOBS) lab_jobs_page_left(&app->jobs);
+    if (page == LAB_PAGE_JOBS) lab_jobs_page_enter(&app->jobs);
     lab_sidemenu_select(&app->sidemenu, nodis_window_theme(app->win), page);
     lab_app_follow(app);
     if (page == LAB_PAGE_NEW_MODEL) lab_newmodel_open(&app->new_model);

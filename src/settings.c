@@ -265,6 +265,13 @@ static void on_test(nodis_event *ev, void *user) {
     lab_backend_test_profile(s->app->backend, &s->was, &now, on_tested, s);
 }
 
+/* what lab_settings_save asked for is over */
+static void tell(lab_settings *s, const char *error) {
+    lab_settings_fn fn = s->then;
+    s->then = NULL;
+    if (fn) fn(error, s->then_user);
+}
+
 static void on_saved(const char *error, void *user) {
     lab_settings *s = user;
     if (end_saving(s, error)) {
@@ -277,16 +284,22 @@ static void on_saved(const char *error, void *user) {
         }
         say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
+    tell(s, error);
     go_on(s);
 }
 
-static void on_save(nodis_event *ev, void *user) {
-    lab_settings *s = user;
-    (void)ev;
-    if (s->is_saving || read_form(s, &s->saved)) return;
+/* 0 = it is being saved; -1 = not: why is said (or it is saved already) */
+static int save_form(lab_settings *s) {
+    if (s->is_saving || read_form(s, &s->saved)) return -1;
     s->was_with_password = with_password(s);
     begin_saving(s, "Saving…");
     lab_backend_save_profile(s->app->backend, &s->was, &s->saved, on_saved, s);
+    return 0;
+}
+
+static void on_save(nodis_event *ev, void *user) {
+    (void)ev;
+    save_form(user);
 }
 
 static void on_corrected(const char *error, void *user) {
@@ -298,6 +311,7 @@ static void on_corrected(const char *error, void *user) {
         load(s, name);
         if (!s->fault.why[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
+    tell(s, error ? error : s->fault.line ? s->fault.why : NULL); /* (another line may be faulty now) */
     go_on(s);
 }
 
@@ -509,6 +523,25 @@ void lab_settings_correct(lab_settings *s, const lab_status *status) {
 }
 
 void lab_settings_add(lab_settings *s) { go_to(s, ""); }
+
+int lab_settings_is_changed(lab_settings *s) { return is_changed(s); }
+
+void lab_settings_save(lab_settings *s, lab_settings_fn fn, void *user) {
+    char line[sizeof s->fault.text];
+    s->then = fn;
+    s->then_user = user;
+    if (s->is_saving) return; /* (told when that is over) */
+    if (s->fault.line) {
+        if (!take(s, s->line.input, "line", line, sizeof line)) correct_line(s, line);
+        else tell(s, text_of(s->line_outcome, "text"));
+    } else if (save_form(s)) {
+        tell(s, text_of(s->outcome, "text"));
+    }
+}
+
+void lab_settings_discard(lab_settings *s) {
+    if (!s->is_saving) load(s, s->was.name);
+}
 
 static void add_entry(lab_settings *s, const char *name, const char *where, int chosen) {
     const nodis_theme *t = nodis_window_theme(s->app->win);

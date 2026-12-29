@@ -47,6 +47,39 @@ int in_window(const nodis_node *n) {
 
 int has_focus(const nodis_node *n) { return nodis_window_focused(app->win) == n; }
 
+/* what of r is in the rectangle of n too */
+static nodis_rect within(nodis_rect r, const nodis_node *n) {
+    nodis_rect a = nodis_node_rect(n);
+    float x0 = r.x > a.x ? r.x : a.x, y0 = r.y > a.y ? r.y : a.y;
+    float x1 = r.x + r.w < a.x + a.w ? r.x + r.w : a.x + a.w, y1 = r.y + r.h < a.y + a.h ? r.y + r.h : a.y + a.h;
+    nodis_rect out = {x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0};
+    return out;
+}
+
+int is_seen(const nodis_node *n) {
+    nodis_rect r = nodis_node_rect(n);
+    const nodis_node *at = n;
+    if (!in_window(n)) return 0;
+    while (r.w > 0 && r.h > 0 && (at = nodis_node_parent((nodis_node *)at)) != NULL)
+        if (!strcmp(nodis_node_tag(at), "scroll") || !nodis_node_parent((nodis_node *)at)) r = within(r, at);
+    return r.w > 0 && r.h > 0;
+}
+
+static const nodis_node *seen_spinner(nodis_node *n) {
+    nodis_node *c;
+    if (!strcmp(nodis_node_tag(n), "spinner") && is_seen(n)) return n;
+    for (c = nodis_node_first_child(n); c; c = nodis_node_next_sibling(c)) {
+        const nodis_node *found = seen_spinner(c);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+const nodis_node *shown_spinner(void) {
+    const nodis_node *found = app->form.dialog ? seen_spinner(app->form.dialog) : NULL;
+    return found ? found : seen_spinner(nodis_window_root(app->win));
+}
+
 void value_in(const nodis_node *n, const char *name, char *out, size_t size) {
     char want[96];
     const char *at;
@@ -175,9 +208,8 @@ void check_state(const nodis_node *n, const char *state) {
 void check_state_row(const lab_table *t, const char *name, const char *state) {
     nodis_node *row = row_in(t, name);
     nodis_color behind = prop_color(row, "background");
-    check_state(row, state);
-    if (strcmp(state, "running")) CHECK(same_color(behind, theme->surface));
-    else CHECK(is_between(behind, theme->surface, theme->border));
+    check_state(row, state); /* (the word has the state's colour: the row does not, round 4c, item 14) */
+    CHECK(same_color(behind, theme->surface));
 }
 
 int is_loading(const nodis_node *loading, const nodis_node *known, const char *text) {

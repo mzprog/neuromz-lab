@@ -181,9 +181,14 @@ static void on_closed(nodis_event *ev, void *user) {
     memset(x->token, 0, sizeof x->token);
 }
 
+/* (what came of it is said beside the button, which keeps its text) */
 static void on_copy(nodis_event *ev, void *user) {
     lab_server_forms *x = user;
-    lab_str(ev->current, "text", SDL_SetClipboardText(x->token) ? "Copied" : SDL_GetError());
+    const nodis_theme *t = nodis_window_theme(x->changer->app->win);
+    int is_copied = SDL_SetClipboardText(x->token);
+    (void)ev;
+    lab_str(x->copied, "text", is_copied ? "The token is copied" : LAB_NO_CLIPBOARD);
+    lab_color(x->copied, "color", is_copied ? t->success_text : t->danger_text);
 }
 
 static void show_secret(lab_server_forms *x, const char *name) {
@@ -202,7 +207,8 @@ static void show_secret(lab_server_forms *x, const char *name) {
     lab_check(nodis_textview_set_text(text, x->token));
     buttons = lab_row(x->secret, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
-    lab_spacer(buttons);
+    x->copied = lab_wrap(lab_muted(buttons, "", t));
+    lab_num(x->copied, "grow", 1);
     close = lab_quiet_button(buttons, "Close");
     lab_on_click(close, on_close, x);
     copy = lab_node(buttons, "button");

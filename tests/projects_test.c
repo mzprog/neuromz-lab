@@ -116,8 +116,12 @@ static void check_remembered(const char *name, const char *want) {
 
 static void go_to_page(void) { click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button); }
 static int is_list(void) { return is_laid_out(page()->new_project); }
+static lab_table *list(void) { return &page()->items.table; }
+static int exists(const char *name);
+static int is_listed(const char *name) { return lab_table_find(list(), name) < list()->count; }
+/* what opens it: its name in the table */
 static nodis_node *row(const char *name) {
-    nodis_node *n = lab_rows_find(&page()->list.rows, name);
+    nodis_node *n = part_in(list(), name, 0);
     CHECK(n != NULL);
     return n;
 }
@@ -126,7 +130,7 @@ static int is_open(const char *name) {
     return !strcmp(one()->name, name) && is_laid_out(one()->known);
 }
 static int is_music(void) { return is_open("music"); }
-static void open_music(void) { click(row("music")); }
+static void open_music(void) { activate(row("music"), SDLK_RETURN); }
 static void go_back(void) { click(one()->back); }
 
 static void agree(void) { answer(1); }
@@ -135,25 +139,26 @@ static int has_outcome(void) { return outcome_is(""); }
 
 /* ------------------------------------------------------- steps: the list */
 
-/* each project with its size, and which is current, as `project list` says */
+/* each project with its owner, the user's role, its size, and which is current, as `project list` says */
 static void check_list(void) {
     const lab_status *s = app->status;
-    nodis_node *n = nodis_node_first_child(page()->list.rows.box);
-    char want[200], size[48];
+    char want[300], size[48];
     size_t i;
     cli("project", "list", NULL, NULL);
-    CHECK(nodis_node_child_count(page()->list.rows.box) == s->project_count);
-    for (i = 0; i < s->project_count && n; i++, n = nodis_node_next_sibling(n)) {
+    CHECK(row_count(list()) == s->project_count && total_has(list(), "|"));
+    for (i = 0; i < s->project_count; i++) {
         const lab_project *p = &s->projects[i];
         lab_format_bytes(p->usage, size, sizeof size);
-        snprintf(want, sizeof want, "|%s%s|%s", p->name, strcmp(p->name, s->role_project) ? "" : "|current", size);
-        CHECK(same_text(texts(n), want));
+        snprintf(want, sizeof want, "|%s%s%s|%s|%s|%s", p->name, strcmp(p->name, s->role_project) ? "" : " · current",
+                 p->is_default ? " · your default" : "", p->owner, p->role, size);
+        CHECK(has(row_in(list(), p->name), want));
         snprintf(want, sizeof want, "%s%-20s owner %-14s %-10s", p->is_default ? "*" : " ", p->name, p->owner, size);
         CHECK(cli_says(want));
     }
 }
 static void at_list(void) {
-    CHECK(!in_window(page()->use_default) && !in_window(page()->missing) && !in_window(page()->notice));
+    CHECK(!in_window(page()->use_default) && !in_window(page()->missing) && says(page()->changer.outcome, "text", ""));
+    CHECK(is_sorted_by(list(), 0, 0) && in_window(list()->search)); /* (a table as the others) */
     check_list();
     click(page()->new_project);
 }
@@ -169,59 +174,28 @@ static void at_created(void) {
     close_window();
 }
 
-/* --------------------------------------------------- steps: the keyboard */
+/* ------------------------------------------------ steps: a table of many */
 
-static nodis_node *at; /* the row that Tab should be on */
-static int tabs, spaced;
-static void start_tabbing(void) {
-    CHECK(app->status->project_count == MANY);
-    lab_rows_focus(&page()->list.rows, "default");
-    at = nodis_node_first_child(page()->list.rows.box);
+/* pages of 50, a search, a sort, and the keyboard, as in Lab's other tables (round 4c, item 4) */
+static void start_paging(void) {
+    CHECK(app->status->project_count == MANY && total_has(list(), "|80 projects") && page_is(list(), "Page 1 of 2"));
+    CHECK(row_count(list()) == 50);
+    search_in(list(), "project-7");
 }
-/* the row is all in what the list shows */
-static int in_view(const nodis_node *n) {
-    nodis_rect r = nodis_node_rect(n), view = nodis_node_rect(page()->list_view);
-    return r.h > 0 && r.y >= view.y - 1 && r.y + r.h <= view.y + view.h + 1;
+static int is_searched(void) { return row_count(list()) == 10; }
+static void at_searched(void) {
+    CHECK(total_has(list(), "|10 of 80 projects") && !in_window(list()->pager));
+    sort_by(list(), 0);
 }
-/* Tab goes to each row in turn, and brings it into view */
-static int all_tabbed(void) {
-    static int laid_out;
-    if (laid_out++ % 3) return 0;
-    CHECK(has_focus(at) && in_view(at));
-    if (!nodis_node_next_sibling(at)) return 1;
-    at = nodis_node_next_sibling(at);
-    tabs++;
-    press(SDLK_TAB);
-    return 0;
-}
-static double offset(void) {
-    double y = 0;
-    nodis_node_get_number(page()->list_view, "offset_y", &y);
-    return y;
-}
-static void at_last(void) {
-    CHECK(tabs == MANY - 1 && offset() > 0);
-    press(SDLK_HOME);
-}
-static int is_at_top(void) { return offset() == 0; }
-static void page_down(void) { press(SDLK_PAGEDOWN); }
-static int is_a_page_down(void) {
-    return offset() == nodis_node_rect(page()->list_view).h - 24;
-}
-static void press_enter(void) {
-    CHECK(has_focus(at)); /* (scrolling leaves it) */
-    press(SDLK_RETURN);
+static int is_down(void) { return is_sorted_by(list(), 0, 1); }
+static void at_down(void) {
+    CHECK(!strncmp(rows_in(list()), " project-79 project-78 ", 23));
+    activate(row("project-79"), SDLK_RETURN);
 }
 static int is_last_open(void) { return is_open("project-79"); }
 static void at_opened(void) {
     CHECK(has_focus(one()->back));
     press(SDLK_SPACE); /* "All projects" */
-}
-static void at_list_again(void) {
-    CHECK(has_focus(row("project-79")) && in_view(row("project-79")));
-    CHECK(!strcmp(one()->name, "") && !in_window(one()->view));
-    if (spaced++) close_window();
-    else press(SDLK_SPACE); /* opens it, as Enter does */
 }
 /* a status in between leaves the focus where it is, also when a project is added before it */
 static void add_before(void) {
@@ -229,10 +203,61 @@ static void add_before(void) {
     as_admin(&gpu, "projects.create", project, NULL, 0);
     lab_backend_refresh(app->backend);
 }
-static int is_added(void) { return app->status->project_count == MANY + 1; }
+/* as it was left, with the focus on the one that was open */
+static void at_list_again(void) {
+    CHECK(is_sorted_by(list(), 0, 1) && says(list()->search, "value", "project-7") && is_current(list(), "project-79"));
+    CHECK(!strcmp(one()->name, "") && !in_window(one()->view));
+    add_before();
+}
+static int is_added(void) { return app->status->project_count == MANY + 1 && total_has(list(), "|10 of 81 projects"); }
 static void at_added(void) {
-    CHECK(has_focus(row("project-79")));
-    press(SDLK_SPACE);
+    CHECK(is_current(list(), "project-79"));
+    press(SDLK_RETURN); /* (opens it, as a click does) */
+}
+static void at_opened_again(void) { close_window(); }
+
+/* ------------------------------------------ steps: several at once, from the list */
+
+static void make_two(void) {
+    cli("project", "create", "one-a", NULL);
+    cli("project", "create", "one-b", NULL);
+    lab_backend_refresh(app->backend);
+    go_to_page();
+}
+static int are_two(void) { return is_list() && is_listed("one-a") && is_listed("one-b") && row_in(list(), "one-b"); }
+/* its menu: "Delete…" is red, as its button is */
+static void open_menu_a(void) { open_menu(&page()->items, "one-a"); }
+static void at_menu_a(void) {
+    nodis_node *item = nodis_node_last_child(page()->items.menu);
+    nodis_color red = {0, 0, 0, 0};
+    CHECK(same_text(menu_texts(), "|Use|Delete…"));
+    nodis_node_get_color(nodis_node_first_child(item), "color", &red);
+    CHECK(!memcmp(&red, &nodis_window_theme(app->win)->danger_text, sizeof red));
+    press(SDLK_ESCAPE);
+    {
+        static const char *const both[] = {"one-a", "one-b", NULL};
+        select_these(list(), both);
+    }
+}
+static void delete_both(void) {
+    CHECK(same_text(bulk_texts(&page()->items), "|Delete…"));
+    CHECK(says(bulk_button(&page()->items, LAB_CHANGE_DELETE), "variant", "danger"));
+    activate(bulk_button(&page()->items, LAB_CHANGE_DELETE), SDLK_RETURN);
+}
+static void agree_both(void) {
+    CHECK(question_has("|Delete 2 projects?|One that holds models or datasets stays"));
+    answer(1);
+}
+static int is_answered(void) { return !page()->changer.agreed; }
+static void at_answered(void) { /* it shows that it goes on, at once */
+    CHECK(page()->changer.waiting && has(app->statusbar.work, "|Working on 2 projects…"));
+    CHECK(in_window(page()->items.busy));
+}
+static int are_both_gone(void) { return outcome_of(&page()->changer, "2 projects are deleted"); }
+static void at_both_gone(void) {
+    CHECK(!is_listed("one-a") && !is_listed("one-b") && !exists("one-a") && !exists("one-b"));
+    CHECK(!in_window(app->statusbar.work) && !in_window(page()->items.busy));
+    close_window();
 }
 
 /* --------------------------------------------------- steps: all about one */
@@ -276,7 +301,7 @@ static void at_music(void) {
     CHECK(strlen(when) == 16 && same_text(texts(one()->hero.facts), want));
     snprintf(want, sizeof want, "  music                owner sam            %s ", size);
     CHECK(cli_says(want) && cli_says(" sam (owner)"));
-    CHECK(has(one()->members_box, "|Members (1)|sam|owner|") && !in_window(one()->show_all));
+    CHECK(has(one()->members_box, "|Members (1)|Give a role…|sam|owner") && !in_window(one()->show_all));
     /* the limits are at the end, and closed */
     CHECK(!nodis_node_next_sibling(one()->limits_section) && !is_laid_out(one()->limits_lines));
     lab_focus(one()->limits_section);
@@ -321,13 +346,13 @@ static void at_back(void) {
 }
 static int offers_default(void) { return is_list() && is_laid_out(page()->use_default); }
 static void use_default(void) {
-    CHECK(has(page()->list.rows.box, "|music|current|"));
+    CHECK(has(row_in(list(), "music"), "|music · current|"));
     click(page()->use_default);
 }
-static int has_notice(void) { return is_laid_out(page()->notice); }
+static int has_notice(void) { return outcome_of(&page()->changer, ""); }
 static void at_default(void) {
-    CHECK(has(page()->notice, "|Your default project is the current one now"));
-    CHECK(!in_window(page()->use_default) && has(page()->list.rows.box, "|default|current|"));
+    CHECK(has(page()->changer.outcome, "|Your default project is the current one now"));
+    CHECK(!in_window(page()->use_default) && has(row_in(list(), "default"), "|default · current"));
     check_remembered("-", "");
     /* one that is gone meanwhile is refused, and nothing is remembered */
     open_music();
@@ -359,7 +384,7 @@ static void make_empty(void) {
     lab_backend_refresh(app->backend);
 }
 static int has_empty(void) { return app->status->project_count == 3; }
-static void open_empty(void) { click(row("an-empty-one")); }
+static void open_empty(void) { activate(row("an-empty-one"), SDLK_RETURN); }
 static int is_empty_open(void) { return is_open("an-empty-one"); }
 static void click_delete(void) { click(one()->remove); }
 static void refuse(void) {
@@ -405,7 +430,7 @@ static void go_and_see(void) {
 }
 static int is_deleted(void) { return is_list() && has_notice(); }
 static void at_deleted(void) {
-    CHECK(has(page()->notice, "|an-empty-one is deleted") && app->status->project_count == 2);
+    CHECK(has(page()->changer.outcome, "|an-empty-one is deleted") && app->status->project_count == 2);
     CHECK(!exists("an-empty-one"));
     check_list();
     open_music();
@@ -428,13 +453,13 @@ static void at_none(void) {
     char *state = remembered();
     CHECK(same_text(state ? state : "", "gpu = music\n"));
     SDL_free(state);
-    CHECK(!exists("music") && has(page()->notice, "|music is deleted"));
+    CHECK(!exists("music") && has(page()->changer.outcome, "|music is deleted"));
     CHECK(in_window(page()->missing) && has(page()->missing, "|The current project, music, does not exist"));
-    CHECK(in_window(page()->use_default) && !strstr(texts(page()->list.rows.box), "current"));
+    CHECK(in_window(page()->use_default) && !strstr(texts(list()->table), "current"));
     click(page()->use_default);
 }
 static int is_default(void) { return !strcmp(app->status->role_project, "default") && !in_window(page()->missing); }
-static void open_default(void) { click(row("default")); }
+static void open_default(void) { activate(row("default"), SDLK_RETURN); }
 static int is_default_open(void) { return is_open("default"); }
 static void at_default_project(void) { /* (no user can delete it: so it is not offered) */
     CHECK(has(one()->hero.marks, "|current|your default") && !in_window(one()->remove) && exists("default"));
@@ -444,25 +469,28 @@ static void at_default_project(void) { /* (no user can delete it: so it is not o
 /* --------------------------------------------------------- steps: members */
 
 static void click_give(void) { click(one()->give); }
+/* in a dialog, as Lab's other changes (round 4c, item 6): without a name it cannot be sent */
 static void type_nobody(void) {
-    CHECK(has(one()->changer.outcome, "|Type the name of a user first"));
-    click(one()->user);
+    CHECK(has(app->form.dialog, "|Give a role in music|") && app->form.count == 2 && !app->form.is_right);
+    CHECK(says(app->form.fields[1], "value", "reader") && has_focus(app->form.fields[0]));
     type_text("nobody");
     press(SDLK_RETURN);
 }
-static int is_unknown(void) { return outcome_is("no user named"); }
+static int is_unknown(void) {
+    return app->form.dialog && !app->form.is_waiting && strstr(texts(app->form.note), "no user named") != NULL;
+}
 static void type_bob(void) {
     CHECK(!strstr(cli("project", "show", "music", NULL), "bob"));
-    lab_str(one()->user, "value", "");
-    lab_str(one()->role, "value", "trainer");
-    click(one()->user);
-    type_text("bob");
+    choose_in(app->form.fields[1], "trainer");
+}
+static int is_trainer(void) { return says(app->form.fields[1], "value", "trainer"); }
+static void type_bob_now(void) {
+    write_in(app->form.fields[0], "bob");
     press(SDLK_RETURN);
 }
-static int are_changed(void) { return outcome_is("The members are changed"); }
+static int are_changed(void) { return !app->form.dialog && outcome_is("The members are changed"); }
 static void at_granted(void) {
-    CHECK(has(one()->members_box, "|Members (2)|sam|owner|bob|trainer|Remove|"));
-    CHECK(says(one()->user, "value", ""));
+    CHECK(has(one()->members_box, "|Members (2)|Give a role…|sam|owner|bob|trainer|Remove"));
     cli("project", "show", "music", NULL);
     CHECK(cli_says("sam (owner), bob (trainer)"));
     /* the program takes it back and gives another role: the page follows */
@@ -480,7 +508,7 @@ static void agree_revoke(void) {
     answer(1);
 }
 static void at_revoked(void) {
-    CHECK(has(one()->members_box, "|Members (1)|sam|owner|"));
+    CHECK(has(one()->members_box, "|Members (1)|Give a role…|sam|owner"));
     CHECK(!strstr(cli("project", "show", "music", NULL), "bob"));
     close_window();
 }
@@ -499,7 +527,7 @@ static void with_members(void) {
 }
 static size_t member_count(void) { return nodis_node_child_count(one()->members); }
 static void show_all(void) {
-    CHECK(has(one()->members_box, "|Members (12)|Show all 12|sam|owner|") && member_count() == 8);
+    CHECK(has(one()->members_box, "|Members (12)|Show all 12|Give a role…|sam|owner|") && member_count() == 8);
     click(one()->show_all);
 }
 static int are_all_members(void) {
@@ -525,9 +553,8 @@ static void at_default_again(void) {
     check_remembered("-", "");
     close_window();
 }
-/* give an empty name: the outcome of before is not it */
 static void at_members(void) {
-    CHECK(says(one()->role, "value", "reader"));
+    CHECK(in_window(one()->give) && !app->form.dialog);
     click_give();
 }
 
@@ -597,7 +624,7 @@ static void type_sam(void) {
     type_text("sam");
     press(SDLK_RETURN);
 }
-static int is_made(void) { return !app->form.dialog && lab_rows_find(&page()->list.rows, "for-sam"); }
+static int is_made(void) { return !app->form.dialog && is_listed("for-sam"); }
 static void at_sams(void) {
     const char *const same[] = {cli_program, "--profile", "gpu", "project", "create", "by-program", "--owner", "sam",
                                 NULL};
@@ -609,15 +636,15 @@ static void type_own(void) {
     type_text("for-me");
     press(SDLK_RETURN);
 }
-static int is_own_made(void) { return !app->form.dialog && lab_rows_find(&page()->list.rows, "for-me"); }
+static int is_own_made(void) { return !app->form.dialog && is_listed("for-me"); }
 static void open_sams(void) {
     CHECK(has_owner("for-me", "boss"));
-    click(row("for-sam"));
+    activate(row("for-sam"), SDLK_RETURN);
 }
 static int is_sams(void) { return is_open("for-sam"); }
 /* an admin may do all that its owner may */
 static void at_sams_open(void) {
-    CHECK(in_window(one()->use) && in_window(one()->remove) && in_window(one()->form) && in_window(one()->limits.view));
+    CHECK(in_window(one()->use) && in_window(one()->remove) && in_window(one()->give) && in_window(one()->limits.button));
     close_window();
 }
 
@@ -633,23 +660,37 @@ static int is_limit(const char *key, const char *value, const char *source) {
     cli_in_music("settings", "show", NULL, NULL);
     return same_text(shown, label) && cli_says(want);
 }
+/* its dialog, with this one chosen: its value shows there */
+static void choose_limit(const char *key) {
+    char label[200];
+    if (!app->form.dialog) lab_setform_open(&one()->limits, one()->limits.title);
+    lab_str(app->form.fields[0], "value", lab_format_setting(key, "", label, sizeof label));
+    lab_form_check(&app->form);
+}
 static void set_limit(const char *key, const char *value) {
-    lab_str(one()->limits.key, "value", key);
-    lab_setform_reset(&one()->limits);
-    lab_str(one()->limits.value, "value", value);
-    lab_focus(one()->limits.value);
+    choose_limit(key);
+    lab_str(app->form.fields[1], "value", value);
+    lab_form_check(&app->form);
+    lab_focus(app->form.fields[1]);
     press(SDLK_RETURN);
 }
 static void open_limits(void) { lab_check(nodis_node_set_state(one()->limits_section, NODIS_STATE_OPEN)); }
-static int is_limits_form(void) { return is_music() && is_wide_enough(one()->limits.value); }
+static int is_limits_form(void) { return is_music() && is_wide_enough(one()->limits.button) && !app->form.dialog; }
 static void at_limits(void) {
-    CHECK(in_window(one()->limits.view) && nodis_node_child_count(one()->limits.key) == 9);
-    CHECK(is_limit("max_epochs", "77", "the server") && is_wide_enough(one()->limits.value));
+    CHECK(is_limit("max_epochs", "77", "the server") && in_window(one()->limits.button));
+    activate(one()->limits.button, SDLK_RETURN);
+}
+/* each that the project has, the first chosen, with its value */
+static void at_limit_dialog(void) {
+    CHECK(has(app->form.dialog, "|Change a limit of music|") && app->form.count == 3);
+    CHECK(nodis_node_child_count(app->form.fields[0]) == 9);
     set_limit("max_epochs", "many");
 }
-static int is_limit_refused(void) { return outcome_is("max_epochs"); }
+static int is_limit_refused(void) {
+    return app->form.dialog && !app->form.is_waiting && strstr(texts(app->form.note), "max_epochs") != NULL;
+}
 static void set_epochs(void) { set_limit("max_epochs", "5"); }
-static int is_limit_set(void) { return outcome_is("The limit is changed"); }
+static int is_limit_set(void) { return !app->form.dialog && outcome_is("The limit is changed"); }
 static void at_epochs(void) {
     CHECK(is_limit("max_epochs", "5", "this project"));
     CHECK(nodis_node_state(one()->limits_section) & NODIS_STATE_OPEN);
@@ -661,8 +702,9 @@ static void at_epochs(void) {
 static void set_quota(void) { set_limit("quota_mb", "50"); }
 static void at_quota(void) {
     CHECK(is_limit("quota_mb", "50", "this project"));
-    CHECK(says(one()->limits.value, "value", "50") && has(one()->limits.hint, "|In MiB: a whole number, or unlimited"));
     lab_str(one()->changer.outcome, "text", "");
+    choose_limit("quota_mb");
+    CHECK(says(app->form.fields[1], "value", "50") && has(app->form.note, "|In MiB: a whole number, or unlimited"));
     set_limit("quota_mb", "unlimited");
 }
 static void at_unlimited(void) {
@@ -673,8 +715,12 @@ static void at_unlimited(void) {
 static void at_retention(void) {
     CHECK(is_limit("model_retention", "downloaded,ttl:72", "this project"));
     lab_str(one()->changer.outcome, "text", "");
-    lab_focus(one()->limits.inherit);
-    press(SDLK_RETURN);
+    choose_limit("model_retention");
+    activate(app->form.fields[2], SDLK_SPACE); /* "Inherit it" */
+}
+static int is_inherit(void) { return app->form.dialog && lab_form_is_checked(&app->form, 2); }
+static void send_inherit(void) {
+    activate(app->form.send, SDLK_RETURN);
 }
 static void at_inherited(void) {
     CHECK(is_limit("model_retention", "keep", "the server"));
@@ -684,8 +730,8 @@ static void at_inherited(void) {
 /* ------------------------------------------------- steps: what one may do */
 
 static void check_reader(void) {
-    CHECK(in_window(one()->back) && in_window(one()->use) && !in_window(one()->remove) && !in_window(one()->form));
-    CHECK(!in_window(one()->limits.view) && !strstr(texts(one()->members), "Remove"));
+    CHECK(in_window(one()->back) && in_window(one()->use) && !in_window(one()->remove) && !in_window(one()->give));
+    CHECK(!in_window(one()->limits.button) && !strstr(texts(one()->members), "Remove"));
 }
 static void at_ann(void) {
     CHECK(in_window(page()->new_project) && app->form.count == 0);
@@ -715,15 +761,57 @@ static void at_rita_home(void) {
     close_window();
 }
 
+/* ------------------------------------------- steps: what each read asks for */
+
+#define READS_MS 250  /* the backend's check interval here: a read of what is open each time */
+#define WATCH_MS 2500 /* how long the reads are counted */
+
+static int describes, model_lists;
+static Uint64 noted;
+
+static void note_reads(void) {
+    describes = requests_of(&gpu, "projects.describe");
+    model_lists = requests_of(&gpu, "models.list");
+    noted = SDL_GetTicks();
+}
+static void show_train(void) { click(app->sidemenu.entries[LAB_PAGE_TRAIN].button); }
+static int is_train_known(void) {
+    const lab_models *m = app->status ? app->status->models : NULL;
+    return app->pages.current == LAB_PAGE_TRAIN && app->train.subject.knows_datasets && m &&
+           !strcmp(m->project, app->status->role_project);
+}
+static int has_watched(void) { return SDL_GetTicks() - noted > WATCH_MS; }
+static int has_settled(void) { return SDL_GetTicks() - noted > 500; }
+static void at_train_reads(void) {
+    int d = requests_of(&gpu, "projects.describe") - describes, m = requests_of(&gpu, "models.list") - model_lists;
+    /* the models of the project in use, which the Train page shows, are the project's that it reads: read once (one
+     * read may be counted in part at either end) */
+    CHECK(d >= 4 && m <= d + 1);
+    if (!(d >= 4 && m <= d + 1)) fprintf(stderr, "  %d reads of the project, %d of its models\n", d, m);
+    go_to_page();
+}
+static void go_home(void) {
+    click(app->sidemenu.entries[LAB_PAGE_HOME].button);
+    noted = SDL_GetTicks();
+}
+static void at_home_reads(void) {
+    int d = requests_of(&gpu, "projects.describe") - describes;
+    CHECK(d == 0); /* (the project that was open on the Projects page is not read where it does not show) */
+    if (d) fprintf(stderr, "  %d reads of the project from Home\n", d);
+    close_window();
+}
+
 /* -------------------------------------------------------------- scenarios */
 
 static const scenario scenarios[] = {
     {"list", with_server, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_list}, {is_dialog, type_new}, {is_created, at_created}}},
     {"keyboard", with_many, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, start_tabbing}, {all_tabbed, at_last}, {is_at_top, page_down},
-      {is_a_page_down, press_enter}, {is_last_open, at_opened}, {is_list, at_list_again}, {is_last_open, at_opened},
-      {is_list, add_before}, {is_added, at_added}, {is_last_open, at_opened}, {is_list, at_list_again}}},
+     {{connected, go_to_page}, {is_list, start_paging}, {is_searched, at_searched}, {is_down, at_down},
+      {is_last_open, at_opened}, {is_list, at_list_again}, {is_added, at_added}, {is_last_open, at_opened_again}}},
+    {"several", with_server, LONG_MS, LONG_MS,
+     {{connected, make_two}, {are_two, open_menu_a}, {is_menu, at_menu_a}, {are_selected, delete_both},
+      {is_asked, agree_both}, {is_answered, at_answered}, {are_both_gone, at_both_gone}}},
     {"details", with_music, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_list, limit_music}, {is_music, at_music},
      {are_limits_open, at_limits_open}, {are_limits_closed, close_window}}},
     {"use", with_server, LONG_MS, LONG_MS,
@@ -739,8 +827,8 @@ static const scenario scenarios[] = {
       {is_asked, agree_music}, {is_deleted, at_none}, {is_default, open_default},
       {is_default_open, at_default_project}}},
     {"members", with_music, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, open_music}, {is_music, at_members}, {has_outcome, type_nobody},
-      {is_unknown, type_bob}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
+     {{connected, go_to_page}, {is_list, open_music}, {is_music, at_members}, {is_dialog, type_nobody},
+      {is_unknown, type_bob}, {is_trainer, type_bob_now}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
       {are_changed, at_revoked}}},
     {"hero", with_members, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, show_all}, {are_all_members, show_few},
@@ -753,13 +841,16 @@ static const scenario scenarios[] = {
       {is_made, at_sams}, {is_dialog, type_own}, {is_own_made, open_sams}, {is_sams, at_sams_open}}},
     {"limits", with_server, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, open_limits}, {is_limits_form, at_limits},
-      {is_limit_refused, set_epochs}, {is_limit_set, at_epochs}, {is_limits_form, set_quota},
+      {is_dialog, at_limit_dialog}, {is_limit_refused, set_epochs}, {is_limit_set, at_epochs}, {is_limits_form, set_quota},
           {is_limit_set, at_quota}, {is_limit_set, at_unlimited},
-      {is_limit_set, at_retention}, {is_limit_set, at_inherited}}},
+      {is_limit_set, at_retention}, {is_inherit, send_inherit}, {is_limit_set, at_inherited}}},
     {"rights", with_ann, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_ann}, {is_music, at_ann_reads}, {is_rita, at_rita},
       {is_music, at_rita_reads}, {is_home, at_rita_home}}},
     {"local", with_local, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_local, at_local}}},
+    {"reads", with_music, READS_MS, LONG_MS,
+     {{connected, show_train}, {is_train_known, note_reads}, {has_watched, at_train_reads}, {is_list, open_music},
+      {is_music, go_home}, {has_settled, note_reads}, {has_watched, at_home_reads}}},
 };
 
 int main(int argc, char **argv) {

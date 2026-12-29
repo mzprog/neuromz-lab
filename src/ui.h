@@ -55,6 +55,11 @@ void lab_focus(nodis_node *n);
 void lab_num(nodis_node *n, const char *key, double value);
 void lab_str(nodis_node *n, const char *key, const char *value);
 void lab_color(nodis_node *n, const char *key, nodis_color value);
+/* What Lab says when the system's dialog for a file or a folder cannot open (its callback has a status that is not
+ * NODIS_OK), and when the clipboard does not take a text: in its own words, not SDL's or Nodis's. */
+const char *lab_no_file_dialog(void);
+#define LAB_NO_CLIPBOARD "The text could not be put on the clipboard"
+
 /* call fn(ev, user) when n is clicked */
 void lab_on_click(nodis_node *n, nodis_handler_fn fn, void *user);
 

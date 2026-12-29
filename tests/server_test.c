@@ -228,8 +228,20 @@ static void check_settings(const char *user) {
 
 /* --------------------------------------------------------- steps: an admin */
 
+/* a hero as the other pages have (round 4c, item 9): the address, what one is there, and its buttons */
+static void check_hero(const char *mark) {
+    const lab_status *s = app->status;
+    char want[400];
+    CHECK(says(page()->hero.title, "text", s->host) && same_text(texts(page()->hero.marks), mark));
+    snprintf(want, sizeof want, "Profile %s · %s %s · up ", s->profile, s->server, s->version);
+    CHECK(has(page()->hero.facts, want));
+    snprintf(want, sizeof want, " · signed in as %s with %s", s->user, s->signed_in);
+    CHECK(has(page()->hero.facts, want) && s->server[0] && s->version[0]);
+}
 static void at_overview(void) {
     CHECK(says(page()->title, "text", "Server") && in_window(page()->release) && in_window(page()->own_password));
+    CHECK(nodis_node_parent(page()->release) == page()->hero.buttons);
+    check_hero("|admin");
     check_page_top();
     check_overview();
     show_tab(LAB_SERVER_USERS);
@@ -312,6 +324,8 @@ static int is_secret_copied(void) {
 }
 static void at_secret(void) {
     char login[200];
+    /* what came of Copy is said beside it; the button keeps its text (round 4c, item 13) */
+    CHECK(has(page()->forms.secret, "|The token is copied|Close|Copy") && !has(page()->forms.secret, "Copied"));
     CHECK(strlen(secret) == 52 && !strncmp(secret, "nmz_", 4));
     snprintf(login, sizeof login, "token = %s", secret);
     CHECK(signs_in(login, NULL));
@@ -350,14 +364,19 @@ static void at_sams(void) {
     show_tab(LAB_SERVER_LIMITS);
 }
 static void at_sams_limits(void) {
-    CHECK(has(page()->limits_title, "|The limits of sam") && in_window(page()->limits.set));
+    CHECK(has(page()->limits_title, "|The limits of sam") && in_window(page()->limits.button));
     check_settings("sam");
     check_settings(NULL);
-    choose_in(page()->limits.key, "Project storage");
+    activate(page()->limits.button, SDLK_RETURN);
 }
-static int is_quota(void) { return says(page()->limits.key, "value", "quota_mb"); }
+/* in a dialog, as Lab's other changes (round 4c, item 6) */
+static void choose_quota(void) {
+    CHECK(has(app->form.dialog, "|Change a limit of sam|"));
+    choose_in(app->form.fields[0], "Project storage");
+}
+static int is_quota(void) { return is_form() && says(app->form.fields[0], "value", "Project storage"); }
 static void set_quota(void) {
-    write_in(page()->limits.value, "300");
+    write_in(app->form.fields[1], "300");
     press(SDLK_RETURN);
 }
 static void at_quota(void) {
@@ -365,8 +384,16 @@ static void at_quota(void) {
     check_settings("sam");
     CHECK(strstr(cli("user", "quota", "sam", NULL), " of 300 MiB") && has(page()->limits_lines, "this user"));
     forget_outcome();
-    activate(page()->limits.inherit, SDLK_RETURN);
+    activate(page()->limits.button, SDLK_RETURN);
 }
+static void inherit_quota(void) {
+    char label[200];
+    lab_str(app->form.fields[0], "value", lab_format_setting("quota_mb", "", label, sizeof label));
+    lab_form_check(&app->form);
+    activate(app->form.fields[2], SDLK_SPACE); /* "Inherit it" */
+}
+static int is_inherit(void) { return is_form() && lab_form_is_checked(&app->form, 2); }
+static void send_inherit(void) { activate(app->form.send, SDLK_RETURN); }
 static void at_inherited(void) {
     CHECK(has(page()->changer.outcome, "|The limit is changed") && !has(page()->limits_lines, "this user"));
     check_settings("sam");
@@ -411,6 +438,7 @@ static void at_own(void) { /* (sam, who was chosen there, is no more) */
 
 static void at_reader(void) {
     CHECK(!in_window(page()->release) && !in_window(page()->own_password));
+    check_hero("");
     check_overview();
     show_tab(LAB_SERVER_USERS);
 }
@@ -426,7 +454,7 @@ static void at_reader_storage(void) {
     show_tab(LAB_SERVER_LIMITS);
 }
 static void at_reader_limits(void) {
-    CHECK(!in_window(page()->limits.set));
+    CHECK(!in_window(page()->limits.button));
     check_settings("ann");
     check_settings(NULL);
     show_tab(LAB_SERVER_TOKENS);
@@ -496,6 +524,8 @@ static void at_here(void) {
     const char *text;
     CHECK(says(page()->title, "text", "This computer") && says(app->topbar.server, "text", "This computer"));
     CHECK(!in_window(page()->release) && !in_window(page()->own_password) && nodis_node_child_count(page()->tabs) == 1);
+    snprintf(want, sizeof want, "Profile %s · local", app->status->profile);
+    CHECK(says(page()->hero.title, "text", "This computer") && says(page()->hero.facts, "text", want));
     text = cli("version", "--full", NULL, NULL);
     value_in(page()->cards, "Library", want, sizeof want);
     CHECK(strlen(want) > 10 && strstr(want, " (build ") != NULL);
@@ -520,7 +550,8 @@ static const scenario scenarios[] = {
       {are_selected, press_delete}, {is_asked, agree_delete}, {is_done, at_deleted}, {is_own, at_own}}},
     {"limits", with_boss, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_avatar_menu, choose_server}, {is_page, at_overview}, {are_people, open_sam},
-      {is_sams, at_sams}, {are_limits, at_sams_limits}, {is_quota, set_quota}, {is_done, at_quota},
+      {is_sams, at_sams}, {are_limits, at_sams_limits}, {is_form, choose_quota}, {is_quota, set_quota},
+      {is_done, at_quota}, {is_form, inherit_quota}, {is_inherit, send_inherit},
       {is_done, at_inherited}, {is_done, at_released}, {are_people, close_window}}},
     {"reader", with_ann, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_avatar_menu, choose_server}, {is_page, at_reader}, {are_people, at_reader_people},

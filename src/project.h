@@ -6,6 +6,7 @@
 #include "card.h"
 #include "changer.h"
 #include "fileforms.h"
+#include "form.h"
 #include "items.h"
 #include "setform.h"
 
@@ -25,7 +26,9 @@ typedef struct lab_project_view {
     nodis_node *members_title, *members;
     nodis_node *show_all;  /* there when there are many members */
     int shows_all;
-    nodis_node *members_box, *form, *user, *role, *give; /* the form is there while the user may change them */
+    nodis_node *members_box, *give; /* this button, for its dialog, is there while the user may change them */
+    lab_form_kind give_kind; /* of that dialog, */
+    char give_title[120];    /* with this title */
     nodis_node *tabs, *tab[LAB_PROJECT_TABS];
     nodis_node *uploads, *upload; /* over the datasets, while the user may add one */
     lab_fileform files;    /* what its dialog is about */

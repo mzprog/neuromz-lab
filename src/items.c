@@ -28,6 +28,7 @@ const char *lab_item_name(const lab_details *d, lab_item_kind kind, size_t i) {
     if (kind == LAB_ITEMS_USERS) return d->users[i].name;
     if (kind == LAB_ITEMS_TOKENS) return d->tokens[i].id;
     if (kind == LAB_ITEMS_KEPT) return d->kept[i].id;
+    if (kind == LAB_ITEMS_PROJECTS) return d->projects[i].name;
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].name : d->models[i].name;
 }
 
@@ -37,10 +38,12 @@ const char *lab_item_owner(const lab_details *d, lab_item_kind kind, size_t i) {
     if (kind == LAB_ITEMS_USERS) return d->users[i].name;
     if (kind == LAB_ITEMS_TOKENS) return d->tokens[i].user;
     if (kind == LAB_ITEMS_KEPT) return "";
+    if (kind == LAB_ITEMS_PROJECTS) return d->projects[i].owner;
     return kind == LAB_ITEMS_DATASETS ? d->datasets[i].owner : d->models[i].owner;
 }
 
 const char *lab_item_role(const lab_details *d, lab_item_kind kind, size_t i) {
+    if (kind == LAB_ITEMS_PROJECTS) return d->projects[i].role;
     return lab_item_is_job(kind) && d->jobs[i].role[0] ? d->jobs[i].role : d->role;
 }
 
@@ -49,6 +52,7 @@ size_t lab_item_count(const lab_details *d, lab_item_kind kind) {
     if (kind == LAB_ITEMS_USERS) return d->user_count;
     if (kind == LAB_ITEMS_TOKENS) return d->token_count;
     if (kind == LAB_ITEMS_KEPT) return d->kept_count;
+    if (kind == LAB_ITEMS_PROJECTS) return d->project_count;
     return lab_item_is_job(kind) ? d->job_count : kind == LAB_ITEMS_DATASETS ? d->dataset_count : d->model_count;
 }
 
@@ -63,7 +67,7 @@ static int may_select(void *user, size_t i) {
     const lab_items *x = user;
     const lab_details *d = lab_items_known(x);
     const lab_item_action *a = lab_item_actions(x->kind);
-    int is_there = x->kind == LAB_ITEMS_USERS || x->kind == LAB_ITEMS_TOKENS;
+    int is_there = x->kind == LAB_ITEMS_USERS || x->kind == LAB_ITEMS_TOKENS || x->kind == LAB_ITEMS_PROJECTS;
     if (!is_there &&
         lab_may_change(x->changer->app->status, lab_item_role(d, x->kind, i), lab_item_owner(d, x->kind, i)))
         return 1;
@@ -273,6 +277,30 @@ static int kept_number(void *user, size_t i, int what, long long *out) {
     return what == KEPT_SIZE;
 }
 
+enum { PROJECT_NAME = 0, PROJECT_OWNER, PROJECT_ROLE, PROJECT_STORED };
+
+/* as `project list` says it: "music · current · your default" for the name */
+static void project_cell(void *user, size_t i, int what, char *out, size_t n) {
+    const lab_items *x = user;
+    const lab_project *p = &lab_items_known(x)->projects[i];
+    switch (what) {
+    case PROJECT_NAME:
+        snprintf(out, n, "%s%s%s", p->name, strcmp(p->name, x->changer->app->status->role_project) ? "" : " · current",
+                 p->is_default ? " · your default" : "");
+        break;
+    case PROJECT_OWNER: snprintf(out, n, "%s", p->owner); break;
+    case PROJECT_ROLE: snprintf(out, n, "%s", p->role); break;
+    default:
+        if (p->usage >= 0) lab_format_bytes(p->usage, out, n);
+        break;
+    }
+}
+
+static int project_number(void *user, size_t i, int what, long long *out) {
+    if (what == PROJECT_STORED) *out = lab_items_known(user)->projects[i].usage;
+    return what == PROJECT_STORED;
+}
+
 /* the states that `jobs list --state` knows, after what `jobs queue` lists */
 static const char *const job_choices[] = {"All states", "In the queue", "queued", "held", "preparing", "running",
                                           "succeeded", "failed", "cancelled", "interrupted", NULL};
@@ -336,6 +364,11 @@ static void open_batch(void *user, size_t i) {
     x->open_batch(x->changer->page, lab_items_known(x)->batches[i].id);
 }
 
+static void open_project(void *user, size_t i) {
+    const lab_items *x = user;
+    lab_app_open_project(x->changer->app, lab_items_known(x)->projects[i].name);
+}
+
 static void open_user(void *user, size_t i) {
     const lab_items *x = user;
     x->open_user(x->changer->page, lab_items_known(x)->users[i].name);
@@ -343,11 +376,9 @@ static void open_user(void *user, size_t i) {
 
 static void on_menu_item(nodis_event *ev, void *user) {
     lab_items *x = user;
-    const lab_item_action *a = lab_item_actions(x->kind);
-    const char *text = "";
-    nodis_node_get_string(ev->current, "text", &text);
-    while (a->text && strcmp(a->text, text)) a++;
-    if (a->text && !x->changer->waiting) lab_item_do(x, a, 0);
+    int64_t k = 0;
+    nodis_node_get_int(ev->current, "action", &k);
+    if (!x->changer->waiting) lab_item_do(x, &lab_item_actions(x->kind)[k], 0);
 }
 
 static void open_menu(void *user, size_t i, nodis_node *button) {
@@ -361,7 +392,10 @@ static void open_menu(void *user, size_t i, nodis_node *button) {
         nodis_node *n;
         if (!lab_item_fits(x, a, i)) continue;
         n = lab_node(x->menu, "menuitem");
-        lab_str(n, "text", a->text);
+        lab_check(nodis_node_set_int(n, "action", a - lab_item_actions(x->kind)));
+        if (lab_item_deletes(a)) /* (red, as its button: the text is a label of that colour) */
+            lab_color(lab_label(n, a->text), "color", nodis_window_theme(x->changer->app->win)->danger_text);
+        else lab_str(n, "text", a->text);
         lab_on_click(n, on_menu_item, x);
     }
     lab_check(nodis_window_open_menu(x->changer->app->win, x->menu, r.x, r.y + r.h));
@@ -497,6 +531,13 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                          {"Size", 88, 0, 1, 0, KEPT_SIZE}},
                         4, 3, 1, NULL, -1, name_at, NULL, kept_cell, kept_number, NULL, NULL, NULL, NULL, NULL, NULL,
                         NULL, 0, NULL},
+    [LAB_ITEMS_PROJECTS] = {"project", "projects",
+                            {{"Project", 160, 1, 0, 0, PROJECT_NAME},
+                             {"Owner", 120, 0, 0, 520, PROJECT_OWNER},
+                             {"Your role", 100, 0, 0, 640, PROJECT_ROLE},
+                             {"Stored", 96, 0, 1, 0, PROJECT_STORED}},
+                            4, 0, 0, NULL, -1, name_at, NULL, project_cell, project_number, may_select, has_menu,
+                            open_project, open_menu, show_bulk, NULL, NULL, 0, NULL},
 };
 
 /* --------------------------------------------------------------- building */
@@ -514,12 +555,16 @@ void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nod
         lab_on_click(x->bulk[k], on_bulk, x);
         lab_detach(x->bulk[k]);
     }
+    x->busy = lab_node(x->table.tools, "spinner");
+    lab_num(x->busy, "size", 16);
+    lab_detach(x->busy);
 }
 
 void lab_items_free(lab_items *x) {
     int k;
     lab_model_target_free(&x->model);
     for (k = 0; k < LAB_ITEM_ACTIONS; k++) nodis_node_free(x->bulk[k]);
+    if (!nodis_node_parent(x->busy)) nodis_node_free(x->busy);
     lab_table_free(&x->table);
     lab_item_forget(x);
 }

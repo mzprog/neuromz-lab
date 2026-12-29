@@ -61,7 +61,11 @@ static void open_file(lab_models_page *p, const char *path) {
 }
 
 /* A server's model is loaded once it is uploaded, as `load FILE` does it. */
-static void on_loaded(const char *error, void *user) { (void)error, (void)user; }
+static void on_loaded(const char *error, void *user) {
+    lab_models_page *p = user;
+    (void)error;
+    lab_statusbar_work_ended(&p->app->statusbar);
+}
 
 static void on_files_done(void *user, const lab_chored *out, const char *text) {
     lab_models_page *p = user;
@@ -72,6 +76,11 @@ static void on_files_done(void *user, const lab_chored *out, const char *text) {
     }
     lab_changer_say(&p->changer, text, nodis_window_theme(p->app->win)->success_text);
     c.name = out->name;
+    {
+        char loading[200];
+        snprintf(loading, sizeof loading, "Loading %.150s…", out->name);
+        lab_statusbar_work(&p->app->statusbar, loading);
+    }
     lab_backend_change(p->app->backend, &c, on_loaded, p);
 }
 
@@ -96,7 +105,7 @@ static void on_upload(nodis_event *ev, void *user) {
 static void on_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
     lab_models_page *p = user;
     (void)win;
-    if (status != NODIS_OK) say(p, nodis_last_error());
+    if (status != NODIS_OK) say(p, lab_no_file_dialog());
     if (count && p->app->status->local) open_file(p, paths[0]);
 }
 

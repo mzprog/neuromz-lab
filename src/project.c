@@ -18,10 +18,7 @@
 
 #define TITLE_MIN_WIDTH 280
 #define FEW_MEMBERS 8 /* that show at first */
-#define MEMBERS_FORM_WIDTH 420
 #define LIMITS_WIDTH 560
-#define USER_MIN_WIDTH 120
-#define ROLE_WIDTH 110
 
 static const nodis_theme *theme_of(const lab_project_view *v) { return nodis_window_theme(v->app->win); }
 
@@ -144,25 +141,47 @@ static void on_delete(nodis_event *ev, void *user) {
     lab_changer_ask(&v->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER, delete_project, v);
 }
 
-static void on_member_set(const char *error, void *user) {
-    lab_project_view *v = user;
-    if (end(v, error, "The members are changed") && !error) lab_str(v->user, "value", "");
+static void on_member_set(const char *error, void *user) { end(user, error, "The members are changed"); }
+
+/* the dialog that gives a user a role: `grant USER ROLE` */
+static const char *const roles[] = {"reader", "trainer", "owner", NULL};
+
+static int check_member(lab_form *f, char *why, size_t n) {
+    const char *user = lab_form_value(f, 0);
+    if (!*user) return -1; /* (no mistake yet) */
+    return lab_name_problem(user, why, n) ? -1 : 0; /* (the names of users have the rule of those of projects) */
+}
+
+static void on_granted(const char *error, void *user) {
+    lab_form *f = user;
+    lab_project_view *v = f->user;
+    if (!error) end(v, NULL, "The members are changed");
+    lab_form_end(f, error);
+}
+
+static void grant(lab_form *f) {
+    lab_project_view *v = f->user;
+    lab_change c = {LAB_CHANGE_GRANT, NULL, "", "", 0, 0, NULL};
+    c.name = v->name;
+    c.other = lab_form_value(f, 0);
+    c.value = lab_form_value(f, 1);
+    lab_backend_change(f->app->backend, &c, on_granted, f);
 }
 
 static void on_give(nodis_event *ev, void *user) {
+    static const lab_form_kind kind = {NULL, "Give role", "Giving…", check_member, grant, NULL};
     lab_project_view *v = user;
-    lab_change c = {LAB_CHANGE_GRANT, NULL, "", "", 0, 0, NULL};
-    char why[200];
+    lab_form *f = &v->app->form;
     (void)ev;
-    if (v->changer.waiting || !known(v)) return; /* (Enter) */
-    c.name = v->name;
-    nodis_node_get_string(v->user, "value", &c.other);
-    nodis_node_get_string(v->role, "value", &c.value);
-    if (lab_name_problem(c.other, why, sizeof why)) { /* (the names of users have the rule of those of projects) */
-        say(v, *c.other ? why : "Type the name of a user first", theme_of(v)->danger_text);
-        return;
-    }
-    change(v, "Changing the members…", &c, on_member_set);
+    if (v->changer.waiting || !known(v)) return;
+    v->give_kind = kind;
+    snprintf(v->give_title, sizeof v->give_title, "Give a role in %s", v->name);
+    v->give_kind.title = v->give_title;
+    lab_form_begin(f, v->app, &v->give_kind, v);
+    lab_form_say(f, "A member who has a role already gets this one instead.");
+    lab_form_input(f, "User", "");
+    lab_form_choice(f, roles);
+    lab_form_show(f);
 }
 
 static void revoke(void *user) {
@@ -192,20 +211,17 @@ static void on_revoke(nodis_event *ev, void *user) {
 
 static void on_limit_set(const char *error, void *user) {
     lab_project_view *v = user;
-    if (end(v, error, "The limit is changed") && !error) lab_setform_reset(&v->limits);
+    if (!error) end(v, NULL, "The limit is changed");
+    lab_setform_end(&v->limits, error);
 }
 
 static void set_limit(void *user, const char *key, const char *value) {
     lab_project_view *v = user;
     lab_change c = {LAB_CHANGE_LIMIT, NULL, NULL, NULL, 0, 0, NULL};
-    if (!value[0]) {
-        say(v, "Type the new value first", theme_of(v)->danger_text);
-        return;
-    }
     c.name = v->name;
     c.other = key;
     c.value = value;
-    change(v, "Changing the limit…", &c, on_limit_set);
+    lab_backend_change(v->app->backend, &c, on_limit_set, v);
 }
 
 /* the limits that can be changed: all of them */
@@ -294,8 +310,9 @@ static void show_members(lab_project_view *v, const lab_details *d) {
     lab_str(v->members_title, "text", text);
     snprintf(text, sizeof text, v->shows_all ? "Show fewer" : "Show all %d", (int)d->member_count);
     lab_str(v->show_all, "text", text);
-    lab_place(nodis_node_parent(v->members_title), v->show_all, NULL, d->member_count > FEW_MEMBERS);
-    lab_place(v->members_box, v->form, NULL, may);
+    lab_place(nodis_node_parent(v->members_title), v->give, NULL, may);
+    lab_place(nodis_node_parent(v->members_title), v->show_all, nodis_node_parent(v->give) ? v->give : NULL,
+              d->member_count > FEW_MEMBERS);
     if (same_members(v, d, may)) return;
     lab_clear(v->members);
     for (i = 0; i < shown_members(v, d); i++) /* (the owner stays a member) */
@@ -312,6 +329,7 @@ static void on_show_all(nodis_event *ev, void *user) {
 static void show_limits(lab_project_view *v, const lab_details *d) {
     lab_clear(v->limits_lines);
     lab_setting_lines(v->limits_lines, d->settings, d->setting_count, "project:", "this project", theme_of(v));
+    snprintf(v->limits.title, sizeof v->limits.title, "Change a limit of %s", v->name);
     lab_setform_show(&v->limits, lab_may_change_limits(d->role));
 }
 
@@ -392,24 +410,13 @@ static void build_hero(lab_project_view *v, const nodis_theme *t) {
     lab_detach(v->use);
 }
 
-static void build_member_form(lab_project_view *v, const nodis_theme *t) {
-    static const char *const roles[] = {"reader", "trainer", "owner"};
-    nodis_node *form = v->form = lab_row(v->members_box, "form");
-    size_t i;
-    lab_check(nodis_node_set_bool(form, "flex_wrap", 1));
-    lab_num(form, "gap", t->spacing[2]);
-    lab_num(form, "max_width", MEMBERS_FORM_WIDTH);
-    v->user = lab_node(form, "input");
-    lab_num(v->user, "grow", 1);
-    lab_num(v->user, "min_width", USER_MIN_WIDTH);
-    lab_str(v->user, "placeholder", "User");
-    lab_check(nodis_node_add_handler(v->user, NODIS_EVENT_TYPE_SUBMIT, on_give, v));
-    v->role = lab_node(form, "dropdown");
-    lab_num(v->role, "width", ROLE_WIDTH);
-    for (i = 0; i < sizeof roles / sizeof roles[0]; i++) lab_str(lab_node(v->role, "option"), "text", roles[i]);
-    lab_str(v->role, "value", roles[0]);
-    v->give = lab_quiet_button(form, "Give role");
+static void build_member_form(lab_project_view *v, nodis_node *head, const nodis_theme *t) {
+    v->give = lab_quiet_button(head, "Give a role…");
+    lab_num(v->give, "padding", t->spacing[0]);
+    lab_num(v->give, "padding_left", t->spacing[2]);
+    lab_num(v->give, "padding_right", t->spacing[2]);
     lab_on_click(v->give, on_give, v);
+    lab_detach(v->give);
 }
 
 static void build_members(lab_project_view *v, const nodis_theme *t) {
@@ -427,7 +434,7 @@ static void build_members(lab_project_view *v, const nodis_theme *t) {
     v->members = lab_row(v->members_box, "members");
     lab_check(nodis_node_set_bool(v->members, "flex_wrap", 1));
     lab_num(v->members, "gap", t->spacing[2]);
-    build_member_form(v, t);
+    build_member_form(v, head, t);
 }
 
 static void build_limits(lab_project_view *v, const nodis_theme *t) {
@@ -439,7 +446,8 @@ static void build_limits(lab_project_view *v, const nodis_theme *t) {
     lab_num(inside, "gap", t->spacing[3]);
     v->limits_lines = lab_node(inside, "lines");
     lab_num(v->limits_lines, "gap", t->spacing[2]);
-    lab_setform_build(&v->limits, inside, limit_at, set_limit, v, t);
+    lab_setform_build(&v->limits, v->app, inside, "Change a limit…", limit_at, set_limit, v,
+                      "Inherit it: the project sets none itself, and the level above holds", t);
 }
 
 void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodis_theme *t) {
@@ -469,7 +477,7 @@ void lab_project_view_free(lab_project_view *v) {
     int kind;
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_free(&v->items[kind]);
     lab_setform_free(&v->limits);
-    nodis_node_free(v->form);
+    if (!nodis_node_parent(v->give)) nodis_node_free(v->give);
     nodis_node_free(v->uploads);
     nodis_node_free(v->show_all);
     nodis_node_free(v->known);
@@ -495,7 +503,6 @@ void lab_project_view_show(lab_project_view *v, const lab_status *s) {
         show_members(v, d);
         show_limits(v, d);
     }
-    if (d && !was_known) lab_setform_reset(&v->limits); /* (it had another project's) */
     if (d && !was_known && !v->changer.waiting) say(v, "", theme_of(v)->text_muted);
     if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger_text);
     if (s->details && !strcmp(s->details->name, v->name)) lab_detach(v->loading);
@@ -510,7 +517,6 @@ void lab_project_view_open(lab_project_view *v, const char *name) {
     v->shows_all = 0;
     lab_str(v->hero.title, "text", name);
     lab_str(v->hero.facts, "text", "");
-    lab_str(v->user, "value", "");
     lab_clear(v->hero.marks);
     lab_detach(v->use);
     lab_detach(v->use_default);

@@ -37,6 +37,8 @@ typedef struct lab_jobs_page {
     lab_prune pruning;     /* what the dialogs ask for */
     lab_new_batch making;
     char profile[64], project[65]; /* whose jobs it shows */
+    int is_built;          /* all the above is made: while the page is in front, or a change it began goes on */
+    int is_freed;          /* it was, and is made again: its tables' sort stays */
 } lab_jobs_page;
 
 void lab_jobs_page_build(lab_jobs_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);
@@ -53,6 +55,10 @@ void lab_jobs_page_open_plan(lab_jobs_page *p, const lab_jobs_wanted *w);
 void lab_jobs_page_close_plan(lab_jobs_page *p);
 /* Go back to the list, if something is open, and show all of it from its first page on. (The focus stays.) */
 void lab_jobs_page_leave(lab_jobs_page *p);
+/* Another page is in front now: all that this one made is freed (once no change it began goes on). */
+void lab_jobs_page_left(lab_jobs_page *p);
+/* It is in front: it is built again, if it was freed, with what is known. */
+void lab_jobs_page_enter(lab_jobs_page *p);
 /* Go back to the list, to the job that was open, and say this there (""): nothing. */
 void lab_jobs_page_close(lab_jobs_page *p, const char *notice);
 

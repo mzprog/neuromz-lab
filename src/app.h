@@ -52,6 +52,7 @@ typedef struct lab_app {
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
     uint64_t seconds;         /* the timer that counts in the connection's tooltip; 0: the mouse is not there */
+    char switching[64];       /* the profile that lab_app_switch goes to, once what Settings has is saved or not */
 } lab_app;
 
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */
@@ -60,7 +61,8 @@ nodis_status lab_app_create(lab_app **out);
  * lab_app_run on. The connection is checked every check_interval_ms; jobs that run are looked at every
  * job_interval_ms while a page shows them, and one that is watched alone every second. */
 nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interval_ms);
-/* Use another profile, for as long as the program runs, from the menu of the avatar: no dialog is open then. */
+/* Use another profile, for as long as the program runs, from the menu of the avatar: no dialog is open then. If the
+ * Settings form has changes that are not saved, it asks first: save them, discard them, or go back. */
 void lab_app_switch(lab_app *app, const char *profile);
 /* Run the window until the user closes it. */
 nodis_status lab_app_run(lab_app *app);

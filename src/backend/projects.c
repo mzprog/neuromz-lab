@@ -10,6 +10,20 @@
 
 /* --------------------------------------------------------------- the list */
 
+/* as the server has it: an admin is an owner of every project, another user has the role of a member, and a login that
+ * may only read reads */
+static void read_role(const nmzp_val *project, const lab_status *s, char *role, size_t n) {
+    const nmzp_val *members = nmzp_get(project, "members");
+    size_t i;
+    role[0] = '\0';
+    for (i = 0; members && i < members->n; i++) {
+        const char *user = nmzp_get_str(members->items[i], "user");
+        if (user && !strcmp(user, s->user)) lab_get_text(members->items[i], "role", role, n);
+    }
+    if (s->is_admin) snprintf(role, n, "owner");
+    if (role[0] && strcmp(role, "reader") && !s->may_train) snprintf(role, n, "reader");
+}
+
 int lab_server_check_projects(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
@@ -26,6 +40,7 @@ int lab_server_check_projects(lab_server *v, lab_status *s, nmzp_error *e) {
         lab_get_text(items->items[i], "name", p[i].name, sizeof p[i].name);
         lab_get_text(items->items[i], "owner", p[i].owner, sizeof p[i].owner);
         nmzp_get_bool(items->items[i], "default", &p[i].is_default);
+        read_role(items->items[i], s, p[i].role, sizeof p[i].role);
         p[i].usage = lab_get_int(items->items[i], "usage", -1);
     }
     nmzp_val_free(a);

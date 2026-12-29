@@ -3,8 +3,9 @@
 #define LAB_PROJECTS_H
 
 #include "blank.h"
+#include "changer.h"
+#include "items.h"
 #include "project.h"
-#include "projectlist.h"
 
 typedef struct lab_projects {
     struct lab_app *app;
@@ -16,10 +17,10 @@ typedef struct lab_projects {
 
     nodis_node *content, *buttons;
     nodis_node *use_default, *new_project; /* there when it is not in use; when the user may create one */
-    nodis_node *notice;  /* how the last change went; in the content only when it says something, */
-    nodis_node *missing; /* and so is this: the current project does not exist */
-    nodis_node *panel;
-    lab_project_list list;
+    nodis_node *missing; /* in the content only when it says something: the current project does not exist */
+    lab_items items;     /* the table, as `project list` */
+    lab_changer changer; /* of the list: how the last change went shows in the head */
+    lab_details known;   /* what that knows: the status's projects */
     char profile[64]; /* the one that the page is about */
 } lab_projects;
 

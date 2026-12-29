@@ -2,6 +2,7 @@
 #ifndef LAB_PLAN_H
 #define LAB_PLAN_H
 
+#include "backend/record.h"
 #include "backend/status.h"
 #include "card.h"
 #include "table.h"
@@ -15,7 +16,9 @@ typedef struct lab_plan_view {
     nodis_node *back, *to_job; /* (the second one when it was opened from a job) */
     nodis_node *outcome; /* why the server does not show it */
     nodis_node *scroll, *content;
-    lab_hero hero;
+    lab_hero hero;       /* with Copy all and Export in it, and what came of them before those: */
+    nodis_node *note, *copy_all, *save;
+    nodis_node *copy;    /* in the live card: that stage */
     nodis_node *loading; /* until the server told, in place of this: */
     nodis_node *known;   /* all below the hero */
     lab_card told;       /* over that, while there is something to tell about how it was started */
@@ -25,6 +28,11 @@ typedef struct lab_plan_view {
     nodis_node *chart;
     int loss, val;       /* its lines */
     lab_table stages;
+
+    lab_export *export;     /* what the user chooses a file for */
+    int is_exporting;       /* that, or it is written now */
+    int is_copy;            /* for the clipboard */
+    char saved[1200];       /* what is told when it is written */
 
     lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
     lab_plan *early;        /* the stages that the window knew of when it was opened, shown until the server tells */

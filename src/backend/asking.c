@@ -3,6 +3,7 @@
  * common with `train`, the data and the device, order.c reads. */
 #include "asking.h"
 
+#include "platform.h"
 #include "text.h"
 
 #include <SDL3/SDL.h>
@@ -656,13 +657,15 @@ static int read_row(char *line, int inputs, float *x, const char *where, char *w
 }
 
 int lab_read_rows(const char *path, int inputs, float **x, int *rows, char *why, size_t n) {
-    char *text = SDL_LoadFile(path, NULL), *line, *next;
+    char *text, *line, *next;
     size_t room = 0;
     int number = 0, failed = 0;
     *x = NULL;
     *rows = 0;
+    lab_platform_clear_why();
+    text = SDL_LoadFile(path, NULL);
     if (!text) {
-        snprintf(why, n, "%s cannot be read: %s", path, SDL_GetError());
+        snprintf(why, n, "%s cannot be read: %s", path, lab_platform_why());
         return -1;
     }
     for (line = text; line && !failed; line = next) {

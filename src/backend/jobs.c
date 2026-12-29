@@ -317,6 +317,7 @@ static void begin(lab_live *j, const nmzp_val *job) {
     memset(j, 0, sizeof *j);
     lab_get_text(job, "id", j->id, sizeof j->id);
     lab_get_text(job, "model", j->model, sizeof j->model);
+    lab_get_text(job, "batch", j->batch, sizeof j->batch);
     j->attempt = int_or_0(job, "attempt");
     j->stage = int_or_0(stage, "k");
     j->stages = int_or_0(stage, "n");

@@ -105,10 +105,12 @@ typedef struct lab_table {
 void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const lab_table_kind *kind, void *user);
 /* Free it, and what is not in the tree now: before the window. */
 void lab_table_free(lab_table *t);
-/* It is about others now: nothing is selected, searched for or open, and it is sorted as at first. */
+/* It is about others now: nothing is selected, searched for or open; it is sorted as the user sorted it. */
 void lab_table_reset(lab_table *t);
 /* There are `count` things now: show them. */
 void lab_table_show(lab_table *t, size_t count);
+/* Sorted by this column (its `sort`, as a table of the same kind has it; column_count: none) from its first page on. */
+void lab_table_sort_by(lab_table *t, size_t sort, int is_descending);
 /* Show all of it from its first page on: nothing is searched for, and nothing chosen. It stays sorted as it is. */
 void lab_table_show_all(lab_table *t);
 /* Show the page with this one, make it the current row, and give the table the focus. (It may be gone: then nothing

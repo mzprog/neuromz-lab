@@ -441,6 +441,43 @@ static void at_same_form(void) {
     close_window();
 }
 
+/* ---------------------------- steps: another profile, while the form has changes (round 4c, item 11) */
+
+static int is_switch_asked(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }
+static int is_switch_left(void) { return !app->form.dialog; }
+static void edit_then_switch(void) {
+    CHECK(is_gpu() && !lab_settings_is_changed(form()));
+    retype(form()->host, "elsewhere");
+}
+static int is_edited(void) { return lab_settings_is_changed(form()); }
+static void switch_to_local(void) { lab_app_switch(app, "local"); } /* (as the avatar's menu does, which Home opens) */
+static void go_back(void) {
+    CHECK(has(app->form.dialog, "|Save the changes in Settings?|The Settings form has changes that are not saved. "
+                                "Save them or discard them before switching to local.|Discard|Go back|Save"));
+    CHECK(has_focus(app->form.send));
+    click(app->form.cancel);
+}
+static void at_gone_back(void) {
+    CHECK(!strcmp(app->status->profile, "gpu") && says(form()->host, "value", "elsewhere") && file_is_as_before());
+    lab_app_switch(app, "local");
+}
+static void discard_then_switch(void) { click(app->form.other); }
+static void at_discarded_then_switched(void) {
+    CHECK(is_switch_left() && file_is_as_before() && !lab_settings_is_changed(form()));
+    lab_app_switch(app, "gpu"); /* (nothing is changed: no question) */
+}
+static int is_back_on_gpu(void) { return !app->form.dialog && connected() && !strcmp(app->status->profile, "gpu"); }
+static void edit_to_save(void) {
+    if (!is_gpu()) choose("gpu");
+    retype(form()->host, "localhost"); /* (the same server: what is saved still works) */
+}
+static void save_then_switch(void) { click(app->form.send); }
+static void at_saved_then_switched(void) {
+    CHECK(is_switch_left() && file_has("host = localhost") && !lab_settings_is_changed(form()));
+    CHECK(shows_outcome("Saved"));
+    close_window();
+}
+
 /* ----------------------------------------------------- steps: a profile goes */
 
 /* the default profile gpu, then studio; projects are remembered for both */
@@ -965,6 +1002,10 @@ static const scenario scenarios[] = {
      {{connected, open_settings}, {is_open, change_and_leave}, {asks, escape}, {is_kept, leave_again}, {asks, agree},
       {is_local, at_discarded}, {is_gpu, change_login}, {has_account, add_after_login}, {asks, agree},
       {is_new, at_new_form}, {asks, escape}, {is_kept, at_no_answer}, {is_open, at_same_form}}},
+    {"switch", with_server, LONG_MS, LONG_MS,
+     {{connected, open_settings}, {is_open, edit_then_switch}, {is_edited, switch_to_local}, {is_switch_asked, go_back},
+      {is_switch_left, at_gone_back}, {is_switch_asked, discard_then_switch}, {is_this_computer, at_discarded_then_switched},
+      {is_back_on_gpu, edit_to_save}, {is_edited, switch_to_local}, {is_switch_asked, save_then_switch}, {is_this_computer, at_saved_then_switched}}},
     {"delete", with_projects, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, see_local}, {is_local, at_local_stays}, {is_studio_form, click_delete},
       {asks, escape}, {is_kept, delete_after_all}, {asks, agree}, {is_deleted, at_deleted}, {asks, agree},

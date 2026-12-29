@@ -215,7 +215,7 @@ static void show_settings(void) {
 static void show_projects(void) {
     lab_app_show(app, LAB_PAGE_PROJECTS);
 }
-static int is_project_list(void) { return is_laid_out(app->projects.panel) && is_least(); }
+static int is_project_list(void) { return is_laid_out(app->projects.items.table.view) && is_least(); }
 static void open_long(void) {
     check_inside(app->projects.page);
     lab_app_open_project(app, LONG_PROJECT);
@@ -421,8 +421,10 @@ static int all_viewed(void) {
 static void check_job_columns(void) {
     check_columns(&app->jobs.items.table);
     check_columns(&app->jobs.batch_items.table);
+    lab_job_view_open(&app->jobs.one, "j1"); /* (a job's view, too, is made when one is open, and freed when it is left) */
     check_columns(&app->jobs.one.ranks);
     check_columns(&app->jobs.one.epoch_rows);
+    lab_job_view_open(&app->jobs.one, "");
     { /* (a plan's view is made when one is open, and freed when it is left) */
         lab_jobs_wanted w;
         memset(&w, 0, sizeof w);

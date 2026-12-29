@@ -129,8 +129,6 @@ nodis_color lab_state_color(const char *state, const nodis_theme *t) {
     return t->text;
 }
 
-nodis_color lab_state_behind(const nodis_theme *t) { return mix(t->surface, t->surface_alt, 0.7); }
-
 nodis_node *lab_state_dot(nodis_node *parent, const nodis_theme *t) {
     nodis_node *n = lab_row(parent, "state");
     lab_num(n, "width", LAB_STATE_DOT);

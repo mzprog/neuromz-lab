@@ -9,7 +9,14 @@
 #include <nmzp.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #define INTERVAL_MS 300 /* between two checks of the connection */
 #define TIMEOUT_MS (LAB_TIMEOUT_S * 1000)
@@ -229,6 +236,20 @@ static void with_wrong_token(void) {
 }
 static void with_broken(void) { CHECK(write_private(conf, "default = gpu\nhost\n") == 0); }
 
+/* the test ends as no test should: ends_test sees that its server stops all the same */
+static void crash(void) {
+    fflush(stderr);
+    abort();
+}
+static void killed(void) {
+    fflush(stderr);
+#if defined(_WIN32)
+    TerminateProcess(GetCurrentProcess(), 9);
+#else
+    kill(getpid(), SIGKILL);
+#endif
+}
+
 static const scenario scenarios[] = {
     {"server", with_server, INTERVAL_MS, INTERVAL_MS,
      {{connected, hover_connection}, {tooltip_is_fresh, lose_server}, {not_connected, at_lost},
@@ -243,6 +264,8 @@ static const scenario scenarios[] = {
     {"close-unanswered", listen_full, INTERVAL_MS, INTERVAL_MS, {{connecting, close_window}}},
     {"local", with_local, INTERVAL_MS, INTERVAL_MS, {{connected, at_local}}},
     {"broken", with_broken, INTERVAL_MS, INTERVAL_MS, {{not_connected, at_broken}}},
+    {"crash", with_server, INTERVAL_MS, INTERVAL_MS, {{connected, crash}}},
+    {"killed", with_server, INTERVAL_MS, INTERVAL_MS, {{connected, killed}}},
 };
 
 /* how long ago the check was, in whole seconds, and the error under it */

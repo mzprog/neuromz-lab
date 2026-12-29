@@ -14,6 +14,14 @@ void lab_check(nodis_status s) {
 }
 
 nodis_status lab_failed(void) { return failed; }
+
+const char *lab_no_file_dialog(void) {
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return "The file dialog could not open: on this system it needs a desktop portal or the program zenity";
+#else
+    return "The system's file dialog could not open";
+#endif
+}
 const char *lab_failed_message(void) { return message; }
 
 nodis_node *lab_node(nodis_node *parent, const char *tag) {

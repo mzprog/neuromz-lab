@@ -21,6 +21,7 @@ void lab_changer_build(lab_changer *c, nodis_node *head, double min_width, const
 void lab_changer_free(lab_changer *c) { nodis_node_free(c->busy); }
 
 static void set_waiting(lab_changer *c, int waiting) {
+    if (c->waiting && !waiting) lab_statusbar_work_ended(&c->app->statusbar);
     c->waiting = waiting;
     lab_place(nodis_node_parent(c->outcome), c->busy, c->outcome, waiting);
 }
@@ -49,6 +50,7 @@ void lab_changer_ask(lab_changer *c, const char *title, const char *text, const 
 
 void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, size_t count, lab_done_fn fn,
                        void *user) {
+    if (!c->waiting) lab_statusbar_work(&c->app->statusbar, what); /* (seen wherever the page is scrolled to) */
     set_waiting(c, 1);
     snprintf(c->changed, sizeof c->changed, "%s", c->about);
     lab_changer_allow(c);

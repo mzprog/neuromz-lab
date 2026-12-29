@@ -428,11 +428,12 @@ static char *save_image(const lab_written *image, const char *folder, char *err,
         int is_there;
         if (number > 1) snprintf(more, sizeof more, "-%d", number);
         snprintf(path, room, "%.*s/%.*s%s%s", (int)length, folder, (int)(ending - name), name, more, ending);
+        lab_platform_clear_why();
         is_there = is_same(path, image);
         if (is_there > 0 || (is_there < 0 && SDL_SaveFile(path, image->bytes, image->size))) return path;
         if (is_there < 0) break;
     }
-    snprintf(err, n, "%s cannot be written: %s", path, SDL_GetError());
+    snprintf(err, n, "%s cannot be written: %s", path, lab_platform_why());
     free(path);
     return NULL;
 }
@@ -464,8 +465,9 @@ int lab_export_run(const lab_export *x, char **text, char *err, size_t errn) {
     size_t i;
     int failed = 0;
     *text = NULL;
-    lab_json_open(&j, '[');
-    for (i = 0; i < x->count && !failed; i++) {
+    if (x->text) lab_text_add(&j.out, x->text, strlen(x->text));
+    else lab_json_open(&j, '[');
+    for (i = 0; i < x->count && !failed && !x->text; i++) {
         const lab_record *k = x->all[i];
         char **images = NULL;
         if (lab_record_has_images(k)) {
@@ -475,15 +477,16 @@ int lab_export_run(const lab_export *x, char **text, char *err, size_t errn) {
         if (!failed) write_record(&j, k, images);
         images_free(images, k->result.file_count);
     }
-    lab_json_close(&j, ']');
+    if (!x->text) lab_json_close(&j, ']');
     if (!failed && j.out.is_broken) {
         snprintf(err, errn, "Out of memory");
         failed = 1;
     }
     if (!failed && x->file[0]) {
         lab_text_add(&j.out, "\n", 1);
+        lab_platform_clear_why();
         failed = !SDL_SaveFile(x->file, j.out.s, j.out.n);
-        if (failed) snprintf(err, errn, "%s cannot be written: %s", x->file, SDL_GetError());
+        if (failed) snprintf(err, errn, "%s cannot be written: %s", x->file, lab_platform_why());
     }
     if (failed) lab_text_free(&j.out);
     *text = j.out.s;
@@ -495,5 +498,6 @@ void lab_export_free(lab_export *x) {
     if (!x) return;
     for (i = 0; i < x->count; i++) lab_record_free(x->all[i]);
     free(x->all);
+    free(x->text);
     free(x);
 }

@@ -16,6 +16,7 @@
 
 #define LIMITS_WIDTH 560
 #define USER_WIDTH 220
+#define HERO_TITLE_MIN_WIDTH 280 /* the address beside its marks */
 #define YOURSELF "You"
 
 static const nodis_theme *theme_of(const lab_server_page *p) { return nodis_window_theme(p->app->win); }
@@ -106,21 +107,17 @@ static void on_new_token(nodis_event *ev, void *user) {
 
 static void on_limit_set(const char *error, void *user) {
     lab_server_page *p = user;
-    if (lab_changer_end(&p->changer, error, "The limit is changed") && !error) lab_setform_reset(&p->limits);
+    if (!error) lab_changer_end(&p->changer, NULL, "The limit is changed");
+    lab_setform_end(&p->limits, error);
 }
 
 static void set_limit(void *user, const char *key, const char *value) {
     lab_server_page *p = user;
     lab_change c = {LAB_CHANGE_USER_LIMIT, NULL, NULL, NULL, 0, 0, NULL};
-    if (!value[0]) {
-        say(p, "Type the new value first", theme_of(p)->danger_text);
-        return;
-    }
-    if (!site_of(p)) return;
-    c.name = site_of(p)->user;
+    c.name = p->limit_of;
     c.other = key;
     c.value = value;
-    lab_changer_start(&p->changer, "Changing the limit…", &c, 1, on_limit_set, p);
+    lab_backend_change(p->app->backend, &c, on_limit_set, p);
 }
 
 static int limit_at(void *user, size_t i, lab_set_choice *out) {
@@ -234,9 +231,9 @@ static void show_limits(lab_server_page *p, const lab_site *x) {
     lab_clear(p->system_lines);
     lab_setting_lines(p->limits_lines, x->settings, x->setting_count, "user:", "this user", t);
     lab_setting_lines(p->system_lines, x->system, x->system_count, "", "", t);
-    lab_setform_show(&p->limits, has_users && p->app->status->is_admin);
-    if (strcmp(p->limit_of, x->user)) lab_setform_reset(&p->limits);
     snprintf(p->limit_of, sizeof p->limit_of, "%s", x->user);
+    snprintf(p->limits.title, sizeof p->limits.title, "Change a limit of %s", x->user);
+    lab_setform_show(&p->limits, has_users && p->app->status->is_admin);
 }
 
 /* Under the choice of the user is what the server said of that one, or that it is asked. 0: it is. */
@@ -283,19 +280,34 @@ const char *lab_server_page_title(const lab_status *s) {
     return s && s->local ? "This computer" : lab_page_title(LAB_PAGE_SERVER);
 }
 
+/* what it is, and who one is there; as Home says it */
+static void show_hero(lab_server_page *p, const lab_status *s) {
+    char text[600], up[48];
+    lab_str(p->hero.title, "text", s->local ? lab_server_page_title(s) : s->host);
+    lab_clear(p->hero.marks);
+    if (!s->local && s->is_admin) lab_mark(p->hero.marks, "admin", theme_of(p));
+    if (s->local) snprintf(text, sizeof text, "Profile %s · local", s->profile);
+    else if (!s->server[0]) snprintf(text, sizeof text, "Profile %s", s->profile); /* (not connected yet) */
+    else {
+        lab_format_duration((double)s->uptime_s, up, sizeof up);
+        snprintf(text, sizeof text, "Profile %s · %s %s · up %s · signed in as %s with %s", s->profile, s->server,
+                 s->version, up, s->user, !strcmp(s->signed_in, "none") ? "no password or token" : s->signed_in);
+    }
+    lab_str(p->hero.facts, "text", text);
+}
+
 static void show(lab_server_page *p) {
     const lab_status *s = p->app->status;
     const lab_site *x = site_of(p);
     const char *why = s && s->site ? s->site->error : "";
     int is_connected = s && s->connection == LAB_CONNECTION_CONNECTED;
+    if (s) show_hero(p, s);
     lab_place(p->content, p->loading, NULL, !x && !why[0]);
     lab_place(p->content, p->about, NULL, !x && why[0]);
     lab_str(p->about, "text", why);
     lab_place(p->content, p->tabs, NULL, x != NULL);
-    lab_place(nodis_node_parent(p->changer.outcome), p->release, NULL,
-              is_connected && !s->local && s->is_admin && x && x->can_release);
-    lab_place(nodis_node_parent(p->changer.outcome), p->own_password, p->release,
-              is_connected && !s->local && lab_may_set_password(s, s->user));
+    lab_place(p->hero.buttons, p->release, NULL, is_connected && !s->local && s->is_admin && x && x->can_release);
+    lab_place(p->hero.buttons, p->own_password, p->release, is_connected && !s->local && lab_may_set_password(s, s->user));
     if (!x) return;
     offer_users(p, x);
     show_tabs(p, x);
@@ -350,11 +362,15 @@ static void build_head(lab_server_page *p, const nodis_theme *t) {
     nodis_node *head = lab_page_head(p->page, t);
     p->title = lab_heading(head, lab_page_title(LAB_PAGE_SERVER), t->font_title);
     lab_changer_build(&p->changer, head, 0, t);
-    p->own_password = lab_quiet_button(head, "Change password…");
+}
+
+static void build_hero(lab_server_page *p, const nodis_theme *t) {
+    lab_hero_build(&p->hero, p->content, HERO_TITLE_MIN_WIDTH, t);
+    p->own_password = lab_quiet_button(p->hero.buttons, "Change password…");
     lab_str(p->own_password, "tooltip", "Your own on this server");
     lab_on_click(p->own_password, on_own_password, p);
     lab_detach(p->own_password);
-    p->release = lab_quiet_button(head, "Release GPU");
+    p->release = lab_quiet_button(p->hero.buttons, "Release GPU");
     lab_str(p->release, "tooltip", "Have the server give back the memory of its GPU that no job uses now");
     lab_on_click(p->release, on_release, p);
     lab_detach(p->release);
@@ -376,8 +392,8 @@ static void build_limits(lab_server_page *p, const nodis_theme *t) {
     p->limits_title = lab_heading(own, "", t->font_normal);
     p->limits_lines = lab_node(own, "lines");
     lab_num(p->limits_lines, "gap", t->spacing[2]);
-    lab_setform_build(&p->limits, own, limit_at, set_limit, p, t);
-    lab_str(p->limits.inherit, "tooltip", "The user has none of their own: the server's value holds");
+    lab_setform_build(&p->limits, p->app, own, "Change a limit…", limit_at, set_limit, p,
+                      "Inherit it: the user sets none of their own, and the server's value holds", t);
     own = lab_node(box, "system");
     lab_num(own, "gap", t->spacing[3]);
     lab_heading(own, "The server's own limits", t->font_normal);
@@ -442,6 +458,7 @@ void lab_server_page_build(lab_server_page *p, struct lab_app *app, nodis_node *
     p->view = lab_node(page, "scroll");
     lab_num(p->view, "grow", 1);
     p->content = lab_page_content(p->view, t);
+    build_hero(p, t);
     lab_check(nodis_node_create(&p->about, "label"));
     lab_wrap(p->about);
     p->loading = lab_loading("Asking the server", t);

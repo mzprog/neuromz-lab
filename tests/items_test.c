@@ -331,6 +331,14 @@ static void at_by_job(void) {
 static int is_j2(void) { return total_has(table(LAB_ITEMS_JOBS), "|1 of 2 jobs"); }
 static void at_j2(void) {
     CHECK(same_text(rows_of(LAB_ITEMS_JOBS), " j2"));
+    /* opened again, its tables are as the user sorted them (round 4c, item 8); what was searched for is not kept */
+    lab_project_view_open(one(), "");
+    lab_app_open_project(app, "music");
+}
+static int are_models_again(void) { return are_models() && total_has(table(LAB_ITEMS_MODELS), "|3 models"); }
+static void at_sorted_again(void) {
+    CHECK(is_sorted_by(table(LAB_ITEMS_MODELS), 1, 0) && !strcmp(rows_of(LAB_ITEMS_MODELS) + 14, "xor"));
+    CHECK(is_sorted_by(table(LAB_ITEMS_DATASETS), 2, 0) && is_sorted_by(table(LAB_ITEMS_JOBS), 0, 0));
     close_window();
 }
 
@@ -401,7 +409,7 @@ static void to_projects(void) {
     click(app->sidemenu.entries[LAB_PAGE_PROJECTS].button);
 }
 static int is_first_view(void) {
-    return app->pages.current == LAB_PAGE_PROJECTS && is_laid_out(app->projects.panel) && !one()->name[0];
+    return app->pages.current == LAB_PAGE_PROJECTS && is_laid_out(app->projects.items.table.view) && !one()->name[0];
 }
 static void open_again(void) {
     CHECK(!in_window(one()->view));
@@ -1026,7 +1034,7 @@ static void at_reader(void) {
     CHECK(!strcmp(details()->role, "reader") && !in_window(table(LAB_ITEMS_MODELS)->all));
     CHECK(!checkbox(LAB_ITEMS_MODELS, "anns") && !menu_button(LAB_ITEMS_MODELS, "anns"));
     CHECK(!checkbox(LAB_ITEMS_MODELS, "xor") && !menu_button(LAB_ITEMS_MODELS, "xor"));
-    CHECK(!in_window(one()->remove) && !in_window(one()->form));
+    CHECK(!in_window(one()->remove) && !in_window(one()->give));
     next_tab();
 }
 static void at_reader_datasets(void) {
@@ -1101,7 +1109,7 @@ static const scenario scenarios[] = {
      {{connected, open_music}, {are_models, by_name}, {is_by_name, at_by_name}, {is_by_versions, at_by_versions},
       {are_ands, at_ands}, {is_second, at_second}, {are_versions, at_only_second}, {is_nothing, at_nothing},
       {are_datasets, by_size}, {is_by_size, at_by_size}, {is_other, at_other}, {are_jobs, by_job},
-      {is_by_job, at_by_job}, {is_j2, at_j2}}},
+      {is_by_job, at_by_job}, {is_j2, at_j2}, {are_models_again, at_sorted_again}}},
     {"pages", with_thousands, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, at_first_page}, {is_page_2, at_page_2}, {is_xor_first, open_versions},
       {is_more, at_more},

@@ -5,6 +5,7 @@
 #include "job.h"
 
 #include "app.h"
+#include "backend/memory.h"
 #include "backend/rights.h"
 #include "format.h"
 #include "jobcells.h"
@@ -382,6 +383,7 @@ static void build_parts(lab_job_view *v, const nodis_theme *t) {
     v->chart = lab_node(v->epochs.body, "chart");
     lab_num(v->chart, "height", CHART_HEIGHT);
     lab_str(v->chart, "x_label", "epoch");
+    lab_str(v->chart, "legend", "top"); /* (above the plot: it covers nothing) */
     lab_check(nodis_node_set_bool(v->chart, "x_integer_ticks", 1));
     lab_check(nodis_chart_add_series(v->chart, "Loss", t->accent, &v->loss));
     lab_check(nodis_chart_add_series(v->chart, "Validation loss", t->warning, &v->val));
@@ -407,6 +409,11 @@ static void build_parts(lab_job_view *v, const nodis_theme *t) {
 }
 
 void lab_job_view_build(lab_job_view *v, struct lab_app *app, const nodis_theme *t) {
+    (void)t;
+    v->app = app; /* (its nodes are made when a job is opened, and freed when it is closed) */
+}
+
+static void build_nodes(lab_job_view *v, struct lab_app *app, const nodis_theme *t) {
     nodis_node *head;
     v->app = app;
     v->changer.app = app;
@@ -433,7 +440,9 @@ void lab_job_view_build(lab_job_view *v, struct lab_app *app, const nodis_theme 
 }
 
 void lab_job_view_free(lab_job_view *v) {
+    struct lab_app *app = v->app;
     int i;
+    if (!v->view) return;
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_ITEM_ACTIONS; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->ranks);
@@ -453,6 +462,8 @@ void lab_job_view_free(lab_job_view *v) {
     nodis_node_free(v->view);
     free(v->output.shown);
     free(v->samples.shown);
+    memset(v, 0, sizeof *v); /* (no node: none is shown) */
+    v->app = app;
 }
 
 /* ---------------------------------------------------------------- showing */
@@ -460,7 +471,12 @@ void lab_job_view_free(lab_job_view *v) {
 void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     const lab_job_details *d = known(v);
     int is_told = s->job && !strcmp(s->job->job.id, v->id); /* (not while the page is not in front) */
+    if (!v->view) return;
     lab_changer_show(&v->changer, s);
+    if (!v->id[0]) { /* closed while a change went on: freed once that has ended */
+        if (!v->changer.waiting) lab_job_view_free(v);
+        return;
+    }
     lab_table_hold(&v->ranks);
     lab_table_hold(&v->epoch_rows);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->id[0] || !is_told) return;
@@ -475,8 +491,15 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
 }
 
 void lab_job_view_open(lab_job_view *v, const char *id) {
-    lab_num(v->scroll, "offset_y", 0);
+    if (v->view) lab_num(v->scroll, "offset_y", 0);
     if (!strcmp(id, v->id)) return;
+    if (!*id) { /* closed: what it had made is freed, but not while a change goes on (its end shows there) */
+        v->id[0] = '\0';
+        if (!v->changer.waiting) lab_job_view_free(v);
+        lab_give_back_memory();
+        return;
+    }
+    if (!v->view) build_nodes(v, v->app, theme_of(v));
     snprintf(v->id, sizeof v->id, "%s", id);
     lab_str(v->hero.title, "text", id);
     lab_str(v->hero.facts, "text", "");

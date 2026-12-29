@@ -14,11 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static void say(lab_projects *p, const char *text, nodis_color color) {
-    lab_str(p->notice, "text", text);
-    lab_color(p->notice, "color", color);
-    lab_place(p->content, p->notice, p->panel, text[0] != '\0');
-}
+static void say(lab_projects *p, const char *text, nodis_color color) { lab_changer_say(&p->changer, text, color); }
 
 /* -------------------------------------------------------- what is clicked */
 
@@ -30,17 +26,31 @@ static void on_new_project(nodis_event *ev, void *user) {
 
 static void on_default_used(const char *error, void *user) {
     lab_projects *p = user;
-    const nodis_theme *t = nodis_window_theme(p->app->win);
-    lab_enable(p->use_default, 1);
-    say(p, error ? error : "Your default project is the current one now", error ? t->danger_text : t->success_text);
+    lab_changer_end(&p->changer, error, "Your default project is the current one now");
 }
 
 static void on_use_default(nodis_event *ev, void *user) {
     static const lab_change change = {LAB_CHANGE_USE, "", "", "", 0, 0, NULL};
     lab_projects *p = user;
     (void)ev;
-    lab_enable(p->use_default, 0);
-    lab_backend_change(p->app->backend, &change, on_default_used, p);
+    if (!p->changer.waiting)
+        lab_changer_start(&p->changer, "Switching to your default project…", &change, 1, on_default_used, p);
+}
+
+/* the list, as a project's details (the changer and the table ask) */
+static const lab_details *known(void *page) {
+    lab_projects *p = page;
+    const lab_status *s = p->app->status;
+    if (!s || lab_blank_is_needed(s)) return NULL;
+    p->known.projects = s->projects;
+    p->known.project_count = s->project_count;
+    return &p->known;
+}
+
+static void allow_changes(void *page, int allowed) {
+    lab_projects *p = page;
+    lab_items_enable(&p->items, allowed);
+    lab_enable(p->use_default, allowed);
 }
 
 /* --------------------------------------------------------------- building */
@@ -48,10 +58,9 @@ static void on_use_default(nodis_event *ev, void *user) {
 static void build_head(lab_projects *p, const nodis_theme *t) {
     p->head = lab_page_head(p->page, t);
     lab_heading(p->head, lab_page_title(LAB_PAGE_PROJECTS), t->font_title);
+    lab_changer_build(&p->changer, p->head, 0, t);
     p->buttons = lab_row(p->head, "buttons");
-    lab_num(p->buttons, "grow", 1);
     lab_num(p->buttons, "gap", t->spacing[2]);
-    lab_spacer(p->buttons);
     lab_check(nodis_node_create(&p->new_project, "button"));
     lab_str(p->new_project, "text", "+ New project");
     lab_on_click(p->new_project, on_new_project, p);
@@ -65,17 +74,20 @@ static void build_list(lab_projects *p, const nodis_theme *t) {
     lab_check(nodis_node_create(&p->list_view, "scroll"));
     lab_num(p->list_view, "grow", 1);
     p->content = lab_page_content(p->list_view, t);
-    p->panel = lab_node(p->content, "panel");
-    lab_project_list_build(&p->list, p->app, p->panel);
+    lab_num(p->content, "gap", t->spacing[3]);
     p->missing = lab_paragraph(p->content, "", t->warning_text);
     lab_detach(p->missing);
-    p->notice = lab_paragraph(p->content, "", t->text_muted);
-    lab_detach(p->notice);
+    lab_items_build(&p->items, LAB_ITEMS_PROJECTS, &p->changer, p->content);
 }
 
 void lab_projects_build(lab_projects *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
     p->app = app;
     p->page = page;
+    p->changer.app = app;
+    p->changer.page = p;
+    p->changer.about = "";
+    p->changer.known = known;
+    p->changer.allow = allow_changes;
     lab_clear(page); /* the title it had before */
     build_head(p, t);
     build_list(p, t);
@@ -86,10 +98,11 @@ void lab_projects_build(lab_projects *p, struct lab_app *app, nodis_node *page, 
 }
 
 void lab_projects_free(lab_projects *p) {
-    nodis_node_free(p->notice);
+    lab_items_free(&p->items);
     nodis_node_free(p->missing);
     nodis_node_free(p->use_default);
     nodis_node_free(p->new_project);
+    lab_changer_free(&p->changer);
     nodis_node_free(p->head);
     nodis_node_free(p->list_view);
     lab_blank_free(&p->message);
@@ -106,13 +119,13 @@ static void show_list(lab_projects *p, const lab_status *s) {
         if (!strcmp(s->projects[i].name, s->role_project)) current = &s->projects[i];
         if (s->projects[i].is_default) own = &s->projects[i];
     }
-    lab_project_list_show(&p->list, s);
+    lab_items_show(&p->items);
     lab_place(p->buttons, p->new_project, NULL, lab_may_create_project(s));
     lab_place(p->buttons, p->use_default, p->new_project, own && own != current);
     snprintf(text, sizeof text, "The current project, %s, does not exist, or this login cannot see it. Use "
                                 "another one.", s->role_project);
     lab_str(p->missing, "text", text);
-    lab_place(p->content, p->missing, p->panel, !current);
+    lab_place(p->content, p->missing, nodis_node_first_child(p->content), !current);
 }
 
 static nodis_node *view_for(const lab_projects *p, const lab_status *s) {
@@ -142,7 +155,8 @@ void lab_projects_show(lab_projects *p, const lab_status *s) {
         open_or_close(p, "");
         say(p, "", nodis_window_theme(p->app->win)->text_muted);
     }
-    lab_rows_hold(&p->list.rows);
+    lab_changer_show(&p->changer, s);
+    lab_table_hold(&p->items.table);
     if (lab_blank_is_needed(s)) {
         lab_blank_show(&p->message, s);
         lab_detach(p->new_project);
@@ -150,7 +164,7 @@ void lab_projects_show(lab_projects *p, const lab_status *s) {
     } else {
         show_list(p, s);
     }
-    if (s->connection == LAB_CONNECTION_CONNECTING) lab_enable(p->use_default, 1);
+    lab_changer_allow(&p->changer);
     lab_project_view_show(&p->one, s);
     choose_view(p, s);
 }
@@ -175,5 +189,5 @@ void lab_projects_close(lab_projects *p, const char *notice) {
     say(p, notice, nodis_window_theme(p->app->win)->success_text);
     open_or_close(p, "");
     choose_view(p, p->app->status);
-    lab_rows_focus(&p->list.rows, name);
+    lab_table_focus(&p->items.table, name);
 }

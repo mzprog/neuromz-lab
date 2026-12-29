@@ -423,7 +423,11 @@ static void on_sending(const lab_sent *s, void *user) {
 }
 
 /* The program loads the copy that it has made. (When that fails, the page about the job tells.) */
-static void on_loaded(const char *error, void *user) { (void)error, (void)user; }
+static void on_loaded(const char *error, void *user) {
+    lab_train *p = user;
+    (void)error;
+    lab_statusbar_work_ended(&p->app->statusbar);
+}
 
 static void on_started(const char *error, int part, const lab_started *s, void *user) {
     lab_train *p = user;
@@ -441,6 +445,11 @@ static void on_started(const char *error, int part, const lab_started *s, void *
     if (is_copy) {
         lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
         c.name = s->model;
+        {
+            char text[200];
+            snprintf(text, sizeof text, "Loading %.150s…", s->model);
+            lab_statusbar_work(&p->app->statusbar, text);
+        }
         lab_backend_change(p->app->backend, &c, on_loaded, p);
         lab_entry_set(entry_of(p, "--as"), "", ""); /* (the name is taken now) */
         change(p);

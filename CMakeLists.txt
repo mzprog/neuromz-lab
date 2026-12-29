@@ -176,9 +176,15 @@ set(LAB_TEST_GUARD "${_temp}/neuromz-lab-guard" CACHE PATH
 add_library(lab_testing STATIC tests/testing.c tests/scenario.c tests/shown.c tests/waited.c tests/made.c
             tests/runpage.c)
 target_link_libraries(lab_testing PUBLIC lab_app nodis::nodis SDL3::SDL3 PRIVATE neuromz::neuromz nmzp::nmzp lab_flags)
+# the tests' servers die with their test (tests/child.c)
+add_executable(lab_test_child tests/child.c)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(lab_testing PRIVATE "LAB_TEST_CHILD=\"$<TARGET_FILE:lab_test_child>\"")
+endif()
+add_dependencies(lab_testing lab_test_child)
 foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
           newmodel_test train_test run_test look_test jobs_test batches_test files_test here_test server_test
-          switch_test settings_test size_test guard_test)
+          switch_test settings_test size_test guard_test ends_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   if(t STREQUAL "guard_test")
@@ -189,12 +195,13 @@ foreach(t smoke_test config_test profile_test connect_test home_test projects_te
 endforeach()
 set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
                       models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
-                      here_test server_test switch_test size_test guard_test
+                      here_test server_test switch_test size_test guard_test ends_test
                       PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
     add_dependencies(config_test ${p}_program)
     add_dependencies(connect_test ${p}_program)
+    add_dependencies(ends_test ${p}_program)
     add_dependencies(home_test ${p}_program)
     add_dependencies(projects_test ${p}_program)
     add_dependencies(items_test ${p}_program)
@@ -224,11 +231,17 @@ foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
 endforeach()
+# a test that crashes, or is killed, leaves no server of its own running
+foreach(s crash killed)
+  add_test(NAME ends-${s} COMMAND ends_test ${s} $<TARGET_FILE:connect_test> ${_server_program} ${_cli_program}
+                                  ${LAB_TEST_DIR}/ends-${s})
+  list(APPEND LAB_TESTS ends-${s})
+endforeach()
 foreach(s figures project names hidden created lost back refused no-login locked connecting local broken)
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
-foreach(s list keyboard details use delete delete-current members hero home owner limits rights local)
+foreach(s list keyboard several details use delete delete-current members hero home owner limits rights local reads)
   add_test(NAME projects-${s} COMMAND projects_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
@@ -237,7 +250,8 @@ foreach(s tabs table pages select header select-pages open models datasets jobs 
   add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
   list(APPEND LAB_TESTS items-${s})
 endforeach()
-foreach(s list table again actions many menu details commands grow download reader trainer lost local)
+foreach(s list table again actions many busy menu details commands grow download reader trainer no-dialog lost
+          local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()
@@ -261,7 +275,7 @@ foreach(s write letters several names about chat draw image numbers classes rows
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()
-foreach(s list actions prune running output plan steps states many reader own trainer local)
+foreach(s list actions prune running output plan plan-reads steps states many reader own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
 endforeach()
@@ -289,7 +303,7 @@ endforeach()
 if(NOT WIN32) # (they make the disk slow in the place of a function of the system)
   set(_slow_disk busy-disk close-saving)
 endif()
-foreach(s edit add password save cancel login discard delete missing wrong-password wrong-ask
+foreach(s edit add password save cancel login discard switch delete missing wrong-password wrong-ask
           refused refused-again refused-command refused-typed refused-token refused-creating
           unreached broken no-host silent ${_slow_disk})
   add_test(NAME settings-${s} COMMAND settings_test ${s} ${_server_program} ${_cli_program}

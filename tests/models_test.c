@@ -454,6 +454,41 @@ static void at_long_question(void) {
 }
 static int is_not_asked(void) { return !one()->changer.agreed; }
 
+/* What takes time shows that it goes on at once, where the user is, until it ends (round 4c, item 2): two versions at
+ * the end of the page, the page scrolled down to them, deleted. */
+static char far[2][LAB_TABLE_NAME];
+static const char *far_names[3];
+static void pick_far(void) {
+    const lab_table *t = &one()->versions.table;
+    CHECK(t->named == 50);
+    snprintf(far[0], sizeof far[0], "%s", t->names[t->named - 2]);
+    snprintf(far[1], sizeof far[1], "%s", t->names[t->named - 1]);
+    far_names[0] = far[0], far_names[1] = far[1], far_names[2] = NULL;
+    select_these(&one()->versions.table, far_names);
+}
+static void delete_far(void) {
+    lab_num(one()->scroll, "offset_y", 100000); /* (at the end of the page, where they are) */
+    activate(bulk_button(&one()->versions, LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+}
+static void agree_far(void) {
+    CHECK(question_has("|Delete 2 saved versions?|"));
+    answer(1);
+}
+static int is_answered(void) { return !one()->changer.agreed; }
+static void at_answered(void) { /* at once, in the bar at the bottom, which shows wherever the page is scrolled to */
+    CHECK(one()->changer.waiting && in_window(app->statusbar.work) && is_seen(app->statusbar.bar));
+    CHECK(has(app->statusbar.work, "|Working on 2 saved versions…") && in_window(one()->versions.busy));
+    CHECK(says(one()->versions.busy, "text", "Working on 2 saved versions…")); /* (and where it was asked for) */
+}
+static int are_far_gone(void) {
+    return !one()->changer.waiting && lab_table_find(&one()->versions.table, far[0]) == one()->versions.table.count;
+}
+static void at_far_gone(void) {
+    CHECK(!in_window(app->statusbar.work) && !in_window(one()->versions.busy));
+    CHECK(total_has(&one()->versions.table, "|98 saved versions"));
+    close_window();
+}
+
 /* The side menu opens the list, at its first page and its top, whatever the page showed; also from another page. */
 static void leave_by_menu(void) {
     lab_num(one()->scroll, "offset_y", 300);
@@ -614,6 +649,7 @@ static void at_version_settings(void) {
 static void at_xor_again(void) {
     CHECK(same_text(texts(one()->way), "|Models|›|xor") && in_window(one()->tab[LAB_MODEL_VERSIONS]));
     CHECK(has_focus(one()->back));
+    CHECK(is_sorted_by(&one()->jobs, 0, 0)); /* (opened again, as the user sorted it: round 4c, item 8) */
     press(SDLK_RETURN); /* and to the list */
 }
 static void open_names(void) {
@@ -1099,6 +1135,25 @@ static void come_back(void) {
 
 /* -------------------------------------------------------------- scenarios */
 
+/* ------------------------------------- steps: a file dialog that cannot open */
+
+/* (a driver that SDL does not have: no dialog can open on the desktop) */
+static void upload_without_dialog(void) {
+    CHECK(SDL_SetHint(SDL_HINT_FILE_DIALOG_DRIVER, "none-for-the-test"));
+    click(page()->upload);
+}
+static void browse(void) {
+    CHECK(app->form.browse[0] && in_window(app->form.browse[0]));
+    click(app->form.browse[0]);
+}
+static int is_refused_dialog(void) { return is_form() && texts(app->form.note)[0]; }
+/* in Lab's own words (round 4c, item 13) */
+static void at_refused_dialog(void) {
+    CHECK(says(app->form.note, "text", lab_no_file_dialog()) && !has(app->form.note, "SDL") &&
+          !has(app->form.note, "driver"));
+    close_window();
+}
+
 static const scenario scenarios[] = {
     {"list", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_list}, {is_names, go_back}, {is_list, at_list_again},
@@ -1118,6 +1173,9 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, at_many}, {list_acted, open_xor}, {is_xor, at_many_versions},
       {are_versions, at_first_versions}, {model_acted, ask_to_delete}, {is_asked, at_long_question},
       {is_not_asked, close_window}}},
+    {"busy", with_many, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_xor}, {is_xor, to_versions}, {are_versions, pick_far},
+      {are_selected, delete_far}, {is_asked, agree_far}, {is_answered, at_answered}, {are_far_gone, at_far_gone}}},
     {"menu", with_many, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_xor}, {is_xor, leave_by_menu}, {is_first_view, at_first_view},
       {is_page_two, scroll_and_leave}, {is_first_view, open_version}, {is_first_version, go_home},
@@ -1158,6 +1216,8 @@ static const scenario scenarios[] = {
       {is_form, type_mine},
       {is_mine_made, open_mine}, {is_mine, at_mine}, {is_names, grow_new}, {is_form, type_no_name},
       {is_bigger, close_window}}},
+    {"no-dialog", with_music, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, upload_without_dialog}, {is_form, browse}, {is_refused_dialog, at_refused_dialog}}},
     {"lost", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_xor}, {is_xor, lose}, {is_lost, come_back}, {is_xor, close_window}}},
     {"local", with_local, LONG_MS, LONG_MS,

@@ -20,6 +20,7 @@ typedef enum lab_item_kind {
     LAB_ITEMS_USERS,      /* the users of the server, as the next two */
     LAB_ITEMS_TOKENS,
     LAB_ITEMS_KEPT,       /* what one of them stores */
+    LAB_ITEMS_PROJECTS,   /* those that the user sees */
     LAB_ITEMS_COUNT
 } lab_item_kind;
 
@@ -53,6 +54,8 @@ typedef struct lab_items {
     lab_item_kind kind;
     lab_table table;
     nodis_node *bulk[LAB_ITEM_ACTIONS]; /* the buttons for those that are selected, there when the user may */
+    nodis_node *busy;                  /* beside them, while what was done with those goes on: a spinner, and what */
+    int with_selected;                 /* what is done now is done with those (and not from a row's menu) */
     nodis_node *menu;                  /* that of a row */
     char project[65];                  /* where the items are that the menu, a dialog or a change is about, */
     char name[LAB_ITEM_NAME];          /* and the one whose menu is open, or that is opened */
@@ -83,6 +86,8 @@ int lab_item_is_job(lab_item_kind kind);
 const lab_item_action *lab_item_actions(lab_item_kind kind);
 /* a button for it: one that deletes something is red */
 nodis_node *lab_item_button(nodis_node *parent, const lab_item_action *a);
+/* it deletes something: its button and its item in a row's menu are red */
+int lab_item_deletes(const lab_item_action *a);
 /* It can be done with this item, as it is now, and the user may. */
 int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i);
 /* Do it with the item that x->name says, or with all that are selected. It asks first, or opens a dialog, when it

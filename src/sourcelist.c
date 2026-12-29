@@ -97,7 +97,7 @@ static void on_files(nodis_window *win, nodis_status status, const char *const *
     size_t i;
     (void)win;
     if (status != NODIS_OK && !l->count) add_row(l, "");
-    if (status != NODIS_OK && l->count) lab_sourcelist_say(l, (int)l->count - 1, nodis_last_error());
+    if (status != NODIS_OK && l->count) lab_sourcelist_say(l, (int)l->count - 1, lab_no_file_dialog());
     for (i = 0; i < count; i++) add_row(l, paths[i]);
     if (count) l->changed(l->user);
 }

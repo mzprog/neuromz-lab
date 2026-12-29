@@ -43,8 +43,6 @@ void lab_batch_jobs(const lab_batch *b, char *out, size_t n);
 const char *lab_job_state(const lab_job *j);
 int lab_state_runs(const char *state);
 nodis_color lab_state_color(const char *state, const nodis_theme *t);
-/* what is behind the row of a job that runs */
-nodis_color lab_state_behind(const nodis_theme *t);
 nodis_node *lab_state_dot(nodis_node *parent, const nodis_theme *t);
 /* a state beside the name of what a page is about */
 void lab_state_mark(nodis_node *parent, const char *state, const nodis_theme *t);

@@ -10,6 +10,7 @@
 #include "jobs.h"
 
 #include "app.h"
+#include "backend/memory.h"
 #include "backend/rights.h"
 #include "format.h"
 #include "jobcells.h"
@@ -223,9 +224,9 @@ static void build_list(lab_jobs_page *p, const nodis_theme *t) {
     show_loading(p, 1);
 }
 
-void lab_jobs_page_build(lab_jobs_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
-    p->app = app;
-    p->page = page;
+static void build_all(lab_jobs_page *p, struct lab_app *app, const nodis_theme *t) {
+    nodis_node *page = p->page;
+    p->is_built = 1;
     p->changer.app = app;
     p->changer.page = p;
     p->changer.about = p->project;
@@ -242,7 +243,14 @@ void lab_jobs_page_build(lab_jobs_page *p, struct lab_app *app, nodis_node *page
     lab_plan_view_build(&p->plan, app, t);
 }
 
+void lab_jobs_page_build(lab_jobs_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t) {
+    p->app = app;
+    p->page = page;
+    build_all(p, app, t);
+}
+
 void lab_jobs_page_free(lab_jobs_page *p) {
+    if (!p->is_built) return;
     lab_items_free(&p->items);
     lab_items_free(&p->batch_items);
     nodis_node_free(p->tags.dropdown);
@@ -261,6 +269,49 @@ void lab_jobs_page_free(lab_jobs_page *p) {
     lab_blank_free(&p->message);
     lab_job_view_free(&p->one);
     lab_plan_view_free(&p->plan);
+    p->is_built = 0;
+}
+
+/* All that it has made is freed; whose jobs it showed stays, so that what is opened when it is built again stays open. */
+static void free_all(lab_jobs_page *p) {
+    struct lab_app *app = p->app;
+    nodis_node *page = p->page;
+    char profile[sizeof p->profile], project[sizeof p->project];
+    size_t sorts[2] = {p->items.table.sort, p->batch_items.table.sort};
+    int descending[2] = {p->items.table.is_descending, p->batch_items.table.is_descending};
+    memcpy(profile, p->profile, sizeof profile);
+    memcpy(project, p->project, sizeof project);
+    lab_jobs_page_free(p);
+    lab_clear(page);
+    memset(p, 0, sizeof *p);
+    p->app = app;
+    p->page = page;
+    memcpy(p->profile, profile, sizeof profile);
+    memcpy(p->project, project, sizeof project);
+    p->items.table.sort = sorts[0]; /* (only these two stay: the tables are sorted so when it is built again) */
+    p->items.table.is_descending = descending[0];
+    p->batch_items.table.sort = sorts[1];
+    p->batch_items.table.is_descending = descending[1];
+    p->is_freed = 1;
+    lab_give_back_memory();
+}
+
+static int is_waiting(const lab_jobs_page *p) { return p->changer.waiting || p->one.changer.waiting; }
+
+void lab_jobs_page_left(lab_jobs_page *p) {
+    if (p->is_built && !is_waiting(p)) free_all(p); /* (else once that has ended) */
+}
+
+void lab_jobs_page_enter(lab_jobs_page *p) {
+    size_t sorts[2] = {p->items.table.sort, p->batch_items.table.sort};
+    int descending[2] = {p->items.table.is_descending, p->batch_items.table.is_descending};
+    if (p->is_built) return;
+    build_all(p, p->app, nodis_window_theme(p->app->win));
+    if (p->is_freed) { /* sorted as it was */
+        lab_table_sort_by(&p->items.table, sorts[0], descending[0]);
+        lab_table_sort_by(&p->batch_items.table, sorts[1], descending[1]);
+    }
+    if (p->app->status) lab_jobs_page_show(p, p->app->status); /* (what is known shows at once) */
 }
 
 /* ---------------------------------------------------------------- showing */
@@ -416,6 +467,11 @@ static int may_prune(const lab_status *s) {
 
 void lab_jobs_page_show(lab_jobs_page *p, const lab_status *s) {
     int is_connected = !lab_blank_is_needed(s);
+    if (!p->is_built) return;
+    if (p->app->pages.current != LAB_PAGE_JOBS) { /* left while a change went on: freed once that has ended */
+        lab_jobs_page_left(p);
+        if (!p->is_built) return;
+    }
     lab_table_hold(&p->items.table);
     lab_table_hold(&p->batch_items.table);
     lab_changer_show(&p->changer, s);
@@ -472,6 +528,7 @@ static void go_back(lab_jobs_page *p) {
 }
 
 void lab_jobs_page_leave(lab_jobs_page *p) {
+    if (!p->is_built) return; /* (it is built anew when it shows) */
     if (p->one.id[0] || p->plan.wanted.model[0]) {
         say(p, "");
         go_back(p);

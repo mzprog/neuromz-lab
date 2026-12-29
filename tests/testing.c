@@ -20,6 +20,8 @@
 #include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 /* ----------------------------------------------------------------- the guard */
@@ -205,6 +207,17 @@ static void guard_at_start(void) {
     if (!is_in(home, temp_root)) refuse("to start", "HOME (%s) is not inside the temporary folder %s", home, temp_root);
     check_paths("to start", config, home, getenv("XDG_CONFIG_HOME"));
     lab_guard = watch;
+#if defined(_WIN32)
+    { /* the programs that it starts are in its job, which ends with it: no server of it is left (Linux: child.c) */
+        HANDLE job = CreateJobObjectW(NULL, NULL);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+        memset(&limits, 0, sizeof limits);
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits) ||
+            !AssignProcessToJobObject(job, GetCurrentProcess()))
+            fprintf(stderr, "note: the test's servers may outlive it (no job object: error %lu)\n", GetLastError());
+    } /* (the handle stays open until the test ends) */
+#endif
 }
 
 /* before main(), in every program of the tests */
@@ -378,6 +391,21 @@ SDL_Process *start_program(const char *const *args, const char *input, int want_
     for (i = 0; i < server_program_count && strcmp(server_programs[i], args[0]); i++) {
     }
     if (i == server_program_count) check_program_server(args, config);
+#if defined(LAB_TEST_CHILD)
+    char parent[24];
+    const char **wrapped = NULL;
+    if (i < server_program_count) { /* a server: it dies with the test, however that ends (child.c) */
+        size_t n = 0;
+        while (args[n]) n++;
+        wrapped = malloc((n + 3) * sizeof *wrapped);
+        if (!wrapped) refuse("to go on", "there is no memory to start %s", args[0]);
+        snprintf(parent, sizeof parent, "%ld", (long)getpid());
+        wrapped[0] = LAB_TEST_CHILD;
+        wrapped[1] = parent;
+        memcpy(wrapped + 2, args, (n + 1) * sizeof *wrapped);
+        args = wrapped;
+    }
+#endif
     p = SDL_CreateProperties();
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
     SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, SDL_GetEnvironment());
@@ -394,6 +422,9 @@ SDL_Process *start_program(const char *const *args, const char *input, int want_
         SDL_CloseIO(in);
     }
     if (!process) fprintf(stderr, "  %s does not start: %s\n", args[0], SDL_GetError());
+#if defined(LAB_TEST_CHILD)
+    free((void *)wrapped);
+#endif
     return process;
 }
 

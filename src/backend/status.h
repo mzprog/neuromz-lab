@@ -49,6 +49,7 @@ typedef struct lab_limit {
 
 typedef struct lab_project {
     char name[65], owner[65];
+    char role[16];   /* the user's there, as the server decides it: "" for none */
     int is_default;  /* the user's default project */
     long long usage; /* bytes stored; -1 when unknown */
 } lab_project;
@@ -137,7 +138,9 @@ typedef struct lab_details {
     const struct lab_user *users;
     const struct lab_token *tokens;
     const struct lab_kept *kept;
+    const lab_project *projects; /* (only on the Projects page: the status's) */
     size_t member_count, model_count, dataset_count, job_count, batch_count, user_count, token_count, kept_count;
+    size_t project_count;
     lab_setting settings[LAB_MAX_SETTINGS];
     size_t setting_count;
 } lab_details;
@@ -203,6 +206,7 @@ lab_model *lab_model_copy(const lab_model *m); /* NULL: no memory */
 /* a job that works: the figures that the neuromz program's `jobs wait` shows */
 typedef struct lab_live {
     char id[32], model[128];    /* id "": none works */
+    char batch[32];             /* of its plan; "": it is in none */
     long long attempt;          /* a job that is retried begins anew */
     char phase[64];             /* what it is at: "training 45%", "saving", "rows 30/100 30%"; "" between two */
     double done;                /* the part of it that is done, 0 to 1 */

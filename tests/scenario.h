@@ -50,6 +50,8 @@ void start_server(test_server *v);
 void stop_server(test_server *v);
 /* how many logins it has refused since it was made, as its audit log says */
 int logins_refused(const test_server *v);
+/* the requests of op that the server has logged (its log: one line for each request it answered) */
+int requests_of(const test_server *v, const char *op);
 /* The file of a job of `gpu`, to free with SDL_free; NULL: there is no job of this number. */
 char *load_job(int number);
 /* Copy a model of the project `music` of `gpu`, in the server's folder: it must be stopped. (So a thousand models are

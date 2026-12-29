@@ -21,10 +21,13 @@ default profile: a server, or this computer (`mode = local`, or no default profi
 A server locks out who fails too often. So a token or a password that it refused Lab does not try again by itself, until
 Lab closes, also not after another profile was used meanwhile: only when another one is saved in Settings or typed, or
 with "Retry now". Nor does it go on by itself when the server has locked the login out for a while, or takes none that
-the profile has. The status bar's tooltip says how long ago it was checked, and under that what went wrong.
+the profile has. The status bar's tooltip says how long ago it was checked, and under that what went wrong. While a
+change waits for the server (a delete, an upload, a list that loads), the status bar says what it is doing, with a
+spinner, from the moment it is confirmed until it ends; a table's selection bar has one too while its rows are changed.
+When a file dialog or the clipboard fails, Lab says so in its own words.
 
 "Switch profile" in the avatar's menu lists the profiles of the file, in its order. Choosing one leaves the current
-profile, whatever it is doing, and connects as at the start. It holds until Lab closes: the file's default stays.
+profile, whatever it is doing, and connects as at the start (unless the Settings form has changes: see Settings). It holds until Lab closes: the file's default stays.
 
 A profile with `user =` gets its password from its key `password`, or else as with `neuromz`: from `password_command`,
 `password_env` or the variable `NEUROMZ_PASSWORD`. When there is none, Lab asks for it, and asks again when the server
@@ -38,7 +41,8 @@ before it.
 the host and the port, and the token, or the user and the password. It takes what `neuromz` takes: any name that the
 file can hold, and `HOST` or `HOST:PORT`. "Test connection" tries what is in the form, without saving it. "Add profile",
 there or in the avatar's menu, begins a new one, ready to type its name. When something in the form is not saved, Lab
-asks before another profile takes its place.
+asks before another profile takes its place. Switching profile in the avatar's menu or on Home asks too: "Save" saves
+the form and then switches, "Discard" forgets the changes and switches, and "Go back" stays with them.
 
 "Save" reads the file again and changes in it only the values that were changed in the form. Comments, the order, all
 other keys and what others changed meanwhile stay, and so do the file's permissions. When the current profile was
@@ -79,8 +83,9 @@ computer it shows only the devices. The server's port shows only in the form of 
 
 ## Projects
 
-The projects of `neuromz project list`, with what is stored in each, and the current one marked. Tab goes from one to
-the next, and Enter or Space opens it: `project show`, `models list`, `datasets list`, `jobs list` and `settings
+The projects of `neuromz project list` in a table as the others: its owner, your role and what is stored in each, the
+current one and your default one marked. It sorts, searches and has pages of 50 like the others, and its checkboxes
+select projects to delete together. Tab goes from one to the next, and Enter or Space opens it: `project show`, `models list`, `datasets list`, `jobs list` and `settings
 show`, all of that project. It is read when it is opened, and again with every check. Times are in UTC, as `neuromz`
 writes them.
 
@@ -88,7 +93,8 @@ At the top of a project's page is what it is and what can be done with it, then 
 button for the rest). Under them are three tabs, "Models", "Datasets" and "Jobs", each with a table. A click on a
 column's title sorts by it, and another click turns the order around. With the keyboard, Tab goes to the titles and then
 to the rows: Left and Right go from title to title, and Enter or Space sorts. The search field keeps the rows that have
-the text in one of their cells. A page of a table has 50 rows. The saved versions of a model are under it: a click on
+the text in one of their cells, and the sort stays when the project, or another one, is opened again. A page of a table
+has 50 rows. The saved versions of a model are under it: a click on
 "117 versions" shows or hides them. While the window is narrow, the less important columns hide. The edge of a column
 can be dragged, and it keeps that width until Lab closes. The limits are at the end, in a section that opens with a
 click.
@@ -106,7 +112,7 @@ What `neuromz` changes about projects, the page changes with the same requests:
 | "+ New project" | `project create NAME`, for an admin also `--owner USER` |
 | "Use this project", "Use my default project" | `project use NAME`, `project use -` |
 | "Delete" | `project delete NAME`, with `--force` when something is in it |
-| "Give role", "Remove" | `grant USER ROLE`, `revoke USER` |
+| "Give a role…", "Remove" | `grant USER ROLE`, `revoke USER` |
 | Models: "Copy", "Grow", "Rename" | `models copy`, `models grow`, `models rename` |
 | Models: "Delete latest", "Delete" * | `models delete --latest NAME...`, `models delete NAME...` |
 | Datasets: "Upload…" | `datasets upload FILE...`, with `--format`; for a model that reads images as `-m NAME datasets upload` |
@@ -115,7 +121,7 @@ What `neuromz` changes about projects, the page changes with the same requests:
 | Jobs: "Cancel", "Retry", "Delete" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
 | Jobs: "Pause", "Resume" * | `jobs pause ID`, `jobs resume ID` |
 | Jobs: "Start first", "Start before" | `jobs move ID --first`, `jobs move ID --before ID2` |
-| "Set", "Inherit" under the limits | `settings set KEY VALUE --project NAME`, with `inherit` as the value |
+| "Change a limit…" under the limits | `settings set KEY VALUE --project NAME`, with `inherit` as the value |
 
 The button at the end of a row has what can be done with that one. Those with a * can be done with several at once.
 Rows are selected as in most programs, with the mouse or the keyboard:
@@ -135,7 +141,7 @@ selected.
 
 "Delete" and "Remove" ask first. The question about a project names it, and says what is deleted with it; what was
 added since then, the server does not delete, and the page says so. Only the owners of a project and the server's
-admins see "Delete", the roles and the form of the limits. The checkboxes and the buttons of the rows are there for
+admins see "Delete", "Give a role…" and "Change a limit…", each of which opens a dialog, as Lab's other changes do. The checkboxes and the buttons of the rows are there for
 one's own models, datasets and jobs, and for those who may change all; who may train may also make new ones from any.
 Nobody can delete the project `default` or take a project from its owner.
 
@@ -283,8 +289,7 @@ They are there for one's own jobs, and for all jobs for the project's owners and
 login may train has "Cancel…", "Retry", "Pause", "Resume", "Start first" and "Start before…" for their own jobs; any
 other reader only looks. Those with a * can be done with several at once.
 
-The state of a job has the same colour everywhere: running is blue, with a dot, on a row that is a little lighter;
-paused is orange, failed and interrupted are red, queued is grey, cancelled is dark grey, and succeeded is as other
+The state of a job has the same colour everywhere, on its word only: running is blue, with a dot; paused is orange, failed and interrupted are red, queued is grey, cancelled is dark grey, and succeeded is as other
 text.
 
 A job opens with what `jobs show` says and the same commands. While it works, its percent, epoch,
@@ -297,7 +302,10 @@ and a training job with `--sample` shows what the model wrote.
 stage of the model's plan with its state, its losses and its time, how far the running one is, the time left for it and
 for the plan, and a chart of the losses. From a job it is the plan of that job; else the one that `neuromz` would wait
 for: of the oldest job that has not ended, or the newest plan. Without a plan it shows the model's jobs that have not
-ended, in turn. To leave the page ends only the watching.
+ended, in turn. It shows at once what the window knows already, and the rest when the server tells. Its stages come in
+pages of 50. "Copy all" and "Export" copy the plan and its stages as JSON, or save them into a file; "Copy" on the
+running stage copies that one. To leave the page ends only the watching. The Jobs page and a job's page are built when
+they are opened, and freed when they are left.
 
 ## Run
 
@@ -366,7 +374,9 @@ Not on the page are the options `--json`, `--quiet` and `--verbose`, which are a
 
 ## Server
 
-"Server" in the avatar's menu opens a page about the server itself, and the user's account there:
+"Server" in the avatar's menu opens a page about the server itself, and the user's account there. At its top are the
+server's address, "admin" for an admin, and the profile, the server's version, how long it has been up and how you
+signed in; and its buttons:
 
 - Overview: `show server --full` and `show device --full`, with the versions of Lab, of the library and of the
   protocol, as `version --full`. On this computer the entry is called "This computer", and this is all of the page.
@@ -376,8 +386,9 @@ Not on the page are the options `--json`, `--quiet` and `--verbose`, which are a
 - Tokens: `token list`. "New token…" makes one, with a scope, a time after which it expires, and shows it once.
 
 An admin sees all users and tokens (`token list --all`), and chooses whose storage and limits show: a click on a user
-does that, too. "New user…", "Set password…", "Delete…", the limits of a user (`user quota`, `settings set --user`) and
-"Release GPU" (`release`) are there only for an admin. Who is none sees their own account, and makes and deletes their
+does that, too. "New user…", "Set password…", "Delete…", "Change a limit…" of a user (`user quota`, `settings set
+--user`, in a dialog) and "Release GPU" (`release`) are there only for an admin. The server's own limits are its
+configuration file's: `settings set --system` is refused for every role, so Lab offers no change of them. Who is none sees their own account, and makes and deletes their
 own tokens. "Change password…" (`user passwd`) is there for who signed in with a password: Lab uses the new one from
 then on, and writes it into the profile only when "Save password" is checked.
 
@@ -486,7 +497,7 @@ Under Helgrind they need `--suppressions=tests/helgrind.supp`, for the flag that
 | `src/jobcells.c` | what is said about a job wherever it shows, the colour of its state, and how far one is that works |
 | `src/projectlist.c`, `src/card.c`, `src/blank.c` | what pages share: the list of projects, the top of a page and its cards, and what shows without a connection |
 | `src/rows.c` | a list of any length, which changes only the rows that differ, a few in each pass of the window |
-| `src/form.c`, `src/setform.c` | a dialog with fields; the limits of a project or a user, and the form that sets one |
+| `src/form.c`, `src/setform.c` | a dialog with fields; the limits of a project or a user, and the dialog that sets one |
 | `src/serverpage.c`, `src/serverforms.c` | the Server page; its dialogs about users, passwords and tokens |
 | `src/settings.c` | the Settings page |
 | `src/password.c` | the dialog that asks for a password |

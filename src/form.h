@@ -45,6 +45,10 @@ typedef struct lab_form {
     nodis_node *note;             /* what is wrong, or how far it is */
     char hint[1200];               /* what else it says, while nothing is wrong */
     nodis_node *cancel, *send;
+    const char *cancel_text;      /* "Cancel", unless lab_form_buttons said another */
+    nodis_node *other;            /* a third button, before Cancel, if lab_form_buttons asked for one, */
+    const char *other_text;
+    void (*other_fn)(struct lab_form *f); /* that does this; the dialog closes after it */
     int is_right;   /* what is typed */
     int is_waiting; /* it is being done */
 } lab_form;
@@ -63,6 +67,8 @@ void lab_form_sources(lab_form *f, const char *nothing, const char *hint);
 void lab_form_checkbox(lab_form *f, const char *text);
 /* one of these, the first at first; a NULL ends them */
 void lab_form_choice(lab_form *f, const char *const *choices);
+/* Before lab_form_show: Cancel says `cancel`, and (other not NULL) a button before it does fn(f) and closes it. */
+void lab_form_buttons(lab_form *f, const char *cancel, const char *other, void (*fn)(lab_form *f));
 void lab_form_show(lab_form *f);
 
 /* what is typed in the i-th field; whether it is checked */

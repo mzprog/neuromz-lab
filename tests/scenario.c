@@ -294,6 +294,19 @@ int logins_refused(const test_server *v) {
     return n;
 }
 
+int requests_of(const test_server *v, const char *op) {
+    char path[1024], *text, want[80];
+    const char *at;
+    int n = 0;
+    in_folder(v, path, sizeof path, "server.log");
+    snprintf(want, sizeof want, " op=%s ", op);
+    text = SDL_LoadFile(path, NULL);
+    CHECK(text != NULL);
+    for (at = text; at && (at = strstr(at, want)) != NULL; at++) n++;
+    SDL_free(text);
+    return n;
+}
+
 void write_profile(int port, const char *login) {
     char text[1024];
     snprintf(text, sizeof text,

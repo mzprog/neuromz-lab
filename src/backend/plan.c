@@ -267,8 +267,10 @@ int lab_server_follow_plan(lab_server *v, lab_plan **plan, nmzp_error *e) {
     }
     if (failed && !lab_server_is_connected(v)) return -1;
     if (!failed && (*plan)->batch[0] && (long long)(*plan)->count >= (*plan)->total &&
-        current(*plan) == (*plan)->count && !strcmp((*plan)->stages[at].job.state, "succeeded"))
-        return 0; /* (all have ended, as they should) */
+        current(*plan) == (*plan)->count && !strcmp((*plan)->stages[at].job.state, "succeeded")) {
+        (*plan)->live.id[0] = '\0'; /* (all have ended, as they should: none works, as a read of all of it says) */
+        return 0;
+    }
     snprintf(w.model, sizeof w.model, "%s", (*plan)->model);
     snprintf(w.project, sizeof w.project, "%s", (*plan)->project);
     snprintf(w.batch, sizeof w.batch, "%s", (*plan)->batch);

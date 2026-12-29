@@ -7,6 +7,7 @@
  * computer, on ports where nothing listens (or a name that never exists). */
 #include "backend/config.h"
 #include "backend/name.h"
+#include "backend/platform.h"
 #include "testing.h"
 
 #include <stdio.h>
@@ -339,6 +340,21 @@ static void check_names(void) {
     }
 }
 
+/* why a file could not be used, in Lab's own words, not SDL's (round 4c, item 13) */
+static void check_file_words(const char *dir) {
+    char path[1100], bad[1100];
+    lab_platform_clear_why();
+    snprintf(path, sizeof path, "%s/no-folder/rows.csv", dir);
+    CHECK(!SDL_LoadFile(path, NULL) && same_text(lab_platform_why(), "it, or its folder, is not there"));
+    snprintf(bad, sizeof bad, "%s/a-file", dir); /* (a folder that is a file) */
+    CHECK(SDL_SaveFile(bad, "x", 1));
+    snprintf(path, sizeof path, "%s/a-file/client.conf", dir);
+    CHECK(lab_platform_replace_file(path, "x\n", 0) == -1);
+    CHECK(same_text(SDL_GetError(), "it, or its folder, is not there"));
+    lab_platform_clear_why();
+    CHECK(same_text(lab_platform_why(), "the system did not let it be done"));
+}
+
 int main(int argc, char **argv) {
     size_t i;
     if (argc != 3) {
@@ -365,5 +381,6 @@ int main(int argc, char **argv) {
     check_lab_numbers();
     check_path();
     check_names();
+    check_file_words(argv[2]);
     return checks_done("config");
 }

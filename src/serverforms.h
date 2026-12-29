@@ -12,6 +12,7 @@ typedef struct lab_server_forms {
     int is_own;          /* that is the user themself */
     char text[300];      /* what is said when it is done */
     nodis_node *secret;  /* the dialog with the new token; NULL: it is closed */
+    nodis_node *copied;  /* in it: what came of its Copy button */
     char token[64];
 } lab_server_forms;
 

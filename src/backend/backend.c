@@ -25,6 +25,7 @@
 #include "runner.h"
 #include "server.h"
 #include "state.h"
+#include "states.h"
 #include "submit.h"
 #include "trainer.h"
 
@@ -746,26 +747,58 @@ static void look_for_project(pending *x, const lab_status *s) {
     x->worked = s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count;
 }
 
+/* It is the plan that is wanted, and a stage of it works: the look at the jobs follows it (its batch is not read
+ * again here). */
+static int is_followed(const lab_plan *p, const lab_jobs_wanted *of) {
+    size_t i;
+    if (!p || p->error[0] || strcmp(p->model, of->model) || strcmp(p->project, of->project) ||
+        (of->batch[0] && strcmp(p->batch, of->batch)))
+        return 0;
+    for (i = 0; i < p->count; i++)
+        if (!lab_job_has_ended(p->stages[i].job.state)) return 1;
+    return 0;
+}
+
 /* Read the jobs that the UI shows, but for Home's. */
 static int read_jobs(lab_server *v, const lab_jobs_wanted *w, lab_status *s, nmzp_error *e) {
     lab_jobs *jobs = NULL;
     lab_job_details *job = NULL;
     lab_plan *plan = NULL;
     lab_jobs_wanted of = *w;
+    int keep;
     if (!of.project[0]) snprintf(of.project, sizeof of.project, "%s", s->role_project);
+    keep = w->model[0] && is_followed(s->plan, &of);
     if ((w->list && lab_server_jobs(v, s->role_project, w->everywhere, &jobs, e)) ||
         (w->job[0] && lab_server_job(v, w->job, s->job, &job, e)) ||
-        (w->model[0] && lab_server_plan(v, &of, s->plan, &plan, e))) {
+        (w->model[0] && !keep && lab_server_plan(v, &of, s->plan, &plan, e))) {
         lab_jobs_free(jobs);
         lab_job_details_free(job);
         return -1;
     }
     lab_jobs_free(s->jobs);
     lab_job_details_free(s->job);
-    lab_plan_free(s->plan);
+    if (keep) plan = s->plan;
+    else lab_plan_free(s->plan);
     s->jobs = jobs;
     s->job = job;
     s->plan = plan;
+    return 0;
+}
+
+/* The models of the project in use, from all about it that was just read when that is the same project (not asked
+ * again). 0 = they are in *out (NULL: it is another project, or it was refused) */
+static int models_of_details(const lab_details *d, const char *project, lab_models **out, nmzp_error *e) {
+    lab_models *m;
+    *out = NULL;
+    if (!d || d->error[0] || strcmp(d->name, project)) return 0;
+    if (!(m = calloc(1, sizeof *m))) return lab_no_memory(e);
+    snprintf(m->project, sizeof m->project, "%s", project);
+    if (d->model_count && !(m->all = lab_copy_of(d->models, d->model_count * sizeof *d->models))) {
+        free(m);
+        return lab_no_memory(e);
+    }
+    m->count = d->model_count;
+    *out = m;
     return 0;
 }
 
@@ -782,7 +815,8 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     n->opened = 0;
     SDL_UnlockMutex(n->mutex);
     failed = (open.project[0] && lab_server_details(v, open.project, &details, e)) ||
-             (open.models && lab_server_models(v, s->role_project, &models, e)) ||
+             (open.models && models_of_details(details, s->role_project, &models, e)) ||
+             (open.models && !models && lab_server_models(v, s->role_project, &models, e)) ||
              (open.models && open.model[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
              (open.site && lab_server_site(v, s, open.user, &site, e)) ||
              read_jobs(v, &open.jobs, s, e);

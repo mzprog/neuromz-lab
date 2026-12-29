@@ -492,6 +492,7 @@ static void at_epochs(void) {
     snprintf(want, sizeof want, "|30|%s|%s|", loss, val);
     CHECK(row_count(&one()->epoch_rows) == 30 && has(row_in(&one()->epoch_rows, "30"), want));
     CHECK(in_window(one()->chart) || is_laid_out(one()->chart));
+    CHECK(says(one()->chart, "legend", "top")); /* (above the plot, where it covers nothing) */
     activate(one()->back, SDLK_RETURN);
 }
 static void open_j2(void) { open_job("j2"); }

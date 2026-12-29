@@ -442,7 +442,7 @@ static void bind(nodis_node *table, nodis_node *row, size_t k, void *user) {
     i = thing_at(t, k);
     shape = shape_of(t, i);
     lab_row_set_name(row, name_of(t, i));
-    lab_color(row, "background", shape & IS_RUNNING ? lab_state_behind(theme) : theme->surface);
+    lab_color(row, "background", theme->surface); /* (a state has its colour in its word only) */
     lab_num(row, "border_top", k ? LAB_LINE : 0); /* (the titles have a line under them) */
     cell = nodis_node_first_child(row);
     for (p = 0; p < t->part_count; p++, cell = nodis_node_next_sibling(cell)) {
@@ -805,6 +805,7 @@ static void build_bar(lab_table *t, const nodis_theme *theme) {
     lab_num(t->search, "width", SEARCH_WIDTH);
     snprintf(hint, sizeof hint, "Search the %s", t->kind->many);
     lab_str(t->search, "placeholder", hint);
+    lab_str(t->search, "value", ""); /* (nothing is searched for) */
     lab_check(nodis_node_add_handler(t->search, NODIS_EVENT_TYPE_CHANGE, on_search, t));
     if (t->kind->choices) build_choice(t, bar);
     t->total = lab_muted(bar, "", theme);
@@ -865,12 +866,17 @@ void lab_table_reset(lab_table *t) {
     lab_names_clear(&t->selected);
     lab_names_clear(&t->opened);
     empty_search(t);
-    t->sort = t->kind->sort;
-    t->is_descending = t->kind->is_descending;
-    t->page = 0;
+    t->page = 0; /* (the sort is the user's: it stays) */
     t->shown = t->selectable = t->named = 0;
     show_sort(t);
     show_selection(t);
+}
+
+void lab_table_sort_by(lab_table *t, size_t sort, int is_descending) {
+    t->sort = sort;
+    t->is_descending = is_descending;
+    show_sort(t);
+    start_over(t);
 }
 
 void lab_table_show(lab_table *t, size_t count) {

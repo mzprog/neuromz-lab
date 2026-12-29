@@ -9,6 +9,8 @@
 #include "ui.h"
 #include "waited.h"
 
+#include "backend/states.h"
+
 #include <SDL3/SDL_keycode.h>
 
 #include <stdio.h>
@@ -302,11 +304,17 @@ static void at_j5(void) {
     activate(one()->back, SDLK_RETURN);
 }
 static void at_same_list(void) { /* as it was left */
+    CHECK(one()->view == NULL); /* (what the job's page had made is freed: round 4c, item 3) */
     CHECK(same_text(rows_in(list()), " j5 j8") && says(list()->search, "value", "and-9"));
     CHECK(is_current(list(), "j5"));
     click(app->sidemenu.entries[LAB_PAGE_HOME].button);
 }
 static int is_home(void) { return app->pages.current == LAB_PAGE_HOME; }
+/* all that the Jobs page had made is freed while it is left, and made again when it is back */
+static void back_to_jobs(void) {
+    CHECK(!page()->is_built && !page()->list_view && !page()->items.table.view && !one()->view && !plan()->view);
+    go_to_page();
+}
 /* The side menu opens it: sorted as it was, and nothing is searched for or chosen. */
 static int is_all(void) { return is_list() && total_has(list(), "|8 jobs"); }
 static void at_all_again(void) {
@@ -594,6 +602,65 @@ static void at_plan_ended(void) {
     lab_backend_refresh(app->backend);
     noted = SDL_GetTicks() + SOON_MS;
 }
+/* what a check asks for while a plan works on the monitor: the follow of its jobs keeps it, the check reads its batch
+ * no more (round 4c, item 23) */
+#define READS_MS 250  /* the backend's check interval here */
+#define WATCH_MS 2500 /* how long the reads are counted */
+static int job_lists, project_lists;
+static int is_plan_busy(void) {
+    const lab_plan *p = app->status->plan;
+    size_t i;
+    for (i = 0; p && i < p->count; i++)
+        if (!lab_job_has_ended(p->stages[i].job.state)) return 1;
+    return 0;
+}
+static int is_plan_known(void) { return is_plan() && app->status->plan && app->status->plan->count == 3 && is_plan_busy(); }
+static void note_reads(void) {
+    job_lists = requests_of(&gpu, "jobs.list");
+    project_lists = requests_of(&gpu, "projects.list");
+    noted = SDL_GetTicks();
+}
+static int has_watched(void) { return SDL_GetTicks() - noted > WATCH_MS; }
+static void at_plan_reads(void) {
+    int j = requests_of(&gpu, "jobs.list") - job_lists, p = requests_of(&gpu, "projects.list") - project_lists;
+    /* a check: the projects (one list), the jobs that run and the Jobs page's list (two of jobs), and no more; one
+     * check may be counted in part at either end */
+    CHECK(is_plan_busy() && p >= 4 && j <= 2 * p + 2);
+    if (!(p >= 4 && j <= 2 * p + 2)) fprintf(stderr, "  %d checks, %d lists of jobs\n", p, j);
+    cli_in_music("batch", "cancel", app->status->plan->batch, NULL); /* (four of them, the last NULL) */
+    close_window();
+}
+static void open_monitor_now(void) { click(app->home.monitor); }
+/* at once, before the server is asked: the stage that runs, as Home knew it, and the rest when that comes */
+static int is_monitor_open(void) { return app->pages.current == LAB_PAGE_JOBS; }
+static char live_job[32];
+static void at_monitor_open(void) {
+    const lab_live *l = &app->status->live;
+    char want[200];
+    CHECK(plan()->early || app->status->plan); /* (the server's may have come already) */
+    CHECK(in_window(plan()->known) && !in_window(plan()->loading) && in_window(plan()->live.panel));
+    CHECK(l->id[0] && l->batch[0] && part_in(&plan()->stages, l->id, 0) != NULL);
+    snprintf(want, sizeof want, "|3 stages · 0 ended · batch %s · project default", l->batch);
+    CHECK(has(plan()->hero.facts, want) && has(plan()->hero.marks, "|running"));
+    /* the stage that works, as JSON, as a result on the Run page (round 4c, item 12) */
+    CHECK(in_window(plan()->copy) && in_window(plan()->copy_all) && in_window(plan()->save));
+    snprintf(live_job, sizeof live_job, "%s", l->id);
+    SDL_SetClipboardText("");
+    click(plan()->copy);
+}
+static int is_stage_copied(void) { return has(plan()->note, "is copied"); }
+static void at_stage_copied(void) {
+    char *text = SDL_GetClipboardText(), want[100], model[200];
+    const char *at = text;
+    int stages = 0;
+    snprintf(want, sizeof want, "\"job\": \"%s\"", live_job);
+    snprintf(model, sizeof model, "\"model\": \"%s\"", plan()->wanted.model);
+    for (; at && (at = strstr(at, "\"stage\": ")) != NULL; at++) stages++;
+    CHECK(text && strstr(text, want) && stages == 1 && strstr(text, model) && strstr(text, "\"jobs\": ["));
+    CHECK(has(plan()->note, "|Stage ") && !plan()->is_exporting);
+    SDL_free(text);
+}
+
 /* each stage as the program's last line about it */
 static void at_stages(void) {
     const lab_plan *p = app->status->plan;
@@ -601,6 +668,7 @@ static void at_stages(void) {
     char want[300], loss[40], val[40], time[40];
     size_t i;
     CHECK(p && p->count == 3 && p->total == 3 && !p->live.id[0] && !in_window(plan()->live.panel));
+    CHECK(says(plan()->chart, "legend", "top")); /* (above the plot, where it covers nothing) */
     snprintf(want, sizeof want, ": 3 stages (batch %s), ", p->batch);
     CHECK(strstr(said, want) != NULL);
     snprintf(want, sizeof want, "|3 stages · 3 ended · batch %s · project default", p->batch);
@@ -769,13 +837,37 @@ static int all_acted(void) { return all_done(acts, COUNT(acts)); }
 static void open_plan(void) { plan_and_back(0); }
 static int is_big_plan(void) { return is_plan() && app->status->plan && app->status->plan->count == STAGES; }
 static void at_big_plan(void) {
-    CHECK(has(plan()->hero.facts, "|100 stages · 100 ended · batch b7") && !in_window(plan()->stages.pager));
-    CHECK(row_in(&plan()->stages, "j1101") && row_in(&plan()->stages, "j1200"));
+    /* in pages of 50, as Lab's other tables (round 4c, item 7) */
+    CHECK(has(plan()->hero.facts, "|100 stages · 100 ended · batch b7") && in_window(plan()->stages.pager));
+    CHECK(page_is(&plan()->stages, "Page 1 of 2") && row_count(&plan()->stages) == 50);
+    CHECK(row_in(&plan()->stages, "j1101") && row_in(&plan()->stages, "j1150") && !lab_table_row(&plan()->stages, "j1151"));
 }
 static void scroll(int i) { lab_num(plan()->scroll, "offset_y", i % 2 ? 0 : 900); }
 static void sort_stages(int i) { (void)i, sort_by(&plan()->stages, 4); }
 static const act plan_acts[] = {{"a plan's status", refresh}, {"scrolling it", scroll}, {"sorting it", sort_stages}};
 static int plan_acted(void) { return all_done(plan_acts, COUNT(plan_acts)); }
+/* all of it, as JSON: to the clipboard, and into a file (round 4c, item 12) */
+static void copy_all_stages(void) {
+    SDL_SetClipboardText("");
+    click(plan()->copy_all);
+}
+static int is_plan_copied(void) { return has(plan()->note, "|The plan is copied"); }
+static void at_plan_copied(void) {
+    char *text = SDL_GetClipboardText();
+    const char *at = text;
+    int stages = 0;
+    for (; at && (at = strstr(at, "\"stage\": ")) != NULL; at++) stages++;
+    CHECK(text && stages == STAGES && strstr(text, "\"batch\": \"b7\"") && strstr(text, "\"stages\": 100"));
+    CHECK(strstr(text, "\"job\": \"j1101\"") && strstr(text, "\"job\": \"j1200\"") && strstr(text, "\"loss\": "));
+    SDL_free(text);
+    CHECK(SDL_SetHint(SDL_HINT_FILE_DIALOG_DRIVER, "none-for-the-test")); /* (no dialog opens on the desktop) */
+    click(plan()->save);
+}
+static int is_export_refused(void) { return !plan()->is_exporting && has(plan()->note, "file dialog"); }
+static void at_export_refused(void) {
+    CHECK(says(plan()->note, "text", lab_no_file_dialog()) && !plan()->export);
+    close_window();
+}
 
 /* ------------------------------------------------- steps: what one may do */
 
@@ -906,7 +998,7 @@ static void at_local(void) {
 static const scenario scenarios[] = {
     {"list", with_queue, LONG_MS, LONG_MS,
      {{connected, go_and_load}, {is_list, at_list}, {are_all_states, at_queue}, {is_and_9, at_and_9},
-      {is_by_job, at_by_job}, {is_j5, at_j5}, {is_list, at_same_list}, {is_home, go_to_page},
+      {is_by_job, at_by_job}, {is_j5, at_j5}, {is_list, at_same_list}, {is_home, back_to_jobs},
       {is_all, at_all_again}}},
     {"actions", with_queue, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, pause_two}, {are_selected, press_pause}, {is_asked, agree},
@@ -925,11 +1017,15 @@ static const scenario scenarios[] = {
     {"plan", with_server, LONG_MS, JOB_MS,
      {{connected, start_plan}, {runs_on_home, open_monitor}, {plan_ended, at_plan_ended}, {soon, at_stages},
       {is_list, open_model_slow}, {has_monitor, from_model}, {is_plan, at_from_model}}},
+    {"plan-reads", with_server, READS_MS, JOB_MS,
+     {{connected, start_plan}, {runs_on_home, open_monitor_now}, {is_monitor_open, at_monitor_open},
+      {is_stage_copied, at_stage_copied}, {is_plan_known, note_reads},
+      {has_watched, at_plan_reads}}},
     {"steps", with_queue, LONG_MS, LONG_MS,
      {{connected, open_model_xor}, {has_monitor, from_model}, {is_plan, at_turns}}},
     {"many", with_many, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_many}, {all_acted, open_plan}, {is_big_plan, at_big_plan},
-      {plan_acted, close_window}}},
+      {plan_acted, copy_all_stages}, {is_plan_copied, at_plan_copied}, {is_export_refused, at_export_refused}}},
     {"states", with_states, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {runs_j7, at_all_states}, {all_heroes, open_states_plan},
       {is_states_plan, at_states_plan}, {are_project_jobs, at_project_jobs}, {are_xor_jobs, at_xor_jobs},

@@ -52,6 +52,7 @@ static void set_waiting(lab_form *f, int waiting) {
     lab_str(f->send, "text", waiting ? f->kind->sending : f->kind->send);
     lab_enable(f->send, !waiting && f->is_right);
     lab_enable(f->cancel, !waiting || f->kind->stop);
+    if (f->other) lab_enable(f->other, !waiting);
     for (i = 0; i < f->count; i++) {
         lab_enable(f->fields[i], !waiting);
         if (f->browse[i]) lab_enable(f->browse[i], !waiting);
@@ -138,6 +139,14 @@ static void stop(lab_form *f) {
     f->is_waiting = 0;
 }
 
+static void on_other(nodis_event *ev, void *user) {
+    lab_form *f = user;
+    (void)ev;
+    if (f->is_waiting) return;
+    f->other_fn(f);
+    if (f->dialog) close_dialog(f);
+}
+
 static void on_cancel(nodis_event *ev, void *user) {
     (void)ev;
     stop(user);
@@ -155,7 +164,7 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
     lab_form *f = user;
     (void)win;
     if (!f->dialog || f->browsed >= f->count || !f->browse[f->browsed] || f->is_waiting) return; /* (it was closed) */
-    if (status != NODIS_OK) note(f, nodis_last_error(), nodis_window_theme(f->app->win)->danger_text);
+    if (status != NODIS_OK) note(f, lab_no_file_dialog(), nodis_window_theme(f->app->win)->danger_text);
     if (!count) return;
     lab_str(f->fields[f->browsed], "value", paths[0]);
     check(f);
@@ -196,6 +205,10 @@ void lab_form_begin(lab_form *f, struct lab_app *app, const lab_form_kind *kind,
     f->has_sources = 0;
     f->hint[0] = '\0';
     f->is_waiting = 0;
+    f->cancel_text = "Cancel";
+    f->other = NULL;
+    f->other_text = NULL;
+    f->other_fn = NULL;
     f->dialog = lab_dialog(kind->title, WIDTH, t);
     lab_check(nodis_node_add_handler(f->dialog, NODIS_EVENT_TYPE_CLOSE, on_close, f));
 }
@@ -256,11 +269,21 @@ void lab_form_show(lab_form *f) {
     buttons = lab_row(f->dialog, "buttons");
     lab_num(buttons, "gap", t->spacing[2]);
     lab_spacer(buttons);
-    f->cancel = lab_quiet_button(buttons, "Cancel");
+    if (f->other_text) {
+        f->other = lab_quiet_button(buttons, f->other_text);
+        lab_on_click(f->other, on_other, f);
+    }
+    f->cancel = lab_quiet_button(buttons, f->cancel_text);
     lab_on_click(f->cancel, on_cancel, f);
     f->send = lab_node(buttons, "button");
     lab_on_click(f->send, on_send, f);
     check(f);
     lab_check(nodis_window_open_modal(f->app->win, f->dialog));
-    lab_focus(f->has_sources ? f->sources.add_files : f->fields[0]);
+    lab_focus(f->has_sources ? f->sources.add_files : f->count ? f->fields[0] : f->send);
+}
+
+void lab_form_buttons(lab_form *f, const char *cancel, const char *other, void (*fn)(lab_form *f)) {
+    f->cancel_text = cancel;
+    f->other_text = other;
+    f->other_fn = fn;
 }
