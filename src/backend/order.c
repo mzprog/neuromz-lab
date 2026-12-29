@@ -8,6 +8,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,11 +70,13 @@ static const char *value_of(reading *r) {
     return NULL;
 }
 
-static int read_whole(const char *text, long least, long most, int *to) {
+static int read_whole(const char *text, int64_t least, int64_t most, int64_t *to) {
     char *end;
-    long n = strtol(text, &end, 10);
-    if (!*text || *end || n < least || n > most) return -1;
-    *to = (int)n;
+    long long n;
+    errno = 0;
+    n = strtoll(text, &end, 10);
+    if (!*text || *end || errno == ERANGE || n < least || n > most) return -1;
+    *to = n;
     return 0;
 }
 
@@ -189,16 +193,18 @@ static int read_own(reading *r, const char *a) {
     static const char *const groups[] = {"feature", "channel", NULL}, *const devices[] = {"auto", "cpu", "cuda", NULL};
     static const char *const drivers[] = {"native", "cudnn", NULL}, *const kernels[] = {"fast", "reference", NULL};
     lab_order *o = r->o;
+    /* (rows are bounded only by their 64 bits, as the program reads them: a server that cannot read one past 2^31 - 1
+     * says so when it is asked, PROTOCOL.md §4.5) */
     const struct {
         const char *name;
-        int *to;
-        long least, most;
+        int64_t *to;
+        int64_t least, most;
         const char *rule;
     } wholes[] = {
-        {"--window", &o->window.window, 1, 1000000, "It needs a whole number of rows, 1 or more"},
-        {"--stride", &o->window.stride, 1, 1000000, "It needs a whole number of rows, 1 or more"},
-        {"--horizon", &o->window.horizon, 0, 1000000, "It needs a whole number of rows, 0 or more"},
-        {"--limit", &o->limit, 1, 1000000000L, "It needs a whole number of rows, 1 or more"},
+        {"--window", &o->window.window, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
+        {"--stride", &o->window.stride, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
+        {"--horizon", &o->window.horizon, 0, INT64_MAX, "It needs a whole number of rows, 0 or more"},
+        {"--limit", &o->limit, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
         {"--sample-length", &o->sample_length, 1, MOST_SAMPLED, "It needs 1 to 4000 characters"},
         {"--shuffle-files-from", &o->shuffle_files_from, 1, 1000000, "It needs an epoch, 1 or more"},
     };

@@ -4,6 +4,7 @@
 
 #include "ui.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +18,7 @@ static lab_spec_layers *layers_of(const lab_layerlist *l) { return lab_spec_laye
 static lab_layerlist *chosen_list(lab_layerform *f) { return &f->lists[f->at]; }
 static lab_spec_layer *chosen_layer(lab_layerform *f) { return &layers_of(chosen_list(f))->all[f->chosen]; }
 
-static int *known_vocabulary(lab_layerform *f) { return &f->vocabulary[f->spec->kind]; }
+static int64_t *known_vocabulary(lab_layerform *f) { return &f->vocabulary[f->spec->kind]; }
 
 static void show_list(lab_layerlist *l);
 
@@ -164,7 +165,7 @@ static void on_kind(nodis_event *ev, void *user) {
         lab_check(NODIS_ERR_NOMEM);
         return;
     }
-    if (kind == LAB_LAYER_OUT) snprintf(all->all[i].number, sizeof all->all[i].number, "%d", *known_vocabulary(f));
+    if (kind == LAB_LAYER_OUT) snprintf(all->all[i].number, sizeof all->all[i].number, "%" PRId64, *known_vocabulary(f));
     choose(f, l->at, i, 1);
     end_change(f);
     lab_focus(f->entry_count ? f->entries[0].control : f->inside);
@@ -379,13 +380,13 @@ static lab_spec_layer *find_output(const lab_layerform *f, size_t *i) {
     return NULL;
 }
 
-int lab_layerform_follow(lab_layerform *f, int outputs) {
+int lab_layerform_follow(lab_layerform *f, int64_t outputs) {
     size_t i;
-    int *known = known_vocabulary(f);
+    int64_t *known = known_vocabulary(f);
     lab_spec_layer *x = find_output(f, &i);
-    if (!x || !outputs || outputs == *known || atoi(x->number) != *known) return 0;
+    if (!x || !outputs || outputs == *known || strtoll(x->number, NULL, 10) != *known) return 0;
     *known = outputs;
-    snprintf(x->number, sizeof x->number, "%d", outputs);
+    snprintf(x->number, sizeof x->number, "%" PRId64, outputs);
     f->faulty = -1;
     show_list(&f->lists[LAB_LAYERS_MAIN]);
     return 1;
@@ -394,5 +395,5 @@ int lab_layerform_follow(lab_layerform *f, int outputs) {
 void lab_layerform_learn(lab_layerform *f) {
     size_t i;
     const lab_spec_layer *x = find_output(f, &i);
-    if (x) *known_vocabulary(f) = atoi(x->number);
+    if (x) *known_vocabulary(f) = strtoll(x->number, NULL, 10);
 }

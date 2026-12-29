@@ -69,14 +69,14 @@ static void note(trainer *x, const char *line, size_t n) {
 static void on_progress(const nmzc_progress *p, void *user) {
     trainer *x = user;
     lab_live *l = &x->run->live;
-    long stage = 0, stages = 0;
+    long long stage = 0, stages = 0;
     if (p->what == NMZC_PROGRESS_TEXT) {
         snprintf(l->phase, sizeof l->phase, "%s", p->text);
         tell(x, 1);
         return;
     }
     if (p->what != NMZC_PROGRESS_LINE) return;
-    if (p->lead && sscanf(p->lead, "stage %ld/%ld", &stage, &stages) == 2) l->stage = stage, l->stages = stages;
+    if (p->lead && sscanf(p->lead, "stage %lld/%lld", &stage, &stages) == 2) l->stage = stage, l->stages = stages;
     l->epoch = p->epoch;
     l->epochs = p->max_epochs;
     l->done = p->fraction;

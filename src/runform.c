@@ -4,6 +4,7 @@
 #include "backend/text.h"
 #include "trainform.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -252,7 +253,7 @@ void lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model
     else if (!strcmp(key, "--seed"))
         snprintf(out, n, way == LAB_WAY_WRITE || way == LAB_WAY_DRAW ? "Another each time" : "1");
     else if (!strcmp(key, "--count")) snprintf(out, n, way == LAB_WAY_WRITE && names ? "10" : "1");
-    else if (!strcmp(key, "--context") && t->context) snprintf(out, n, "%d", t->context);
+    else if (!strcmp(key, "--context") && t->context) snprintf(out, n, "%" PRId64, t->context);
     else if (!strcmp(key, "--context")) snprintf(out, n, "All of the text");
     else if (!strcmp(key, "--out") && (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE)) snprintf(out, n, "image.png");
     else if (!strcmp(key, "--out")) snprintf(out, n, "None: it only shows here");

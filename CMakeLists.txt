@@ -264,13 +264,13 @@ foreach(s list table again actions many busy menu details commands grow download
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()
-foreach(s numbers image series text about drawing wrong layers vocabulary many-tokens reader refused local)
+foreach(s numbers image series text about drawing wrong layers vocabulary many-tokens reader sizes refused local)
   add_test(NAME newmodel-${s} COMMAND newmodel_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/newmodel-${s})
   list(APPEND LAB_TESTS newmodel-${s})
 endforeach()
 foreach(s files parts dataset validations copy names columns windows text version images digits choose upload wrong
-          refused memory quota reader others detach local stop)
+          refused memory quota reader others detach sizes local stop)
   add_test(NAME train-${s} COMMAND train_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/train-${s})
   list(APPEND LAB_TESTS train-${s})
 endforeach()
@@ -280,7 +280,7 @@ foreach(s numbers numbers-there images images-there recurrent recurrent-there at
   list(APPEND LAB_TESTS look-${s})
 endforeach()
 foreach(s write letters several names about chat draw image numbers wide classes rows sample file dataset test table digits
-          noise stop pieces follow wrong reader choose switch local local-chat local-stop)
+          noise stop pieces follow wrong reader choose switch sizes local local-chat local-stop)
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()

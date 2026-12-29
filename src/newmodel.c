@@ -12,6 +12,7 @@
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,7 +112,7 @@ static void describe(const lab_checked *c, char *out, size_t n) {
     else used = (size_t)snprintf(out, n, "%s parameter%s", count, c->params == 1 ? "" : "s");
     if (c->weights >= 0) used += (size_t)snprintf(out + used, n - used, " · %s of weights", weights);
     if (c->training >= 0)
-        snprintf(out + used, n - used, " · training in batches of %d takes %s more", c->batch, training);
+        snprintf(out + used, n - used, " · training in batches of %" PRId64 " takes %s more", c->batch, training);
 }
 
 /* what is wrong with the model, for one who may not see the part of the form that it is about; to free (NULL: no

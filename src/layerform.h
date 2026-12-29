@@ -31,7 +31,7 @@ typedef struct lab_layerform {
     nodis_node *up, *down, *times, *repeat, *inside, *remove; /* its buttons */
     int faulty;          /* the layer that something is wrong with, counted over all lists; -1: none */
     char why[1000];
-    int vocabulary[LAB_MODEL_KIND_COUNT]; /* the outputs that the last model of the kind needed, for a new one */
+    int64_t vocabulary[LAB_MODEL_KIND_COUNT]; /* the outputs that the last model of the kind needed, for a new one */
     lab_entry_fn changed;
     void *user;
 } lab_layerform;
@@ -49,7 +49,7 @@ void lab_layerform_say(lab_layerform *f, int layer, const char *why);
 void lab_layerform_name(const lab_layerform *f, int layer, char *out, size_t n);
 /* A text model needs so many outputs: its output layer gets them, if it had as many as the last one needed. 1 = it did,
  * and the model is another one now. */
-int lab_layerform_follow(lab_layerform *f, int outputs);
+int lab_layerform_follow(lab_layerform *f, int64_t outputs);
 /* The model is valid: its output layer has as many as it needs. */
 void lab_layerform_learn(lab_layerform *f);
 

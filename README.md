@@ -268,6 +268,11 @@ are. Nobody can say that before, since a server tells its limits for a stage onl
 refuses shows in its words, beside the field if it is about one. To leave the page stops neither the files nor the
 training. With "Only queue it", `--detach`, the page stays open.
 
+Rows, windows, lengths, positions and the other sizes of data are whole 64-bit numbers, here and on the Run page,
+bounded only where `neuromz`, the protocol or the library bounds them (a test's 1,000,000 rows at once). A server before
+NeuroMZ 2.3 cannot read one past 2,147,483,647: such a request is not sent to it, and the page says why, as the protocol
+words it (`payload_too_large`), beside the field; everything smaller works with it as before.
+
 On this computer Lab trains the model itself, one at a time, with the same library and to the same result: the file is
 the one that `neuromz` writes, to the last bit. It is written over the model, or into the file named for it. The page
 shows how far it is; "Stop" ends it after the batch that it is at, and keeps the model as it is then, and so does
@@ -336,7 +341,8 @@ on what it is:
 Every option is a field, with the value that holds when it stays empty: the one saved with the model, as its length or
 its temperature, or what `neuromz` does without the option. The command under the form is the one to give to `neuromz`
 for the same run. A moment after each change it is checked by the rules of `neuromz`: what is wrong shows beside its
-field, and "Run" waits until nothing is. What only the server can refuse, it says when it runs.
+field, and "Run" waits until nothing is. What only the server can refuse, it says when it runs; a size past
+2,147,483,647, which a server before NeuroMZ 2.3 cannot read, is not sent to one, as on the Train page.
 
 One thing runs at a time. What comes of it shows under the form, the newest first, and stays there until Lab closes
 (the last 40), to compare runs: a text as it is written, numbers, the images, the figures of a test and how often it

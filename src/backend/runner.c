@@ -159,10 +159,10 @@ static void take_test(const lab_running *r, const json *step, lab_result *out) {
     add_accuracy(out, "Accuracy", number_of(step, "accuracy"));
     for (i = 0; heads && i < heads->count; i++) {
         const json *h = heads->items[i];
-        long first = atol(json_text(json_get(h, "first"))), count = atol(json_text(json_get(h, "count")));
+        long long first = atoll(json_text(json_get(h, "first"))), count = atoll(json_text(json_get(h, "count")));
         double right = number_of(h, "accuracy");
-        char name[80], also[40] = "";
-        snprintf(name, sizeof name, "Outputs %ld-%ld (%s, weight %g)", first, first + count - 1,
+        char name[120], also[40] = "";
+        snprintf(name, sizeof name, "Outputs %lld-%lld (%s, weight %g)", first, first + count - 1,
                  json_text(json_get(h, "kind")), number_of(h, "weight"));
         if (!isnan(right)) snprintf(also, sizeof also, ", accuracy %.1f%%", 100 * right);
         add_number(out, name, "loss %.6g%s", number_of(h, "loss"), also);
@@ -170,7 +170,7 @@ static void take_test(const lab_running *r, const json *step, lab_result *out) {
     for (i = 0; each && i < each->count; i++) shown += each->items[i]->kind == '0';
     for (i = 0; each && i < each->count && shown > 1; i++) {
         char name[60];
-        snprintf(name, sizeof name, "Accuracy of output %d", (int)i + 1);
+        snprintf(name, sizeof name, "Accuracy of output %zu", i + 1);
         if (each->items[i]->kind == '0') add_number(out, name, "%.1f%%", 100 * strtod(each->items[i]->text, NULL));
     }
 }
@@ -199,12 +199,14 @@ static int take_confusion(const json *step, lab_result *out) {
  * figures, too. */
 static void take_outputs(const char *text, int is_one, lab_json *said, lab_result *out) {
     const char *line;
-    int is_open = 0, rows = 0;
+    int is_open = 0;
+    size_t rows = 0;
     lab_json_open(said, '[');
     for (line = text; *line; line += strcspn(line, "\n"), line += *line == '\n') {
         size_t n = strcspn(line, "\n");
         char *row = malloc(n + 1), **words = malloc((n / 2 + 1) * sizeof *words), *at, number[24];
-        int count = 0, k, named;
+        size_t count = 0, k; /* (the outputs of a sample) */
+        int named;
         if (!row || !words) { /* (the text has it, too) */
             free(row);
             free(words);
@@ -241,7 +243,7 @@ static void take_outputs(const char *text, int is_one, lab_json *said, lab_resul
         rows++;
         for (k = 0; k < count; k += named ? 2 : 1) {
             const char *name = named ? words[k] : number, *value = named ? words[k + 1] : words[k];
-            if (!named) snprintf(number, sizeof number, count > 1 ? "Output %d" : "Output", k + 1);
+            if (!named) snprintf(number, sizeof number, count > 1 ? "Output %zu" : "Output", k + 1);
             lab_json_key(said, name);
             lab_json_number(said, value);
             if (is_one) add_number(out, name, "%s", value);

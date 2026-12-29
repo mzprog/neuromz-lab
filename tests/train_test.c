@@ -836,6 +836,61 @@ static void at_queued(void) {
     close_window();
 }
 
+/* ------------------------------------------------- sizes past 32 bits */
+
+/* Rows past 2^31 - 1 and 2^32 are taken as they are (round 5b: every size is 64-bit). A server that reads them whole
+ * (NeuroMZ 2.3 on) queues the training; an older one (round 4a's) is not sent them, and Lab says why beside the field,
+ * as the protocol words it, without the server's port; what fits in 32 bits is queued there as before. */
+static int is_wide; /* the server reads them */
+static void with_sizes(void) {
+    with_one();
+    is_wide = reads_wide_sizes(&gpu);
+}
+DEEDS(past_31_deeds, {DATA, "", "day1.csv"}, {TYPE, "Epochs", "1"}, {TICK, "Only queue it", ""},
+      {TYPE, "Rows of each file", "3000000000"});
+DEEDS(past_32_deeds, {TYPE, "Rows of each file", "5000000000"});
+DEEDS(fitting_deeds, {TYPE, "Rows of each file", "10"});
+static void type_past_31(void) { start_deeds(past_31_deeds); }
+static void at_past_31(void) {
+    CHECK(may_start() && !*said_beside("Rows of each file"));
+    copy_command();
+}
+static void at_past_31_command(void) {
+    printf("%s\n", copied);
+    CHECK(strstr(copied, " --limit 3000000000") != NULL);
+    start_deeds(past_32_deeds);
+}
+static void at_past_32(void) {
+    CHECK(may_start() && !*said_beside("Rows of each file"));
+    copy_command();
+}
+static void start_past_32(void) {
+    CHECK(strstr(copied, " --limit 5000000000") != NULL);
+    press_start();
+}
+static void at_past_32_started(void) {
+    const char *why = "--limit of 5000000000 is past 2^31-1 (2147483647), which the server at 127.0.0.1 (";
+    printf("%s\n", texts(page()->outcome));
+    if (is_wide) {
+        CHECK(has(page()->outcome, "Job j1 ") && count_jobs() == 1);
+    } else {
+        CHECK(has(page()->outcome, why) && strstr(said_beside("Rows of each file"), why));
+        CHECK(has(page()->outcome, "cannot read: it needs a newer NeuroMZ server (2.3 or later)"));
+        CHECK(count_jobs() == 0);
+    }
+    start_deeds(fitting_deeds);
+}
+static void start_fitting(void) {
+    CHECK(may_start());
+    press_start();
+}
+static void at_fitting(void) {
+    printf("%s\n", texts(page()->outcome));
+    CHECK(count_jobs() == (is_wide ? 2 : 1) && !*said_beside("Rows of each file")); /* (with every server) */
+    cli_in_music("jobs", "wait", "lab.a", NULL);
+    close_window();
+}
+
 /* ------------------------------------------------------ on this computer */
 
 static void make_file(const char *name, const char *seed) {
@@ -963,6 +1018,10 @@ int main(int argc, char **argv) {
         {"detach", with_one, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_detach}, {is_done, at_epochs},
           {is_refused, at_queued}}},
+        {"sizes", with_sizes, LONG_MS, LONG_MS,
+         {{connected, open_lab}, {is_model, open_page}, {is_page, type_past_31}, {is_done, at_past_31},
+          {is_text_copied, at_past_31_command}, {is_done, at_past_32}, {is_text_copied, start_past_32},
+          {is_refused, at_past_32_started}, {is_done, start_fitting}, {is_refused, at_fitting}}},
         {"local", with_files, LONG_MS, LONG_MS,
          {{connected, open_file}, {is_model, open_page}, {is_page, type_local}, {is_done, at_local},
           {is_text_copied, start_local}, {is_trained, at_trained}}},

@@ -121,7 +121,7 @@ static void list_contents(const lab_details *d, char *out, size_t n) {
         if (all[i].count)
             used += (size_t)snprintf(out + used, n - used, "%s%lld %s%s", used ? ", " : "", all[i].count, all[i].what,
                                      all[i].count == 1 ? "" : "s");
-        if (!i && versions) used += (size_t)snprintf(out + used, n - used, " (%d with versions)", (int)d->model_count);
+        if (!i && versions) used += (size_t)snprintf(out + used, n - used, " (%zu with versions)", d->model_count);
     }
     if (d->usage <= 0) return;
     lab_format_bytes(d->usage, size, sizeof size);

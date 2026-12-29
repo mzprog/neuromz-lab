@@ -730,7 +730,7 @@ static const mistake mistakes[] = {
     {"lab.w", bad_penalty, "Repetition penalty", "It needs a number from 1 to 100", 0},
     {"lab.w", bad_seed, "Seed", "It needs a whole number, 0 or more", 0},
     {"lab.w", bad_count, "How many", "It needs a whole number, 1 to 10000", 0},
-    {"lab.w", bad_context, "Sees so much at once", "It needs a whole number, 1 to 100000", 0},
+    {"lab.w", bad_context, "Sees so much at once", "It needs a whole number, 1 or more, not '0'", 0},
     {"lab.w", two_texts, "Or the text of a file", "The text is given above already", 0},
     {"lab.w", no_text, "Or the text of a file", "There is no file ", 0},
     {"lab.w", like_option, "given", "A text cannot start with --", 0},
@@ -1036,6 +1036,90 @@ static int is_each_done(void) {
     return 0;
 }
 
+/* ------------------------------------------------- sizes past 32 bits */
+
+/* Rows, lengths and the like past 2^31 - 1 and 2^32 are taken as they are (round 5b: every size is 64-bit), and only
+ * what the program and a server do with them bounds them: nothing is made of them here. A server that reads them whole
+ * (NeuroMZ 2.3 on) runs the test; an older one (round 4a's) is not sent them, and Lab says why, as the protocol words it,
+ * without the server's port; what fits in 32 bits runs there as before. */
+static int is_wide; /* the server reads them */
+static size_t runs; /* the results so far */
+
+static void with_sizes(void) {
+    with_music();
+    make_model("lab.a", small);
+    make_model("lab.w", writer);
+    with_points();
+    start_server(&gpu);
+    is_wide = reads_wide_sizes(&gpu);
+}
+DEEDS(past_31_deeds, {WAY, "", "Test it on data"}, {DATASET, "", "points"}, {TYPE, "Only so many rows", "3000000000"});
+DEEDS(past_32_deeds, {TYPE, "Only so many rows", "5000000000"});
+DEEDS(fitting_deeds, {TYPE, "Only so many rows", "10"});
+DEEDS(length_deeds, {WAY, "", "Write text"}, {GIVEN, "", "The rain"}, {TYPE, "Length", "5000000000"});
+static void type_past_31(void) { start_deeds(past_31_deeds); }
+static void at_past_31(void) {
+    CHECK(may_run() && !*said_beside("Only so many rows"));
+    copy_command();
+}
+static void at_past_31_command(void) {
+    printf("%s\n", copied);
+    CHECK(same_text(copied, "neuromz -m lab.a test points --limit 3000000000"));
+    start_deeds(past_32_deeds);
+}
+static void at_past_32(void) {
+    CHECK(may_run() && !*said_beside("Only so many rows"));
+    copy_command();
+}
+static void run_past_32(void) {
+    CHECK(same_text(copied, "neuromz -m lab.a test points --limit 5000000000"));
+    runs = page()->results.count;
+    press_run();
+}
+static int is_run(void) { return is_over() && page()->results.count == runs + 1; }
+/* the protocol's words for a size that the server cannot read, without its port */
+static void check_too_large(const char *size) {
+    char said[200];
+    const char *shown = texts(last()->card.panel);
+    printf("%s\n", shown);
+    snprintf(said, sizeof said, "%s is past 2^31-1 (2147483647), which the server at 127.0.0.1 (", size);
+    CHECK(strstr(shown, said) != NULL);
+    CHECK(strstr(shown, "cannot read: it needs a newer NeuroMZ server (2.3 or later)") != NULL);
+    CHECK(has(page()->outcome, "It failed: the reason is under Results"));
+}
+static void at_past_32_run(void) {
+    if (is_wide) CHECK(has(last()->card.panel, "|Loss|"));
+    else check_too_large("--limit of 5000000000");
+    start_deeds(fitting_deeds);
+}
+static void run_fitting(void) {
+    CHECK(may_run());
+    runs = page()->results.count;
+    press_run();
+}
+static void at_fitting(void) {
+    printf("%s\n", texts(last()->card.panel));
+    CHECK(has(last()->card.panel, "|Loss|")); /* (with every server) */
+    choose_in(page()->subject.model.control, "lab.w");
+}
+static int is_w(void) { return !strcmp(page()->subject.current, "lab.w") && page()->subject.knows_model && is_checked(); }
+static void type_length(void) { start_deeds(length_deeds); }
+static void at_length(void) {
+    CHECK(may_run() && !*said_beside("Length"));
+    copy_command();
+}
+/* (a server that reads it would write that much: it is not asked) */
+static void at_length_command(void) {
+    CHECK(same_text(copied, "neuromz -m lab.w generate 'The rain' --length 5000000000"));
+    runs = page()->results.count;
+    if (!is_wide) press_run();
+}
+static int is_length_over(void) { return is_wide || is_run(); }
+static void at_length_end(void) {
+    if (!is_wide) check_too_large("--length of 5000000000");
+    close_window();
+}
+
 int main(int argc, char **argv) {
 #define EXAMPLE(name) \
     {name, with_example, LONG_MS, LONG_MS, \
@@ -1071,6 +1155,11 @@ int main(int argc, char **argv) {
         {"switch", with_writer, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_long}, {is_done, start_run},
           {is_writing, to_local}, {is_local, at_lost}}},
+        {"sizes", with_sizes, LONG_MS, LONG_MS,
+         {{connected, open_lab}, {is_model, open_page}, {is_page, type_past_31}, {is_done, at_past_31},
+          {is_text_copied, at_past_31_command}, {is_done, at_past_32}, {is_text_copied, run_past_32},
+          {is_run, at_past_32_run}, {is_done, run_fitting}, {is_run, at_fitting}, {is_w, type_length},
+          {is_done, at_length}, {is_text_copied, at_length_command}, {is_length_over, at_length_end}}},
         {"local", with_local_small, LONG_MS, LONG_MS,
          {{connected, open_file}, {is_model, open_page}, {is_page, clear_form}, {is_each_done, close_window}}},
         {"local-chat", with_local_talker, LONG_MS, LONG_MS,

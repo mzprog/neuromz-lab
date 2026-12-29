@@ -722,6 +722,35 @@ static void at_many_tokens(void) {
     close_window();
 }
 
+/* ----------------------------------------------------- sizes past 32 bits */
+
+/* A model whose sizes pass 2^31 - 1 and 2^32 is checked by the library as it is, in 64 bits, and nothing of it is made
+ * here: its weights pass the memory that the check may take, so they are counted without being there (round 5b). */
+WRONG(past_31, {TYPE, "Numbers in a row of data", "3000000000"});
+WRONG(past_32, {TYPE, "Numbers in a row of data", "2"}, {ROW, "", "1"}, {TYPE, "Neurons", "5000000000"});
+WRONG(past_64, {TYPE, "Numbers in a row of data", "3000000000"}); /* (3e9 x 5e9 weights: past 2^63) */
+static void type_past_31(void) { do_these(past_31); }
+static void at_past_31(void) {
+    const char *command = page()->command.line ? page()->command.line : "";
+    printf("%s\n%s\n", command, texts(page()->outcome));
+    CHECK(same_text(command, "new 3000000000 4 1"));
+    /* ((3e9 x 4 + 4 + 4 + 1) x 4 bytes) */
+    CHECK(may_create() && has(page()->outcome, "Too large to be counted on this computer · 44.70 GiB of weights"));
+    do_these(past_32);
+}
+static void at_past_32(void) {
+    const char *command = page()->command.line ? page()->command.line : "";
+    printf("%s\n%s\n", command, texts(page()->outcome));
+    CHECK(same_text(command, "new 2 5000000000 1"));
+    CHECK(may_create() && has(page()->outcome, "Too large to be counted on this computer · 74.51 GiB of weights"));
+    do_these(past_64);
+}
+static void at_past_64(void) {
+    printf("%s\n", texts(page()->outcome));
+    CHECK(!may_create() && has(page()->outcome, "tensor too large: 3000000000 x 5000000000 values"));
+    close_window();
+}
+
 /* -------------------------------------------------------------- a reader */
 
 static void with_reader(void) {
@@ -840,6 +869,9 @@ int main(int argc, char **argv) {
         {"many-tokens", with_text, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_file}, {is_done, type_many_tokens}, {is_done, at_many_tokens}}},
         {"reader", with_reader, LONG_MS, LONG_MS, {{connected, show_page}, {is_page, at_reader}}},
+        {"sizes", with_music, LONG_MS, LONG_MS,
+         {{connected, open_page}, {is_page, type_past_31}, {is_done, at_past_31}, {is_done, at_past_32},
+          {is_done, at_past_64}}},
         {"refused", with_music, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_named}, {is_done, take_name}, {is_refused, at_refused},
           {is_refused, at_unreached}}},

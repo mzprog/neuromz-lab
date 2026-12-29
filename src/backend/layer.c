@@ -6,6 +6,7 @@
 #include "guard.h"
 
 #include <SDL3/SDL.h>
+#include <nmzp.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -187,6 +188,23 @@ static void unreached_words(lab_text *error) {
     error->n = strlen(error->s);
 }
 
+/* A size of data that the server cannot read (one past 2^31 - 1 to a server before NeuroMZ 2.3: PROTOCOL.md §4.5) is
+ * refused before it is sent, in the protocol's words, which name the server by its HOST:PORT: Lab names it without the
+ * port, as everywhere (the user sets that in the settings). */
+static void without_port(nmzc_ctx *ctx, lab_text *error) {
+    nmzc_session s;
+    char address[300], *at;
+    size_t host, k;
+    nmzc_session_get(ctx, &s);
+    if (!s.host || !*s.host || !error->s) return;
+    k = (size_t)snprintf(address, sizeof address, "%s:%d", s.host, s.port);
+    host = strlen(s.host);
+    if (k >= sizeof address) return;
+    for (at = error->s; (at = strstr(at, address)) != NULL; at += host)
+        memmove(at + host, at + k, strlen(at + k) + 1);
+    error->n = strlen(error->s);
+}
+
 static void take_failure(nmzc_ctx *ctx, lab_layer_ran *out) {
     nmzc_failure f;
     nmzc_failure_get(ctx, &f);
@@ -199,6 +217,7 @@ static void take_failure(nmzc_ctx *ctx, lab_layer_ran *out) {
     else first_error(&out->err, &out->error);
     if (!out->error.n) lab_text_say(&out->error, "The command failed (exit code %d)", out->rc);
     if (!f.reached) unreached_words(&out->error);
+    if (f.reached && f.code == NMZP_E_PAYLOAD_TOO_LARGE) without_port(ctx, &out->error);
 }
 
 int lab_layer_run_words(const lab_login *l, const char *project, const char *model, int argc, const char *const *argv,

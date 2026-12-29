@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL_timer.h>
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -296,14 +297,15 @@ static int reads_text(const lab_run_page *p) { return lab_way_looks(p->way) && p
 
 /* the text field, by what is written into it */
 static void show_given(lab_run_page *p) {
-    int inputs = p->subject.traits.inputs, is_pass = lab_way_takes_sample(p->way);
+    int64_t inputs = p->subject.traits.inputs;
+    int is_pass = lab_way_takes_sample(p->way);
     int has_numbers = p->way == LAB_WAY_NUMBERS || (is_pass && !reads_text(p));
     char title[120];
     if (reads_text(p))
         snprintf(title, sizeof title, p->way == LAB_WAY_COMPARE ? "The text that they read"
                                                                  : "The text that goes through it");
     else if (has_numbers)
-        snprintf(title, sizeof title, "The %d number%s that it reads, with spaces or commas between them", inputs,
+        snprintf(title, sizeof title, "The %" PRId64 " number%s that it reads, with spaces or commas between them", inputs,
                  inputs == 1 ? "" : "s");
     else if (p->way == LAB_WAY_DRAW) snprintf(title, sizeof title, "What it draws, in words");
     else snprintf(title, sizeof title, "The text that it goes on with");

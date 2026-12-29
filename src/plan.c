@@ -213,11 +213,11 @@ static void show_hero(lab_plan_view *v, const lab_plan *p) {
         lab_state_mark(v->hero.marks, works ? "running" : ended == p->count ? "ended" : "waiting", theme_of(v));
     if (!p->count) snprintf(text, sizeof text, "No job of this model is running or waiting, and it has had no plan");
     else if (p->batch[0])
-        snprintf(text, sizeof text, "%lld stage%s · %d ended · batch %s · project %s", p->total,
-                 p->total == 1 ? "" : "s", (int)ended, p->batch, p->project);
+        snprintf(text, sizeof text, "%lld stage%s · %zu ended · batch %s · project %s", p->total,
+                 p->total == 1 ? "" : "s", ended, p->batch, p->project);
     else
-        snprintf(text, sizeof text, "%d job%s, one after the other, and no plan · %d ended · project %s", (int)p->count,
-                 p->count == 1 ? "" : "s", (int)ended, p->project);
+        snprintf(text, sizeof text, "%zu job%s, one after the other, and no plan · %zu ended · project %s", p->count,
+                 p->count == 1 ? "" : "s", ended, p->project);
     lab_str(v->hero.facts, "text", text);
 }
 

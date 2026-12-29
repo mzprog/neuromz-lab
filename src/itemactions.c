@@ -338,7 +338,7 @@ static void describe(const lab_details *d, lab_item_kind kind, lab_change_kind c
     if (kind == LAB_ITEMS_BATCHES)
         snprintf(out, n, "  (%s%s%lld job%s, %s)", d->batches[i].label, d->batches[i].label[0] ? ", " : "",
                  d->batches[i].jobs, d->batches[i].jobs == 1 ? "" : "s", d->batches[i].state);
-    if (versions) snprintf(out, n, "  (with %d saved version%s)", (int)versions, versions == 1 ? "" : "s");
+    if (versions) snprintf(out, n, "  (with %zu saved version%s)", versions, versions == 1 ? "" : "s");
 }
 
 /* What it is done with: the oldest job or batch first, and the others as in the project's list. */

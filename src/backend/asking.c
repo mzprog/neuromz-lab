@@ -8,6 +8,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,44 +150,47 @@ static const char **text_of(lab_ask *a, const char *key) {
     return NULL;
 }
 
-/* 0 = read; -1 = it is wrong; 1 = it is none of these */
+/* 0 = read; -1 = it is wrong; 1 = it is none of these. A size of data (a length, a count of rows or characters, a
+ * position, a row's number) is bounded only by its 64 bits, as the program reads it: a server that cannot read one past
+ * 2^31 - 1 says so when it is asked (PROTOCOL.md §4.5). The others are bounded where the protocol or the library is. */
 static int read_whole(reading *g, const char *key, const char *value, int part) {
     lab_ask *a = g->a;
-    const int is_chat = g->r->way == LAB_WAY_CHAT, draws = g->r->way == LAB_WAY_DRAW;
+    const int draws = g->r->way == LAB_WAY_DRAW;
     const int ranks = g->r->way == LAB_WAY_IMPORTANCE;
     const struct {
         const char *key;
-        int *to;
-        long least, most;
+        int64_t *to;
+        int64_t least, most;
         const char *rule;
     } all[] = {
-        {"--length", &a->length, 1, is_chat ? 100000 : 1000000, "It needs a whole number, 1 or more"},
+        {"--length", &a->length, 1, INT64_MAX, "It needs a whole number, 1 or more"},
         {"--count", &a->count, 1, draws ? 1024 : 10000,
          draws ? "It needs a whole number, 1 to 1024" : "It needs a whole number, 1 to 10000"},
         {"--top-k", &a->top_k, 0, 1000000, "It needs a whole number, 0 or more"},
-        {"--context", &a->context, 1, 100000, "It needs a whole number, 1 to 100000"},
+        {"--context", &a->context, 1, INT64_MAX, "It needs a whole number, 1 or more"},
         {"--steps", &a->steps, 1, 100000, "It needs a whole number, 1 or more"},
-        {"--batch", &a->batch, 1, 1000000, "It needs a whole number of rows, 1 to 1000000"},
-        {"--sample", ranks ? &a->drawn : &a->sample, ranks ? 2 : 1, 1000000000L,
+        {"--batch", &a->batch, 1, 1000000, "It needs a whole number of rows, 1 to 1000000"}, /* (PROTOCOL.md's) */
+        {"--sample", ranks ? &a->drawn : &a->sample, ranks ? 2 : 1, INT64_MAX,
          ranks ? "It needs a whole number of rows, 2 or more" : "It needs the number of a row, 1 for the first one"},
-        {"sample", &a->sample, 1, 1000000000L, "It needs the number of a row, 1 for the first one"},
+        {"sample", &a->sample, 1, INT64_MAX, "It needs the number of a row, 1 for the first one"},
         {"--layer", &a->layer, 1, 1000, "It needs the number of a layer, 1 for the first one"},
         {"--head", &a->head, 1, 100000, "It needs the number of a head, 1 for the first one"},
-        {"--unit", &a->unit, 1, 100000, "It needs the number of a unit, 1 for the first one"},
-        {"--pos", &a->pos, 0, 1000000, "It needs a position, 0 for the first one"},
-        {"--from", &a->from, 0, 2000000000L, "It needs a whole number of characters, 0 or more"},
-        {"--chars", &a->chars, 2, 10000000L, "It needs a whole number of characters, 2 or more"},
+        {"--unit", &a->unit, 1, INT_MAX, "It needs the number of a unit, 1 for the first one"}, /* (the program's) */
+        {"--pos", &a->pos, 0, INT64_MAX, "It needs a position, 0 for the first one"},
+        {"--from", &a->from, 0, INT64_MAX, "It needs a whole number of characters, 0 or more"},
+        {"--chars", &a->chars, 2, INT64_MAX, "It needs a whole number of characters, 2 or more"},
         {"--repeats", &a->repeats, 1, 1000, "It needs a whole number, 1 to 1000"},
     };
     size_t i;
     for (i = 0; i < COUNT(all); i++) {
         char *end;
-        long n;
+        long long n;
         if (strcmp(key, all[i].key)) continue;
-        n = strtol(value, &end, 10);
-        if (!*value || *end || n < all[i].least || n > all[i].most)
+        errno = 0;
+        n = strtoll(value, &end, 10);
+        if (!*value || *end || errno == ERANGE || n < all[i].least || n > all[i].most)
             return wrong(g->out, part, "%s, not '%s'", all[i].rule, value);
-        *all[i].to = (int)n;
+        *all[i].to = n;
         a->has_top_k |= all[i].to == &a->top_k;
         return 0;
     }
@@ -362,7 +368,7 @@ static int check_image(reading *g) {
 static int check_numbers(reading *g) {
     lab_ask *a = g->a;
     const char *p = g->text ? g->text : "";
-    int most = g->r->base.traits.inputs, count = 0;
+    int64_t most = g->r->base.traits.inputs, count = 0;
     a->inputs = calloc((size_t)(most > 0 ? most : 1), sizeof *a->inputs);
     if (!a->inputs) return wrong(g->out, LAB_PART_NONE, "Out of memory");
     while (*(p += strspn(p, SEPARATORS))) {
@@ -383,15 +389,16 @@ static int check_numbers(reading *g) {
     }
     a->input_count = count;
     if (count == most) return 0;
-    if (!count) return wrong(g->out, LAB_PART_GIVEN, "Write the %d number%s that the model reads", most,
+    if (!count) return wrong(g->out, LAB_PART_GIVEN, "Write the %" PRId64 " number%s that the model reads", most,
                              most == 1 ? "" : "s");
-    return wrong(g->out, LAB_PART_GIVEN, "The model reads %d number%s, and %s %d", most, most == 1 ? "" : "s",
-                 count == 1 ? "this is" : "these are", count);
+    return wrong(g->out, LAB_PART_GIVEN, "The model reads %" PRId64 " number%s, and %s %" PRId64, most,
+                 most == 1 ? "" : "s", count == 1 ? "this is" : "these are", count);
 }
 
 static int check_rows(reading *g) {
     const char *path = g->a->rows;
-    int part = part_of(g, "--rows"), rows, failed;
+    int part = part_of(g, "--rows"), failed;
+    int64_t rows;
     SDL_PathInfo info;
     char why[1200];
     float *x;
@@ -437,9 +444,9 @@ static int check_target(reading *g) {
 
 static int check_at(reading *g) {
     const char *at = g->a->at;
-    int c, y, x;
+    long long c, y, x; /* (as the program reads them) */
     char more;
-    if (!at || (sscanf(at, "%d,%d,%d%c", &c, &y, &x, &more) == 3 && c > 0 && y > 0 && x > 0)) return 0;
+    if (!at || (sscanf(at, "%lld,%lld,%lld%c", &c, &y, &x, &more) == 3 && c > 0 && y > 0 && x > 0)) return 0;
     return wrong(g->out, part_of(g, "--at"), "It needs three numbers from 1 on: channel, row and column, as 1,14,14");
 }
 
@@ -461,8 +468,8 @@ static int check_sample(reading *g) {
     if (!has_given && !a->sample)
         return t->is_sequence ? wrong(g->out, LAB_PART_GIVEN, "Write a text of two characters or more%s",
                                       is_there && !is_view ? "" : ", or choose a row of data")
-                              : wrong(g->out, LAB_PART_GIVEN, "Write the %d number%s that the model reads, or choose a "
-                                                              "row of data", t->inputs, t->inputs == 1 ? "" : "s");
+                              : wrong(g->out, LAB_PART_GIVEN, "Write the %" PRId64 " number%s that the model reads, or "
+                                                              "choose a row of data", t->inputs, t->inputs == 1 ? "" : "s");
     if (t->is_sequence && is_there && !is_view && a->sample)
         return wrong(g->out, sample_part, "The server takes a text for this, not a row of data");
     if (t->is_sequence && a->sample && !a->o.data.count)
@@ -644,13 +651,13 @@ void lab_running_check(const lab_running *r, lab_startable *out) {
 /* ------------------------------------------------------- rows of numbers */
 
 /* the numbers of a line into x; 0 = ok */
-static int read_row(char *line, int inputs, float *x, const char *where, char *why, size_t n) {
+static int read_row(char *line, int64_t inputs, float *x, const char *where, char *why, size_t n) {
     char *p = line, *end;
-    int k = 0;
+    int64_t k = 0;
     while (*(p += strspn(p, " \t\r,;"))) {
         double value = strtod(p, &end);
         if (end == p || k == inputs) {
-            snprintf(why, n, "%s: the model reads %d number%s, and this line has %s", where, inputs,
+            snprintf(why, n, "%s: the model reads %" PRId64 " number%s, and this line has %s", where, inputs,
                      inputs == 1 ? "" : "s", end == p ? "something else in it" : "more");
             return -1;
         }
@@ -658,14 +665,16 @@ static int read_row(char *line, int inputs, float *x, const char *where, char *w
         p = end;
     }
     if (k == inputs) return 0;
-    snprintf(why, n, "%s: the model reads %d number%s, and this line has %d", where, inputs, inputs == 1 ? "" : "s", k);
+    snprintf(why, n, "%s: the model reads %" PRId64 " number%s, and this line has %" PRId64, where, inputs,
+             inputs == 1 ? "" : "s", k);
     return -1;
 }
 
-int lab_read_rows(const char *path, int inputs, float **x, int *rows, char *why, size_t n) {
+int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, char *why, size_t n) {
     char *text, *line, *next;
     size_t room = 0;
-    int number = 0, failed = 0;
+    int64_t number = 0;
+    int failed = 0;
     *x = NULL;
     *rows = 0;
     lab_platform_clear_why();
@@ -684,7 +693,9 @@ int lab_read_rows(const char *path, int inputs, float **x, int *rows, char *why,
         if ((size_t)*rows == room) {
             float *more;
             room = room ? 2 * room : 256;
-            more = realloc(*x, room * (size_t)inputs * sizeof **x);
+            more = room <= SIZE_MAX / sizeof **x / (size_t)(inputs > 0 ? inputs : 1) /* (else no memory holds them) */
+                       ? realloc(*x, room * (size_t)(inputs > 0 ? inputs : 1) * sizeof **x)
+                       : NULL;
             if (!more) {
                 snprintf(why, n, "Out of memory");
                 failed = -1;
@@ -692,7 +703,7 @@ int lab_read_rows(const char *path, int inputs, float **x, int *rows, char *why,
             }
             *x = more;
         }
-        snprintf(where, sizeof where, "%s, line %d", lab_source_file_name(path), number);
+        snprintf(where, sizeof where, "%s, line %" PRId64, lab_source_file_name(path), number);
         failed = read_row(line, inputs, *x + (size_t)*rows * (size_t)inputs, where, why, n);
         if (!failed) ++*rows;
     }

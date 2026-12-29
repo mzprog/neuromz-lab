@@ -67,6 +67,9 @@ void as_admin(const test_server *v, const char *op, const char *const *args, con
 /* count requests op on one connection, the i-th with key = format of i (1 to count) and args */
 void as_admin_count(const test_server *v, const char *op, const char *key, const char *format, int count,
                     const char *const *args);
+/* It reads sizes of data past 2^31 - 1 (it has the capability wide-sizes, PROTOCOL.md §4.5): a server of NeuroMZ 2.3 or
+ * later, and not one before (the tests also run with a neuromz-server of round 4a in the place of the one built here). */
+int reads_wide_sizes(const test_server *v);
 /* a port that takes connections and says nothing */
 void open_silent_port(void);
 /* a port of this test where nothing listens (it listened there, and stopped): a server that cannot be reached */

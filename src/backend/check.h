@@ -10,7 +10,7 @@
 typedef struct lab_known_text {
     char path[1100], rules[80]; /* the file, and the options that say how it is read */
     long long size, changed;    /* what the file was then */
-    int vocabulary;             /* how many characters it has; 0: nothing is known */
+    int64_t vocabulary;         /* how many characters it has; 0: nothing is known */
     int has_newline, is_items;  /* a line break is one of them; and each line is a text of its own */
 } lab_known_text;
 
@@ -18,14 +18,14 @@ typedef struct lab_checked {
     int is_valid;
     int part;        /* what in the command is wrong, a LAB_PART_..., */
     char *error;     /* and why, whole; NULL: nothing (to free: lab_checked_free) */
-    int outputs;     /* when the outputs of a text model are not its vocabulary: how many it needs; else 0 */
+    int64_t outputs; /* when the outputs of a text model are not its vocabulary: how many it needs; else 0 */
     int is_taken;    /* a file of the model's name is there, on this computer */
     /* Of a valid one: */
     long long params;     /* -1: not known, */
     char uncounted[200];  /* and why */
     long long weights;    /* the bytes of its parameters; -1: not known */
     long long training;   /* the bytes that training takes besides, in batches of `batch`; -1: not known */
-    int batch;
+    int64_t batch;
     lab_fact *settings;   /* those stored with it, the defaults among them; to free */
     size_t setting_count;
 } lab_checked;

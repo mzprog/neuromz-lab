@@ -117,6 +117,24 @@ void as_admin(const test_server *v, const char *op, const char *const *args, con
     free(c);
 }
 
+int reads_wide_sizes(const test_server *v) {
+    nmzp_client *c = malloc(sizeof *c);
+    nmzp_error e = {0};
+    int has;
+    CHECK(c != NULL);
+    if (!c) return 0;
+    check_connect(HOST, v->port);
+    nmzp_client_init(c, HOST, v->port, NULL);
+    nmzp_client_login(c, "boss", PASSWORD);
+    CHECK(nmzp_client_connect(c, &e) == 0);
+    has = nmzp_client_has(c, "wide-sizes");
+    printf("the server %s sizes past 2^31 - 1\n", has ? "reads" : "does not read");
+    nmzp_error_clear(&e);
+    nmzp_client_free(c);
+    free(c);
+    return has;
+}
+
 void as_admin_count(const test_server *v, const char *op, const char *key, const char *format, int count,
                     const char *const *args) {
     nmzp_client *c = malloc(sizeof *c);

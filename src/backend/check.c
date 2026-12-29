@@ -21,6 +21,7 @@
 #include <SDL3/SDL.h>
 #include <neuromz.h>
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -217,11 +218,14 @@ static void put_error(checker *k, int part) {
 }
 
 /* how many outputs the library wants, when the error is that they are not the vocabulary's; else 0 */
-static int outputs_wanted(const char *error) {
+static int64_t outputs_wanted(const char *error) {
     const char *at = strstr(error, ":out: the ");
     at = at ? strstr(at, "; write ") : NULL;
-    return at ? atoi(at + 8) : 0;
+    return at ? strtoll(at + 8, NULL, 10) : 0;
 }
+
+/* a layer's or an option's number, as the library reads it (one that is no number is 0) */
+static int64_t number_of(const char *text) { return strtoll(text, NULL, 10); }
 
 /* The library has refused the command. */
 static void refuse(checker *k) {
@@ -331,7 +335,7 @@ static void read_characters(checker *k, const char *path, lab_known_text *out) {
     out->vocabulary = read_text(k, any, path, &net) == NMZ_OK ? 1 : outputs_wanted(lab_or_none(k->error));
     nmz_net_free(net);
     if (!out->vocabulary) return;
-    snprintf(output, sizeof output, "%d:out", out->vocabulary);
+    snprintf(output, sizeof output, "%" PRId64 ":out", out->vocabulary);
     /* (a state is carried on from line to line, but not from text to text) */
     out->is_items = read_text(k, carrying, path, &net) == NMZ_OK && !nmz_net_train_config(net)->carry_state;
     nmz_net_free(net);
@@ -340,7 +344,7 @@ static void read_characters(checker *k, const char *path, lab_known_text *out) {
 }
 
 /* the same, if it is not known from before */
-static int characters_of(checker *k, const char *path, const SDL_PathInfo *info, lab_known_text *known) {
+static int64_t characters_of(checker *k, const char *path, const SDL_PathInfo *info, lab_known_text *known) {
     lab_known_text now = {0};
     size_t i;
     snprintf(now.path, sizeof now.path, "%s", path);
@@ -360,37 +364,38 @@ static int characters_of(checker *k, const char *path, const SDL_PathInfo *info,
 
 /* The size of the vocabulary that the command names; -1: it is known only on the server; 0: there is none, and that is
  * said. */
-static int vocabulary_of(checker *k, lab_known_text *known) {
+static int64_t vocabulary_of(checker *k, lab_known_text *known) {
     const lab_command *c = &k->command;
     size_t bpe = lab_command_find(c, "--bpe"), at = lab_command_find(c, "--vocab") + 1;
     const char *name = at < c->count ? c->args[at] : "";
     char path[1100], ignored[200];
     SDL_PathInfo info;
-    int is_here, count;
+    int is_here;
+    int64_t count;
     lab_platform_resolve(name, k->wish->folder, path, sizeof path);
     is_here = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
     if (!is_here && !k->wish->is_local && !lab_name_problem(name, ignored, sizeof ignored))
-        return bpe + 1 < c->count ? atoi(c->args[bpe + 1]) : -1; /* (a dataset of the server) */
+        return bpe + 1 < c->count ? number_of(c->args[bpe + 1]) : -1; /* (a dataset of the server) */
     if (!is_here) {
         lab_say(&k->out->error, "There is no file %s", name);
         k->out->part = c->parts[at];
         return 0;
     }
-    if (bpe + 1 < c->count) return atoi(c->args[bpe + 1]);
+    if (bpe + 1 < c->count) return number_of(c->args[bpe + 1]);
     count = characters_of(k, path, &info, known);
     if (!count) put_error(k, c->parts[at]);
     return count;
 }
 
 /* The outputs of a text model are its vocabulary. 0 = these are not, and that is said. */
-static int has_right_outputs(checker *k, int count, int is_bpe) {
+static int has_right_outputs(checker *k, int64_t count, int is_bpe) {
     lab_checked *out = k->out;
     size_t at = output_of(&k->command);
-    if (atoi(k->command.args[at]) == count) return 1;
+    if (number_of(k->command.args[at]) == count) return 1;
     out->part = k->command.parts[at];
     out->outputs = count;
-    lab_say(&out->error, "The %s has %d %s: the outputs must be as many, %d", is_bpe ? "tokenizer" : "vocabulary",
-            count, is_bpe ? "tokens" : "characters", count);
+    lab_say(&out->error, "The %s has %" PRId64 " %s: the outputs must be as many, %" PRId64,
+            is_bpe ? "tokenizer" : "vocabulary", count, is_bpe ? "tokens" : "characters", count);
     return 0;
 }
 
@@ -399,13 +404,13 @@ static int has_right_outputs(checker *k, int count, int is_bpe) {
 static int is_right_with_text(checker *k, lab_known_text *known) {
     const lab_command *c = &k->command;
     int draws = lab_command_find(c, "--diffusion") < c->count, is_bpe = lab_command_find(c, "--bpe") < c->count;
-    int count;
+    int64_t count;
     k->text.has_newline = 1; /* (as a tokenizer's end of a text, and most texts of a server) */
     k->text.is_items = lab_command_find(c, "--items") < c->count;
     count = vocabulary_of(k, known);
     if (!count) return 0;
     if (count < 0 && draws) k->is_guess = 1;
-    if (count < 0) count = draws ? 96 : atoi(c->args[output_of(c)]);
+    if (count < 0) count = draws ? 96 : number_of(c->args[output_of(c)]);
     if (!draws && !has_right_outputs(k, count, is_bpe)) return 0;
     if (count > MOST_CHARACTERS) { /* the model is checked with as many outputs as the text that stands in has */
         size_t at = output_of(c);
@@ -421,7 +426,7 @@ static int is_right_with_text(checker *k, lab_known_text *known) {
         k->is_too_many = 1;
         count = STAND_IN;
     }
-    if (write_text(k, count)) return 0;
+    if (write_text(k, (int)count)) return 0; /* (at most MOST_CHARACTERS) */
     drop(k, "--bpe");
     drop(k, "--items");
     drop(k, "--no-items");

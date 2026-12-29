@@ -24,15 +24,16 @@ typedef struct lab_order {
     nmz_window_opts window;
     const char *val_rows;
     int header;          /* -1: as the file says */
-    int limit;           /* 0: none */
+    int64_t limit;       /* 0: none */
 
-    int shuffle_files, shuffle_files_from; /* 0: not given */
+    int shuffle_files;
+    int64_t shuffle_files_from; /* 0: not given */
     int has_seed;
     unsigned long long seed;
     const char *normalize_from, *normalize_groups;
     int normalize_part; /* of the form */
     const char *sample;
-    int sample_length;                       /* 0: not given */
+    int64_t sample_length;                   /* 0: not given */
     long checkpoint_epochs, checkpoint_minutes; /* -1: not given */
     const char *device;
 

@@ -4,6 +4,7 @@
 #define LAB_STATUS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum lab_connection {
     LAB_CONNECTION_NONE = 0,   /* not connected */
@@ -173,12 +174,12 @@ typedef struct lab_traits {
     int reads_images, draws_images; /* (a diffusion model does both) */
     int can_denoise;                /* the image that it makes has the shape of the one that it reads */
     int writes_text, has_normalization;
-    int inputs, outputs;            /* the numbers of a sample; 0: as many as a text has */
+    int64_t inputs, outputs;        /* the numbers of a sample; 0: as many as a text has */
     int writes_items, has_tokens;   /* a text model: names, one in each line; it reads tokens, not characters */
     int can_chat;                   /* it keeps how a chat's turns begin */
     int tells_classes;              /* its outputs are how likely each class is */
     int names_classes;              /* each of its outputs has the name of a class */
-    int length, context;            /* that it writes by itself, and that it sees at once; 0: none is set */
+    int64_t length, context;        /* that it writes by itself, and that it sees at once; 0: none is set */
     int has_units;                  /* its text is of units that have names: characters, or tokens; */
     int has_gates, has_attention, is_recurrent, has_filters; /* and what is in its layers */
 } lab_traits;

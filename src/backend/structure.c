@@ -10,6 +10,7 @@
 #include <neuromz.h>
 #include <neuromz_layer.h>
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <limits.h>
 #include <stdio.h>
@@ -50,11 +51,11 @@ static void add_input(lab_model *m, nmz_net *net) {
     for (i = 0; i < first->in_rank && used < sizeof shape; i++) {
         used += (size_t)snprintf(shape + used, sizeof shape - used, i ? "x" : "");
         if (first->in_shape[i] == NMZ_ANY_LENGTH) used += (size_t)snprintf(shape + used, sizeof shape - used, "T");
-        else used += (size_t)snprintf(shape + used, sizeof shape - used, "%d", first->in_shape[i]);
+        else used += (size_t)snprintf(shape + used, sizeof shape - used, "%" PRId64, first->in_shape[i]);
     }
-    add(m, "Input", "%s (%d value%s per sample)", shape, nmz_net_input_size(net),
+    add(m, "Input", "%s (%" PRId64 " value%s per sample)", shape, nmz_net_input_size(net),
         nmz_net_input_size(net) == 1 ? "" : "s");
-    add(m, "Outputs", "%d", nmz_net_output_size(net));
+    add(m, "Outputs", "%" PRId64, nmz_net_output_size(net));
 }
 
 static void add_tokenizer(lab_model *m, const nmz_bpe *b) {
@@ -73,9 +74,10 @@ static void add_text(lab_model *m, const nmz_net *net) {
     const char *unit = nmz_net_unit_name(net, 0);
     nmz_diffusion d;
     char *line;
-    int c, h, w, n, draws = nmz_net_diffusion(net, &d);
+    int64_t c, h, w;
+    int n, draws = nmz_net_diffusion(net, &d);
     if (draws && nmz_net_image_output(net, &c, &h, &w))
-        add(m, "Input", "a text, an image %dx%dx%d with noise and its timestep", c, h, w);
+        add(m, "Input", "a text, an image %" PRId64 "x%" PRId64 "x%" PRId64 " with noise and its timestep", c, h, w);
     else
         add(m, "Input", "text: %s ids, any number of them%s", unit ? unit : "character",
             v && v->items ? ", one item per line" : "");
@@ -92,7 +94,8 @@ static void add_text(lab_model *m, const nmz_net *net) {
 }
 
 static void add_normalization(lab_model *m, const nmz_net *net) {
-    int fitted = 0, groups = 0;
+    int fitted = 0;
+    int64_t groups = 0;
     nmz_norm norm = nmz_net_normalization(net, &fitted, &groups, NULL, NULL);
     if (norm == NMZ_NORM_NONE) return;
     add(m, "Normalization", "%s, %s", nmz_norm_name(norm),
@@ -100,10 +103,11 @@ static void add_normalization(lab_model *m, const nmz_net *net) {
 }
 
 static void add_steps(lab_model *m, const nmz_net *net) {
-    long t = 0;
+    int64_t t = 0;
     int kind = nmz_net_optimizer_state(net, &t);
-    add(m, "Training steps", "%ld", nmz_net_step(net));
-    if (kind == NMZ_OPT_ADAM) add(m, "Optimizer state", "Adam's, at step %ld: training continues where it stopped", t);
+    add(m, "Training steps", "%" PRId64, nmz_net_step(net));
+    if (kind == NMZ_OPT_ADAM)
+        add(m, "Optimizer state", "Adam's, at step %" PRId64 ": training continues where it stopped", t);
     if (kind == NMZ_OPT_SGD) add(m, "Optimizer state", "SGD's velocity: training continues where it stopped");
 }
 
@@ -159,7 +163,7 @@ static int add_settings(lab_model *m, const nmz_net *net) {
         return -1;
     if (!nmz_net_vocab(net) && !nmz_net_tokenizer(net)) return 0;
     if (nmz_net_diffusion(net, NULL)) return 0;
-    if (nmz_net_gen_length(net) > 0 ? add_setting(m, "length", "%d", nmz_net_gen_length(net))
+    if (nmz_net_gen_length(net) > 0 ? add_setting(m, "length", "%" PRId64, nmz_net_gen_length(net))
                                     : add_setting(m, "length", "none"))
         return -1;
     if (nmz_net_gen_temperature(net) > 0 ? add_setting(m, "temperature", "%g", nmz_net_gen_temperature(net))
@@ -183,7 +187,8 @@ int lab_structure_settings(const nmz_net *net, lab_fact **settings, size_t *coun
 
 static lab_traits traits_of(nmz_net *net) {
     lab_traits t = {0};
-    int in[3], out[3], i;
+    int64_t in[3], out[3];
+    int i;
     const nmz_layer *first = nmz_net_layer_count(net) ? nmz_net_layer(net, 0) : NULL;
     t.is_sequence = nmz_net_is_sequence(net);
     t.is_diffusion = nmz_net_diffusion(net, NULL);
@@ -236,12 +241,12 @@ static int read_net(nmz_net *net, lab_model *m) {
         m->layers[i].description[0] = '\0';
         if (length > 0) nmz_layer_describe(l, m->layers[i].description, (size_t)length + 1);
         for (k = 0; k < nmz_layer_param_count(l); k++)
-            m->layers[i].params += (long long)nmz_layer_param_value(l, k)->size;
+            m->layers[i].params += nmz_layer_param_value(l, k)->size;
     }
     if (add_settings(m, net)) return -1;
     { /* what one more Transformer block adds: the library grows the structure (it computes nothing) */
-        size_t before = nmz_net_param_count(net);
-        if (nmz_net_grow(net, 1) == NMZ_OK) m->grow_params = (long long)(nmz_net_param_count(net) - before);
+        int64_t before = nmz_net_param_count(net);
+        if (nmz_net_grow(net, 1) == NMZ_OK) m->grow_params = nmz_net_param_count(net) - before;
     }
     return 0;
 }
@@ -280,7 +285,7 @@ int lab_structure_grown(const lab_model *m, long long add, long long *params, lo
              nmz_net_grow(net, add > INT_MAX ? INT_MAX : (int)add) != NMZ_OK; /* (the library says what is too many) */
     if (failed) snprintf(err, errn, "%s", nmz_last_error());
     if (!failed) {
-        *params = (long long)nmz_net_param_count(net);
+        *params = nmz_net_param_count(net);
         *bytes = (long long)nmz_net_param_bytes(net);
     }
     nmz_net_free(net);

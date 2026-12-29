@@ -114,7 +114,7 @@ static void model_cell(void *user, size_t i, int what, char *out, size_t n) {
     case MODEL_NAME: snprintf(out, n, "%s%s", x->name, is_loaded(user, x->name) ? " · loaded" : ""); break;
     case MODEL_PARAMS: lab_format_count(x->params, out, n); break;
     case MODEL_VERSIONS:
-        if (x->versions) snprintf(out, n, "%d version%s", (int)x->versions, x->versions == 1 ? "" : "s");
+        if (x->versions) snprintf(out, n, "%zu version%s", x->versions, x->versions == 1 ? "" : "s");
         break;
     case MODEL_SIZE: lab_format_bytes(x->size, out, n); break;
     case MODEL_TOTAL:

@@ -131,11 +131,11 @@ static void list_versions(const lab_model *m, char *out, size_t n) {
         return;
     }
     if (m->version_count == 1) used = (size_t)snprintf(out, n, "Its saved version is deleted too: ");
-    else used = (size_t)snprintf(out, n, "Its %d saved versions are deleted too: ", (int)m->version_count);
+    else used = (size_t)snprintf(out, n, "Its %zu saved versions are deleted too: ", m->version_count);
     for (i = 0; i < m->version_count && i < NAMED_VERSIONS; i++)
         used += (size_t)snprintf(out + used, n - used, "%s%s", i ? ", " : "",
                                  m->versions[i].name + strcspn(m->versions[i].name, "@"));
-    if (i < m->version_count) snprintf(out + used, n - used, " and %d more.", (int)(m->version_count - i));
+    if (i < m->version_count) snprintf(out + used, n - used, " and %zu more.", m->version_count - i);
     else snprintf(out + used, n - used, ".");
 }
 
