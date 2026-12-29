@@ -10,9 +10,9 @@
 /* Make the model with `new`: on this computer its file, or else on the server of c's profile, in the project in use
  * ("": the profile's); a text for its vocabulary that is a file here is uploaded before, if the server does not have
  * it (calls hear how far that is, and may stop it). *name gets its name: the server's one, when none was wished;
- * *explained the lines that say why the model is as it is, `new --explain`. 0 = ok; -1 = err says why not, and *part
+ * *explained the lines that say why the model is as it is, `new --explain`. 0 = ok; -1 = *err says why not (whole, to free), and *part
  * what in the wish is wrong. */
 int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, const lab_layer_calls *calls,
-                   char name[130], int *part, lab_text *explained, char *err, size_t errn);
+                   char name[130], int *part, lab_text *explained, char **err);
 
 #endif /* LAB_CREATE_H */

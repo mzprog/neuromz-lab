@@ -11,7 +11,7 @@ typedef struct refusal {
     struct refusal *next;
     lab_config login;
     unsigned long long when;
-    char error[1200];
+    char *error; /* whole, never NULL */
 } refusal;
 
 struct lab_refusals {
@@ -47,6 +47,7 @@ void lab_refusals_free(lab_refusals *r) {
     if (owners) return;
     while ((k = r->first) != NULL) {
         r->first = k->next;
+        free(k->error);
         free(k);
     }
     SDL_DestroyMutex(r->mutex);
@@ -66,13 +67,15 @@ static refusal **place_of(lab_refusals *r, const lab_config *c) {
     return at;
 }
 
-int lab_refusals_find(lab_refusals *r, const lab_config *c, unsigned long long *when, char *error, size_t errorn) {
+int lab_refusals_find(lab_refusals *r, const lab_config *c, unsigned long long *when, char **error) {
     const refusal *k;
     SDL_LockMutex(r->mutex);
     k = *place_of(r, c);
     if (k) {
         *when = k->when;
-        snprintf(error, errorn, "%s", k->error);
+        free(*error);
+        *error = malloc(strlen(k->error) + 1);
+        if (*error) memcpy(*error, k->error, strlen(k->error) + 1);
     }
     SDL_UnlockMutex(r->mutex);
     return k != NULL;
@@ -80,6 +83,9 @@ int lab_refusals_find(lab_refusals *r, const lab_config *c, unsigned long long *
 
 void lab_refusals_add(lab_refusals *r, const lab_config *c, unsigned long long when, const char *error) {
     refusal **at, *k;
+    char *text = malloc(strlen(error) + 1);
+    if (!text) return; /* (without memory it is not kept: then it may be tried again) */
+    memcpy(text, error, strlen(error) + 1);
     SDL_LockMutex(r->mutex);
     at = place_of(r, c);
     if (!*at) *at = calloc(1, sizeof **at);
@@ -87,9 +93,12 @@ void lab_refusals_add(lab_refusals *r, const lab_config *c, unsigned long long w
     if (k) {
         k->login = *c;
         k->when = when;
-        snprintf(k->error, sizeof k->error, "%s", error);
+        free(k->error);
+        k->error = text;
+        text = NULL;
     }
     SDL_UnlockMutex(r->mutex);
+    free(text);
 }
 
 void lab_refusals_remove(lab_refusals *r, const lab_config *c) {
@@ -99,5 +108,6 @@ void lab_refusals_remove(lab_refusals *r, const lab_config *c) {
     k = *at;
     if (k) *at = k->next;
     SDL_UnlockMutex(r->mutex);
+    if (k) free(k->error);
     free(k);
 }

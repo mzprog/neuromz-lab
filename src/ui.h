@@ -10,6 +10,11 @@ void lab_check(nodis_status s);
 /* the first failure (NODIS_OK: none) and its message ("") */
 nodis_status lab_failed(void);
 const char *lab_failed_message(void);
+/* What Lab does now, as the words that a failure in it is told in ("The window could not open"); the first failure
+ * keeps the words of then. */
+void lab_doing(const char *failure);
+/* the first failure in Lab's own words: "Out of memory", or what was done then */
+const char *lab_failed_words(void);
 
 /* A new node with this tag, the last child of parent (NULL on failure; the setters below take that too). */
 nodis_node *lab_node(nodis_node *parent, const char *tag);
@@ -58,6 +63,8 @@ void lab_color(nodis_node *n, const char *key, nodis_color value);
 /* What Lab says when the system's dialog for a file or a folder cannot open (its callback has a status that is not
  * NODIS_OK), and when the clipboard does not take a text: in its own words, not SDL's or Nodis's. */
 const char *lab_no_file_dialog(void);
+/* what is told when the window cannot open, as that */
+const char *lab_no_window(void);
 #define LAB_NO_CLIPBOARD "The text could not be put on the clipboard"
 
 /* call fn(ev, user) when n is clicked */

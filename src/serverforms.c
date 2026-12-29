@@ -61,7 +61,12 @@ static void on_done(const char *error, void *user) {
     lab_form *f = user;
     const lab_server_forms *x = f->user;
     lab_form_end(f, error);
-    if (!error) lab_changer_end(x->changer, NULL, x->text);
+    if (!error) lab_changer_end(x->changer, NULL, lab_or_none(x->text));
+}
+
+void lab_server_forms_free(lab_server_forms *x) {
+    free(x->text);
+    x->text = NULL;
 }
 
 static void create_user(lab_form *f) {
@@ -70,7 +75,7 @@ static void create_user(lab_form *f) {
     c.name = lab_form_value(f, USER_NAME);
     c.value = lab_form_is_checked(f, USER_TOKENS_ONLY) ? "" : lab_form_value(f, USER_PASSWORD);
     c.flag = lab_form_is_checked(f, USER_ADMIN);
-    snprintf(x->text, sizeof x->text, "%s is created, with a project of the same name", c.name);
+    lab_say(&x->text, "%s is created, with a project of the same name", c.name);
     lab_backend_change(f->app->backend, &c, on_done, f);
 }
 
@@ -96,7 +101,7 @@ static int check_password(lab_form *f, char *why, size_t n) { return check_passw
 static void on_saved(const char *error, void *user) {
     lab_form *f = user;
     lab_server_forms *x = f->user;
-    if (error) snprintf(x->text, sizeof x->text, "The password is changed, but not saved: %.200s", error);
+    if (error) lab_say(&x->text, "The password is changed, but not saved: %s", error); /* (whole) */
     on_done(NULL, f);
 }
 
@@ -113,10 +118,10 @@ static void change_password(lab_form *f) {
     lab_change c = {LAB_CHANGE_PASSWORD, NULL, NULL, NULL, 0, 0, NULL};
     c.name = x->user;
     c.value = lab_form_value(f, NEW_PASSWORD);
-    if (!x->is_own) snprintf(x->text, sizeof x->text, "The password of %s is changed", x->user);
+    if (!x->is_own) lab_say(&x->text, "The password of %s is changed", x->user);
     else
-        snprintf(x->text, sizeof x->text, "Your password is changed%s",
-                 lab_form_is_checked(f, NEW_SAVED) ? ", and saved" : ". Lab knows it until it closes");
+        lab_say(&x->text, "Your password is changed%s",
+                lab_form_is_checked(f, NEW_SAVED) ? ", and saved" : ". Lab knows it until it closes");
     lab_backend_change(f->app->backend, &c, on_password, f);
 }
 
@@ -237,7 +242,7 @@ static void create_token(lab_form *f) {
     c.other = x->user;
     c.value = lab_form_value(f, TOKEN_SCOPE);
     c.number = read_hours(lab_form_value(f, TOKEN_HOURS));
-    snprintf(x->text, sizeof x->text, "The token %s is created", c.name);
+    lab_say(&x->text, "The token %s is created", c.name);
     lab_backend_change(f->app->backend, &c, on_token, f);
 }
 

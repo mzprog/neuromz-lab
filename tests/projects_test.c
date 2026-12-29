@@ -13,6 +13,7 @@
 
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define MANY 80
+#define PAGES 1001 /* projects more than the server lists at once (1 000), with default and music */
 #define MEMBERS 12
 
 static lab_projects *page(void) { return &app->projects; }
@@ -65,6 +66,13 @@ static void with_many(void) {
         snprintf(name, sizeof name, "project-%02d", i);
         as_admin(&gpu, "projects.create", project, NULL, 0);
     }
+}
+
+/* more than one page of the server's list */
+static void with_pages(void) {
+    const char *const owner[] = {"owner", "sam", NULL};
+    with_server();
+    as_admin_count(&gpu, "projects.create", "name", "page-%04d", PAGES, owner);
 }
 
 #define ANN_TOKEN "ann-" TOKEN
@@ -209,6 +217,19 @@ static void at_list_again(void) {
     CHECK(!strcmp(one()->name, "") && !in_window(one()->view));
     add_before();
 }
+/* all of them, from every page */
+static int are_pages(void) { return is_list() && app->status->project_count > 0; }
+static void at_pages(void) {
+    char count[32], total[64];
+    lab_format_count(PAGES + 2, count, sizeof count);
+    snprintf(total, sizeof total, "|%s projects", count);
+    CHECK(app->status->project_count == PAGES + 2 && total_has(list(), total) && page_is(list(), "Page 1 of 21"));
+    if (app->status->project_count != PAGES + 2) fprintf(stderr, "  %zu projects\n", app->status->project_count);
+    search_in(list(), "page-1001");
+}
+static int is_last_found(void) { return row_count(list()) == 1; }
+static void at_last_found(void) { close_window(); }
+
 static int is_added(void) { return app->status->project_count == MANY + 1 && total_has(list(), "|10 of 81 projects"); }
 static void at_added(void) {
     CHECK(is_current(list(), "project-79"));
@@ -224,7 +245,9 @@ static void make_two(void) {
     lab_backend_refresh(app->backend);
     go_to_page();
 }
-static int are_two(void) { return is_list() && is_listed("one-a") && is_listed("one-b") && row_in(list(), "one-b"); }
+static int are_two(void) { /* (its row may come a pass after the list: a portion each) */
+    return is_list() && is_listed("one-a") && is_listed("one-b") && lab_table_row(list(), "one-b");
+}
 /* its menu: "Delete…" is red, as its button is */
 static void open_menu_a(void) { open_menu(&page()->items, "one-a"); }
 static void at_menu_a(void) {
@@ -809,6 +832,8 @@ static const scenario scenarios[] = {
     {"keyboard", with_many, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, start_paging}, {is_searched, at_searched}, {is_down, at_down},
       {is_last_open, at_opened}, {is_list, at_list_again}, {is_added, at_added}, {is_last_open, at_opened_again}}},
+    {"pages", with_pages, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {are_pages, at_pages}, {is_last_found, at_last_found}}},
     {"several", with_server, LONG_MS, LONG_MS,
      {{connected, make_two}, {are_two, open_menu_a}, {is_menu, at_menu_a}, {are_selected, delete_both},
       {is_asked, agree_both}, {is_answered, at_answered}, {are_both_gone, at_both_gone}}},

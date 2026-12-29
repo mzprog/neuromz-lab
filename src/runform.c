@@ -1,6 +1,7 @@
 /* runform.c — a run of a model as the user writes it, and its command. */
 #include "runform.h"
 
+#include "backend/text.h"
 #include "trainform.h"
 
 #include <stdio.h>
@@ -271,6 +272,7 @@ void lab_runform_free(lab_runform *f) {
     free(f->given);
     free(f->data);
     lab_command_free(&f->said);
+    lab_option_values_free(f->options, LAB_RUN_COUNT);
     f->given = f->data = NULL;
 }
 
@@ -330,30 +332,38 @@ static int is_number_text(const char *text) { return text[strspn(text, "01234567
 static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
     const lab_field *f = &all[i];
     int part = LAB_PART_OPTION + (int)i, is_end = !strcmp(f->key, "--end");
-    char value[1500];
+    const char *text = lab_or_none(v->text);
+    char *value;
     if (!strcmp(f->key, "--stop")) {
-        add_split(c, v->text, "\n", "--stop", part);
+        add_split(c, text, "\n", "--stop", part);
         return;
     }
     if (!strcmp(f->key, LAB_RUN_MODELS) || !strcmp(f->key, LAB_RUN_TRAINING)) {
-        add_split(c, v->text, *f->key == *LAB_RUN_MODELS ? "\r\n" : " \t", NULL, part);
+        add_split(c, text, *f->key == *LAB_RUN_MODELS ? "\r\n" : " \t", NULL, part);
         return;
     }
-    if (!strcmp(f->key, "--target") && v->text[0]) { /* (they may be many) */
+    if (!strcmp(f->key, "--target") && text[0]) { /* (they may be many) */
         lab_command_add(c, f->key, part);
-        add_split(c, v->text, is_number_text(v->text) ? " \t,;" : "\n", NULL, part);
+        add_split(c, text, is_number_text(text) ? " \t,;" : "\n", NULL, part);
         return;
     }
-    lab_option_write(f, v, value, sizeof value);
-    if (is_end && v->text[0] && strcmp(v->text, NO_END) && !v->more[0]) return; /* (it is not written yet) */
-    if (is_end && !strcmp(v->text, NO_END)) value[0] = '\0';
-    else if (!value[0]) return;
-    if (!strcmp(f->key, "--tag")) {
-        lab_add_tags(c, value, part);
+    if (is_end && text[0] && strcmp(text, NO_END) && !lab_or_none(v->more)[0]) return; /* (it is not written yet) */
+    value = lab_option_written(f, v); /* (whole) */
+    if (!value) {
+        c->is_broken = 1;
         return;
     }
-    if (f->key[0]) lab_command_add(c, f->key, part);
-    if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
+    if (is_end && !strcmp(text, NO_END)) value[0] = '\0';
+    else if (!value[0]) {
+        free(value);
+        return;
+    }
+    if (!strcmp(f->key, "--tag")) lab_add_tags(c, value, part);
+    else {
+        if (f->key[0]) lab_command_add(c, f->key, part);
+        if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
+    }
+    free(value);
 }
 
 void lab_runform_command(const lab_runform *f, lab_way way, int is_local, const lab_traits *t, lab_command *c) {

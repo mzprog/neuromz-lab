@@ -176,13 +176,17 @@ static void at_reconnected(void) {
     click(form()->save);
 }
 static int is_renamed(void) { return connected() && !strcmp(app->status->profile, "main"); }
+static char kept_port[16]; /* (the profile's, while another is refused) */
 static void at_renamed(void) {
+    const char *port = "";
     CHECK(file_has("default = main\n[main]\nhost = localhost\n"));
     CHECK(state_is("other = x\nmain = music\n") && same_text(app->status->role_project, "music"));
     cli("project", "list", NULL, NULL);
     CHECK(cli_says("music"));
     CHECK(has(form()->list, "|main|localhost · current"));
     CHECK(has(app->topbar.role, " · main") && has(app->topbar.role, app->status->role));
+    nodis_node_get_string(form()->port, "value", &port);
+    snprintf(kept_port, sizeof kept_port, "%s", port);
     retype(form()->port, "0");
     click(form()->save);
     keep_file();
@@ -194,8 +198,24 @@ static void at_refused(void) {
     lab_app_show(app, LAB_PAGE_JOBS);
     from_menu(0);
 }
+/* A profile's name has at most 63 bytes, as the command layer holds it: a longer one is refused, not cut. */
+#define NAME_63 "a-profile-name-of-sixty-three-bytes-which-the-layer-still-holds"
 static void at_kept(void) {
-    CHECK(says(form()->port, "value", "0"));
+    CHECK(says(form()->port, "value", "0") && strlen(NAME_63) == 63);
+    retype(form()->port, kept_port);
+    retype(form()->name, NAME_63 "x");
+    click(form()->save);
+}
+static int is_too_long(void) { return shows_outcome("the name is longer than 63 characters"); }
+static void at_too_long(void) {
+    CHECK(file_is_as_before() && is_renamed());
+    retype(form()->name, NAME_63);
+    click(form()->save);
+}
+static int is_renamed_63(void) { return connected() && !strcmp(app->status->profile, NAME_63); }
+static void at_renamed_63(void) {
+    CHECK(file_has("default = " NAME_63 "\n[" NAME_63 "]\nhost = localhost\n"));
+    CHECK(has(form()->list, "|" NAME_63 "|localhost · current"));
     close_window();
 }
 
@@ -269,7 +289,7 @@ static void type_wrong(void) {
     CHECK(has(dialog()->dialog, "|Password|The password of boss on " HOST ", profile gpu|"));
     CHECK(has(dialog()->dialog, "|Save password|"));
     CHECK(nodis_node_get_bool(dialog()->input, "password", &hidden) == NODIS_OK && hidden);
-    CHECK(not_connected() && strstr(app->status->error, "no password for boss"));
+    CHECK(not_connected() && strstr(status_error(), "no password for boss"));
     CHECK(has_focus(dialog()->input));
     type_text("wrong");
     press(SDLK_RETURN);
@@ -530,7 +550,7 @@ static void at_studio_project(void) {
     open_settings();
 }
 /* one that was chosen by its name: the program says that it is not there */
-static int is_missing(void) { return not_connected() && strstr(app->status->error, "There is no profile studio"); }
+static int is_missing(void) { return not_connected() && strstr(status_error(), "There is no profile studio"); }
 static void at_missing(void) {
     const char *const args[] = {cli_program, "show", "device", "--profile", "studio", NULL};
     int code = 0;
@@ -973,7 +993,7 @@ static const scenario scenarios[] = {
     {"edit", with_state, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, at_current}, {token_shows, at_token}, {is_local, at_local},
       {is_gpu, change_host}, {is_reconnected, at_reconnected}, {is_renamed, at_renamed}, {is_refused, at_refused},
-      {is_open, at_kept}}},
+      {is_open, at_kept}, {is_too_long, at_too_long}, {is_renamed_63, at_renamed_63}}},
     {"add", with_two, LONG_MS, LONG_MS,
      {{connected, add_profile}, {is_new, type_new}, {is_unauthorized, at_unauthorized}, {works, at_works},
       {is_listed, at_listed}, {is_studio_shown, at_studio}, {is_local, test_local}, {local_works, close_window}}},

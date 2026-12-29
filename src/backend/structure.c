@@ -4,6 +4,7 @@
 
 #include "library.h"
 #include "platform.h"
+#include "server.h"
 
 #include <SDL3/SDL.h>
 #include <neuromz.h>
@@ -15,31 +16,28 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_FACTS 12
-#define MAX_MORE 6 /* the settings that are not of training */
-
 /* ----------------------------------------------------------- texts */
+
+/* (without memory for one, the model is not read: `broken` says so; like all of the reading, it is under the
+ * library's lock) */
+static int broken;
 
 #if defined(__GNUC__)
 __attribute__((format(printf, 3, 4)))
 #endif
 static void add(lab_model *m, const char *name, const char *format, ...) {
-    lab_fact *f = &m->facts[m->fact_count++];
     va_list args;
-    snprintf(f->name, sizeof f->name, "%s", name);
     va_start(args, format);
-    vsnprintf(f->value, sizeof f->value, format, args);
+    if (lab_fact_vadd(&m->facts, &m->fact_count, name, format, args)) broken = 1;
     va_end(args);
 }
 
 /* a text as it is typed: a line's end as \n, a \ as \\ ("" for NULL) */
-static void escape(const char *text, char *out, size_t n) {
-    size_t used = 0;
-    for (; text && *text && used + 2 < n; text++) {
-        if (*text == '\n' || *text == '\\') out[used++] = '\\';
-        out[used++] = *text == '\n' ? 'n' : *text;
+static void escape(const char *text, lab_text *out) {
+    for (; text && *text; text++) {
+        if (*text == '\n' || *text == '\\') lab_text_add(out, "\\", 1);
+        lab_text_add(out, *text == '\n' ? "n" : text, 1);
     }
-    out[used] = '\0';
 }
 
 /* ----------------------------------------------------------- the facts */
@@ -74,8 +72,8 @@ static void add_text(lab_model *m, const nmz_net *net) {
     const nmz_bpe *b = nmz_net_tokenizer(net);
     const char *unit = nmz_net_unit_name(net, 0);
     nmz_diffusion d;
-    char line[512];
-    int c, h, w, draws = nmz_net_diffusion(net, &d);
+    char *line;
+    int c, h, w, n, draws = nmz_net_diffusion(net, &d);
     if (draws && nmz_net_image_output(net, &c, &h, &w))
         add(m, "Input", "a text, an image %dx%dx%d with noise and its timestep", c, h, w);
     else
@@ -83,7 +81,11 @@ static void add_text(lab_model *m, const nmz_net *net) {
             v && v->items ? ", one item per line" : "");
     if (v) add(m, "Vocabulary", "%d characters%s", v->size, v->normalize ? ", Arabic text normalization on" : "");
     if (b) add_tokenizer(m, b);
-    if (nmz_net_text_line(net, line, sizeof line) > 0) add(m, "In one line", "%s", line);
+    if ((n = nmz_net_text_line(net, NULL, 0)) > 0) { /* (whole: the library says how long it is) */
+        if ((line = malloc((size_t)n + 1)) == NULL) broken = 1;
+        else if (nmz_net_text_line(net, line, (size_t)n + 1) > 0) add(m, "In one line", "%s", line);
+        free(line);
+    }
     if (draws)
         add(m, "Diffusion", "%d timesteps, cosine schedule, predicts the noise; text dropped in %g%% of training rows",
             d.timesteps, 100.0 * d.text_drop);
@@ -105,52 +107,68 @@ static void add_steps(lab_model *m, const nmz_net *net) {
     if (kind == NMZ_OPT_SGD) add(m, "Optimizer state", "SGD's velocity: training continues where it stopped");
 }
 
+/* all of them, with their whole names */
 static void add_classes(lab_model *m, const nmz_net *net) {
-    char text[sizeof m->facts->value] = "";
-    size_t used = 0;
+    lab_text text = {0};
     int i, n = nmz_net_class_count(net);
     if (!n) return;
-    for (i = 0; i < n && used + 100 < sizeof text; i++)
-        used += (size_t)snprintf(text + used, sizeof text - used, "%s%d=%.60s", i ? "  " : "", i + 1,
-                                 nmz_net_class_name(net, i));
-    if (i < n) snprintf(text + used, sizeof text - used, "  and %d more", n - i);
-    add(m, "Classes", "%s", text);
+    for (i = 0; i < n; i++) lab_text_say(&text, "%s%d=%s", i ? "  " : "", i + 1, nmz_net_class_name(net, i));
+    if (text.is_broken) broken = 1;
+    else add(m, "Classes", "%s", lab_text_of(&text));
+    lab_text_free(&text);
 }
 
 /* -------------------------------------------------------- the settings */
 
-static lab_fact *add_setting(lab_model *m, const char *name) {
-    lab_fact *f = &m->settings[m->setting_count++];
-    snprintf(f->name, sizeof f->name, "%s", name);
-    return f;
+#if defined(__GNUC__)
+__attribute__((format(printf, 3, 4)))
+#endif
+static int add_setting(lab_model *m, const char *name, const char *format, ...) {
+    va_list args;
+    int failed;
+    va_start(args, format);
+    failed = lab_fact_vadd(&m->settings, &m->setting_count, name, format, args);
+    va_end(args);
+    return failed;
 }
+
+/* one that is a text as it is typed */
+static int add_escaped(lab_model *m, const char *name, const char *text) {
+    lab_text t = {0};
+    int failed;
+    escape(text, &t);
+    failed = t.is_broken || add_setting(m, name, "%s", lab_text_of(&t));
+    lab_text_free(&t);
+    return failed;
+}
+
+/* The longest that the library writes of a training setting: it says no length, and they are numbers, names and a
+ * loss's spec. */
+#define SETTING_TEXT 1000
 
 /* 0 = ok; -1 = there is no memory */
 static int add_settings(lab_model *m, const nmz_net *net) {
+    char value[SETTING_TEXT];
     int i;
-    m->settings = calloc((size_t)nmz_train_setting_count() + MAX_MORE, sizeof *m->settings);
-    if (!m->settings) return -1;
     for (i = 0; i < nmz_train_setting_count(); i++) {
-        lab_fact *f = add_setting(m, nmz_train_setting_name(i));
-        nmz_net_train_setting(net, i, f->value, sizeof f->value);
+        nmz_net_train_setting(net, i, value, sizeof value);
+        if (add_setting(m, nmz_train_setting_name(i), "%s", value)) return -1;
     }
-    if (!nmz_net_is_sequence(net))
-        snprintf(add_setting(m, "normalize")->value, sizeof m->settings->value, "%s",
-                 nmz_norm_name(nmz_net_normalization(net, NULL, NULL, NULL, NULL)));
+    if (!nmz_net_is_sequence(net) &&
+        add_setting(m, "normalize", "%s", nmz_norm_name(nmz_net_normalization(net, NULL, NULL, NULL, NULL))))
+        return -1;
     if (!nmz_net_vocab(net) && !nmz_net_tokenizer(net)) return 0;
     if (nmz_net_diffusion(net, NULL)) return 0;
-    if (nmz_net_gen_length(net) > 0)
-        snprintf(add_setting(m, "length")->value, sizeof m->settings->value, "%d", nmz_net_gen_length(net));
-    else
-        snprintf(add_setting(m, "length")->value, sizeof m->settings->value, "none");
-    if (nmz_net_gen_temperature(net) > 0)
-        snprintf(add_setting(m, "temperature")->value, sizeof m->settings->value, "%g", nmz_net_gen_temperature(net));
-    else
-        snprintf(add_setting(m, "temperature")->value, sizeof m->settings->value, "none");
-    escape(nmz_net_gen_end(net), add_setting(m, "end")->value, sizeof m->settings->value);
-    escape(nmz_net_chat_user(net), add_setting(m, "chat-user")->value, sizeof m->settings->value);
-    escape(nmz_net_chat_agent(net), add_setting(m, "chat-agent")->value, sizeof m->settings->value);
-    return 0;
+    if (nmz_net_gen_length(net) > 0 ? add_setting(m, "length", "%d", nmz_net_gen_length(net))
+                                    : add_setting(m, "length", "none"))
+        return -1;
+    if (nmz_net_gen_temperature(net) > 0 ? add_setting(m, "temperature", "%g", nmz_net_gen_temperature(net))
+                                         : add_setting(m, "temperature", "none"))
+        return -1;
+    return add_escaped(m, "end", nmz_net_gen_end(net)) || add_escaped(m, "chat-user", nmz_net_chat_user(net)) ||
+                   add_escaped(m, "chat-agent", nmz_net_chat_agent(net))
+               ? -1
+               : 0;
 }
 
 int lab_structure_settings(const nmz_net *net, lab_fact **settings, size_t *count) {
@@ -200,21 +218,26 @@ static lab_traits traits_of(nmz_net *net) {
 static int read_net(nmz_net *net, lab_model *m) {
     int i, k, n = nmz_net_layer_count(net);
     m->traits = traits_of(net);
-    m->facts = calloc(MAX_FACTS, sizeof *m->facts);
     m->layers = calloc((size_t)n + 1, sizeof *m->layers);
-    if (!m->facts || !m->layers) return -1;
+    if (!m->layers) return -1;
+    m->layer_count = (size_t)n;
+    broken = 0;
     if (n && nmz_net_is_sequence(net)) add_text(m, net);
     else if (n) add_input(m, net);
     add_normalization(m, net);
     add_steps(m, net);
     add_classes(m, net);
+    if (broken) return -1;
     for (i = 0; i < n; i++) {
         nmz_layer *l = nmz_net_layer(net, i);
-        nmz_layer_describe(l, m->layers[i].description, sizeof m->layers[i].description);
+        int length = nmz_layer_describe(l, NULL, 0); /* (whole: the library says how long it is) */
+        m->layers[i].description = malloc(length > 0 ? (size_t)length + 1 : 1);
+        if (!m->layers[i].description) return -1;
+        m->layers[i].description[0] = '\0';
+        if (length > 0) nmz_layer_describe(l, m->layers[i].description, (size_t)length + 1);
         for (k = 0; k < nmz_layer_param_count(l); k++)
             m->layers[i].params += (long long)nmz_layer_param_value(l, k)->size;
     }
-    m->layer_count = (size_t)n;
     if (add_settings(m, net)) return -1;
     { /* what one more Transformer block adds: the library grows the structure (it computes nothing) */
         size_t before = nmz_net_param_count(net);
@@ -223,14 +246,14 @@ static int read_net(nmz_net *net, lab_model *m) {
     return 0;
 }
 
-int lab_structure_read_file(const char *path, lab_model *m, char *err, size_t errn) {
+int lab_structure_read_file(const char *path, lab_model *m, char **err) {
     nmz_net *net = NULL;
     int failed;
     lab_library_lock();
     failed = nmz_net_load_structure(&net, path) != NMZ_OK;
-    if (failed) snprintf(err, errn, "This Lab cannot read the model: %s", nmz_last_error());
+    if (failed) lab_say(err, "This Lab cannot read the model: %s", nmz_last_error());
     if (!failed && read_net(net, m)) {
-        snprintf(err, errn, "out of memory");
+        lab_say(err, "out of memory");
         failed = 1;
     }
     nmz_net_free(net);
@@ -242,8 +265,8 @@ int lab_structure_grown(const lab_model *m, long long add, long long *params, lo
                         size_t errn) {
     char path[1200];
     nmz_net *net = NULL;
-    int failed, is_temporary = !m->structure_path[0];
-    if (!m->structure && !m->structure_path[0]) {
+    int failed, is_temporary = !m->structure_path;
+    if (!m->structure && !m->structure_path) {
         snprintf(err, errn, "The structure of the model is not known");
         return -1;
     }
@@ -266,14 +289,14 @@ int lab_structure_grown(const lab_model *m, long long add, long long *params, lo
     return failed ? -1 : 0;
 }
 
-int lab_structure_read(const void *file, size_t size, lab_model *m, char *err, size_t errn) {
+int lab_structure_read(const void *file, size_t size, lab_model *m, char **err) {
     char path[1100];
     int failed;
     if (lab_platform_temporary_file(file, size, path, sizeof path)) { /* (the library reads files) */
-        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
+        lab_say(err, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
         return -1;
     }
-    failed = lab_structure_read_file(path, m, err, errn);
+    failed = lab_structure_read_file(path, m, err);
     SDL_RemovePath(path);
     return failed;
 }

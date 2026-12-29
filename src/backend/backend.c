@@ -73,7 +73,7 @@ typedef struct pending {
     lab_done_fn fn; /* the UI's */
     void *user;
     int worked;
-    char error[1200]; /* why it did not */
+    char *error; /* why it did not, whole; NULL: it is not known yet, or there was no memory to say it */
 } pending;
 
 /* a change of the configuration, that the UI asked for */
@@ -211,7 +211,7 @@ typedef struct session {
     int halt;                /* the training shall end, and the model be saved; or the run */
     volatile sig_atomic_t interrupt; /* the same, or stop, for what waits for a server (it looks without the mutex) */
     int over, works;         /* the errand has ended, */
-    char outcome[1200];      /* and what the test found, or why the others failed */
+    char *outcome;           /* and what the test found, or why the others failed, whole; NULL: nothing */
     long long done, size;    /* how far the download or the upload is, */
     unsigned long long reported; /* and when the UI was told last; */
     int is_posted;           /* or it will be told soon, with all that is new by then */
@@ -307,6 +307,8 @@ unsigned long long lab_clock(void) { return SDL_GetTicks(); }
 
 static void status_free(lab_status *s) {
     if (!s) return;
+    free(s->error);
+    lab_devices_free(s->devices, s->device_count);
     free(s->projects);
     free(s->profiles);
     lab_details_free(s->details);
@@ -321,7 +323,12 @@ static void status_free(lab_status *s) {
 
 static lab_status *status_copy(const lab_status *s) {
     lab_status *c = lab_copy_of(s, sizeof *s);
+    int texts;
     if (!c) return NULL;
+    c->error = NULL;
+    texts = lab_copy_text(&c->error, s->error);
+    c->devices = lab_devices_copy(s->devices, s->device_count);
+    if (!c->devices) c->device_count = 0;
     c->projects = lab_copy_of(s->projects, s->project_count * sizeof *s->projects);
     c->profiles = lab_copy_of(s->profiles, s->profile_count * sizeof *s->profiles);
     c->details = s->details ? lab_details_copy(s->details) : NULL;
@@ -331,7 +338,7 @@ static lab_status *status_copy(const lab_status *s) {
     c->job = s->job ? lab_job_details_copy(s->job) : NULL;
     c->plan = s->plan ? lab_plan_copy(s->plan) : NULL;
     c->site = s->site ? lab_site_copy(s->site) : NULL;
-    if (c->projects && c->profiles && !c->details == !s->details && !c->models == !s->models &&
+    if (texts && c->devices && c->projects && c->profiles && !c->details == !s->details && !c->models == !s->models &&
         !c->model == !s->model && !c->jobs == !s->jobs && !c->job == !s->job && !c->plan == !s->plan &&
         !c->site == !s->site)
         return c;
@@ -454,8 +461,9 @@ static void deliver(void *user) {
         if (x->worked && x->change.kind == LAB_CHANGE_PASSWORD && b->shown && (!x->name[0] ||
             !strcmp(x->name, b->shown->user)) && !strcmp(b->shown->signed_in, "password"))
             keep_password(b, b->shown->profile, x->value);
-        if (x->fn) x->fn(x->worked ? NULL : x->error, x->user);
+        if (x->fn) x->fn(x->worked ? NULL : x->error ? x->error : "Out of memory", x->user);
         memset(x->value, 0, sizeof x->value); /* (it may be a password) */
+        free(x->error);
         free(x);
     }
     if (b->shown) memset(b->shown->secret, 0, sizeof b->shown->secret); /* (who asked for it has it) */
@@ -569,9 +577,21 @@ static wake wait_until(session *n, unsigned long long check, lab_status *s, int 
     return w;
 }
 
+/* why it is not connected, whole (without memory for it, nothing is said) */
+/* ("": none) */
+static void say_error(lab_status *s, const char *text) {
+    if (text && *text) {
+        lab_say(&s->error, "%s", text);
+        return;
+    }
+    free(s->error);
+    s->error = NULL;
+}
+
 static void checked(lab_status *s) {
     s->connection = LAB_CONNECTION_CONNECTED;
-    s->error[0] = '\0';
+    free(s->error);
+    s->error = NULL;
     s->retry_ms = 0;
 }
 
@@ -593,7 +613,7 @@ static lab_failure kind_of(const lab_server *v, const nmzp_error *e, password_so
 static void failed(lab_status *s, lab_failure failure, const nmzp_error *e, unsigned long long retry_ms) {
     s->connection = LAB_CONNECTION_NONE;
     s->failure = failure;
-    lab_error_text(e, s->error, sizeof s->error);
+    lab_error_copy(e, &s->error);
     s->retry_ms = retry_ms;
 }
 
@@ -664,20 +684,20 @@ static void check_loaded(session *n, lab_status *s) {
     size_t i = 0;
     if (s->connection == LAB_CONNECTION_CONNECTED && strcmp(n->loaded_in, s->role_project)) set_loaded(n, "", "");
     while (m && i < m->count && strcmp(m->all[i].name, n->loaded)) i++;
-    if (m && !m->error[0] && i == m->count) set_loaded(n, "", "");
+    if (m && !m->error && i == m->count) set_loaded(n, "", "");
     snprintf(s->loaded, sizeof s->loaded, "%s", n->loaded);
 }
 
 /* Make the change, by the neuromz program's command for it (v is NULL without a server). It is told with the next
  * status shown, never one from before. */
 static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nmzp_error *e) {
-    lab_changed done;
+    lab_changed done = {0};
     lab_login l;
     char password[sizeof n->password] = "";
     int is_file = !v && s->local && lab_change_is_of_file(x->change.kind);
     if (!is_file && !v && x->change.kind != LAB_CHANGE_UNLOAD) {
         x->worked = 0;
-        snprintf(x->error, sizeof x->error, "There is no connection to a server");
+        lab_say(&x->error, "There is no connection to a server");
         append(&n->finished, x);
         return;
     }
@@ -685,7 +705,7 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
      * the program is not sent to try it again */
     if (v && x->change.kind != LAB_CHANGE_UNLOAD && lab_server_connect(v, e)) {
         x->worked = 0;
-        lab_error_text(e, x->error, sizeof x->error);
+        lab_error_copy(e, &x->error);
         append(&n->finished, x);
         return;
     }
@@ -698,7 +718,8 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     x->worked = x->change.kind == LAB_CHANGE_UNLOAD || !lab_change_run(&l, v ? v->project : "", is_file, &x->change,
                                                                          &done);
     memset(password, 0, sizeof password);
-    if (!x->worked) snprintf(x->error, sizeof x->error, "%s", done.error);
+    if (!x->worked) lab_say(&x->error, "%s", lab_or_none(done.error));
+    free(done.error);
     if (is_file) {
         append(&n->finished, x);
         return;
@@ -711,7 +732,10 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (x->worked && x->change.kind == LAB_CHANGE_RELEASE) s->released = done.released;
     if (x->worked && x->change.kind == LAB_CHANGE_CREATE_TOKEN) memcpy(s->secret, done.secret, sizeof s->secret);
     memset(done.secret, 0, sizeof done.secret);
-    if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) s->model->told[0] = '\0'; /* to read again */
+    if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) { /* to read again */
+        free(s->model->told);
+        s->model->told = NULL;
+    }
     append(&n->finished, x);
 }
 
@@ -722,7 +746,7 @@ static pending *make_changes(session *n, lab_server *v, lab_status *s, pending *
     make_change(n, v, s, x, e);
     while (x->goes_on && (next = next_change(n)) != NULL) {
         if (v && !lab_server_is_connected(v) && !x->worked) {
-            memcpy(next->error, x->error, sizeof next->error);
+            lab_copy_text(&next->error, x->error);
             append(&n->finished, next);
         } else {
             make_change(n, v, s, next, e);
@@ -740,10 +764,10 @@ static void look_for_project(pending *x, const lab_status *s) {
     for (i = 0; i < s->project_count && strcmp(s->projects[i].name, name); i++) {
     }
     if (s->connection != LAB_CONNECTION_CONNECTED)
-        snprintf(x->error, sizeof x->error, "%s is created, but then the connection failed: %.900s", name, s->error);
+        lab_say(&x->error, "%s is created, but then the connection failed: %s", name, lab_or_none(s->error));
     else
-        snprintf(x->error, sizeof x->error, "%s is created, but the server does not show it to %s with this login. An "
-                                            "admin of the server can change that", name, s->user);
+        lab_say(&x->error, "%s is created, but the server does not show it to %s with this login. An admin of the "
+                           "server can change that", name, s->user);
     x->worked = s->connection == LAB_CONNECTION_CONNECTED && i < s->project_count;
 }
 
@@ -751,7 +775,7 @@ static void look_for_project(pending *x, const lab_status *s) {
  * again here). */
 static int is_followed(const lab_plan *p, const lab_jobs_wanted *of) {
     size_t i;
-    if (!p || p->error[0] || strcmp(p->model, of->model) || strcmp(p->project, of->project) ||
+    if (!p || p->error || strcmp(p->model, of->model) || strcmp(p->project, of->project) ||
         (of->batch[0] && strcmp(p->batch, of->batch)))
         return 0;
     for (i = 0; i < p->count; i++)
@@ -775,7 +799,9 @@ static int read_jobs(lab_server *v, const lab_jobs_wanted *w, lab_status *s, nmz
         lab_job_details_free(job);
         return -1;
     }
-    lab_jobs_free(s->jobs);
+    if (!w->list && s->jobs && !strcmp(s->jobs->project, s->role_project) && s->jobs->is_everywhere == w->everywhere)
+        jobs = s->jobs; /* (not shown now: the last one stays for when it is again) */
+    else lab_jobs_free(s->jobs);
     lab_job_details_free(s->job);
     if (keep) plan = s->plan;
     else lab_plan_free(s->plan);
@@ -790,7 +816,7 @@ static int read_jobs(lab_server *v, const lab_jobs_wanted *w, lab_status *s, nmz
 static int models_of_details(const lab_details *d, const char *project, lab_models **out, nmzp_error *e) {
     lab_models *m;
     *out = NULL;
-    if (!d || d->error[0] || strcmp(d->name, project)) return 0;
+    if (!d || d->error || strcmp(d->name, project)) return 0;
     if (!(m = calloc(1, sizeof *m))) return lab_no_memory(e);
     snprintf(m->project, sizeof m->project, "%s", project);
     if (d->model_count && !(m->all = lab_copy_of(d->models, d->model_count * sizeof *d->models))) {
@@ -866,7 +892,7 @@ static int look_at_jobs(session *n, lab_server *v, lab_status *s, nmzp_error *e)
  * ended; when that was with a refused login, it is not sent again. */
 static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, wake why, nmzp_error *e) {
     if (e->code == NMZP_E_UNAUTHORIZED) return -1;
-    memset(e, 0, sizeof *e);
+    nmzp_error_clear(e);
     if (why == WAKE_JOBS) return look_at_jobs(n, v, s, e);
     if (!s->local) return (why != WAKE_OPEN && lab_server_check(v, s, e)) || read_open(n, v, s, e) ? -1 : 0;
     if (why != WAKE_OPEN) lab_devices_read(c, s);
@@ -900,12 +926,18 @@ static void drop_password(session *n, lab_status *s) {
 
 /* Note how a check with c's login ended, at the time `when`. 1 = it is one that was refused, now or before. */
 static int note_login(session *n, const lab_config *c, int failure, const nmzp_error *e, unsigned long long when) {
-    char error[sizeof n->outcome];
+    char *error = NULL;
+    int found;
     if (!failure) lab_refusals_remove(n->refusals, c);
     if (!failure) return 0;
-    if (e->code != NMZP_E_UNAUTHORIZED) return lab_refusals_find(n->refusals, c, &when, error, sizeof error);
-    lab_error_text(e, error, sizeof error);
-    lab_refusals_add(n->refusals, c, when, error);
+    if (e->code != NMZP_E_UNAUTHORIZED) {
+        found = lab_refusals_find(n->refusals, c, &when, &error);
+        free(error);
+        return found;
+    }
+    lab_error_copy(e, &error);
+    lab_refusals_add(n->refusals, c, when, lab_or_none(error));
+    free(error);
     return 1;
 }
 
@@ -913,13 +945,13 @@ static int note_login(session *n, const lab_config *c, int failure, const nmzp_e
 static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_status *s, password_source source) {
     unsigned long long check = 0, pause;
     wake why = WAKE_CHECK;
-    nmzp_error e;
+    nmzp_error e = {0};
     int failure, refused;
     int busy = 0; /* a job was seen since the last check: a plan's next stage takes a moment to start */
     do {
         pending *x = next_change(n);
         int is_check; /* of everything */
-        memset(&e, 0, sizeof e);
+        nmzp_error_clear(&e);
         if (x) x = make_changes(n, v, s, x, &e);
         if (x) why = WAKE_ASKED; /* the projects are looked at, too */
         is_check = why != WAKE_JOBS && why != WAKE_OPEN;
@@ -939,6 +971,7 @@ static wake run_checks(session *n, const lab_config *c, lab_server *v, lab_statu
         why = wait_until(n, check, s, busy);
     } while (why != WAKE_STOP &&
              ((why != WAKE_ASKED && why != WAKE_RETRY) || s->connection == LAB_CONNECTION_CONNECTED));
+    nmzp_error_clear(&e);
     return why;
 }
 
@@ -965,21 +998,23 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
     lab_server *v;
     unsigned long long when;
     password_source source;
+    char error[1200] = ""; /* (the command layer's words, in its own room: nmzc_profile_password's) */
     int missing;
     if (c->local) return run_checks(n, c, NULL, s, PASSWORD_ELSEWHERE);
-    missing = find_password(n, c, &source, s->error, sizeof s->error);
+    missing = find_password(n, c, &source, error, sizeof error);
+    say_error(s, error);
     s->ask_password = missing > 0;
     if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN, lab_clock());
-    if (why != WAKE_RETRY && lab_refusals_find(n->refusals, c, &when, s->error, sizeof s->error))
+    if (why != WAKE_RETRY && lab_refusals_find(n->refusals, c, &when, &s->error))
         return run_nothing(n, s, source == PASSWORD_SAVED ? LAB_FAILURE_SAVED_PASSWORD : LAB_FAILURE_REFUSED, when);
     v = malloc(sizeof *v);
     if (!v) {
-        snprintf(s->error, sizeof s->error, "out of memory");
+        say_error(s, "out of memory");
         return run_nothing(n, s, LAB_FAILURE_UNREACHED, lab_clock());
     }
     if (lab_server_init(v, c)) {
         free(v);
-        snprintf(s->error, sizeof s->error, "out of memory");
+        say_error(s, "out of memory");
         return run_nothing(n, s, LAB_FAILURE_UNREACHED, lab_clock());
     }
     keep_login(n, c);
@@ -990,23 +1025,27 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
 }
 
 /* on the thread of a test: how it ends, in words; 1 = it works */
-static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, char *out, size_t size) {
-    nmzp_error e;
+static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, char **out) {
+    nmzp_error e = {0};
     password_source source;
+    char why[1200] = ""; /* (the command layer's words, in its own room: nmzc_profile_password's) */
     int failure;
     if (c->local) {
-        snprintf(out, size, "This computer: there is no server to connect to");
+        lab_say(out, "This computer: there is no server to connect to");
         return 1;
     }
-    if (find_password(n, c, &source, out, size)) return 0;
-    memset(&e, 0, sizeof e);
+    if (find_password(n, c, &source, why, sizeof why)) {
+        lab_say(out, "%s", why);
+        return 0;
+    }
     if (lab_server_init_unsaved(v, c)) {
-        snprintf(out, size, "Out of memory");
+        lab_say(out, "Out of memory");
         return 0;
     }
     failure = lab_server_hello(v, s, &e);
-    if (failure) lab_error_text(&e, out, size);
-    else snprintf(out, size, "It works: %s %s, as %s", s->server, s->version, s->user);
+    if (failure) lab_error_copy(&e, out);
+    else lab_say(out, "It works: %s %s, as %s", s->server, s->version, s->user);
+    nmzp_error_clear(&e);
     lab_server_close(v);
     return !failure;
 }
@@ -1014,7 +1053,7 @@ static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, cha
 /* The errand is done: call `deliver_it` on the window's loop. */
 static void end_errand(session *n, int works, const char *outcome, nodis_post_fn deliver_it) {
     SDL_LockMutex(n->mutex);
-    snprintf(n->outcome, sizeof n->outcome, "%s", outcome);
+    lab_say(&n->outcome, "%s", outcome);
     n->works = works;
     n->over = 1;
     if (!n->stop) nodis_window_post(n->win, deliver_it, n->backend);
@@ -1024,13 +1063,14 @@ static void end_errand(session *n, int works, const char *outcome, nodis_post_fn
 static void deliver_test(void *user);
 
 static void run_test(session *n) {
-    char out[sizeof n->outcome] = "out of memory";
+    char *out = NULL;
     lab_server *v = malloc(sizeof *v);
     lab_status *s = calloc(1, sizeof *s);
-    int works = v && s && try_once(n, n->errand.test, v, s, out, sizeof out);
+    int works = v && s && try_once(n, n->errand.test, v, s, &out);
     free(v);
-    free(s);
-    end_errand(n, works, out, deliver_test);
+    status_free(s);
+    end_errand(n, works, out ? out : "Out of memory", deliver_test);
+    free(out);
 }
 
 static void deliver_download(void *user);
@@ -1052,9 +1092,10 @@ static int report(long long done, long long size, void *user) {
 }
 
 static void run_download(session *n) {
-    char why[sizeof n->outcome] = "";
-    int works = !lab_download_run(n->errand.login, n->errand.download, report, n, why, sizeof why);
-    end_errand(n, works, why, deliver_download);
+    char *why = NULL;
+    int works = !lab_download_run(n->errand.login, n->errand.download, report, n, &why);
+    end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_download);
+    free(why);
 }
 
 static void deliver_check(void *user);
@@ -1095,7 +1136,7 @@ static int is_stopped(void *user) {
 
 static void run_making(session *n) {
     making *m = n->errand.making;
-    char why[sizeof n->outcome] = "";
+    char *why = NULL;
     int works = 1;
     lab_layer_calls calls = {0};
     calls.user = n;
@@ -1103,8 +1144,9 @@ static void run_making(session *n) {
     calls.stop = is_stopped;
     if (m->is_check) lab_check_run(&m->wish, &m->known, &m->checked);
     else works = !lab_create_run(n->errand.login, n->errand.login->project, &m->wish, &calls, m->name, &m->part,
-                                    &m->explained, why, sizeof why);
-    end_errand(n, works, why, m->is_check ? deliver_check : deliver_made);
+                                    &m->explained, &why);
+    end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", m->is_check ? deliver_check : deliver_made);
+    free(why);
 }
 
 static void deliver_startable(void *user);
@@ -1139,8 +1181,8 @@ static int report_running(const lab_local_run *run, void *user) {
     lab_local_run *now = &n->errand.attempt->run_now;
     int stop, is_other;
     SDL_LockMutex(n->mutex);
-    is_other = strcmp(run->live.phase, now->live.phase) || strcmp(run->log, now->log);
-    *now = *run;
+    is_other = strcmp(run->live.phase, now->live.phase) || strcmp(lab_or_none(run->log), lab_or_none(now->log));
+    if (lab_local_run_copy(now, run)) now->live = run->live; /* (no memory for its log: the figures still go) */
     stop = n->stop;
     if (!stop && (is_other || lab_clock() >= n->reported + PROGRESS_MS)) {
         n->reported = lab_clock();
@@ -1153,7 +1195,7 @@ static int report_running(const lab_local_run *run, void *user) {
 
 static void run_attempt(session *n) {
     attempt *x = n->errand.attempt;
-    char why[sizeof n->outcome] = "";
+    char *why = NULL;
     int works = 1;
     if (x->kind == ATTEMPT_CHECK) {
         lab_training_check(x->wish, &x->checked);
@@ -1163,12 +1205,13 @@ static void run_attempt(session *n) {
         calls.user = n;
         calls.progress = on_sending_bytes;
         calls.stop = is_stopped;
-        works = !lab_submit_run(n->errand.login, x->wish, &calls, &x->started, &x->part, why, sizeof why);
-        end_errand(n, works, why, deliver_started);
+        works = !lab_submit_run(n->errand.login, x->wish, &calls, &x->started, &x->part, &why);
+        end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_started);
     } else {
-        works = !lab_trainer_run(n->errand.login, x->wish, report_running, n, &x->run, &x->part, why, sizeof why);
-        end_errand(n, works, why, deliver_trained);
+        works = !lab_trainer_run(n->errand.login, x->wish, report_running, n, &x->run, &x->part, &why);
+        end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_trained);
     }
+    free(why);
 }
 
 static void deliver_runnable(void *user);
@@ -1249,23 +1292,23 @@ static int report_talk(lab_talk what, const char *text, size_t size, void *user)
 
 static void run_trip(session *n) {
     trip *x = n->errand.trip;
-    char why[sizeof n->outcome] = "";
+    char *why = NULL;
     lab_talker with;
     int works = 1;
     if (x->kind == TRIP_CHECK) {
         lab_running_check(x->wish, &x->checked);
         end_errand(n, 1, "", deliver_runnable);
     } else if (x->kind == TRIP_RUN) {
-        works = !lab_runner_run(n->errand.login, x->wish, &n->interrupt, report_run, n, &x->result, &x->part, why,
-                                sizeof why);
-        end_errand(n, works, why, deliver_run);
+        works = !lab_runner_run(n->errand.login, x->wish, &n->interrupt, report_run, n, &x->result, &x->part, &why);
+        end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_run);
     } else {
         with.next = next_line;
         with.tell = report_talk;
         with.user = n;
-        works = !lab_talk_run(n->errand.login, x->wish, &with, &x->part, why, sizeof why);
-        end_errand(n, works, why, deliver_talk);
+        works = !lab_talk_run(n->errand.login, x->wish, &with, &x->part, &why);
+        end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_talk);
     }
+    free(why);
 }
 
 /* 0 = ok; -1 = why says why not */
@@ -1291,7 +1334,7 @@ static int write_it(writing *w, char *why, size_t n) {
 static void deliver_writing(void *user);
 
 static void run_writing(session *n) {
-    char why[sizeof n->outcome] = "";
+    char why[1200] = ""; /* (Lab's own words about the file, and its path) */
     int works = !write_it(n->errand.writing, why, sizeof why);
     end_errand(n, works, why, deliver_writing);
 }
@@ -1300,9 +1343,10 @@ static void deliver_export(void *user);
 
 static void run_export(session *n) {
     exporting *x = n->errand.exporting;
-    char why[sizeof n->outcome] = "";
-    int works = !lab_export_run(x->what, &x->text, why, sizeof why);
-    end_errand(n, works, why, deliver_export);
+    char *why = NULL;
+    int works = !lab_export_run(x->what, &x->text, &why);
+    end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_export);
+    free(why);
 }
 
 static void deliver_chore(void *user);
@@ -1332,47 +1376,48 @@ static void on_chore_bytes(const nmzc_progress *p, void *user) {
 
 static void run_chore(session *n) {
     chore *x = n->errand.chore;
-    char why[sizeof n->outcome] = "";
+    char *why = NULL;
     lab_layer_calls calls = {0};
     int works;
     calls.user = n;
     calls.progress = on_chore_bytes;
     calls.stop = is_stopped;
-    works = !lab_chore_run(n->errand.login, x->wish, &calls, &x->done, why, sizeof why);
-    end_errand(n, works, why, deliver_chore);
+    works = !lab_chore_run(n->errand.login, x->wish, &calls, &x->done, &why);
+    end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_chore);
+    free(why);
 }
 
 static void deliver_reading(void *user);
 
 static void run_reading(session *n) {
     reading *x = n->errand.reading;
-    char why[sizeof n->outcome] = "";
+    char *why = NULL;
     int works;
     if (x->is_file) {
         char path[1200];
         lab_trainer_find(x->where, x->name, path, sizeof path);
         x->model = lab_model_of_file(path, x->name);
-        works = x->model && !x->model->error[0];
-        if (works) snprintf(x->model->structure_path, sizeof x->model->structure_path, "%s", path);
-        snprintf(why, sizeof why, "%s", x->model ? x->model->error : "Out of memory");
+        works = x->model && !x->model->error && lab_copy_text(&x->model->structure_path, path);
+        if (x->model && x->model->error) lab_say(&why, "%s", x->model->error);
     } else {
         lab_server *v = malloc(sizeof *v);
         lab_models *all = NULL;
-        nmzp_error e;
-        memset(&e, 0, sizeof e);
+        nmzp_error e = {0};
         works = v != NULL;
         if (v) {
             works = !lab_server_init(v, n->errand.login);
             if (works) v->keep_structure = 1;
             works = works && !lab_server_connect(v, &e) && !lab_server_models(v, x->where[0] ? x->where : n->errand.login->project, &all, &e) &&
                     !lab_server_model(v, all, x->name, NULL, &x->model, &e);
-            if (!works) lab_error_text(&e, why, sizeof why);
+            if (!works) lab_error_copy(&e, &why);
+            nmzp_error_clear(&e);
             lab_models_free(all);
             lab_server_close(v);
             free(v);
         }
     }
-    end_errand(n, works, why, deliver_reading);
+    end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_reading);
+    free(why);
 }
 
 /* from the configuration on, for the reason `why` */
@@ -1391,7 +1436,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     list_profiles(s);
     broken = lab_config_read(path, n->profile, c, &m);
     snprintf(s->profile, sizeof s->profile, "%s", c->profile);
-    snprintf(s->error, sizeof s->error, "%s", fault.why);
+    say_error(s, fault.why);
     if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
     if (n->used) snprintf(c->project, sizeof c->project, "%s", n->project);
     s->connection = LAB_CONNECTION_CONNECTING;
@@ -1406,14 +1451,17 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
 
 static void free_all(pending *list) {
     pending *x;
-    while ((x = take(&list)) != NULL) free(x);
+    while ((x = take(&list)) != NULL) {
+        free(x->error);
+        free(x);
+    }
 }
 
 static void making_free(making *m) {
     if (!m) return;
     lab_text_free(&m->explained);
     lab_command_free(&m->wish.command);
-    free(m->checked.settings);
+    lab_checked_free(&m->checked);
     free(m);
 }
 
@@ -1421,6 +1469,10 @@ static void attempt_free(attempt *x) {
     if (!x) return;
     if (x->wish) lab_training_free(x->wish);
     free(x->wish);
+    free(x->started.plan);
+    lab_startable_free(&x->checked);
+    lab_local_run_free(&x->run);
+    lab_local_run_free(&x->run_now);
     free(x);
 }
 
@@ -1429,6 +1481,7 @@ static void trip_free(trip *x) {
     if (!x) return;
     if (x->wish) lab_running_free(x->wish);
     free(x->wish);
+    lab_startable_free(&x->checked);
     lab_result_free(x->result);
     lab_text_free(&x->more);
     while ((v = take_event(&x->said)) != NULL) event_free(v);
@@ -1470,6 +1523,7 @@ static void errand_free(const errand *e) {
 }
 
 static void destroy(session *n) {
+    free(n->outcome);
     status_free(n->next);
     free_all(n->changes);
     free_all(n->finished);
@@ -1812,7 +1866,7 @@ void lab_backend_change(lab_backend *b, const lab_change *c, lab_done_fn fn, voi
 static void deliver_download(void *user) {
     lab_backend *b = user;
     session *n = b->download;
-    char why[sizeof n->outcome];
+    char *why = NULL; /* (a copy: the session may go with leave) */
     long long done, size;
     int over, works;
     if (!n) return; /* it was stopped */
@@ -1821,14 +1875,16 @@ static void deliver_download(void *user) {
     size = n->size;
     over = n->over;
     works = n->works;
-    memcpy(why, n->outcome, sizeof why);
+    lab_copy_text(&why, n->outcome);
     SDL_UnlockMutex(n->mutex);
     if (!over) {
+        free(why);
         b->progress_fn(done, size, b->download_user);
         return;
     }
     leave(b, &b->download);
-    b->download_fn(works ? NULL : why, b->download_user);
+    b->download_fn(works ? NULL : why ? why : "Out of memory", b->download_user);
+    free(why);
 }
 
 /* the login of the profile in use, for a connection beside its own, in the project in use; NULL: there is none */
@@ -1909,7 +1965,7 @@ static making *take_making(session *n) {
 static void refuse_check(lab_backend *b) {
     lab_checked c = {0};
     c.part = LAB_PART_NONE;
-    snprintf(c.error, sizeof c.error, "Out of memory");
+    c.error = "Out of memory"; /* (static: it is not freed) */
     b->checked_fn(&c, b->checked_user);
 }
 
@@ -1955,7 +2011,7 @@ void lab_backend_check(lab_backend *b, const lab_wish *w, lab_checked_fn fn, voi
 static void deliver_made(void *user) {
     lab_backend *b = user;
     session *n = b->maker;
-    char why[sizeof n->outcome];
+    char *why = NULL; /* (a copy: the session may go with leave) */
     long long done, size;
     int over, works;
     making *m;
@@ -1965,15 +2021,17 @@ static void deliver_made(void *user) {
     size = n->size;
     over = n->over;
     works = n->works;
-    memcpy(why, n->outcome, sizeof why);
+    lab_copy_text(&why, n->outcome);
     SDL_UnlockMutex(n->mutex);
     if (!over) {
+        free(why);
         b->sent_fn(done, size, b->made_user);
         return;
     }
     m = take_making(n);
     leave(b, &b->maker);
-    b->made_fn(works ? NULL : why, m->part, m->name, lab_text_of(&m->explained), b->made_user);
+    b->made_fn(works ? NULL : why ? why : "Out of memory", m->part, m->name, lab_text_of(&m->explained), b->made_user);
+    free(why);
     making_free(m);
 }
 
@@ -2023,7 +2081,7 @@ static attempt *take_attempt(session *n) {
 static void refuse_trial(lab_backend *b) {
     lab_startable c = {0};
     c.part = LAB_PART_NONE;
-    snprintf(c.error, sizeof c.error, "Out of memory");
+    c.error = "Out of memory"; /* (static: it is not freed) */
     b->startable_fn(&c, b->startable_user);
 }
 
@@ -2079,11 +2137,12 @@ static void deliver_started(void *user) {
     if (!n) return; /* it was stopped */
     x = take_attempt(n);
     if (x) {
-        char why[sizeof n->outcome];
+        char *why = NULL; /* (a copy: the session may go with leave) */
         int works = n->works;
-        memcpy(why, n->outcome, sizeof why);
+        lab_copy_text(&why, n->outcome);
         leave(b, &b->sender);
-        b->started_fn(works ? NULL : why, x->part, &x->started, b->started_user);
+        b->started_fn(works ? NULL : why ? why : "Out of memory", x->part, &x->started, b->started_user);
+        free(why);
         attempt_free(x);
         return;
     }
@@ -2112,23 +2171,25 @@ void lab_backend_stop_sending(lab_backend *b) { leave(b, &b->sender); }
 static void deliver_trained(void *user) {
     lab_backend *b = user;
     session *n = b->trainer;
-    lab_local_run run;
+    lab_local_run run = {0};
     attempt *x;
     if (!n) return;
     x = take_attempt(n);
     if (x) {
-        char why[sizeof n->outcome];
+        char *why = NULL; /* (a copy: the session may go with leave) */
         int works = n->works;
-        memcpy(why, n->outcome, sizeof why);
+        lab_copy_text(&why, n->outcome);
         leave(b, &b->trainer);
-        b->trained_fn(works ? NULL : why, x->part, &x->run, b->trained_user);
+        b->trained_fn(works ? NULL : why ? why : "Out of memory", x->part, &x->run, b->trained_user);
+        free(why);
         attempt_free(x);
         return;
     }
     SDL_LockMutex(n->mutex);
-    run = n->errand.attempt->run_now;
+    if (lab_local_run_copy(&run, &n->errand.attempt->run_now)) run.live = n->errand.attempt->run_now.live;
     SDL_UnlockMutex(n->mutex);
     b->running_fn(&run, b->trained_user);
+    lab_local_run_free(&run);
 }
 
 /* the preferences of the profile in use, for this computer */
@@ -2190,7 +2251,7 @@ static trip *take_trip(session *n) {
 static void refuse_glance(lab_backend *b) {
     lab_startable c = {0};
     c.part = LAB_PART_NONE;
-    snprintf(c.error, sizeof c.error, "Out of memory");
+    c.error = "Out of memory"; /* (static: it is not freed) */
     b->runnable_fn(&c, b->runnable_user);
 }
 
@@ -2245,11 +2306,12 @@ static void deliver_run(void *user) {
     if (!n) return; /* another profile is used now */
     x = take_trip(n);
     if (x) {
-        char why[sizeof n->outcome];
+        char *why = NULL; /* (a copy: the session may go with leave) */
         int works = n->works;
-        memcpy(why, n->outcome, sizeof why);
+        lab_copy_text(&why, n->outcome);
         leave(b, &b->runner);
-        b->ran_fn(works ? NULL : why, x->part, x->result, b->ran_user);
+        b->ran_fn(works ? NULL : why ? why : "Out of memory", x->part, x->result, b->ran_user);
+        free(why);
         trip_free(x);
         return;
     }
@@ -2299,11 +2361,12 @@ static void deliver_talk(void *user) {
     }
     x = b->talker == n ? take_trip(n) : NULL;
     if (x) {
-        char why[sizeof n->outcome];
+        char *why = NULL; /* (a copy: the session may go with leave) */
         int works = n->works;
-        memcpy(why, n->outcome, sizeof why);
+        lab_copy_text(&why, n->outcome);
         leave(b, &b->talker);
-        b->ended_fn(works ? NULL : why, x->part, b->talk_user);
+        b->ended_fn(works ? NULL : why ? why : "Out of memory", x->part, b->talk_user);
+        free(why);
         trip_free(x);
     }
 }
@@ -2357,17 +2420,21 @@ void lab_backend_give_password(lab_backend *b, const char *password) {
 static void deliver_test(void *user) {
     lab_backend *b = user;
     session *n = b->test;
-    char text[sizeof n->outcome];
+    char *text = NULL; /* (a copy: the session may go with leave) */
     int over, works;
     if (!n) return; /* it was cancelled */
     SDL_LockMutex(n->mutex);
     over = n->over;
     works = n->works;
-    memcpy(text, n->outcome, sizeof text);
+    lab_copy_text(&text, n->outcome);
     SDL_UnlockMutex(n->mutex);
-    if (!over) return; /* (an older one posted this) */
+    if (!over) { /* (an older one posted this) */
+        free(text);
+        return;
+    }
     leave(b, &b->test);
-    b->test_fn(works, text, b->test_user);
+    b->test_fn(works, text ? text : "Out of memory", b->test_user);
+    free(text);
 }
 
 void lab_backend_test_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now,
@@ -2455,12 +2522,12 @@ static void write_next(lab_backend *b) {
 static void deliver_writing(void *user) {
     lab_backend *b = user;
     session *n = b->writer;
-    char why[sizeof n->outcome];
+    char why[1200]; /* (Lab's own words about the file, and its path) */
     writing *w;
     int works;
     SDL_LockMutex(n->mutex);
     works = n->works;
-    memcpy(why, n->outcome, sizeof why);
+    snprintf(why, sizeof why, "%s", lab_or_none(n->outcome));
     w = n->errand.writing;
     n->errand.writing = NULL;
     SDL_UnlockMutex(n->mutex);
@@ -2530,7 +2597,7 @@ static int is_for_server(const lab_chore *x) { return x->kind != LAB_CHORE_PACK 
 static void deliver_chore(void *user) {
     lab_backend *b = user;
     session *n = b->worker;
-    char why[sizeof n->outcome];
+    char *why = NULL; /* (a copy: the session may go with leave) */
     lab_sent sent;
     chore *x = NULL;
     int works;
@@ -2538,19 +2605,21 @@ static void deliver_chore(void *user) {
     SDL_LockMutex(n->mutex);
     sent = n->errand.chore->sent_now;
     works = n->works;
-    memcpy(why, n->outcome, sizeof why);
+    lab_copy_text(&why, n->outcome);
     if (n->over) {
         x = n->errand.chore;
         n->errand.chore = NULL;
     }
     SDL_UnlockMutex(n->mutex);
     if (!x) {
+        free(why);
         b->chore_fn(&sent, b->chored_user);
         return;
     }
     leave(b, &b->worker);
     if (is_for_server(x->wish)) read_soon(b);
-    b->chored_fn(works ? NULL : why, &x->done, b->chored_user);
+    b->chored_fn(works ? NULL : why ? why : "Out of memory", &x->done, b->chored_user);
+    free(why);
     chore_free(x);
 }
 
@@ -2590,7 +2659,8 @@ static void deliver_export(void *user) {
     if (!over) return;
     b->exporter = NULL;
     SDL_WaitThread(n->thread, NULL);
-    b->exported_fn(n->works ? NULL : n->outcome, n->errand.exporting->text, b->exported_user);
+    b->exported_fn(n->works ? NULL : n->outcome ? n->outcome : "Out of memory", n->errand.exporting->text,
+                   b->exported_user);
     destroy(n);
 }
 
@@ -2620,7 +2690,8 @@ static void deliver_reading(void *user) {
     if (!over) return;
     b->reader = NULL;
     SDL_WaitThread(n->thread, NULL);
-    b->model_fn(n->works ? n->errand.reading->model : NULL, n->works ? NULL : n->outcome, b->model_user);
+    b->model_fn(n->works ? n->errand.reading->model : NULL, n->works ? NULL : n->outcome ? n->outcome : "Out of memory",
+                b->model_user);
     destroy(n);
 }
 

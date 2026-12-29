@@ -36,9 +36,10 @@ static int checked_ago(const char **under) {
 /* there is an error with this in it, and the tooltip shows it under the time of the check */
 static void check_error(const char *text) {
     const char *under = "";
-    CHECK(checked_ago(&under) >= 0 && under[0] == '\n' && same_text(under + 1, app->status->error));
-    CHECK(app->status->error[0] && strstr(app->status->error, text) != NULL);
-    if (!strstr(app->status->error, text)) fprintf(stderr, "  the error is \"%s\"\n", app->status->error);
+    const char *error = status_error();
+    CHECK(checked_ago(&under) >= 0 && under[0] == '\n' && same_text(under + 1, error));
+    CHECK(error[0] && strstr(error, text) != NULL);
+    if (!strstr(error, text)) fprintf(stderr, "  the error is \"%s\"\n", error);
 }
 
 static void check_cpu(void) {
@@ -128,10 +129,12 @@ static void at_lost(void) {
     CHECK(SDL_GetTicks() - step_since < TIMEOUT_MS);
     check_connection(theme->danger_text, "Not connected · " HOST);
     check_account("S", "sam@" HOST, "trainer · gpu"); /* (who it was) */
-    check_error(app->status->error); /* the server's goodbye, or that there is none */
+    check_error(status_error()[0] ? status_error() : "-"); /* the server's goodbye, or that there is none */
 }
 /* the mouse is over it still: the seconds go on, and it is checked again meanwhile */
-static int gone(void) { return not_connected() && strstr(app->status->error, "cannot connect") != NULL; }
+static int gone(void) {
+    return not_connected() && strstr(status_error(), "cannot connect") != NULL;
+}
 static void at_gone(void) {
     check_connection(theme->danger_text, "Not connected · " HOST);
     check_error("cannot connect to " HOST);
@@ -275,10 +278,10 @@ static void check_tooltip(void) {
     lab_connection_tooltip(&s, 13900, text, sizeof text);
     CHECK(same_text(text, "Checked 12 s ago"));
     s.connection = LAB_CONNECTION_NONE;
-    snprintf(s.error, sizeof s.error, "it is off");
+    s.error = "it is off";
     lab_connection_tooltip(&s, 13900, text, sizeof text);
     CHECK(same_text(text, "Checked 12 s ago\nit is off"));
-    s.error[0] = '\0', s.last_checked = 0;
+    s.error = NULL, s.last_checked = 0;
     lab_connection_tooltip(&s, 13900, text, sizeof text);
     CHECK(same_text(text, "Never checked"));
 }

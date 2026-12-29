@@ -106,6 +106,7 @@ static void line_text(const char *text, int line, char *out, size_t n) {
         while (k && strchr("\r\n", text[l.at + k - 1])) k--;
         snprintf(out, n, "%.*s", (int)k, text + l.at);
     }
+    nmzc_conf_line_free(&l); /* (it stops before the end) */
 }
 
 /* what is wrong: the layer's message as it is, and for the user Lab's words and the line they are about */
@@ -154,6 +155,7 @@ long long lab_config_lab_number(const char *key, long long otherwise) {
             long long v = strtoll(read.value, &end, 10);
             value = *read.value && !*end && v >= 1 ? v : otherwise;
         }
+    nmzc_conf_line_free(&read); /* (it stops at the first profile) */
     SDL_free(text);
     return value;
 }
@@ -182,6 +184,7 @@ int lab_config_read_text(const char *path, const char *text, const char *profile
         l.text = text ? text : "";
         while (nmzc_conf_line_next(&l) > NMZC_CONF_END)
             if (l.key && !l.section[0] && !strcmp(l.key, "default")) snprintf(c->profile, sizeof c->profile, "%s", l.value);
+        nmzc_conf_line_free(&l); /* (it may stop at a broken line) */
     }
     memset(&p, 0, sizeof p); /* (a password) */
     return failed ? blame(m, path, text, c->profile, message, line) : 0;
@@ -248,6 +251,7 @@ int lab_config_read_loosely(const char *path, const char *text, const char *prof
         if (kind == NMZC_CONF_BROKEN) {
             char message[1200];
             snprintf(message, sizeof message, "%s:%d: %s", path, l.number, l.problem);
+            nmzc_conf_line_free(&l);
             return blame(m, path, text, profile, message, l.number);
         }
         if (kind != NMZC_CONF_KEY || strcmp(l.section, profile)) continue;
@@ -301,6 +305,7 @@ size_t lab_config_profiles(const char *path, lab_profile **out) {
         else if (kind == NMZC_CONF_KEY && !has_profile(*out, n, l.section) && l.section[0])
             more = add_profile(out, &n, l.section, path, text);
     }
+    nmzc_conf_line_free(&l); /* (it may stop before the end) */
     if (!more && !has_profile(*out, n, first) && !has_profile(*out, n, LAB_LOCAL_PROFILE))
         more = add_profile(out, &n, LAB_LOCAL_PROFILE, path, "");
     SDL_free(text);

@@ -42,10 +42,9 @@ void lab_chore_free(lab_chore *x);
  * made of it. is_import: the ending goes, whatever it is, but not a folder's. */
 void lab_chore_model_name(const char *path, int is_import, char *out, size_t n);
 /* Do it by the neuromz program's command for it, with this login (for a server, in x's project or else c's). calls
- * hear how far the files are, and may stop it. 0 = ok; -1 = err says why not (out->text has then what else there is to
+ * hear how far the files are, and may stop it. 0 = ok; -1 = *err says why not (whole, to free) (out->text has then what else there is to
  * tell). */
 struct lab_layer_calls; /* (layer.h: only the backend sees the layer) */
-int lab_chore_run(const lab_config *c, const lab_chore *x, const struct lab_layer_calls *calls, lab_chored *out, char *err,
-                  size_t errn);
+int lab_chore_run(const lab_config *c, const lab_chore *x, const struct lab_layer_calls *calls, lab_chored *out, char **err);
 
 #endif /* LAB_CHORE_H */

@@ -26,7 +26,7 @@
 #define ROW_HEIGHT 36
 #define INDENT 20 /* of what is under another */
 #define SHAPE_KEY "shape"
-#define TEXT 256 /* bytes of a cell */
+#define TEXT 256 /* bytes of a cell first asked for: one that fills them is asked for again with more */
 
 static const nodis_theme *theme_of(const lab_table *t) { return nodis_window_theme(t->win); }
 
@@ -40,9 +40,17 @@ static const char *name_of(const lab_table *t, size_t i) { return t->kind->name(
 static int may_select(const lab_table *t, size_t i) { return t->kind->may_select && t->kind->may_select(t->user, i); }
 static int has_menu(const lab_table *t, size_t i) { return t->kind->has_menu && t->kind->has_menu(t->user, i); }
 
-static void read_cell(const lab_table *t, size_t i, size_t column, char *out) {
-    out[0] = '\0';
-    t->kind->cell(t->user, i, t->kind->columns[column].what, out, TEXT);
+/* the text of a cell, whole: to free; NULL: there is no memory for it */
+static char *read_cell(const lab_table *t, size_t i, size_t column) {
+    size_t n = TEXT;
+    for (;;) {
+        char *out = calloc(1, n); /* (out is "") */
+        if (!out) return NULL;
+        t->kind->cell(t->user, i, t->kind->columns[column].what, out, n);
+        if (strlen(out) + 1 < n || n > ((size_t)-1) / 4) return out;
+        free(out); /* (it may have been cut: again, with room for more) */
+        n *= 4;
+    }
 }
 
 size_t lab_table_find(const lab_table *t, const char *name) {
@@ -70,7 +78,7 @@ typedef struct entry {
     const struct entry *top; /* what it is under; itself: nothing */
     int direction;           /* -1: the largest first */
     long long number;
-    char text[TEXT];
+    char *text; /* NULL: "" */
 } entry;
 
 /* the length of the number that starts here, without the zeros before it */
@@ -98,7 +106,8 @@ static int compare_texts(const char *a, const char *b) {
 }
 
 static int compare_entries(const entry *a, const entry *b) {
-    int order = a->number != b->number ? (a->number < b->number ? -1 : 1) : compare_texts(a->text, b->text);
+    int order = a->number != b->number ? (a->number < b->number ? -1 : 1)
+                                       : compare_texts(a->text ? a->text : "", b->text ? b->text : "");
     return order ? order * a->direction : a->i < b->i ? -1 : 1;
 }
 
@@ -127,14 +136,17 @@ static size_t chosen(const lab_table *t) {
 
 /* it is one that is chosen, and a cell of it has this text in it */
 static int matches(const lab_table *t, size_t i, const char *text, size_t choice) {
-    char cell[TEXT];
     size_t column;
     if (choice && !t->kind->passes(t->user, i, choice)) return 0;
     if (!*text) return 1;
     for (column = 0; column < t->kind->column_count; column++) {
+        char *cell;
+        int has;
         if (t->is_hidden[column]) continue;
-        read_cell(t, i, column, cell);
-        if (SDL_strcasestr(cell, text)) return 1;
+        cell = read_cell(t, i, column);
+        has = cell && SDL_strcasestr(cell, text);
+        free(cell);
+        if (has) return 1;
     }
     return 0;
 }
@@ -144,10 +156,10 @@ static void add_entry(const lab_table *t, entry *x, size_t i, const entry *top) 
     x->top = top;
     x->direction = t->is_descending ? -1 : 1;
     x->number = 0;
-    x->text[0] = '\0';
+    x->text = NULL;
     if (t->sort < t->kind->column_count &&
         !t->kind->number(t->user, i, t->kind->columns[t->sort].what, &x->number))
-        read_cell(t, i, t->sort, x->text);
+        x->text = read_cell(t, i, t->sort);
 }
 
 /* Those that the search finds, into `all`; returns how many. What is under a thing is there when that is open, and
@@ -199,6 +211,7 @@ static void arrange(lab_table *t) {
         free(t->order);
         t->order = order;
         order = NULL;
+        for (i = 0; i < t->shown; i++) free(all[i].text);
     }
     free(all);
     free(sorted);
@@ -387,9 +400,9 @@ static void write_cell(lab_table *t, nodis_node *cell, size_t column, size_t i, 
     double room = t->widths[column] - theme->spacing[3] - theme->spacing[1], needs;
     nodis_node *n = nodis_node_last_child(cell), *word;
     const char *state = state_in(t, i, column);
-    char text[TEXT];
+    char *text = read_cell(t, i, column); /* (whole: the tooltip has all of it) */
     size_t start = 0;
-    read_cell(t, i, column, text);
+    if (!text) return;
     needs = text_width(t, text);
     if (!column && (shape & IS_UNDER)) room -= INDENT;
     if (!strcmp(nodis_node_tag(n), "button")) room -= theme->spacing[1]; /* (its padding at both sides) */
@@ -404,9 +417,10 @@ static void write_cell(lab_table *t, nodis_node *cell, size_t column, size_t i, 
         lab_color(word, "color", lab_state_color(state, theme));
         if (shape & IS_RUNNING) room -= LAB_STATE_DOT;
     }
-    lab_str(n, "text", text + start);
+    lab_str(n, "text", strlen(text) >= start ? text + start : "");
     lab_num(n, "grow", needs > room);
     lab_str(cell, "tooltip", needs > room ? text : "");
+    free(text);
 }
 
 /* a new row, for whatever comes */

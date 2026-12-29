@@ -30,6 +30,7 @@ typedef struct example {
 
 MODEL(small, "2", "4", "1");
 MODEL(pairs, "2", "4", "2");
+MODEL(wide, "2", "4", "700"); /* (its line of outputs has more than 5,000 characters: Lab had 4,000) */
 MODEL(writer, "text", "16", "8:embed", "8:gru", "96:out", "--length", "50", "--temperature", "0.9");
 MODEL(about, "join( image 1x4x4 8:patch:k=2 + text 8 8:embed )", "8:gru", "96:out", "--length", "30");
 MODEL(talker, "text", "32", "8:embed", "8:gru", "99:out", "--vocab", "letters.txt", "--length", "24",
@@ -58,6 +59,7 @@ DEEDS(image_deeds, {TYPE, "Image that it reads", "picture-3.png"}, {TICK, "Resiz
       {TYPE, "Save to", "made.png"});
 DEEDS(numbers_deeds, {WAY, "", "Predict from numbers"}, {GIVEN, "", "0.5, -1.25"},
       {TYPE, "Keep the GPU after it", "5m"});
+DEEDS(wide_deeds, {WAY, "", "Predict from numbers"}, {GIVEN, "", "0.5, -1.25"});
 DEEDS(classes_deeds, {WAY, "", "Predict from numbers"}, {GIVEN, "", "0 1 0 1  0.5 1 0 1\n0 1 0 1  0 1 0 1"});
 DEEDS(rows_deeds, {WAY, "", "Predict rows of numbers"}, {TYPE, "File with the rows", "rows.txt"});
 DEEDS(sample_deeds, {WAY, "", "Predict one row of data"}, {DATA, "", "train-images-idx3-ubyte"},
@@ -104,6 +106,8 @@ static const example examples[] = {
      "\"out\": \"%/made.png\",\"seed\": 1"},
     {"numbers", small, numbers_deeds, "neuromz -m lab.a predict 0.5 -1.25 --keep-alive 5m", {NULL}, NULL,
      "\"input\": [0.5,-1.25],\"keep-alive\": \"5m\",\"seed\": 1"},
+    {"wide", wide, wide_deeds, "neuromz -m lab.a predict 0.5 -1.25", {NULL}, NULL,
+     "\"input\": [0.5,-1.25],\"seed\": 1"},
     {"classes", digits, classes_deeds, "neuromz -m lab.a predict 0 1 0 1 0.5 1 0 1 0 1 0 1 0 1 0 1", {NULL}, NULL,
      "\"input\": [0,1,0,1,0.5,1,0,1,0,1,0,1,0,1,0,1],\"seed\": 1"},
     {"rows", pairs, rows_deeds, "neuromz -m lab.a predict --rows %/rows.txt", {NULL}, NULL,
@@ -197,7 +201,7 @@ static void folder_for_images(void) {
     CHECK(SDL_CreateDirectory(chosen));
 }
 
-static char from_lab[4096], written[4096];
+static char from_lab[4096], written[65536];
 static void *before[3]; /* the files that Lab wrote */
 static size_t sizes[3];
 
@@ -242,10 +246,15 @@ static void at_result(void) {
     const char *said, *shown;
     int code = -1;
     size_t i;
-    snprintf(written, sizeof written, "%s", last()->text ? copied : "");
+    { /* (all of it: a line of outputs may be longer than `copied`) */
+        char *text = SDL_GetClipboardText();
+        snprintf(written, sizeof written, "%s", last()->text && text ? text : "");
+        SDL_free(text);
+    }
     shown = texts(last()->card.panel);
     printf("%s\n%s\n", shown, written);
     if (now->shows) CHECK(strstr(shown, now->shows) != NULL);
+    if (!strcmp(now->scenario, "wide")) CHECK(strcspn(written, "\n") > 5000); /* (one line) */
     CHECK(has(page()->outcome, "Done") && has(last()->card.title, "lab.a · "));
     CHECK(is_laid_out(last()->card.panel) && (!last()->text || is_laid_out(last()->text)));
     for (i = 0; i < COUNT(now->files) && now->files[i]; i++) {
@@ -278,7 +287,7 @@ static void at_result(void) {
 
 /* The JSON without the space around what is in it. */
 static const char *dense(const char *text) {
-    static char out[6000];
+    static char out[65536];
     size_t n = 0;
     int in_string = 0;
     for (; *text && n + 1 < sizeof out; text++) {
@@ -290,7 +299,7 @@ static const char *dense(const char *text) {
     return out;
 }
 
-static char clip[60000]; /* what was copied, all of it */
+static char clip[262144]; /* what was copied, all of it */
 static int is_exported(const char *told) {
     char *text;
     if (page()->results.is_exporting || !has(page()->outcome, told)) return 0;
@@ -368,6 +377,9 @@ static void at_json(void) {
     CHECK(all && all->kind == '[' && all->count == 1 && output);
     if (!output) return;
     check_fields(one, clip, now->json);
+    if (!strcmp(now->scenario, "wide")) /* (all 700 of the one line: Lab took 4,000 bytes and 256 words of it) */
+        CHECK(output->count == 1 && json_get(output->items[0], "Output 700") &&
+              !json_get(output->items[0], "Output 701"));
     in_dir(folder, sizeof folder, "saved/");
     if (page()->way == LAB_WAY_DRAW || page()->way == LAB_WAY_IMAGE) check_saved_images(output, folder);
     else if (page()->way == LAB_WAY_FILE) check_rows_of(output, before[0]);
@@ -1008,7 +1020,11 @@ static int is_each_done(void) {
     default:
         if (!is_text_copied()) return 0;
         CHECK(has(page()->outcome, "The result is copied"));
-        snprintf(written, sizeof written, "%s", last()->text ? copied : "");
+        { /* (all of it: a line of outputs may be longer than `copied`) */
+        char *text = SDL_GetClipboardText();
+        snprintf(written, sizeof written, "%s", last()->text && text ? text : "");
+        SDL_free(text);
+    }
         said = in_shell(from_lab, &code);
         printf("%s\n--- the program:\n%s\n", texts(last()->card.panel), said);
         CHECK(code == 0 && strstr(said, written));
@@ -1028,8 +1044,8 @@ int main(int argc, char **argv) {
       {is_copied, at_json}, {is_saved, at_file}}}
     static const scenario scenarios[] = {
         EXAMPLE("write"), EXAMPLE("letters"), EXAMPLE("several"), EXAMPLE("names"), EXAMPLE("about"), EXAMPLE("draw"),
-        EXAMPLE("image"), EXAMPLE("numbers"), EXAMPLE("classes"), EXAMPLE("rows"), EXAMPLE("sample"), EXAMPLE("file"),
-        EXAMPLE("dataset"), EXAMPLE("test"), EXAMPLE("table"), EXAMPLE("digits"), EXAMPLE("noise"),
+        EXAMPLE("image"), EXAMPLE("numbers"), EXAMPLE("wide"), EXAMPLE("classes"), EXAMPLE("rows"), EXAMPLE("sample"),
+        EXAMPLE("file"), EXAMPLE("dataset"), EXAMPLE("test"), EXAMPLE("table"), EXAMPLE("digits"), EXAMPLE("noise"),
         {"chat", with_talker, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_chat}, {is_done, at_talk_form},
           {are_all_said, at_talk}, {is_text_copied, end_talk}, {is_over, copy_result}, {is_text_copied, at_talk_end},

@@ -15,8 +15,7 @@ typedef int (*lab_download_fn)(long long done, long long size, void *user);
 
 /* Download it over a connection of its own, as the neuromz program's `save` and `jobs output --out`: into
  * PATH.part, checked, and then PATH is replaced. What a download that broke off or was stopped has written stays there,
- * and the next one goes on from it. 0 = ok; -1 = err says why not. */
-int lab_download_run(const lab_config *c, const lab_download *d, lab_download_fn fn, void *user, char *err,
-                     size_t errn);
+ * and the next one goes on from it. 0 = ok; -1 = *err says why not (whole, to free). */
+int lab_download_run(const lab_config *c, const lab_download *d, lab_download_fn fn, void *user, char **err);
 
 #endif /* LAB_DOWNLOAD_H */

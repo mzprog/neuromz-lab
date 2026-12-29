@@ -16,9 +16,14 @@
 
 #include <nodis/nodis.h>
 
-#define LAB_CHECK_INTERVAL_MS 30000
-#define LAB_JOB_INTERVAL_MS 5000 /* between two looks at a job that runs, while they are followed */
-#define LAB_TIMEOUT_S 10         /* to connect, and for each answer */
+/* Lab's settings: the keys of client.conf above the profiles that are Lab's alone (lab_config_lab_number), and what
+ * holds without them */
+#define LAB_CHECK_INTERVAL_MS 30000 /* check_interval_ms: between two checks of the connection */
+#define LAB_JOB_INTERVAL_MS 5000    /* job_interval_ms: between two looks at a job that runs, while they are followed */
+#define LAB_JOB_OUTPUT_BYTES (256 << 10) /* job_output_bytes: so many of a prediction's rows are shown (all are saved) */
+#define LAB_LOCAL_LOG_BYTES 4000    /* local_log_bytes: what a training here keeps of its log, its last lines */
+#define LAB_MOST_RESULTS 40         /* most_results: the runs that the page of a model keeps; the oldest goes */
+#define LAB_TIMEOUT_S 10            /* to connect, and for each answer (client.conf's reply_timeout_ms, else this) */
 
 typedef struct lab_backend lab_backend;
 

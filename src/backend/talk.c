@@ -15,7 +15,7 @@ typedef struct talk {
     const lab_talker *with;
     lab_text pending;  /* of what it writes besides the answers: the line that is not ended yet */
     lab_text said;     /* the lines since the user's last one */
-    char error[1200];  /* that a line got instead of an answer */
+    lab_text error;    /* that a line got instead of an answer */
     int lines;         /* of the user, so far */
     int is_answering, is_answered, is_over;
 } talk;
@@ -28,18 +28,17 @@ static void say(talk *t, lab_talk what, const char *text) { tell(t, what, text, 
 
 /* a line that it writes besides the answers */
 static void on_line(talk *t, const char *line, size_t n) {
-    char text[1300];
+    lab_text note = {0};
     if (!t->lines) { /* (the greeting, line after line) */
         if (t->said.n) lab_text_add(&t->said, "\n", 1);
         lab_text_add(&t->said, line, n);
         return;
     }
-    snprintf(text, sizeof text, "%.*s", (int)n, line);
-    if (text[0] == '(' && n > 1 && text[n - 1] == ')') { /* "(a new conversation)" */
-        text[n - 1] = '\0';
-        text[1] = (char)(text[1] >= 'a' && text[1] <= 'z' ? text[1] - 'a' + 'A' : text[1]);
-        say(t, LAB_TALK_NOTE, text + 1);
-    }
+    if (n < 2 || line[0] != '(' || line[n - 1] != ')') return;
+    lab_text_add(&note, line + 1, n - 2); /* "(a new conversation)" */
+    if (note.s && note.s[0] >= 'a' && note.s[0] <= 'z') note.s[0] = (char)(note.s[0] - 'a' + 'A');
+    say(t, LAB_TALK_NOTE, lab_text_of(&note));
+    lab_text_free(&note);
 }
 
 static void on_text(void *user, int stream, const char *s, size_t n) {
@@ -47,8 +46,10 @@ static void on_text(void *user, int stream, const char *s, size_t n) {
     size_t i, from = 0;
     if (stream == NMZC_ERR) {
         const char *error = strstr(s, "error: ");
-        if (error && (size_t)(error - s) < n)
-            snprintf(t->error, sizeof t->error, "%.*s", (int)strcspn(error + 7, "\n"), error + 7);
+        if (error && (size_t)(error - s) < n) {
+            t->error.n = 0;
+            lab_text_add(&t->error, error + 7, strcspn(error + 7, "\n"));
+        }
         return;
     }
     if (stream != NMZC_OUT) return;
@@ -82,8 +83,8 @@ static char *on_read(void *user) {
     talk *t = user;
     char *line;
     if (!t->lines) say(t, LAB_TALK_OPEN, lab_text_of(&t->said));
-    else if (!t->is_answered && t->error[0]) say(t, LAB_TALK_REFUSED, t->error);
-    t->error[0] = '\0';
+    else if (!t->is_answered && t->error.n) say(t, LAB_TALK_REFUSED, lab_text_of(&t->error));
+    t->error.n = 0;
     t->is_answered = 0;
     t->pending.n = 0;
     if (t->is_over || (line = t->with->next(t->with->user)) == NULL) return NULL;
@@ -98,7 +99,7 @@ static int on_stop(void *user) {
     return t->is_over;
 }
 
-int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *with, int *part, char *err, size_t errn) {
+int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *with, int *part, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     lab_ask *a = calloc(1, sizeof *a);
     lab_startable checked;
@@ -110,12 +111,12 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
     int count = 0, failed = -1;
     *part = LAB_PART_NONE;
     if (!a) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
     } else if (lab_ask_read(a, r, &checked)) {
-        snprintf(err, errn, "%s", checked.error);
+        lab_say(err, "%s", checked.error);
         *part = checked.part;
     } else if ((words = lab_run_words(r, &count)) == NULL) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
     } else {
         t.r = r;
         t.with = with;
@@ -130,13 +131,14 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
         failed = lab_layer_run_words(&l, r->base.is_local ? "" : c->project, model, count, words, &calls, &ran);
         if (r->base.is_local) lab_library_unlock();
         if (failed && !t.lines) {
-            snprintf(err, errn, "%s", ran.error);
-            if (r->base.is_local && strstr(ran.error, model)) *part = LAB_PART_MODEL;
+            lab_say(err, "%s", lab_text_of(&ran.error));
+            if (r->base.is_local && strstr(lab_text_of(&ran.error), model)) *part = LAB_PART_MODEL;
         } else failed = 0; /* (a line that got no answer was told so) */
         lab_layer_ran_free(&ran);
     }
     lab_text_free(&t.pending);
     lab_text_free(&t.said);
+    lab_text_free(&t.error);
     free(words);
     if (a) lab_ask_free(a);
     free(a);

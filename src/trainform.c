@@ -130,15 +130,14 @@ void lab_add_tags(lab_command *c, const char *text, int part) {
 static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
     const lab_field *f = lab_train_field(i);
     int part = LAB_PART_OPTION + (int)i;
-    char value[1100];
-    lab_option_write(f, v, value, sizeof value);
-    if (!value[0]) return;
-    if (!strcmp(f->key, "--tag")) {
-        lab_add_tags(c, value, part);
-        return;
+    char *value = lab_option_written(f, v); /* (whole) */
+    if (!value) c->is_broken = 1;
+    else if (value[0] && !strcmp(f->key, "--tag")) lab_add_tags(c, value, part);
+    else if (value[0]) {
+        if (f->key[0]) lab_command_add(c, f->key, part);
+        if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
     }
-    if (f->key[0]) lab_command_add(c, f->key, part);
-    if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
+    free(value);
 }
 
 void lab_trainform_command(const lab_trainform *f, int is_local, lab_command *c) {

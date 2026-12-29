@@ -105,8 +105,9 @@ typedef struct lab_value {
     char text[32], more[24];
 } lab_value;
 
+/* an option's: whole, as it was typed or read (lab_option_value_set); NULL: "" */
 typedef struct lab_option_value {
-    char text[1000], more[400];
+    char *text, *more;
 } lab_option_value;
 
 typedef struct lab_spec_layer {
@@ -163,8 +164,11 @@ int lab_layer_fits(const lab_spec *s, lab_layers_at at, lab_layer_kind kind, int
 int lab_option_fits(const lab_spec *s, size_t option);
 /* the name of an option without its dashes, which is also that of a model's setting: "lr", "shuffle" */
 const char *lab_option_name(size_t option);
-/* What a field's value is in the command; "": nothing. */
-void lab_option_write(const lab_field *f, const lab_option_value *v, char *out, size_t n);
+/* What a field's value is in the command, whole, to free; "": nothing; NULL: no memory. */
+char *lab_option_written(const lab_field *f, const lab_option_value *v);
+/* It has these now, whole. 0 = ok; -1 = no memory, and it is as it was. */
+int lab_option_value_set(lab_option_value *v, const char *text, const char *more);
+void lab_option_values_free(lab_option_value *all, size_t count); /* (they are NULL then) */
 
 /* ------------------------------------------------------- changing the layers */
 

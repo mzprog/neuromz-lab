@@ -5,6 +5,7 @@
  *
  * The program tells what it read in the errors of a command for a server that is not there: every host here is this
  * computer, on ports where nothing listens (or a name that never exists). */
+#include "backend/backend.h"
 #include "backend/config.h"
 #include "backend/name.h"
 #include "backend/platform.h"
@@ -293,6 +294,30 @@ static void check_lab_numbers(void) {
     CHECK(lab_config_lab_number("check_memory_mb", 512) == 512); /* (no file) */
 }
 
+/* the settings that were fixed numbers in Lab: each has its old value when it is not there, and is read when it is */
+static void check_lab_settings(void) {
+    static const struct {
+        const char *key;
+        long long otherwise;
+    } keys[] = {
+        {"check_interval_ms", LAB_CHECK_INTERVAL_MS}, {"job_interval_ms", LAB_JOB_INTERVAL_MS},
+        {"job_output_bytes", LAB_JOB_OUTPUT_BYTES},   {"local_log_bytes", LAB_LOCAL_LOG_BYTES},
+        {"most_results", LAB_MOST_RESULTS},
+    };
+    char text[200];
+    size_t i;
+    for (i = 0; i < COUNT(keys); i++) {
+        CHECK(write_private(conf, "[a]\nhost = h\n") == 0);
+        CHECK(lab_config_lab_number(keys[i].key, keys[i].otherwise) == keys[i].otherwise);
+        snprintf(text, sizeof text, "%s = 123456\n[a]\nhost = h\n%s = 7\n", keys[i].key, keys[i].key);
+        CHECK(write_private(conf, text) == 0);
+        CHECK(lab_config_lab_number(keys[i].key, keys[i].otherwise) == 123456);
+    }
+    CHECK(LAB_CHECK_INTERVAL_MS == 30000 && LAB_JOB_INTERVAL_MS == 5000 && LAB_JOB_OUTPUT_BYTES == 262144 &&
+          LAB_LOCAL_LOG_BYTES == 4000 && LAB_MOST_RESULTS == 40); /* (as before they were settings) */
+    SDL_RemovePath(conf);
+}
+
 static void check_password(void) {
     lab_config c = {.user = "sam", .password_env = "LAB_TEST_PASSWORD"};
     char err[1200];
@@ -379,6 +404,7 @@ int main(int argc, char **argv) {
     check_password();
     check_saved_password();
     check_lab_numbers();
+    check_lab_settings();
     check_path();
     check_names();
     check_file_words(argv[2]);

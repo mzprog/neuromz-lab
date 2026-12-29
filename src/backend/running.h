@@ -64,9 +64,9 @@ lab_running *lab_running_copy(const lab_running *r);
 /* Whether it can be done; `part` is LAB_PART_GIVEN, LAB_PART_OPTION and a number, or LAB_PART_MODEL. */
 void lab_running_check(const lab_running *r, lab_startable *out);
 
-/* "accuracy", "96.4%" */
+/* "accuracy", "96.4%": whole; never NULL (a class name's value is "") */
 typedef struct lab_number {
-    char name[80], value[72];
+    char *name, *value;
 } lab_number;
 
 typedef struct lab_written {

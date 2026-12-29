@@ -26,7 +26,7 @@ static const nodis_theme *theme_of(const lab_project_view *v) { return nodis_win
 static const lab_details *known(const lab_project_view *v) {
     const lab_status *s = v->app->status;
     const lab_details *d = s && s->connection == LAB_CONNECTION_CONNECTED ? s->details : NULL;
-    return d && v->name[0] && !strcmp(d->name, v->name) && !d->error[0] ? d : NULL;
+    return d && v->name[0] && !strcmp(d->name, v->name) && !d->error ? d : NULL;
 }
 static const lab_details *known_of(void *page) { return known(page); }
 
@@ -504,7 +504,7 @@ void lab_project_view_show(lab_project_view *v, const lab_status *s) {
         show_limits(v, d);
     }
     if (d && !was_known && !v->changer.waiting) say(v, "", theme_of(v)->text_muted);
-    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, s->details->error, theme_of(v)->danger_text);
+    if (!d && s->details && !strcmp(s->details->name, v->name)) say(v, lab_or_none(s->details->error), theme_of(v)->danger_text);
     if (s->details && !strcmp(s->details->name, v->name)) lab_detach(v->loading);
     lab_changer_allow(&v->changer);
 }

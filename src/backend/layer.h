@@ -56,7 +56,8 @@ typedef struct lab_layer_ran {
     int rc;            /* the program's exit code: 0 = it worked */
     lab_text out, err; /* what it wrote: its output, and its messages ("error: ...", "note: ...") */
     json *step;        /* its result, the step object of `--json` (NULL: none came) */
-    char error[1200];  /* why it failed, in words: what the server wrote when it refused, else the program's message */
+    lab_text error;    /* why it failed, in words, whole: what the server wrote when it refused, else the program's
+                          message (lab_text_of) */
     int reached;       /* a server answered, and refused or failed the request */
     int code;          /* then its error's code (NMZP_E_*) */
     long retry_after_s; /* a login that was locked out: when to try again */

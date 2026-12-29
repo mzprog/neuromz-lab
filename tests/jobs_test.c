@@ -120,6 +120,21 @@ static void with_outputs(void) {
     submit(rank, "songs.csv", repeats);
 }
 
+/* the same, with Lab's setting for how much of a prediction is shown: 64 KiB (and not 256) */
+static void with_less_output(void) {
+    char *text;
+    with_outputs();
+    text = SDL_LoadFile(conf, NULL);
+    CHECK(text != NULL);
+    if (!text) return;
+    { /* (Lab's own keys are above the profiles) */
+        char *all = NULL;
+        CHECK(SDL_asprintf(&all, "job_output_bytes = 65536\n%s", text) > 0 && write_private(conf, all) == 0);
+        SDL_free(all);
+    }
+    SDL_free(text);
+}
+
 /* 1,200 jobs, the newest hundred of them the stages of one plan */
 static void with_many(void) {
     int i;
@@ -507,6 +522,14 @@ static void at_rows(void) {
     activate(one()->back, SDLK_RETURN);
 }
 static void open_j4(void) { open_job("j4"); }
+static void at_less(void) {
+    const char *shown = one()->output.shown;
+    size_t n = shown ? strlen(shown) : 0;
+    const char *all = output_of("j4");
+    CHECK(n > 48 << 10 && n <= 64 << 10 && !strncmp(all, shown, n) && strlen(all) > n && shown[n - 1] == '\n');
+    CHECK(has(one()->output_about, "|The first "));
+    close_window();
+}
 static int is_j4(void) { return is_open("j4"); }
 static void at_long(void) {
     const char *shown = one()->output.shown;
@@ -606,7 +629,7 @@ static void at_plan_ended(void) {
  * no more (round 4c, item 23) */
 #define READS_MS 250  /* the backend's check interval here */
 #define WATCH_MS 2500 /* how long the reads are counted */
-static int job_lists, project_lists;
+static int job_lists, project_lists, batch_lists;
 static int is_plan_busy(void) {
     const lab_plan *p = app->status->plan;
     size_t i;
@@ -618,15 +641,17 @@ static int is_plan_known(void) { return is_plan() && app->status->plan && app->s
 static void note_reads(void) {
     job_lists = requests_of(&gpu, "jobs.list");
     project_lists = requests_of(&gpu, "projects.list");
+    batch_lists = requests_of(&gpu, "batches.list");
     noted = SDL_GetTicks();
 }
 static int has_watched(void) { return SDL_GetTicks() - noted > WATCH_MS; }
 static void at_plan_reads(void) {
-    int j = requests_of(&gpu, "jobs.list") - job_lists, p = requests_of(&gpu, "projects.list") - project_lists;
-    /* a check: the projects (one list), the jobs that run and the Jobs page's list (two of jobs), and no more; one
-     * check may be counted in part at either end */
-    CHECK(is_plan_busy() && p >= 4 && j <= 2 * p + 2);
-    if (!(p >= 4 && j <= 2 * p + 2)) fprintf(stderr, "  %d checks, %d lists of jobs\n", p, j);
+    int j = requests_of(&gpu, "jobs.list") - job_lists, p = requests_of(&gpu, "projects.list") - project_lists,
+        b = requests_of(&gpu, "batches.list") - batch_lists;
+    /* a check: the projects (one list) and the jobs that run (one list of jobs), and no more: the Jobs page's list is
+     * not shown under the monitor, so it and its batches are not read; one check may be counted in part at either end */
+    CHECK(is_plan_busy() && p >= 4 && j <= p + 1 && b == 0);
+    if (!(p >= 4 && j <= p + 1 && b == 0)) fprintf(stderr, "  %d checks, %d lists of jobs, %d of batches\n", p, j, b);
     cli_in_music("batch", "cancel", app->status->plan->batch, NULL); /* (four of them, the last NULL) */
     close_window();
 }
@@ -866,6 +891,25 @@ static void at_plan_copied(void) {
 static int is_export_refused(void) { return !plan()->is_exporting && has(plan()->note, "file dialog"); }
 static void at_export_refused(void) {
     CHECK(says(plan()->note, "text", lab_no_file_dialog()) && !plan()->export);
+}
+/* one that goes on while the monitor is left and opened again is not lost: it ends, and says so (round 4c) */
+static void leave_and_reopen(void *user) { /* (posted after the click: it comes while that is written) */
+    (void)user;
+    CHECK(plan()->is_exporting);
+    lab_jobs_page_close(&app->jobs, ""); /* (as "Jobs" in the way back does: at once) */
+    CHECK(!plan()->view);
+    plan_and_back(0);
+}
+static void copy_and_reopen(void) {
+    SDL_SetClipboardText("");
+    click(plan()->copy_all);
+    CHECK(nodis_window_post(app->win, leave_and_reopen, NULL) == NODIS_OK);
+}
+static int is_copied_again(void) { return is_plan() && !plan()->is_exporting && has(plan()->note, "|The plan is copied"); }
+static void at_copied_again(void) {
+    char *text = SDL_GetClipboardText();
+    CHECK(text && strstr(text, "\"job\": \"j1101\"") && strstr(text, "\"stages\": 100"));
+    SDL_free(text);
     close_window();
 }
 
@@ -1014,6 +1058,8 @@ static const scenario scenarios[] = {
     {"output", with_outputs, LONG_MS, LONG_MS,
      {{connected, wait_for_outputs}, {is_list, open_j3}, {is_j3, at_rows}, {is_list, open_j4}, {is_j4, at_long},
       {is_form, save_rows}, {is_one_done, at_saved}, {is_list, open_j5}, {is_ranking, at_ranking}}},
+    {"output-setting", with_less_output, LONG_MS, LONG_MS,
+     {{connected, wait_for_outputs}, {is_list, open_j4}, {is_j4, at_less}}},
     {"plan", with_server, LONG_MS, JOB_MS,
      {{connected, start_plan}, {runs_on_home, open_monitor}, {plan_ended, at_plan_ended}, {soon, at_stages},
       {is_list, open_model_slow}, {has_monitor, from_model}, {is_plan, at_from_model}}},
@@ -1025,7 +1071,8 @@ static const scenario scenarios[] = {
      {{connected, open_model_xor}, {has_monitor, from_model}, {is_plan, at_turns}}},
     {"many", with_many, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_many}, {all_acted, open_plan}, {is_big_plan, at_big_plan},
-      {plan_acted, copy_all_stages}, {is_plan_copied, at_plan_copied}, {is_export_refused, at_export_refused}}},
+      {plan_acted, copy_all_stages}, {is_plan_copied, at_plan_copied}, {is_export_refused, at_export_refused},
+      {is_big_plan, copy_and_reopen}, {is_copied_again, at_copied_again}}},
     {"states", with_states, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {runs_j7, at_all_states}, {all_heroes, open_states_plan},
       {is_states_plan, at_states_plan}, {are_project_jobs, at_project_jobs}, {are_xor_jobs, at_xor_jobs},

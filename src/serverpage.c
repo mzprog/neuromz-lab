@@ -25,7 +25,7 @@ static const nodis_theme *theme_of(const lab_server_page *p) { return nodis_wind
 static const lab_site *site_of(const lab_server_page *p) {
     const lab_status *s = p->app->status;
     const lab_site *x = s && s->connection == LAB_CONNECTION_CONNECTED ? s->site : NULL;
-    return x && !x->error[0] ? x : NULL;
+    return x && !x->error ? x : NULL;
 }
 
 /* It is of the user that is chosen now. */
@@ -299,7 +299,7 @@ static void show_hero(lab_server_page *p, const lab_status *s) {
 static void show(lab_server_page *p) {
     const lab_status *s = p->app->status;
     const lab_site *x = site_of(p);
-    const char *why = s && s->site ? s->site->error : "";
+    const char *why = s && s->site ? lab_or_none(s->site->error) : "";
     int is_connected = s && s->connection == LAB_CONNECTION_CONNECTED;
     if (s) show_hero(p, s);
     lab_place(p->content, p->loading, NULL, !x && !why[0]);
@@ -474,6 +474,7 @@ void lab_server_page_free(lab_server_page *p) {
     lab_items_free(&p->people);
     lab_items_free(&p->tokens);
     lab_setform_free(&p->limits);
+    lab_server_forms_free(&p->forms);
     lab_detach(p->of_user);
     nodis_node_free(p->of_user);
     lab_chooser_free(&p->users);

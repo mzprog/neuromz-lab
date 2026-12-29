@@ -38,5 +38,5 @@ void lab_connection_problem(const lab_status *s, char *out, size_t n) {
 void lab_connection_tooltip(const lab_status *s, unsigned long long now, char *out, size_t n) {
     int used = s->last_checked ? snprintf(out, n, "Checked %llu s ago", (now - s->last_checked) / 1000)
                                : snprintf(out, n, "Never checked");
-    if (s->error[0]) snprintf(out + used, n - (size_t)used, "\n%s", s->error);
+    if (s->error && used >= 0 && (size_t)used < n) snprintf(out + used, n - (size_t)used, "\n%s", s->error);
 }

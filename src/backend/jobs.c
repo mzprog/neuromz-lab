@@ -9,8 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_RUNNING 50 /* as many as `jobs list` asks for */
-#define PAGE 1000      /* the most that a server lists at once */
+#define PAGE 1000 /* the most that a server lists at once (PROTOCOL.md §7.5) */
 
 static long long int_or_0(const nmzp_val *map, const char *key) { return lab_get_int(map, key, 0); }
 
@@ -92,7 +91,7 @@ static void begin_list(lab_request *r, const char *project) {
 }
 
 int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size_t *count, nmzp_error *e) {
-    char cursor[200] = "";
+    const char *cursor = NULL; /* (opaque, and as long as the server makes it: in the page that is kept) */
     waiting *queue = NULL;
     nmzp_val **pages = NULL; /* (kept until the queue is in order: its jobs are in them) */
     size_t waits = 0, page_count = 0, i;
@@ -107,7 +106,7 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
         size_t n;
         begin_list(&r, project);
         nmzp_mw_kint(&r.w, "limit", PAGE);
-        if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (cursor) nmzp_mw_kstr(&r.w, "cursor", cursor);
         if (lab_request_send(v, &r, &a, e)) {
             failed = -1;
             break;
@@ -134,9 +133,10 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
             }
             ++*count;
         }
-        lab_get_text(a, "next", cursor, sizeof cursor);
+        cursor = nmzp_get_str(a, "next");
+        if (cursor && !*cursor) cursor = NULL;
         if (!more || !longer) failed = lab_no_memory(e);
-    } while (!failed && cursor[0]);
+    } while (!failed && cursor);
     if (!failed && number_queue(*out, queue, waits)) failed = lab_no_memory(e);
     for (i = 0; i < page_count; i++) nmzp_val_free(pages[i]);
     free(pages);
@@ -146,6 +146,7 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
 
 void lab_jobs_free(lab_jobs *j) {
     if (!j) return;
+    free(j->error);
     free(j->all);
     free(j->batches);
     free(j);
@@ -154,9 +155,10 @@ void lab_jobs_free(lab_jobs *j) {
 lab_jobs *lab_jobs_copy(const lab_jobs *j) {
     lab_jobs *c = lab_copy_of(j, sizeof *j);
     if (!c) return NULL;
+    c->error = NULL;
     c->all = lab_copy_of(j->all, j->count * sizeof *j->all);
     c->batches = lab_copy_of(j->batches, j->batch_count * sizeof *j->batches);
-    if (c->all && c->batches) return c;
+    if (c->all && c->batches && lab_copy_text(&c->error, j->error)) return c;
     lab_jobs_free(c);
     return NULL;
 }
@@ -179,7 +181,7 @@ static void read_batch(const nmzp_val *item, lab_batch *b) {
 
 /* all the batches of the project; none for a server that has no batches */
 static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
-    char cursor[80] = "";
+    char *cursor = NULL;
     lab_batch *all = NULL;
     size_t count = 0;
     if (!lab_server_has(v, "batches")) return 0;
@@ -191,9 +193,10 @@ static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
         size_t i, n;
         lab_request_begin(&r, "batches.list", j->project);
         nmzp_mw_kint(&r.w, "limit", PAGE);
-        if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (cursor) nmzp_mw_kstr(&r.w, "cursor", cursor);
         if (lab_request_send(v, &r, &a, e)) {
             free(all);
+            free(cursor);
             return -1;
         }
         items = nmzp_get(a, "items");
@@ -201,13 +204,15 @@ static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
         more = realloc(all, (count + n + 1) * sizeof *more);
         if (more) all = more;
         for (i = 0; more && i < n; i++) read_batch(items->items[i], &all[count++]);
-        lab_get_text(a, "next", cursor, sizeof cursor);
+        if (lab_take_text(a, "next", &cursor)) more = NULL;
         nmzp_val_free(a);
         if (!more) {
             free(all);
+            free(cursor);
             return lab_no_memory(e);
         }
-    } while (cursor[0]);
+    } while (cursor && *cursor);
+    free(cursor);
     free(j->batches);
     j->batches = all;
     j->batch_count = count;
@@ -235,7 +240,7 @@ int lab_server_jobs(lab_server *v, const char *project, int is_everywhere, lab_j
     if (lab_server_list_jobs(v, is_everywhere ? NULL : project, &j->all, &j->count, e) || list_batches(v, j, e) ||
         (is_everywhere && read_roles(v, j, e))) {
         j->count = j->batch_count = 0;
-        if (lab_note_refusal(v, e, j->error, sizeof j->error)) {
+        if (lab_note_refusal(v, e, &j->error)) {
             lab_jobs_free(j);
             return -1;
         }
@@ -359,25 +364,38 @@ static int read_stages(lab_server *v, const char *batch, nmzp_error *e) {
 
 /* the user's jobs that run: how many, and the first of them into *first and *batch (its plan's, or "") */
 static int find_running(lab_server *v, lab_status *s, lab_live *first, char *batch, size_t batchn, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *items;
-    size_t i;
+    char *cursor = NULL;
+    size_t running = 0;
     memset(first, 0, sizeof *first);
-    lab_request_begin(&r, "jobs.list", v->project);
-    nmzp_mw_kstr(&r.w, "state", "running");
-    nmzp_mw_kint(&r.w, "limit", MAX_RUNNING);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    items = nmzp_get(a, "items");
-    s->running = 0;
-    for (i = 0; items && i < items->n; i++) { /* the newest first: the last one stays */
-        const nmzp_val *job = items->items[i];
-        if (!text_is(job, "owner", s->user)) continue; /* (another member's of the project) */
-        s->running++;
-        begin(first, job);
-        lab_get_text(job, "batch", batch, batchn);
-    }
-    nmzp_val_free(a);
+    do { /* every page of them: the newest first, and the last one stays */
+        lab_request r;
+        nmzp_val *a;
+        const nmzp_val *items;
+        size_t i;
+        lab_request_begin(&r, "jobs.list", v->project);
+        nmzp_mw_kstr(&r.w, "state", "running");
+        nmzp_mw_kint(&r.w, "limit", PAGE);
+        if (cursor) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (lab_request_send(v, &r, &a, e)) {
+            free(cursor);
+            return -1;
+        }
+        items = nmzp_get(a, "items");
+        for (i = 0; items && i < items->n; i++) {
+            const nmzp_val *job = items->items[i];
+            if (!text_is(job, "owner", s->user)) continue; /* (another member's of the project) */
+            running++;
+            begin(first, job);
+            lab_get_text(job, "batch", batch, batchn);
+        }
+        if (lab_take_text(a, "next", &cursor)) {
+            nmzp_val_free(a);
+            return lab_no_memory(e);
+        }
+        nmzp_val_free(a);
+    } while (cursor && *cursor);
+    free(cursor);
+    s->running = running;
     return 0;
 }
 
@@ -435,30 +453,42 @@ static int has_open_batch(const lab_jobs *all) {
 
 /* Those that run, into the list. *is_whole: the same ones ran before, and none is between two states. */
 static int follow_running(lab_server *v, lab_jobs *all, int *is_whole, nmzp_error *e) {
-    lab_request r;
-    nmzp_val *a;
-    const nmzp_val *items;
+    char *cursor = NULL;
     size_t i, ran = 0, run = 0;
     *is_whole = 1;
-    begin_list(&r, all->is_everywhere ? NULL : all->project);
-    nmzp_mw_kstr(&r.w, "state", "running");
-    nmzp_mw_kint(&r.w, "limit", PAGE);
-    if (lab_request_send(v, &r, &a, e)) return -1;
-    items = nmzp_get(a, "items");
     for (i = 0; i < all->count; i++) {
         int runs = !strcmp(all->all[i].state, "running");
         ran += runs != 0;
         if (!runs && lab_job_works(all->all[i].state)) *is_whole = 0;
     }
-    for (i = 0; items && i < items->n; i++) {
-        const char *id = nmzp_get_str(items->items[i], "id");
-        lab_job *j = id ? find_job(all, id) : NULL;
-        if (!j || strcmp(j->state, "running")) *is_whole = 0;
-        else read_again(items->items[i], j);
-        run++;
-    }
+    do { /* every page of them */
+        lab_request r;
+        nmzp_val *a;
+        const nmzp_val *items;
+        begin_list(&r, all->is_everywhere ? NULL : all->project);
+        nmzp_mw_kstr(&r.w, "state", "running");
+        nmzp_mw_kint(&r.w, "limit", PAGE);
+        if (cursor) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (lab_request_send(v, &r, &a, e)) {
+            free(cursor);
+            return -1;
+        }
+        items = nmzp_get(a, "items");
+        for (i = 0; items && i < items->n; i++) {
+            const char *id = nmzp_get_str(items->items[i], "id");
+            lab_job *j = id ? find_job(all, id) : NULL;
+            if (!j || strcmp(j->state, "running")) *is_whole = 0;
+            else read_again(items->items[i], j);
+            run++;
+        }
+        if (lab_take_text(a, "next", &cursor)) {
+            nmzp_val_free(a);
+            return lab_no_memory(e);
+        }
+        nmzp_val_free(a);
+    } while (cursor && *cursor);
+    free(cursor);
     if (run != ran) *is_whole = 0;
-    nmzp_val_free(a);
     return 0;
 }
 
@@ -475,7 +505,7 @@ static int follow_list(lab_server *v, lab_jobs **all, nmzp_error *e) {
 
 int lab_jobs_are_busy(const lab_status *s) {
     size_t i;
-    if (s->job) return !s->job->error[0] && !lab_job_has_ended(s->job->job.state);
+    if (s->job) return !s->job->error && !lab_job_has_ended(s->job->job.state);
     if (s->plan) {
         for (i = 0; i < s->plan->count; i++)
             if (!lab_job_has_ended(s->plan->stages[i].job.state)) return 1;
@@ -487,7 +517,7 @@ int lab_jobs_are_busy(const lab_status *s) {
 }
 
 int lab_server_follow_jobs(lab_server *v, lab_status *s, nmzp_error *e) {
-    if (s->job) return s->job->error[0] ? 0 : lab_server_follow_job(v, &s->job, e);
-    if (s->plan) return s->plan->error[0] ? 0 : lab_server_follow_plan(v, &s->plan, e);
-    return s->jobs && !s->jobs->error[0] ? follow_list(v, &s->jobs, e) : 0;
+    if (s->job) return s->job->error ? 0 : lab_server_follow_job(v, &s->job, e);
+    if (s->plan) return s->plan->error ? 0 : lab_server_follow_plan(v, &s->plan, e);
+    return s->jobs && !s->jobs->error ? follow_list(v, &s->jobs, e) : 0;
 }

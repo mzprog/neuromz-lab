@@ -44,7 +44,7 @@ static const lab_details *known(void *page) {
     lab_jobs_page *p = page;
     const lab_status *s = p->app->status;
     const lab_jobs *j = s && s->connection == LAB_CONNECTION_CONNECTED ? s->jobs : NULL;
-    if (!j || j->error[0]) return NULL;
+    if (!j || j->error) return NULL;
     snprintf(p->list.name, sizeof p->list.name, "%s", j->project);
     snprintf(p->list.role, sizeof p->list.role, "%s", s->role);
     p->list.jobs = p->is_picking ? p->picked : j->all;
@@ -353,8 +353,8 @@ static void show_list(lab_jobs_page *p, const lab_status *s) {
     const lab_jobs *j = s->jobs;
     if (!j || j->is_everywhere != p->is_everywhere) return;
     show_loading(p, 0);
-    lab_place(p->content, p->known, NULL, !j->error[0]);
-    if (j->error[0]) {
+    lab_place(p->content, p->known, NULL, !j->error);
+    if (j->error) {
         lab_str(p->about, "text", j->error);
         return;
     }
@@ -492,7 +492,7 @@ void lab_jobs_page_show(lab_jobs_page *p, const lab_status *s) {
 
 void lab_jobs_page_wants(const lab_jobs_page *p, lab_jobs_wanted *out) {
     *out = p->plan.wanted;
-    out->list = 1;
+    out->list = !out->model[0]; /* (not under the plan monitor: the last one stays until the list shows again) */
     out->everywhere = p->is_everywhere;
     if (!out->model[0]) snprintf(out->job, sizeof out->job, "%s", p->one.id);
 }

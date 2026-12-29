@@ -150,17 +150,19 @@ static int learn_model(lab_subject *x, const lab_status *s) {
     static const lab_traits none;
     const lab_model *m = s->connection == LAB_CONNECTION_CONNECTED ? s->model : NULL;
     lab_traits before = x->traits;
-    char name[130], folder[1024], refusal[sizeof x->refusal];
-    int knew = x->knows_model;
-    snprintf(refusal, sizeof refusal, "%s", x->refusal);
+    char name[130], folder[1024], *refusal = x->refusal; /* (the one before) */
+    int knew = x->knows_model, is_other;
     lab_subject_wants(x, name, sizeof name, folder, sizeof folder);
     if (m && strcmp(m->name, name)) m = NULL;
     if (!m && *name && s->connection != LAB_CONNECTION_CONNECTED) return 0; /* (it is as it was, once that is back) */
-    x->knows_model = m && !m->error[0];
+    x->knows_model = m && !m->error;
     x->traits = x->knows_model ? m->traits : none;
-    snprintf(x->refusal, sizeof x->refusal, "%s", m ? m->error : "");
+    x->refusal = NULL;
+    if (m && m->error && lab_say(&x->refusal, "%s", m->error)) lab_say(&x->refusal, "Out of memory");
     x->defaults(x->knows_model ? m : NULL, x->user);
-    return knew != x->knows_model || memcmp(&before, &x->traits, sizeof before) || strcmp(refusal, x->refusal);
+    is_other = strcmp(lab_or_none(refusal), lab_or_none(x->refusal)) != 0;
+    free(refusal);
+    return knew != x->knows_model || memcmp(&before, &x->traits, sizeof before) || is_other;
 }
 
 static int learn_datasets(lab_subject *x, const lab_status *s) {
@@ -173,7 +175,7 @@ static int learn_datasets(lab_subject *x, const lab_status *s) {
     if (is_same) return 0;
     lab_command_free(&x->datasets);
     for (i = 0; !s->local && i < d->dataset_count; i++) lab_command_add(&x->datasets, d->datasets[i].name, 0);
-    x->knows_datasets = !s->local && !d->error[0];
+    x->knows_datasets = !s->local && !d->error;
     return 1;
 }
 
@@ -185,7 +187,8 @@ static int forget_model(lab_subject *x) {
     snprintf(x->current, sizeof x->current, "%s", now);
     show_model(x);
     x->knows_model = 0;
-    x->refusal[0] = '\0';
+    free(x->refusal);
+    x->refusal = NULL;
     lab_app_follow(x->app);
     return 1;
 }
@@ -260,6 +263,8 @@ static void free_entry(lab_entry *e) {
 }
 
 void lab_subject_free(lab_subject *x) {
+    free(x->refusal);
+    x->refusal = NULL;
     free_entry(&x->model);
     free_entry(&x->version);
     free_entry(&x->file);
@@ -282,7 +287,8 @@ void lab_subject_forget(lab_subject *x, const lab_status *s) {
     x->is_local = s->local;
     x->chosen[0] = x->current[0] = '\0';
     x->knows_model = x->knows_datasets = 0;
-    x->refusal[0] = '\0';
+    free(x->refusal);
+    x->refusal = NULL;
     lab_command_free(&x->datasets);
     if (was_local != x->is_local) arrange(x);
     show_model(x);

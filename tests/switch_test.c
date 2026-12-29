@@ -310,8 +310,8 @@ static void at_down(void) {
     check_connection(theme->danger_text, "Not connected · localhost");
     check_account("?", "localhost", "studio");
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
-    CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(app->status->error, "cannot connect"));
-    CHECK(has_tooltip(app->status->error));
+    CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(status_error(), "cannot connect"));
+    CHECK(has_tooltip(status_error()));
 }
 static void back_from_down(void) {
     at_down();
@@ -335,7 +335,7 @@ static void at_mistake(void) {
     check_connection(theme->danger_text, "Not connected");
     check_account("?", "Not connected", "odd");
     CHECK(has(app->home.problem, "|Your settings have a problem|The profile odd has a line for a setting"));
-    CHECK(has_tooltip(app->status->error));
+    CHECK(has_tooltip(status_error()));
     CHECK(app->status->profile_count == 4);
     choose("laptop");
 }

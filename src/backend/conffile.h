@@ -28,7 +28,7 @@ typedef struct lab_conffile {
     int number;       /* of that line, from 1 */
     char section[64]; /* it is in this one; "": above the profiles */
     char *key, *value; /* in the layer's line */
-    char *line;        /* the line, as it is cut */
+    char *line;        /* the line, whole, as the layer has it: key and value are in it */
     nmzc_conf_line read; /* (the layer's) */
     int kind;
 } lab_conffile;
@@ -49,8 +49,11 @@ int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...);
 /* how long the line read last is in the text, without its end */
 size_t lab_conf_length(const lab_conffile *f);
 
-/* Begin to read this text of the file at path; both are used until the end. */
+/* Begin to read this text of the file at path; both are used until the end. f is all 0 the first time, or was begun
+ * before. */
 void lab_conf_begin(lab_conffile *f, const char *path, const char *text);
+/* It is not read further: what the layer holds of a long line goes. (It may be begun again.) */
+void lab_conf_end(lab_conffile *f);
 /* the next line, trimmed; NULL at the end */
 char *lab_conf_line(lab_conffile *f);
 /* Take "KEY = VALUE" apart, into f->key and f->value; 0 = ok, -1 = it has no "=". */

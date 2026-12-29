@@ -92,7 +92,7 @@ void stop_server(test_server *v) {
 
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value) {
     nmzp_client *c = malloc(sizeof *c);
-    nmzp_error e;
+    nmzp_error e = {0};
     nmzp_buf b;
     nmzp_mw w;
     int failed;
@@ -110,9 +110,43 @@ void as_admin(const test_server *v, const char *op, const char *const *args, con
     nmzp_mw_end_map(&w);
     failed = nmzp_call(c, &b, NULL, &e);
     CHECK(!failed);
-    if (failed) fprintf(stderr, "  %s: %s\n", op, e.message);
+    if (failed) fprintf(stderr, "  %s: %s\n", op, nmzp_error_message(&e));
     nmzp_buf_free(&b);
-    nmzp_client_close(c);
+    nmzp_error_clear(&e);
+    nmzp_client_free(c);
+    free(c);
+}
+
+void as_admin_count(const test_server *v, const char *op, const char *key, const char *format, int count,
+                    const char *const *args) {
+    nmzp_client *c = malloc(sizeof *c);
+    nmzp_error e = {0};
+    int i, failed = 0;
+    CHECK(c != NULL);
+    if (!c) return;
+    check_connect(HOST, v->port);
+    nmzp_client_init(c, HOST, v->port, NULL);
+    nmzp_client_login(c, "boss", PASSWORD);
+    for (i = 1; i <= count && !failed; i++) {
+        char value[200];
+        const char *const *a;
+        nmzp_buf b;
+        nmzp_mw w;
+        snprintf(value, sizeof value, format, i);
+        nmzp_buf_init(&b);
+        nmzp_mw_init(&w, &b);
+        nmzp_mw_map(&w);
+        nmzp_mw_kstr(&w, "op", op);
+        nmzp_mw_kstr(&w, key, value);
+        for (a = args; *a; a += 2) nmzp_mw_kstr(&w, a[0], a[1]);
+        nmzp_mw_end_map(&w);
+        failed = nmzp_call(c, &b, NULL, &e);
+        if (failed) fprintf(stderr, "  %s %s: %s\n", op, value, nmzp_error_message(&e));
+        nmzp_buf_free(&b);
+    }
+    CHECK(!failed);
+    nmzp_error_clear(&e);
+    nmzp_client_free(c);
     free(c);
 }
 
@@ -352,9 +386,11 @@ int connecting(void) { return is(LAB_CONNECTION_CONNECTING); }
 int connected(void) { return is(LAB_CONNECTION_CONNECTED); }
 int not_connected(void) { return is(LAB_CONNECTION_NONE); }
 
+const char *status_error(void) { return app->status && app->status->error ? app->status->error : ""; }
+
 static const step *next;
 static Uint64 last_pass, longest_pass; /* ns */
-static Uint64 longest_measured;
+static Uint64 last_waited, longest_measured, longest_wall;
 static int steps_done;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
 Uint64 step_since;
@@ -410,8 +446,25 @@ static int shows_internals(const nodis_node *n) {
     return 0;
 }
 
-void measure_passes(void) { longest_measured = 0; }
+void measure_passes(void) { longest_measured = longest_wall = 0; }
 double longest_pass_ms(void) { return (double)longest_measured / 1e6; }
+double longest_wall_ms(void) { return (double)longest_wall / 1e6; }
+
+/* How long this thread has waited, ready, for a processor that other programs had, in ns (Linux; elsewhere 0). A pass
+ * is measured without it: what a busy computer does besides is not what Lab does (round 5a: models-many failed in a
+ * parallel run, a 9.5 ms pass taking 50 ms). What it waits for otherwise (a lock, a file) is still measured. */
+static Uint64 waited_ns(void) {
+#if defined(__linux__)
+    unsigned long long ran = 0, waited = 0;
+    FILE *f = fopen("/proc/thread-self/schedstat", "r");
+    if (!f) return 0;
+    if (fscanf(f, "%llu %llu", &ran, &waited) != 2) waited = 0;
+    fclose(f);
+    return (Uint64)waited;
+#else
+    return 0;
+#endif
+}
 
 static int refreshes;
 static double best_ms;
@@ -450,10 +503,12 @@ static void check_spinners(void) {
 }
 
 static void on_pass(void *user) {
-    Uint64 now = SDL_GetTicks(), pass = SDL_GetTicksNS() - last_pass;
+    Uint64 now = SDL_GetTicks(), pass = SDL_GetTicksNS() - last_pass, waited = waited_ns() - last_waited;
+    Uint64 lab = pass > waited ? pass - waited : 0;
     (void)user;
     if (pass > longest_pass) longest_pass = pass;
-    if (pass > longest_measured) longest_measured = pass;
+    if (pass > longest_wall) longest_wall = pass;
+    if (lab > longest_measured) longest_measured = lab;
     CHECK(!shows_internals(nodis_window_root(app->win)));
     check_spinners();
     if (next->until) {
@@ -473,6 +528,7 @@ static void on_pass(void *user) {
         }
     }
     SDL_Delay(5);
+    last_waited = waited_ns();
     last_pass = SDL_GetTicksNS(); /* (without what the step itself did: it starts and stops servers) */
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
 }
@@ -485,6 +541,7 @@ static void run(const scenario *s) {
     theme = nodis_window_theme(app->win);
     next = s->steps;
     step_since = SDL_GetTicks();
+    last_waited = waited_ns();
     last_pass = SDL_GetTicksNS();
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
     CHECK(lab_app_connect(app, s->check_ms, s->job_ms) == NODIS_OK);

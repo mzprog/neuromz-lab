@@ -2,6 +2,9 @@
  * follows the connection. One scenario of those at the end, as connect_test.
  *
  *   home_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#if defined(__linux__)
+#define _GNU_SOURCE /* (sched_setaffinity, for "busy") */
+#endif
 #include "backend/name.h"
 #include "scenario.h"
 #include "shown.h"
@@ -11,6 +14,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__)
+#include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define JOB_MS 100
@@ -218,7 +228,7 @@ static void lose(void) {
 }
 static void at_lost(void) {
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
-    CHECK(has(app->home.problem, "|Can't reach " HOST "|") && app->status->error[0]);
+    CHECK(has(app->home.problem, "|Can't reach " HOST "|") && status_error()[0]);
     CHECK(has(app->home.again, "|Trying again every 10 min") && !in_window(app->home.correct));
     click(app->home.switch_profile);
 }
@@ -226,10 +236,10 @@ static void at_menu(void) {
     press(SDLK_ESCAPE);
     click(app->home.retry); /* the server is still stopped */
 }
-static int gone(void) { return not_connected() && strstr(app->status->error, "cannot connect to " HOST) != NULL; }
+static int gone(void) { return not_connected() && strstr(status_error(), "cannot connect to " HOST) != NULL; }
 static void at_gone(void) {
     char want[300];
-    snprintf(want, sizeof want, "|%.60s", app->status->error);
+    snprintf(want, sizeof want, "|%.60s", status_error());
     CHECK(has(app->home.problem, want));
     start_server(&gpu);
     click(app->home.retry);
@@ -274,7 +284,7 @@ static void at_no_login(void) {
 /* too many wrong logins: the server refuses them all for a while, and says how long */
 static int tries;
 static int is_locked(void) {
-    if (not_connected() && strstr(app->status->error, "too many")) return 1;
+    if (not_connected() && strstr(status_error(), "too many")) return 1;
     if (not_connected() && tries < 30) {
         tries++;
         lab_backend_refresh(app->backend);
@@ -376,6 +386,64 @@ static void without_login(void) {
 static void with_broken(void) { CHECK(write_private(conf, "default = gpu\nhost\n") == 0); }
 static void nothing(void) {}
 
+/* A busy computer (round 5a: models-many failed in a parallel run): Lab's thread is ready, but another thread has the
+ * processor. What a pass of the window's loop is measured to take leaves that wait out, so that the computer being
+ * busy does not make Lab seem slow; the wait still shows in the time on the clock. Each pass does 5 ms of work, as a
+ * page with much on it does (a thread that does little is not kept waiting). (Linux: elsewhere the wait is not known,
+ * and the scenario is not there.) */
+#if defined(__linux__)
+static SDL_AtomicInt crowding;
+static SDL_Thread *crowder;
+static int crowded_cpu, passes;
+static int SDLCALL crowd_on(void *user) {
+    cpu_set_t one;
+    (void)user;
+    CPU_ZERO(&one);
+    CPU_SET(crowded_cpu, &one);
+    if (sched_setaffinity(0, sizeof one, &one)) return -1;
+    while (SDL_GetAtomicInt(&crowding)) {
+    }
+    return 0;
+}
+static void crowd(void) { /* Lab's thread on one processor, behind a thread that never waits */
+    cpu_set_t one;
+    crowded_cpu = sched_getcpu();
+    CPU_ZERO(&one);
+    CPU_SET(crowded_cpu, &one);
+    CHECK(crowded_cpu >= 0 && sched_setaffinity(0, sizeof one, &one) == 0);
+    SDL_SetAtomicInt(&crowding, 1);
+    CHECK((crowder = SDL_CreateThread(crowd_on, "crowd", NULL)) != NULL); /* (first: a thread is as nice as its maker) */
+    CHECK(setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10) == 0); /* (about a tenth of it) */
+    passes = 0;
+    measure_passes();
+}
+static double thread_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+static void work(void *user) { /* in the pass after: what it does is measured */
+    double until = thread_ms() + 5;
+    (void)user;
+    while (thread_ms() < until) {
+    }
+}
+static int some_passes(void) {
+    CHECK(nodis_window_post(app->win, work, NULL) == NODIS_OK);
+    return ++passes > 40;
+}
+static void at_crowded(void) {
+    int code = 0;
+    SDL_SetAtomicInt(&crowding, 0);
+    SDL_WaitThread(crowder, &code);
+    printf("busy: the longest pass %.1f ms, %.1f ms on the clock\n", longest_pass_ms(), longest_wall_ms());
+    CHECK(code == 0);
+    CHECK(longest_wall_ms() > 4 * longest_pass_ms() && longest_wall_ms() > 20); /* it waited */
+    CHECK(longest_pass_ms() < SMOOTH_MS);
+    close_window();
+}
+#endif
+
 static const scenario scenarios[] = {
     {"figures", with_server, LONG_MS, JOB_MS,
      {{connected, at_connected}, {same_uptime, set_quota}, {quota_shows, at_quota}, {job_shows, at_job}, {soon, away},
@@ -400,6 +468,9 @@ static const scenario scenarios[] = {
     {"connecting", with_silence, LONG_MS, LONG_MS, {{connecting, at_connecting}}},
     {"local", with_local, LONG_MS, LONG_MS, {{connected, at_local}}},
     {"broken", with_broken, LONG_MS, LONG_MS, {{not_connected, at_broken}, {connected, at_local}}},
+#if defined(__linux__)
+    {"busy", with_server, LONG_MS, LONG_MS, {{connected, crowd}, {some_passes, at_crowded}}},
+#endif
 };
 
 int main(int argc, char **argv) {

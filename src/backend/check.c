@@ -14,7 +14,9 @@
 #include "library.h"
 #include "name.h"
 #include "platform.h"
+#include "server.h"
 #include "structure.h"
+#include "text.h"
 
 #include <SDL3/SDL.h>
 #include <neuromz.h>
@@ -26,7 +28,12 @@
 #define NOTHING 1                           /* of memory: a model is only read, not made */
 #define MOST_MEMORY_MB 512    /* that a model may take here, only to be counted (client.conf's check_memory_mb), */
 #define MOST_FOR_SHORT_MB 1024 /* and one without the layers that repeat (check_short_memory_mb) */
-#define MOST_CHARACTERS 1000000             /* of a text that stands in, as many as a tokenizer's tokens */
+#define MOST_CHARACTERS 1000000 /* of a text that stands in, as many as a tokenizer's tokens: each is a character of
+                                   * its own, from the ranges below, and Unicode has only 1 004 032 there (20 992 and
+                                   * 983 040): past that no such text can be written. A larger vocabulary (a tokenizer of
+                                   * up to 2^24 tokens) is checked with one of STAND_IN, and not counted (round 5a: it
+                                   * was refused, "at most 1000000") */
+#define STAND_IN 96
 #define FIRST_CHARACTER 0x4E00              /* they are characters that no option changes: from here on, */
 #define LAST_CHARACTER 0x9FFF
 #define NEXT_CHARACTER 0x20000              /* and from here on */
@@ -38,9 +45,10 @@ typedef struct checker {
     int asked;            /* and the library wanted it: all before that is right */
     lab_known_text text;  /* what is known of the text for which it stands in */
     int is_guess;         /* nobody here knows how many characters that has */
+    int is_too_many;      /* it has more than a text that stands in can: the model is checked with STAND_IN */
     size_t needs;         /* the bytes of the parameters, as the library said last; 0: it did not */
     size_t most, most_for_short; /* MOST_MEMORY_MB and MOST_FOR_SHORT_MB, or what client.conf says, in bytes */
-    char error[1000];     /* the library's */
+    char *error;          /* the library's, whole; NULL: none */
     lab_checked *out;
 } checker;
 
@@ -73,14 +81,15 @@ static nmz_status make(checker *k, const lab_command *c, size_t memory, nmz_net 
     env.user = k;
     k->asked = 0;
     k->needs = 0;
-    k->error[0] = '\0';
+    free(k->error);
+    k->error = NULL;
     *net = NULL;
     nmz_memory_set_reclaim(on_need, k);
     nmz_memory_limit(memory > NOTHING ? nmz_memory_used() + memory : memory);
     s = nmz_model_new((int)c->count, c->args, &env, net);
     nmz_memory_limit(0);
     nmz_memory_set_reclaim(NULL, NULL);
-    if (s != NMZ_OK) snprintf(k->error, sizeof k->error, "%s", nmz_last_error());
+    if (s != NMZ_OK) lab_say(&k->error, "%s", nmz_last_error());
     return s;
 }
 
@@ -110,15 +119,16 @@ static int keep_others(const lab_command *c, size_t i, void *user) {
 static int say_without(checker *k, int from, int to, int option) {
     without w = {0};
     lab_command c = {0};
-    char error[sizeof k->error];
+    char *error = k->error; /* (it stays) */
     int same;
     w.from = from;
     w.to = to;
     w.option = option;
-    memcpy(error, k->error, sizeof error);
+    k->error = NULL;
     lab_command_copy(&c, &k->command, keep_others, &w);
-    same = c.is_broken ? 0 : is_right(k, &c) ? 0 : strcmp(error, k->error) ? -1 : 1;
-    memcpy(k->error, error, sizeof k->error);
+    same = c.is_broken ? 0 : is_right(k, &c) ? 0 : strcmp(lab_or_none(error), lab_or_none(k->error)) ? -1 : 1;
+    free(k->error);
+    k->error = error;
     lab_command_free(&c);
     return same;
 }
@@ -203,7 +213,7 @@ static int find_part(checker *k) {
 /* (the library's words, as they are) */
 static void put_error(checker *k, int part) {
     k->out->part = part;
-    snprintf(k->out->error, sizeof k->out->error, "%s", k->error);
+    lab_say(&k->out->error, "%s", lab_or_none(k->error));
 }
 
 /* how many outputs the library wants, when the error is that they are not the vocabulary's; else 0 */
@@ -216,7 +226,7 @@ static int outputs_wanted(const char *error) {
 /* The library has refused the command. */
 static void refuse(checker *k) {
     int part = find_part(k);
-    k->out->outputs = outputs_wanted(k->error);
+    k->out->outputs = outputs_wanted(lab_or_none(k->error));
     put_error(k, part);
 }
 
@@ -276,8 +286,8 @@ static int write_text(checker *k, int count) {
     failed = !text || lab_platform_temporary_file(text, used, k->stands_in, sizeof k->stands_in);
     if (failed) {
         k->stands_in[0] = '\0';
-        snprintf(k->out->error, sizeof k->out->error, "%s",
-                 text ? "A temporary file is needed to check the model, and cannot be written" : "Out of memory");
+        lab_say(&k->out->error, "%s",
+                text ? "A temporary file is needed to check the model, and cannot be written" : "Out of memory");
     }
     free(text);
     return failed ? -1 : 0;
@@ -318,7 +328,7 @@ static void read_characters(checker *k, const char *path, lab_known_text *out) {
     char output[24];
     const char *const carrying[] = {"text", "2", "2:embed", "2:rnn", output, NULL};
     nmz_net *net;
-    out->vocabulary = read_text(k, any, path, &net) == NMZ_OK ? 1 : outputs_wanted(k->error);
+    out->vocabulary = read_text(k, any, path, &net) == NMZ_OK ? 1 : outputs_wanted(lab_or_none(k->error));
     nmz_net_free(net);
     if (!out->vocabulary) return;
     snprintf(output, sizeof output, "%d:out", out->vocabulary);
@@ -362,7 +372,7 @@ static int vocabulary_of(checker *k, lab_known_text *known) {
     if (!is_here && !k->wish->is_local && !lab_name_problem(name, ignored, sizeof ignored))
         return bpe + 1 < c->count ? atoi(c->args[bpe + 1]) : -1; /* (a dataset of the server) */
     if (!is_here) {
-        snprintf(k->out->error, sizeof k->out->error, "There is no file %s", name);
+        lab_say(&k->out->error, "There is no file %s", name);
         k->out->part = c->parts[at];
         return 0;
     }
@@ -379,8 +389,8 @@ static int has_right_outputs(checker *k, int count, int is_bpe) {
     if (atoi(k->command.args[at]) == count) return 1;
     out->part = k->command.parts[at];
     out->outputs = count;
-    snprintf(out->error, sizeof out->error, "The %s has %d %s: the outputs must be as many, %d",
-             is_bpe ? "tokenizer" : "vocabulary", count, is_bpe ? "tokens" : "characters", count);
+    lab_say(&out->error, "The %s has %d %s: the outputs must be as many, %d", is_bpe ? "tokenizer" : "vocabulary",
+            count, is_bpe ? "tokens" : "characters", count);
     return 0;
 }
 
@@ -397,11 +407,19 @@ static int is_right_with_text(checker *k, lab_known_text *known) {
     if (count < 0 && draws) k->is_guess = 1;
     if (count < 0) count = draws ? 96 : atoi(c->args[output_of(c)]);
     if (!draws && !has_right_outputs(k, count, is_bpe)) return 0;
-    if (count > MOST_CHARACTERS) {
-        k->out->part = is_bpe ? c->parts[lab_command_find(c, "--bpe")] : c->parts[output_of(c)];
-        snprintf(k->out->error, sizeof k->out->error, "A vocabulary has at most %d characters or tokens",
-                 MOST_CHARACTERS);
-        return 0;
+    if (count > MOST_CHARACTERS) { /* the model is checked with as many outputs as the text that stands in has */
+        size_t at = output_of(c);
+        char *fewer = NULL;
+        if (!draws && at < c->count) {
+            if (lab_say(&fewer, "%d%s", STAND_IN, c->args[at] + strspn(c->args[at], "0123456789"))) {
+                lab_say(&k->out->error, "Out of memory");
+                return 0;
+            }
+            lab_command_replace(&k->command, at, fewer);
+            free(fewer);
+        }
+        k->is_too_many = 1;
+        count = STAND_IN;
     }
     if (write_text(k, count)) return 0;
     drop(k, "--bpe");
@@ -475,7 +493,7 @@ static long long count_short(checker *k, const run *runs, size_t count, size_t t
 
 static int take_settings(checker *k, const nmz_net *net) {
     if (!lab_structure_settings(net, &k->out->settings, &k->out->setting_count)) return 0;
-    snprintf(k->out->error, sizeof k->out->error, "Out of memory");
+    lab_say(&k->out->error, "Out of memory");
     return -1;
 }
 
@@ -555,7 +573,7 @@ void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {
     out->part = LAB_PART_NONE;
     out->params = out->weights = out->training = -1;
     out->is_taken = is_taken(w);
-    snprintf(out->error, sizeof out->error, "Out of memory");
+    lab_say(&out->error, "Out of memory");
     if (!k) return;
     k->wish = w;
     k->out = out;
@@ -569,7 +587,15 @@ void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {
         else if (!k->asked || is_right_with_text(k, known)) out->is_valid = count_all(k);
         lab_library_unlock();
     }
-    if (out->is_valid) out->error[0] = '\0';
+    if (out->is_valid) {
+        free(out->error);
+        out->error = NULL;
+    }
+    if (out->is_valid && k->is_too_many) {
+        out->params = out->weights = out->training = -1;
+        snprintf(out->uncounted, sizeof out->uncounted, "A vocabulary of more than %d tokens is not counted here",
+                 MOST_CHARACTERS);
+    }
     if (out->is_valid && k->is_guess) {
         out->params = out->weights = out->training = -1;
         snprintf(out->uncounted, sizeof out->uncounted, "%s",
@@ -577,5 +603,14 @@ void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {
     }
     if (k->stands_in[0]) SDL_RemovePath(k->stands_in);
     lab_command_free(&k->command);
+    free(k->error);
     free(k);
+}
+
+void lab_checked_free(lab_checked *c) {
+    free(c->error);
+    lab_facts_free(c->settings, c->setting_count);
+    c->error = NULL;
+    c->settings = NULL;
+    c->setting_count = 0;
 }

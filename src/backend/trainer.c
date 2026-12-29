@@ -3,9 +3,13 @@
  * figures as they come and what it says. */
 #include "trainer.h"
 
+#include "backend.h"
+#include "config.h"
 #include "layer.h"
 #include "library.h"
 #include "platform.h"
+#include "server.h"
+#include "text.h"
 
 #include <SDL3/SDL.h>
 
@@ -20,6 +24,8 @@ typedef struct trainer {
     lab_trainer_fn fn;
     void *user;
     lab_local_run *run;
+    lab_text log;            /* run->log is its text */
+    size_t most;             /* how much of it is kept: client.conf's local_log_bytes */
     unsigned long long told; /* when */
     int stopped;
 } trainer;
@@ -45,18 +51,19 @@ static void tell(trainer *x, int now) {
     x->stopped = x->fn(x->run, x->user) != 0;
 }
 
-/* Add a line to what happened; the oldest ones go when there is no room. */
-static void note(lab_local_run *run, const char *line, size_t n) {
-    char *log = run->log;
-    size_t used = strlen(log);
-    if (n >= sizeof run->log - 1) n = sizeof run->log - 2;
-    while (used && used + n + 2 > sizeof run->log) {
-        size_t first = strcspn(log, "\n");
-        first += log[first] == '\n';
-        memmove(log, log + first, used - first + 1);
-        used -= first;
+/* Add a line to what happened, whole; the oldest lines go when it is past x->most (but the newest stays). */
+static void note(trainer *x, const char *line, size_t n) {
+    lab_text *log = &x->log;
+    if (log->n) lab_text_add(log, "\n", 1);
+    lab_text_add(log, line, n);
+    while (log->n > x->most && !log->is_broken) {
+        size_t first = strcspn(log->s, "\n");
+        if (first == log->n) break; /* (the newest line alone) */
+        first++;
+        memmove(log->s, log->s + first, log->n - first + 1);
+        log->n -= first;
     }
-    snprintf(log + used, sizeof run->log - used, "%s%.*s", used ? "\n" : "", (int)n, line);
+    x->run->log = log->is_broken ? NULL : log->s;
 }
 
 static void on_progress(const nmzc_progress *p, void *user) {
@@ -88,7 +95,7 @@ static void on_text(void *user, int stream, const char *text, size_t n) {
     while (n) {
         size_t line = 0;
         while (line < n && text[line] != '\n') line++;
-        if (line) note(x->run, text, line);
+        if (line) note(x, text, line);
         line += line < n;
         text += line;
         n -= line;
@@ -113,28 +120,48 @@ static int is_end(const char *line) {
     return 0;
 }
 
-/* The sentence that the program ends with, and what follows it, is how it ended; the lines of its output before it
- * stay in the log, as they came. */
-static void take_outcome(lab_local_run *run, const lab_text *out) {
+/* The sentence that the program ends with, and what follows it, is how it ended, whole; the lines of its output before
+ * it stay in the log, as they came. */
+static void take_outcome(trainer *x, const lab_text *out) {
+    lab_local_run *run = x->run;
     const char *all = lab_text_of(out), *line, *end = NULL, *found;
-    char first[400];
+    char *first = NULL;
     size_t at;
     for (line = all; *line; line += strcspn(line, "\n"), line += *line == '\n')
         if (is_end(line)) end = line;
-    if (!end) return;
-    snprintf(run->outcome, sizeof run->outcome, "%s", end);
+    if (!end || !lab_copy_text(&run->outcome, end)) return;
     at = strlen(run->outcome);
     while (at && run->outcome[at - 1] == '\n') run->outcome[--at] = '\0';
     for (at = 0; run->outcome[at]; at++)
         if (run->outcome[at] == '\n') run->outcome[at] = ' ';
     /* (the log has it, too: it goes from there) */
-    snprintf(first, sizeof first, "%.*s", (int)strcspn(end, "\n"), end);
+    if (!run->log || lab_say(&first, "%.*s", (int)strcspn(end, "\n"), end) < 0) return;
     for (line = NULL, found = run->log; (found = strstr(found, first)) != NULL; found++) line = found;
+    free(first);
     if (line) {
         size_t keep = (size_t)(line - run->log);
         while (keep && run->log[keep - 1] == '\n') keep--;
         run->log[keep] = '\0';
+        x->log.n = keep;
     }
+}
+
+void lab_local_run_free(lab_local_run *run) {
+    free(run->log);
+    free(run->outcome);
+    run->log = run->outcome = NULL;
+}
+
+int lab_local_run_copy(lab_local_run *out, const lab_local_run *in) {
+    lab_local_run copy = *in;
+    copy.log = copy.outcome = NULL;
+    if (!lab_copy_text(&copy.log, in->log) || !lab_copy_text(&copy.outcome, in->outcome)) {
+        lab_local_run_free(&copy);
+        return -1;
+    }
+    lab_local_run_free(out);
+    *out = copy;
+    return 0;
 }
 
 /* ----------------------------------------------------------------- the run */
@@ -161,7 +188,7 @@ static const char **words_of(const lab_training *t, const char *output, int *cou
 }
 
 int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn fn, void *user, lab_local_run *result,
-                    int *part, char *err, size_t errn) {
+                    int *part, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     trainer x = {0};
     lab_layer_calls calls = {0};
@@ -179,12 +206,13 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
     lab_platform_resolve(at + 1 < t->command.count ? t->command.args[at + 1] : path, t->folder, output, sizeof output);
     words = words_of(t, output, &count);
     if (!words) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
         return -1;
     }
     x.fn = fn;
     x.user = user;
     x.run = result;
+    x.most = (size_t)lab_config_lab_number("local_log_bytes", LAB_LOCAL_LOG_BYTES);
     calls.user = &x;
     calls.progress = on_progress;
     calls.text = on_text;
@@ -195,10 +223,10 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
     failed = lab_layer_run_words(&l, "", path, count, words, &calls, &ran);
     lab_library_unlock();
     free(words);
-    take_outcome(result, &ran.out);
+    take_outcome(&x, &ran.out); /* (result->log is x.log's text: it is the caller's now) */
     if (failed) {
-        snprintf(err, errn, "%s", ran.error);
-        if (strstr(ran.error, path)) *part = LAB_PART_MODEL;
+        lab_say(err, "%s", lab_text_of(&ran.error));
+        if (strstr(lab_text_of(&ran.error), path)) *part = LAB_PART_MODEL;
     }
     lab_layer_ran_free(&ran);
     return failed ? -1 : 0;

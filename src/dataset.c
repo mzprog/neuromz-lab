@@ -35,8 +35,8 @@ void lab_dataset_open(lab_app *app, const lab_stored *x) {
     lab_line(lines, "Uploaded by", x->owner, t);
     lab_format_time(x->created, text, sizeof text);
     lab_line(lines, "Created", text, t);
-    lab_line(lines, "Kept", x->path[0] ? "as a file of the server, where it was" : "on the server", t);
-    if (x->path[0]) lab_line(lines, "File", x->path, t);
+    lab_line(lines, "Kept", x->path && x->path[0] ? "as a file of the server, where it was" : "on the server", t);
+    if (x->path && x->path[0]) lab_line(lines, "File", x->path, t);
     if (x->labels[0]) lab_line(lines, "Labels", x->labels, t);
     lab_format_time(x->expires, text, sizeof text);
     if (x->expires) lab_line(lines, "Deleted", text, t);

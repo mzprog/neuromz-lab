@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,9 +90,9 @@ void lab_request_begin(lab_request *r, const char *op, const char *project) {
 
 /* "server HOST:PORT (profile P): cannot connect to HOST:PORT: why" as Lab says it: without the program's naming of the
  * server before it, nor the port (the user sets those in the settings) */
-static void own_words(const lab_server *v, const char *said, char *out, size_t n) {
+static void own_words(const lab_server *v, const char *said, nmzp_error *e) {
     nmzc_session s;
-    char address[300], *at, *text;
+    char address[300], *at, *text, *out;
     const char *from = said;
     size_t k, host;
     nmzc_session_get(lab_reader_ctx(v->reader), &s);
@@ -101,11 +102,17 @@ static void own_words(const lab_server *v, const char *said, char *out, size_t n
         if (*past == ' ' && past[1] == '(' && strchr(past, ')')) past = strchr(past, ')') + 1;
         if ((end = strstr(past, ": ")) != NULL) from = end + 2;
     }
-    snprintf(out, n, "%.*s", (int)(n - 1), from);
+    if (!(out = malloc(strlen(from) + 1))) {
+        nmzp_error_say(e, "Out of memory");
+        return;
+    }
+    memcpy(out, from, strlen(from) + 1);
     k = (size_t)snprintf(address, sizeof address, "%s:%d", s.host ? s.host : "", s.port);
     host = s.host ? strlen(s.host) : 0;
     for (text = out; host && (at = strstr(text, address)) != NULL; text = at + host)
         memmove(at + host, at + k, strlen(at + k) + 1);
+    nmzp_error_say(e, "%s", out);
+    free(out);
 }
 
 /* after a request (sent with a connection that was there, or not): why it failed, if it did */
@@ -115,13 +122,13 @@ static int ended(lab_server *v, int was_connected, int rc, nmzp_error *e) {
     if (!rc) return 0;
     nmzc_failure_get(lab_reader_ctx(v->reader), &f);
     nmzc_link_get(lab_reader_ctx(v->reader), &l);
-    memset(e, 0, sizeof *e);
+    nmzp_error_clear(e);
     e->code = f.reached ? f.code : -1;
     snprintf(e->name, sizeof e->name, "%.*s", (int)sizeof e->name - 1, f.name);
     snprintf(e->job, sizeof e->job, "%.*s", (int)sizeof e->job - 1, f.job);
     e->retry_after_s = f.retry_after_s;
-    if (f.reached) snprintf(e->message, sizeof e->message, "%s", f.server_message); /* (as the server wrote it) */
-    else own_words(v, f.message, e->message, sizeof e->message);
+    if (f.reached) nmzp_error_say(e, "%s", f.server_message); /* (as the server wrote it) */
+    else own_words(v, f.message, e);
     l.greeted = l.greeted && !was_connected; /* (one that was there greeted before, and is gone now) */
     v->answered = f.reached || l.greeted;
     v->needs_login = !f.reached && l.greeted && !l.auth[0];
@@ -175,23 +182,145 @@ double lab_get_number(const nmzp_val *map, const char *key) {
     return nmzp_get_num(map, key, &d) ? d : NAN;
 }
 
+const char *const lab_limit_names[LAB_LIMIT_COUNT] = {"quota_mb",   "max_concurrent_jobs", "max_queued_jobs",
+                                                      "max_epochs", "gpu_minutes_per_day", "max_keep_alive_minutes"};
+
+int lab_error_copy(const nmzp_error *e, char **out) {
+    return lab_say(out, "%s", nmzp_error_message(e)[0] ? nmzp_error_message(e) : "the server does not say why");
+}
+
 void lab_error_text(const nmzp_error *e, char *out, size_t n) {
-    snprintf(out, n, "%s", e->message[0] ? e->message : "the server does not say why");
+    snprintf(out, n, "%s", nmzp_error_message(e)[0] ? nmzp_error_message(e) : "the server does not say why");
+}
+
+int lab_take_text(const nmzp_val *map, const char *key, char **out) {
+    const char *s = nmzp_get_str(map, key);
+    free(*out);
+    *out = NULL;
+    return s && *s && !lab_copy_text(out, s) ? -1 : 0;
 }
 
 int lab_refuse(nmzp_error *e, const char *text) {
-    memset(e, 0, sizeof *e);
+    nmzp_error_clear(e);
     e->code = -1;
-    snprintf(e->message, sizeof e->message, "%s", text);
+    nmzp_error_say(e, "%s", text);
     return -1;
 }
 
 int lab_no_memory(nmzp_error *e) { return lab_refuse(e, "out of memory"); }
 
-int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n) {
+int lab_note_refusal(const lab_server *v, const nmzp_error *e, char **error) {
     if (!lab_server_is_connected(v)) return -1;
-    lab_error_text(e, error, n);
+    return lab_error_copy(e, error);
+}
+
+/* ------------------------------------------------------------ the facts */
+
+int lab_fact_vadd(lab_fact **all, size_t *count, const char *name, const char *format, va_list args) {
+    lab_fact *more = realloc(*all, (*count + 1) * sizeof *more), f = {NULL, NULL};
+    if (!more) return -1;
+    *all = more;
+    if (!lab_copy_text(&f.name, name) || lab_vsay(&f.value, format, args)) {
+        free(f.name);
+        free(f.value);
+        return -1;
+    }
+    more[(*count)++] = f;
     return 0;
+}
+
+int lab_fact_add(lab_fact **all, size_t *count, const char *name, const char *format, ...) {
+    va_list args;
+    int failed;
+    va_start(args, format);
+    failed = lab_fact_vadd(all, count, name, format, args);
+    va_end(args);
+    return failed;
+}
+
+void lab_facts_free(lab_fact *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) {
+        free(all[i].name);
+        free(all[i].value);
+    }
+    free(all);
+}
+
+lab_fact *lab_facts_copy(const lab_fact *all, size_t count) {
+    lab_fact *c = calloc(count + 1, sizeof *c);
+    size_t i;
+    for (i = 0; c && i < count; i++)
+        if (!lab_copy_text(&c[i].name, all[i].name) || !lab_copy_text(&c[i].value, all[i].value)) {
+            lab_facts_free(c, i + 1);
+            return NULL;
+        }
+    return c;
+}
+
+void lab_devices_free(lab_device *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) {
+        free(all[i].description);
+        free(all[i].reason);
+    }
+    free(all);
+}
+
+lab_device *lab_devices_copy(const lab_device *all, size_t count) {
+    lab_device *c = calloc(count + 1, sizeof *c);
+    size_t i;
+    for (i = 0; c && i < count; i++) {
+        c[i] = all[i];
+        c[i].description = c[i].reason = NULL;
+        if (!lab_copy_text(&c[i].description, all[i].description) || !lab_copy_text(&c[i].reason, all[i].reason)) {
+            lab_devices_free(c, i + 1);
+            return NULL;
+        }
+    }
+    return c;
+}
+
+void lab_layers_free(lab_layer *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) free(all[i].description);
+    free(all);
+}
+
+lab_layer *lab_layers_copy(const lab_layer *all, size_t count) {
+    lab_layer *c = calloc(count + 1, sizeof *c);
+    size_t i;
+    for (i = 0; c && i < count; i++) {
+        c[i].params = all[i].params;
+        if (!lab_copy_text(&c[i].description, all[i].description)) {
+            lab_layers_free(c, i + 1);
+            return NULL;
+        }
+    }
+    return c;
+}
+
+void lab_ranks_free(lab_rank *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) {
+        free(all[i].name);
+        free(all[i].targets);
+    }
+    free(all);
+}
+
+lab_rank *lab_ranks_copy(const lab_rank *all, size_t count) {
+    lab_rank *c = calloc(count + 1, sizeof *c);
+    size_t i;
+    for (i = 0; c && i < count; i++) {
+        c[i] = all[i];
+        c[i].name = c[i].targets = NULL;
+        if (!lab_copy_text(&c[i].name, all[i].name) || !lab_copy_text(&c[i].targets, all[i].targets)) {
+            lab_ranks_free(c, i + 1);
+            return NULL;
+        }
+    }
+    return c;
 }
 
 int lab_server_connect(lab_server *v, nmzp_error *e) {
@@ -263,40 +392,53 @@ int lab_server_role(lab_server *v, const char *project, char *role, size_t n, nm
 
 /* the settings that bound what the user does, of those the server lists; 0 is no limit */
 static void read_limits(const nmzp_val *settings, lab_status *s) {
-    static const char *const names[] = {"quota_mb",   "max_concurrent_jobs", "max_queued_jobs",
-                                        "max_epochs", "gpu_minutes_per_day", "max_keep_alive_minutes"};
     size_t i;
     s->limit_count = 0;
-    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+    for (i = 0; i < LAB_LIMIT_COUNT; i++) {
         long long value;
-        if (!nmzp_get_int(nmzp_get(settings, names[i]), "value", &value) || value <= 0) continue;
-        snprintf(s->limits[s->limit_count].name, sizeof s->limits[0].name, "%s", names[i]);
+        if (!nmzp_get_int(nmzp_get(settings, lab_limit_names[i]), "value", &value) || value <= 0) continue;
+        snprintf(s->limits[s->limit_count].name, sizeof s->limits[0].name, "%s", lab_limit_names[i]);
         s->limits[s->limit_count++].value = value;
     }
 }
 
-static void read_device(const nmzp_val *backend, lab_device *d) {
+/* 0 = ok; -1 = no memory */
+static int read_device(const nmzp_val *backend, lab_device *d) {
     memset(d, 0, sizeof *d);
     lab_get_text(backend, "name", d->name, sizeof d->name);
-    lab_get_text(backend, "device", d->description, sizeof d->description);
-    lab_get_text(backend, "reason", d->reason, sizeof d->reason);
+    if (!lab_copy_text(&d->description, lab_or_none(nmzp_get_str(backend, "device"))) ||
+        !lab_copy_text(&d->reason, lab_or_none(nmzp_get_str(backend, "reason"))))
+        return -1;
     lab_get_text(backend, "compute_capability", d->compute_capability, sizeof d->compute_capability);
     nmzp_get_bool(backend, "available", &d->ready);
     if (nmzp_get_num(backend, "memory_total_mb", &d->total_mb) && !nmzp_get_num(backend, "memory_free_mb", &d->free_mb))
         d->free_mb = -1; /* the server gave the GPU back: asking would start it again */
+    return 0;
 }
 
 static int read_capabilities(lab_server *v, lab_status *s, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
     const nmzp_val *backends;
-    size_t i;
+    lab_device *all;
+    size_t i, n;
     lab_request_begin(&r, "server.capabilities", "");
     if (lab_request_send(v, &r, &a, e)) return -1;
     backends = nmzp_get(a, "backends");
-    s->device_count = 0;
-    for (i = 0; backends && i < backends->n && i < LAB_MAX_DEVICES; i++)
-        read_device(backends->items[i], &s->devices[s->device_count++]);
+    n = backends ? backends->n : 0;
+    if ((all = calloc(n + 1, sizeof *all)) == NULL) {
+        nmzp_val_free(a);
+        return lab_no_memory(e);
+    }
+    for (i = 0; i < n; i++)
+        if (read_device(backends->items[i], &all[i])) {
+            lab_devices_free(all, i + 1);
+            nmzp_val_free(a);
+            return lab_no_memory(e);
+        }
+    lab_devices_free(s->devices, s->device_count);
+    s->devices = all;
+    s->device_count = n;
     lab_get_text(a, "default_device", s->default_device, sizeof s->default_device);
     read_limits(nmzp_get(nmzp_get(a, "settings"), "values"), s);
     nmzp_val_free(a);

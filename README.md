@@ -35,6 +35,15 @@ refuses it. The password is kept until Lab closes. With "Save password" it goes 
 the server has taken it. `neuromz` takes a saved password too (from NeuroMZ 2.3.0); its `--user` and `--token` come
 before it.
 
+Some numbers are Lab's own settings: a line `KEY = N` at the top of `client.conf`, before any profile, gives another
+whole number, 1 or more (`neuromz` passes over them; the last line counts; without one, or with another value, the
+number below holds). `check_interval_ms` (30000) is how often the connection is checked; `job_interval_ms` (5000) how
+often the jobs that run are looked at while a page shows them (every second, or more often, for the one job or plan
+that is open); `job_output_bytes` (262144) how much of a prediction's rows a job's page shows (all of them can be saved);
+`local_log_bytes` (4000) how much of its log a training on this computer keeps, its newest lines; and `most_results`
+(40) how many runs the Run page of a model keeps, the oldest going first. `check_memory_mb` and `check_short_memory_mb`
+are under New model. Lab reads the first two when it starts, the others each time it uses them.
+
 ## Settings
 
 "Settings" in the avatar's menu lists the profiles, with a form for the one chosen: its name, this computer or a server,

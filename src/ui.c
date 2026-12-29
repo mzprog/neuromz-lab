@@ -2,16 +2,27 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static nodis_status failed = NODIS_OK;
-static char message[256];
+static char *message; /* Nodis's words, whole (NULL: none, or no memory for them) */
+static const char *doing = "Lab stopped working", *words = "";
 
 void lab_check(nodis_status s) {
     if (s == NODIS_OK || failed != NODIS_OK) return;
     failed = s;
-    snprintf(message, sizeof message, "%s", nodis_last_error());
+    {
+        const char *said = nodis_last_error();
+        size_t n = strlen(said) + 1;
+        message = malloc(n); /* (once: it is kept until the end) */
+        if (message) memcpy(message, said, n);
+    }
+    words = s == NODIS_ERR_NOMEM ? "Out of memory" : doing;
 }
+
+void lab_doing(const char *failure) { doing = failure; }
+const char *lab_failed_words(void) { return words; }
 
 nodis_status lab_failed(void) { return failed; }
 
@@ -22,7 +33,14 @@ const char *lab_no_file_dialog(void) {
     return "The system's file dialog could not open";
 #endif
 }
-const char *lab_failed_message(void) { return message; }
+const char *lab_no_window(void) {
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    return "Lab's window could not open: it needs a desktop (Wayland or X11)";
+#else
+    return "Lab's window could not open";
+#endif
+}
+const char *lab_failed_message(void) { return message ? message : ""; }
 
 nodis_node *lab_node(nodis_node *parent, const char *tag) {
     nodis_node *n = NULL;

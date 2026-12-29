@@ -7,6 +7,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { FIELD_KEY = 0, FIELD_VALUE, FIELD_INHERIT };
@@ -33,6 +34,26 @@ void lab_setform_build(lab_setform *f, struct lab_app *app, nodis_node *panel, c
 
 void lab_setform_free(lab_setform *f) {
     if (!nodis_node_parent(f->button)) nodis_node_free(f->button);
+    free(f->all);
+    free(f->labels);
+    f->all = NULL;
+    f->labels = NULL;
+    f->count = f->room = 0;
+}
+
+/* room for one more choice, and the NULL after the labels; 0: there is no memory */
+static int has_room(lab_setform *f) {
+    lab_set_choice *all;
+    const char **labels;
+    size_t room = f->room ? f->room * 2 : 16;
+    if (f->count + 1 < f->room) return 1;
+    all = realloc(f->all, room * sizeof *all);
+    if (all) f->all = all;
+    labels = all ? realloc(f->labels, room * sizeof *labels) : NULL;
+    if (labels) f->labels = labels;
+    if (!all || !labels) return 0;
+    f->room = room;
+    return 1;
 }
 
 void lab_setform_show(lab_setform *f, int shown) { lab_place(f->panel, f->button, NULL, shown); }
@@ -73,9 +94,9 @@ void lab_setform_open(lab_setform *f, const char *title) {
     static const lab_form_kind kind = {NULL, "Set", "Setting…", check, submit, NULL};
     lab_form *form = &f->app->form;
     if (title != f->title) snprintf(f->title, sizeof f->title, "%s", title);
-    for (f->count = 0; f->count < LAB_MAX_SETTINGS && f->choice(f->user, f->count, &f->all[f->count]); f->count++)
+    for (f->count = 0; has_room(f) && f->choice(f->user, f->count, &f->all[f->count]); f->count++)
         f->labels[f->count] = f->all[f->count].label;
-    f->labels[f->count] = NULL;
+    if (f->labels) f->labels[f->count] = NULL; /* (has_room keeps room for it) */
     if (!f->count) return;
     f->kind = kind;
     f->kind.title = f->title;

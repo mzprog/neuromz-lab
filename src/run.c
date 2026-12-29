@@ -72,8 +72,7 @@ static void read_form(lab_run_page *p) {
     lab_command_free(&data);
     for (i = 0; i < LAB_RUN_COUNT; i++) {
         lab_option_value *v = &p->form.options[i];
-        snprintf(v->text, sizeof v->text, "%s", lab_entry_text(&p->options[i]));
-        snprintf(v->more, sizeof v->more, "%s", lab_entry_more(&p->options[i]));
+        lab_option_value_set(v, lab_entry_text(&p->options[i]), lab_entry_more(&p->options[i])); /* (whole) */
     }
 }
 
@@ -103,7 +102,7 @@ static int has_relative(const lab_run_page *p) {
     for (i = 0; i < LAB_RUN_COUNT; i++) {
         lab_field_type type = lab_run_field(i)->type;
         if ((type == LAB_FIELD_FILE || type == LAB_FIELD_SAVE) && is_there(p, i) &&
-            lab_subject_is_relative(&p->subject, p->form.options[i].text))
+            lab_subject_is_relative(&p->subject, lab_or_none(p->form.options[i].text)))
             return 1;
     }
     return 0;
@@ -182,16 +181,16 @@ static const char *part_name(const lab_run_page *p, int part) {
 }
 
 static void say_problem(lab_run_page *p) {
-    const char *where = part_name(p, p->checked.part);
-    char text[1400], error[sizeof p->checked.error + 8];
-    snprintf(error, sizeof error, "%s", p->checked.error);
-    if (*where && strlen(error) > SHORT_ERROR) {
-        size_t end = SHORT_ERROR;
+    const char *where = part_name(p, p->checked.part), *error = lab_or_none(p->checked.error);
+    size_t all = strlen(error), end = all;
+    char *text = NULL;
+    if (*where && all > SHORT_ERROR) { /* (the field shows it whole) */
+        end = SHORT_ERROR;
         while (end && error[end] != ' ') end--;
-        snprintf(error + end, sizeof error - end, " …");
     }
-    snprintf(text, sizeof text, "%s%s%s", where, *where ? ": " : "", error);
-    say(p, text, theme_of(p)->danger_text);
+    lab_say(&text, "%s%s%.*s%s", where, *where ? ": " : "", (int)end, error, end < all ? " …" : "");
+    say(p, text ? text : "Out of memory", theme_of(p)->danger_text);
+    free(text);
 }
 
 /* that it can run, and what is sent for it */
@@ -234,8 +233,13 @@ static void on_checked(const lab_startable *c, void *user) {
     lab_run_page *p = user;
     if (p->timer) return; /* it is another run again */
     p->is_checked = 1;
-    p->checked = *c;
-    if (!c->is_valid) show_problem(p, c->part, c->error);
+    if (lab_startable_copy(&p->checked, c)) {
+        lab_startable_free(&p->checked);
+        p->checked = *c;
+        p->checked.error = NULL;
+        lab_say(&p->checked.error, "Out of memory");
+    }
+    if (!c->is_valid) show_problem(p, c->part, lab_or_none(p->checked.error));
     else if (!p->is_told) show_problem(p, LAB_PART_NONE, "");
     show_outcome(p);
 }
@@ -243,7 +247,7 @@ static void on_checked(const lab_startable *c, void *user) {
 static void refuse_model(lab_run_page *p, const char *why) {
     lab_startable refused = {0};
     refused.part = LAB_PART_MODEL;
-    snprintf(refused.error, sizeof refused.error, "%s", why);
+    refused.error = (char *)why; /* (on_checked copies it) */
     on_checked(&refused, p);
 }
 
@@ -258,7 +262,7 @@ static void check(nodis_window *win, uint64_t id, void *user) {
         refuse_model(p, "Choose the model that runs");
         return;
     }
-    if (p->subject.refusal[0]) {
+    if (p->subject.refusal) {
         refuse_model(p, p->subject.refusal);
         return;
     }
@@ -494,7 +498,7 @@ static void on_start(nodis_event *ev, void *user) {
         lab_running_free(&r);
         return;
     }
-    p->can_stop = lab_way_can_stop(p->way, p->subject.is_local, *p->form.options[lab_run_find("--out")].text != '\0');
+    p->can_stop = lab_way_can_stop(p->way, p->subject.is_local, *lab_or_none(p->form.options[lab_run_find("--out")].text) != '\0');
     p->is_stopping = p->is_changed = p->is_told = p->is_elsewhere = 0;
     show_outcome(p);
     show_results(p);
@@ -524,7 +528,7 @@ static void finish_chat(lab_run_page *p, const char *error) {
     lab_running of;
     lab_record *record;
     char title[400], *line;
-    const char *seed = p->form.options[lab_run_find("--seed")].text;
+    const char *seed = lab_or_none(p->form.options[lab_run_find("--seed")].text);
     lab_outcome *o;
     if (!p->talk.is_open) return;
     lab_talkview_finish(&p->talk);
@@ -722,6 +726,7 @@ void lab_run_free(lab_run_page *p) {
     size_t i;
     if (!p->app) return;
     lab_subject_free(&p->subject);
+    lab_startable_free(&p->checked);
     lab_command_box_free(&p->command);
     for (i = 0; i < LAB_RUN_COUNT; i++) {
         lab_entry_free(&p->options[i]);

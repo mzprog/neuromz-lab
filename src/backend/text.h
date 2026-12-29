@@ -2,6 +2,7 @@
 #ifndef LAB_TEXT_H
 #define LAB_TEXT_H
 
+#include <stdarg.h>
 #include <stddef.h>
 
 /* One that is all 0 is empty. */
@@ -19,5 +20,15 @@ void lab_text_say(lab_text *t, const char *format, ...);
 /* what it has; "": nothing */
 const char *lab_text_of(const lab_text *t);
 void lab_text_free(lab_text *t);
+
+/* *out: the text of printf's format, whole, in memory of its own (what it had is freed; an argument may not be it).
+ * 0 = ok; -1 = there is no memory for it: *out is NULL. */
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+int lab_say(char **out, const char *format, ...);
+int lab_vsay(char **out, const char *format, va_list args);
+/* a text that may be NULL, as one: "" */
+const char *lab_or_none(const char *s);
 
 #endif /* LAB_TEXT_H */

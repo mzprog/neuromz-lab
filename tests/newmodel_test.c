@@ -570,7 +570,7 @@ static const mistake mistakes[] = {
     {bad_steps, "Steps: 0.1x30,0.01x20", "", 0},
     {no_text, "Text with its characters", "There is no file ", 0},
     {bpe_alone, "Tokens to learn from it", "--bpe N learns the tokenizer from a text: --vocab FILE", 0},
-    {few_tokens, "Tokens to learn from it", "--bpe N: a byte-level tokenizer has 257 .. 1000000 tokens", 0},
+    {few_tokens, "Tokens to learn from it", "--bpe N: a byte-level tokenizer has 257 .. ", 0}, /* (.. the library's most) */
     {long_sequence, "Length of a sequence", "is longer than the model's text length 128", 0},
     {carried, "Carry the state on", "--carry does not apply to attention", 0},
     {causal, "1", "blocks see every position", 0},
@@ -710,6 +710,18 @@ static void at_tokens_made(void) {
     close_window();
 }
 
+/* A tokenizer of more tokens than a text that stands in for it can have (round 5a: Lab said "A vocabulary has at most
+ * 1000000 characters or tokens", but the library takes up to 2^24): the model may be made, and is not counted here. */
+WRONG(many_tokens, {CHOOSE, "The text has", "Default: by its look"}, {TYPE, "Tokens to learn from it", "2000000"});
+static void type_many_tokens(void) { do_these(many_tokens); }
+static void at_many_tokens(void) {
+    const char *command = page()->command.line ? page()->command.line : "";
+    CHECK(strstr(command, "--bpe 2000000") && strstr(command, " 2000000:out"));
+    CHECK(may_create() && has(page()->outcome, "A vocabulary of more than 1000000 tokens is not counted here"));
+    if (!may_create()) fprintf(stderr, "  %s: %s\n", command, texts(page()->outcome));
+    close_window();
+}
+
 /* -------------------------------------------------------------- a reader */
 
 static void with_reader(void) {
@@ -825,6 +837,8 @@ int main(int argc, char **argv) {
          {{connected, open_page}, {is_page, type_file}, {is_done, create_unnamed},
           {is_text_copied, create_it}, {is_random_shown, at_file_made}, {is_page, type_tokens},
           {is_done, create_unnamed}, {is_text_copied, create_it}, {is_random_shown, at_tokens_made}}},
+        {"many-tokens", with_text, LONG_MS, LONG_MS,
+         {{connected, open_page}, {is_page, type_file}, {is_done, type_many_tokens}, {is_done, at_many_tokens}}},
         {"reader", with_reader, LONG_MS, LONG_MS, {{connected, show_page}, {is_page, at_reader}}},
         {"refused", with_music, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_named}, {is_done, take_name}, {is_refused, at_refused},

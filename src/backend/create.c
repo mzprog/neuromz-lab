@@ -28,7 +28,7 @@ static void resolve_paths(lab_command *c, const char *folder) {
 static int part_of(const lab_wish *w, const lab_layer_ran *r) {
     size_t vocab = lab_command_find(&w->command, "--vocab") + 1;
     if (r->reached && r->code == NMZP_E_CONFLICT) return LAB_PART_NAME;
-    if (vocab < w->command.count && strstr(r->error, w->command.args[vocab])) return w->command.parts[vocab];
+    if (vocab < w->command.count && strstr(lab_text_of(&r->error), w->command.args[vocab])) return w->command.parts[vocab];
     return LAB_PART_NONE;
 }
 
@@ -44,7 +44,7 @@ static void take_explained(const lab_layer_ran *r, lab_text *explained) {
 }
 
 int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, const lab_layer_calls *calls,
-                   char name[130], int *part, lab_text *explained, char *err, size_t errn) {
+                   char name[130], int *part, lab_text *explained, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     lab_command x = {0};
     lab_layer_ran r;
@@ -58,7 +58,7 @@ int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, 
         if (!w->overwrite && SDL_GetPathInfo(path, NULL)) { /* (`-o FILE` would take its place) */
             lab_command_free(&x);
             *part = LAB_PART_NAME;
-            snprintf(err, errn, "%s.nmz is there already", w->name);
+            lab_say(err, "%s.nmz is there already", w->name);
             return -1;
         }
         resolve_paths(&x, w->folder);
@@ -71,11 +71,11 @@ int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, 
             for (i = 0; argv && i < x.count; i++) argv[i + 1] = x.args[i];
             if (argv) argv[0] = "new";
             if (argv) failed = lab_layer_run_saving(&l, "", "", path, (int)x.count + 1, argv, calls, &r);
-            if (!argv) memset(&r, 0, sizeof r), snprintf(r.error, sizeof r.error, "Out of memory");
+            if (!argv) memset(&r, 0, sizeof r), lab_text_say(&r.error, "Out of memory");
             free(argv);
         } else {
             memset(&r, 0, sizeof r);
-            snprintf(r.error, sizeof r.error, "Out of memory");
+            lab_text_say(&r.error, "Out of memory");
         }
     } else {
         if (w->name[0]) lab_command_add(&x, "--name", LAB_PART_NONE), lab_command_add(&x, w->name, LAB_PART_NAME);
@@ -87,7 +87,7 @@ int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, 
     lab_command_free(&x);
     if (failed) {
         *part = part_of(w, &r);
-        snprintf(err, errn, "%s", r.error);
+        lab_say(err, "%s", lab_text_of(&r.error));
     } else {
         take_explained(&r, explained);
     }

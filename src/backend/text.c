@@ -50,3 +50,29 @@ void lab_text_free(lab_text *t) {
     free(t->s);
     memset(t, 0, sizeof *t);
 }
+
+int lab_vsay(char **out, const char *format, va_list args) {
+    va_list again;
+    char *text;
+    int n;
+    free(*out);
+    *out = NULL;
+    va_copy(again, args);
+    n = vsnprintf(NULL, 0, format, again);
+    va_end(again);
+    if (n < 0 || (text = malloc((size_t)n + 1)) == NULL) return -1;
+    vsnprintf(text, (size_t)n + 1, format, args);
+    *out = text;
+    return 0;
+}
+
+int lab_say(char **out, const char *format, ...) {
+    va_list args;
+    int failed;
+    va_start(args, format);
+    failed = lab_vsay(out, format, args);
+    va_end(args);
+    return failed;
+}
+
+const char *lab_or_none(const char *s) { return s ? s : ""; }

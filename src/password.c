@@ -102,6 +102,6 @@ void lab_password_show(lab_password *p, struct lab_app *app, const lab_status *s
             return;
         }
         set_waiting(p, 0);
-        lab_str(p->error, "text", s->error);
+        lab_str(p->error, "text", lab_or_none(s->error));
     }
 }

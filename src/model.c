@@ -31,7 +31,7 @@ static int is_version(const lab_model_view *v) { return !is_file(v) && strchr(v-
 static const lab_model *known(const lab_model_view *v) {
     const lab_status *s = v->app->status;
     const lab_model *m = s && s->connection == LAB_CONNECTION_CONNECTED ? s->model : NULL;
-    return m && v->name[0] && !strcmp(m->name, v->name) && !m->error[0] ? m : NULL;
+    return m && v->name[0] && !strcmp(m->name, v->name) && !m->error ? m : NULL;
 }
 
 /* its versions, for their table */
@@ -308,7 +308,7 @@ static const char *layer_name(void *user, size_t i) {
 static void layer_cell(void *user, size_t i, int what, char *out, size_t n) {
     const lab_layer *x = &known(user)->layers[i];
     if (what == LAYER_NUMBER) snprintf(out, n, "%d", (int)i);
-    else if (what == LAYER_TEXT) snprintf(out, n, "%s", x->description);
+    else if (what == LAYER_TEXT) snprintf(out, n, "%s", lab_or_none(x->description));
     else lab_format_count(x->params, out, n);
 }
 
@@ -595,7 +595,7 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
         show_details(v, m);
     }
     if (m && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!m) lab_changer_say(&v->changer, s->model->error, theme_of(v)->danger_text);
+    if (!m) lab_changer_say(&v->changer, lab_or_none(s->model->error), theme_of(v)->danger_text);
     v->is_refused = !m;
     lab_changer_allow(&v->changer);
 }

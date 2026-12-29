@@ -104,7 +104,7 @@ static int wrong(lab_startable *out, int part, const char *format, ...) {
     va_list args;
     out->part = part;
     va_start(args, format);
-    vsnprintf(out->error, sizeof out->error, format, args);
+    lab_vsay(&out->error, format, args); /* (whole) */
     va_end(args);
     return -1;
 }
@@ -366,11 +366,17 @@ static int check_numbers(reading *g) {
     a->inputs = calloc((size_t)(most > 0 ? most : 1), sizeof *a->inputs);
     if (!a->inputs) return wrong(g->out, LAB_PART_NONE, "Out of memory");
     while (*(p += strspn(p, SEPARATORS))) {
-        char one[64];
         size_t n = strcspn(p, SEPARATORS);
+        char *one = malloc(n + 1); /* (the whole word: a part of it may be another number) */
         double value;
-        snprintf(one, sizeof one, "%.*s", (int)(n < sizeof one ? n : sizeof one - 1), p);
-        if (read_number(one, &value)) return wrong(g->out, LAB_PART_GIVEN, "'%s' is not a number", one);
+        int is_number;
+        if (!one) return wrong(g->out, LAB_PART_NONE, "Out of memory");
+        memcpy(one, p, n);
+        one[n] = '\0';
+        is_number = !read_number(one, &value);
+        if (!is_number) wrong(g->out, LAB_PART_GIVEN, "'%s' is not a number", one);
+        free(one);
+        if (!is_number) return -1;
         if (count < most) a->inputs[count] = (float)value;
         count++;
         p += n;

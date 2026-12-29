@@ -7,6 +7,7 @@
 #include "change.h"
 #include "config.h"
 #include "status.h"
+#include "text.h"
 
 #include <nmzp.h>
 
@@ -27,7 +28,7 @@ typedef struct lab_server {
     lab_pace pace;     /* and its plan's stages before it */
     lab_pruned pruned; /* what the last LAB_CHANGE_PRUNE did, */
     char made[32];     /* which batch the last LAB_CHANGE_CREATE_BATCH made, */
-    char secret[64];   /* the token of the last LAB_CHANGE_CREATE_TOKEN, */
+    char secret[512];  /* the token of the last LAB_CHANGE_CREATE_TOKEN, */
     lab_released released; /* and what the last LAB_CHANGE_RELEASE did */
 } lab_server;
 
@@ -133,15 +134,16 @@ int lab_server_connect(lab_server *v, nmzp_error *e);
 int lab_server_can(lab_server *v, const char *capability, nmzp_error *e);
 /* the user's role in this project */
 int lab_server_role(lab_server *v, const char *project, char *role, size_t n, nmzp_error *e);
-/* Something has failed: 0 = the server is there, and `error` says what is wrong; -1 = the connection failed. */
-int lab_note_refusal(const lab_server *v, const nmzp_error *e, char *error, size_t n);
+/* Something has failed: 0 = the server is there, and *error says what is wrong, whole (what it had is freed); -1 = the
+ * connection failed, or there is no memory to say it. */
+int lab_note_refusal(const lab_server *v, const nmzp_error *e, char **error);
 /* all the jobs of a project (NULL: of all projects) into *out, the newest first, to free (also after a failure) */
 int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size_t *count, nmzp_error *e);
 /* the job object of one, to free; with_history: with its epochs, if the server can tell them */
 int lab_server_ask_job(lab_server *v, const char *id, int with_history, nmzp_val **out, nmzp_error *e);
 void lab_read_job(const nmzp_val *item, lab_job *j);
-/* the settings of a level; returns how many they are */
-size_t lab_read_settings(const nmzp_val *all, lab_setting out[LAB_MAX_SETTINGS]);
+/* the settings of a level, all of them, into *out (what it had is freed; to free); -1 = no memory */
+int lab_read_settings(const nmzp_val *all, lab_setting **out, size_t *count);
 /* How far a job is that works. *live has what was known at the last look, or nothing: it does not go back. With `pace`
  * (or NULL) the time that is left for its plan is told, too. */
 void lab_read_live(const nmzp_val *job, const lab_pace *pace, lab_live *live);
@@ -155,6 +157,8 @@ int lab_server_list(lab_server *v, const char *project, int is_model, lab_stored
 void lab_sort_models(lab_stored *all, size_t count);
 /* the string at key, or ""; the number, or `none` */
 void lab_get_text(const nmzp_val *map, const char *key, char *out, size_t n);
+/* the same whole, into *out (what it had is freed; NULL: there is none, or it is ""); -1 = no memory for it */
+int lab_take_text(const nmzp_val *map, const char *key, char **out);
 long long lab_get_int(const nmzp_val *map, const char *key, long long none);
 /* the number at key; NAN: there is none */
 double lab_get_number(const nmzp_val *map, const char *key);
@@ -167,5 +171,23 @@ int lab_no_memory(nmzp_error *e);
 void *lab_copy_of(const void *p, size_t bytes);
 /* the same of a text; 0 = no memory for it (one that is NULL is copied well) */
 int lab_copy_text(char **out, const char *text);
+/* What went wrong, whole, into *out (what it had is freed); -1 = no memory for it. */
+int lab_error_copy(const nmzp_error *e, char **out);
+
+/* facts, and the like: their texts are their own */
+/* one more at the end of *all; -1 = no memory (then it is not there) */
+#if defined(__GNUC__)
+__attribute__((format(printf, 4, 5)))
+#endif
+int lab_fact_add(lab_fact **all, size_t *count, const char *name, const char *format, ...);
+int lab_fact_vadd(lab_fact **all, size_t *count, const char *name, const char *format, va_list args);
+lab_fact *lab_facts_copy(const lab_fact *all, size_t count); /* NULL: no memory */
+void lab_facts_free(lab_fact *all, size_t count);
+lab_device *lab_devices_copy(const lab_device *all, size_t count);
+void lab_devices_free(lab_device *all, size_t count);
+lab_layer *lab_layers_copy(const lab_layer *all, size_t count);
+void lab_layers_free(lab_layer *all, size_t count);
+lab_rank *lab_ranks_copy(const lab_rank *all, size_t count);
+void lab_ranks_free(lab_rank *all, size_t count);
 
 #endif /* LAB_SERVER_H */

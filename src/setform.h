@@ -31,9 +31,9 @@ typedef struct lab_setform {
     const char *inherits;         /* what the checkbox says that inheriting is */
     lab_form_kind kind;           /* of its dialog, */
     char title[200];              /* with this title */
-    lab_set_choice all[LAB_MAX_SETTINGS]; /* what there was to choose from when it was opened */
-    const char *labels[LAB_MAX_SETTINGS + 1];
-    size_t count;
+    lab_set_choice *all;          /* what there was to choose from when it was opened: every one, */
+    const char **labels;          /* and their labels, NULL after the last */
+    size_t count, room;
     char chosen[32];              /* the key whose value the dialog shows */
 } lab_setform;
 
@@ -41,7 +41,7 @@ typedef struct lab_setform {
  * server's value holds". */
 void lab_setform_build(lab_setform *f, struct lab_app *app, nodis_node *panel, const char *button, lab_set_choice_fn choice,
                        lab_set_fn fn, void *user, const char *inherits, const nodis_theme *t);
-/* Free it if it is not in the tree now: before the window. */
+/* Free it, and the button if it is not in the tree now: before the window. */
 void lab_setform_free(lab_setform *f);
 /* Be there or not. */
 void lab_setform_show(lab_setform *f, int shown);

@@ -41,6 +41,7 @@ typedef struct correction {
 } correction;
 
 #define NOT_KEPT "cannot be kept in client.conf"
+#define NAME_63 "a-profile-name-of-sixty-three-bytes-which-the-layer-still-holds"
 
 static const sample samples[] = {
     {.what = "comments, the order and other keys stay",
@@ -132,6 +133,8 @@ static const sample samples[] = {
     {.what = "a name with a comment", .text = "[a]\nhost = h\n", .profile = "a", .name = "b #1",
      .error = "has a name, with no"},
     {.what = "no name", .text = "", .profile = "", .mode = "remote", .host = "h", .error = "has a name, with no"},
+    {.what = "a name of 63 bytes, the most that the layer holds", .text = "[a]\nhost = 127.0.0.1\nport = 1\n",
+     .profile = "a", .name = NAME_63, .want = "[" NAME_63 "]\nhost = 127.0.0.1\nport = 1\n", .says = "127.0.0.1:1"},
     {.what = "a name that is taken", .text = "[a]\nhost = h\n[b]\n", .profile = "a", .name = "b",
      .error = "there is a profile b already"},
     {.what = "a user", .text = "[a]\nhost = h\n", .profile = "a", .user = "a b", .error = "user is a name"},

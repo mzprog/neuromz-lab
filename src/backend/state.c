@@ -19,12 +19,13 @@ static void path_of(const char *conf, char *out, size_t n) {
 
 /* the last line of the profile that names a project counts */
 static void find_project(const char *path, const char *text, const char *profile, char *out, size_t n) {
-    lab_conffile f;
+    lab_conffile f = {0};
     char *s;
     lab_conf_begin(&f, path, text);
     while ((s = lab_conf_line(&f)) != NULL)
         if (!lab_conf_split(&f, s) && !strcmp(f.key, profile) && nmzp_name_valid(f.value))
             snprintf(out, n, "%s", f.value);
+    lab_conf_end(&f);
 }
 
 /* The text without the lines of both profiles, and then the line of `now` with the project, if it is not "". (A line
@@ -32,7 +33,7 @@ static void find_project(const char *path, const char *text, const char *profile
 static char *changed(const char *path, const char *text, const char *was, const char *now, const char *project) {
     size_t room = strlen(text) + strlen(now) + PROJECT_SIZE + 8, used = 0;
     char *out = SDL_malloc(room), *s;
-    lab_conffile f;
+    lab_conffile f = {0};
     if (!out) return NULL;
     lab_conf_begin(&f, path, text);
     while ((s = lab_conf_line(&f)) != NULL) {
@@ -40,6 +41,7 @@ static char *changed(const char *path, const char *text, const char *was, const 
         memcpy(out + used, text + f.at, f.next - f.at);
         used += f.next - f.at;
     }
+    lab_conf_end(&f);
     out[used] = '\0';
     if (*now && project[0])
         snprintf(out + used, room - used, "%s%s = %s\n", used && out[used - 1] != '\n' ? "\n" : "", now, project);

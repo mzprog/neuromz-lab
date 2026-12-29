@@ -37,6 +37,7 @@ int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...) {
 }
 
 void lab_conf_begin(lab_conffile *f, const char *path, const char *text) {
+    lab_conf_end(f); /* (what it read before) */
     memset(f, 0, sizeof *f);
     f->path = path;
     f->text = text;
@@ -50,11 +51,13 @@ static int next(lab_conffile *f) {
     f->next = f->read.next;
     f->number = f->read.number;
     memcpy(f->section, f->read.section, sizeof f->section);
-    f->line = f->read.line;
+    f->line = f->read.whole && f->next - f->at >= sizeof f->read.line ? f->read.whole : f->read.line; /* (the layer's) */
     f->key = f->read.key;
     f->value = f->read.value;
     return f->kind;
 }
+
+void lab_conf_end(lab_conffile *f) { nmzc_conf_line_free(&f->read); }
 
 char *lab_conf_line(lab_conffile *f) { return next(f) == NMZC_CONF_END ? NULL : f->read.trimmed; }
 

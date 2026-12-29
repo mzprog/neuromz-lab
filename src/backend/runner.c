@@ -111,14 +111,13 @@ static char *copy_text(const char *text) {
 }
 
 static void add_number(lab_result *out, const char *name, const char *format, ...) {
-    lab_number *more = realloc(out->numbers, (out->number_count + 1) * sizeof *more);
+    lab_number *more = realloc(out->numbers, (out->number_count + 1) * sizeof *more), x = {NULL, NULL};
     va_list args;
     if (!more) return; /* (the text has it, too) */
     out->numbers = more;
-    more += out->number_count++;
-    snprintf(more->name, sizeof more->name, "%s", name);
     va_start(args, format);
-    vsnprintf(more->value, sizeof more->value, format, args);
+    if (!lab_say(&x.name, "%s", name) && !lab_vsay(&x.value, format, args)) more[out->number_count++] = x; /* (whole) */
+    else free(x.name), free(x.value);
     va_end(args);
 }
 
@@ -188,8 +187,10 @@ static int take_confusion(const json *step, lab_result *out) {
     for (k = 0; k < classes; k++)
         for (i = 0; i < classes && i < rows->items[k]->count; i++)
             out->confusion[k * classes + i] = atoll(json_text(rows->items[k]->items[i]));
-    for (k = 0; out->class_names && k < classes; k++)
-        snprintf(out->class_names[k].name, sizeof out->class_names[k].name, "%s", json_text(names->items[k]));
+    for (k = 0; out->class_names && k < classes; k++) /* (whole) */
+        if (lab_say(&out->class_names[k].name, "%s", json_text(names->items[k])) ||
+            lab_say(&out->class_names[k].value, "%s", ""))
+            return -1; /* (lab_result_clear frees them) */
     return 0;
 }
 
@@ -202,27 +203,38 @@ static void take_outputs(const char *text, int is_one, lab_json *said, lab_resul
     lab_json_open(said, '[');
     for (line = text; *line; line += strcspn(line, "\n"), line += *line == '\n') {
         size_t n = strcspn(line, "\n");
-        char row[4000], *words[256], *at, number[24];
+        char *row = malloc(n + 1), **words = malloc((n / 2 + 1) * sizeof *words), *at, number[24];
         int count = 0, k, named;
+        if (!row || !words) { /* (the text has it, too) */
+            free(row);
+            free(words);
+            continue;
+        }
         if (!strncmp(line, "predicted class: ", 17) && is_open) {
             char *true_at;
-            snprintf(row, sizeof row, "%.*s", (int)(n - 17), line + 17);
+            snprintf(row, n + 1, "%.*s", (int)(n - 17), line + 17);
             true_at = strstr(row, "   true class: ");
             if (true_at) *true_at = '\0';
             lab_json_key(said, "Predicted class");
             lab_json_string(said, row);
-            if (is_one) add_number(out, "Predicted class", "%.50s", row);
+            if (is_one) add_number(out, "Predicted class", "%s", row);
             if (true_at) {
                 lab_json_key(said, "True class");
                 lab_json_string(said, true_at + 15);
-                if (is_one) add_number(out, "True class", "%.60s", true_at + 15);
+                if (is_one) add_number(out, "True class", "%s", true_at + 15);
             }
+            free(row);
+            free(words);
             continue;
         }
-        if (strncmp(line, "output:", 7)) continue;
+        if (strncmp(line, "output:", 7)) {
+            free(row);
+            free(words);
+            continue;
+        }
         if (is_open) lab_json_close(said, '}');
-        snprintf(row, sizeof row, "%.*s", (int)(n - 7), line + 7);
-        for (at = strtok(row, " "); at && count < 256; at = strtok(NULL, " ")) words[count++] = at;
+        snprintf(row, n + 1, "%.*s", (int)(n - 7), line + 7); /* (the whole line: a word of it is at least 2 bytes) */
+        for (at = strtok(row, " "); at; at = strtok(NULL, " ")) words[count++] = at;
         named = count > 1 && count % 2 == 0 && strtod(words[0], &at) == 0 && at == words[0];
         lab_json_open(said, '{');
         is_open = 1;
@@ -234,6 +246,8 @@ static void take_outputs(const char *text, int is_one, lab_json *said, lab_resul
             lab_json_number(said, value);
             if (is_one) add_number(out, name, "%s", value);
         }
+        free(row);
+        free(words);
     }
     if (is_open) lab_json_close(said, '}');
     lab_json_close(said, ']');
@@ -480,7 +494,7 @@ static int find_part(const lab_running *r, const lab_layer_ran *ran) {
     size_t i;
     if (!ran->reached || ran->code <= 0) return LAB_PART_NONE;
     for (i = 0; i < sizeof words / sizeof words[0]; i++)
-        if (strstr(ran->error, words[i][0]) && lab_run_option_part(r, words[i][1]) != LAB_PART_NONE)
+        if (strstr(lab_text_of(&ran->error), words[i][0]) && lab_run_option_part(r, words[i][1]) != LAB_PART_NONE)
             return lab_run_option_part(r, words[i][1]);
     return LAB_PART_NONE;
 }
@@ -488,7 +502,7 @@ static int find_part(const lab_running *r, const lab_layer_ran *ran) {
 /* ---------------------------------------------------------------- the run */
 
 int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig_atomic_t *stop, lab_run_fn fn,
-                   void *user, lab_result **out, int *part, char *err, size_t errn) {
+                   void *user, lab_result **out, int *part, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     lab_ask *a = calloc(1, sizeof *a);
     lab_startable checked;
@@ -501,12 +515,12 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
     *part = LAB_PART_NONE;
     *out = calloc(1, sizeof **out);
     if (!a || !*out) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
     } else if (lab_ask_read(a, r, &checked)) {
-        snprintf(err, errn, "%s", checked.error);
+        lab_say(err, "%s", checked.error);
         *part = checked.part;
     } else if ((words = lab_run_words(r, &count)) == NULL) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
     } else {
         x.r = r;
         x.stop = stop;
@@ -532,9 +546,9 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
         take_result(r, a, &ran, x.stopped || *stop, *out);
         if (failed && (x.stopped || *stop) && !ran.reached) failed = 0; /* (it was stopped before its end) */
         if (failed) {
-            snprintf(err, errn, "%s", ran.error);
+            lab_say(err, "%s", lab_text_of(&ran.error));
             *part = find_part(r, &ran);
-            if (*part == LAB_PART_NONE && strstr(ran.error, model) && r->base.is_local) *part = LAB_PART_MODEL;
+            if (*part == LAB_PART_NONE && strstr(lab_text_of(&ran.error), model) && r->base.is_local) *part = LAB_PART_MODEL;
         }
         lab_layer_ran_free(&ran);
     }

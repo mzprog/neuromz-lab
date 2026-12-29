@@ -26,13 +26,13 @@ typedef struct lab_subject {
 
     char chosen[130];    /* NAME or NAME@LABEL; "": the loaded one */
     char current[1024];  /* that one, or the path of the file: what is known is about it */
-    char profile[64], project[65];
+    char profile[LAB_MOST_PROFILE_NAME + 1], project[65];
     int is_local;
     lab_command datasets;    /* those of the project, */
     int knows_datasets;      /* if they are known */
     lab_traits traits;       /* the model's, */
     int knows_model;         /* if they are known, */
-    char refusal[1200];      /* or why the server does not tell them */
+    char *refusal;           /* or why the server does not tell them, whole; NULL: it does not refuse */
 } lab_subject;
 
 /* The way back goes into the page's head, and the fields into this row of them. */

@@ -44,7 +44,7 @@ static const char *text_of(const lab_train *p, const char *key) {
 
 /* Read the form: what it has, and the command that this is. */
 static void read_form(lab_train *p) {
-    char path[1024];
+    char path[1024]; /* (the path of a file of this computer) */
     size_t i;
     lab_command_free(&p->form.data);
     lab_command_free(&p->form.validation);
@@ -52,15 +52,17 @@ static void read_form(lab_train *p) {
     lab_sourcelist_read(&p->validation, &p->form.validation);
     for (i = 0; i < LAB_TRAIN_COUNT; i++) {
         lab_option_value *v = &p->form.options[i];
-        snprintf(v->text, sizeof v->text, "%s", lab_entry_text(&p->options[i]));
-        snprintf(v->more, sizeof v->more, "%s", lab_entry_more(&p->options[i]));
+        if (lab_option_value_set(v, lab_entry_text(&p->options[i]), lab_entry_more(&p->options[i])))
+            p->form.data.is_broken = 1; /* (no memory: it is said) */
     }
     if (!p->subject.is_local) return;
     /* (the program saves the model only when it is told where) */
     i = lab_train_find("-o");
     lab_subject_name(&p->subject, path, sizeof path);
-    if (p->form.options[i].text[0]) lab_platform_resolve(lab_entry_text(&p->options[i]), "", path, sizeof path);
-    snprintf(p->form.options[i].text, sizeof p->form.options[i].text, "%.990s", path);
+    if (lab_or_none(p->form.options[i].text)[0])
+        lab_platform_resolve(lab_entry_text(&p->options[i]), "", path, sizeof path);
+    if (lab_option_value_set(&p->form.options[i], path, lab_or_none(p->form.options[i].more)))
+        p->form.data.is_broken = 1;
 }
 
 /* the training as the form has it now, to free */
@@ -76,7 +78,7 @@ static int has_relative(const lab_train *p) {
         if (lab_subject_is_relative(&p->subject, p->form.data.args[i])) return 1;
     for (i = 0; i < p->form.validation.count; i++)
         if (lab_subject_is_relative(&p->subject, p->form.validation.args[i])) return 1;
-    return lab_subject_is_relative(&p->subject, p->form.options[lab_train_find("--normalize-from")].text);
+    return lab_subject_is_relative(&p->subject, lab_or_none(p->form.options[lab_train_find("--normalize-from")].text));
 }
 
 static void show_command(lab_train *p) {
@@ -169,7 +171,7 @@ static int find_conflict(const lab_train *p, int *part, char *why, size_t n) {
 static void refuse(lab_train *p, int part, const char *why) {
     p->checked.is_valid = 0;
     p->checked.part = part;
-    snprintf(p->checked.error, sizeof p->checked.error, "%s", why);
+    if (why != p->checked.error) lab_say(&p->checked.error, "%s", why);
     show_problem(p, part, why);
 }
 
@@ -198,16 +200,16 @@ static void describe(const lab_train *p, char *out, size_t n) {
 }
 
 static void say_problem(lab_train *p) {
-    const char *where = part_name(p, p->checked.part);
-    char text[1400], error[sizeof p->checked.error + 8];
-    snprintf(error, sizeof error, "%s", p->checked.error);
-    if (p->checked.part != LAB_PART_NONE && strlen(error) > SHORT_ERROR) {
-        size_t end = SHORT_ERROR;
+    const char *where = part_name(p, p->checked.part), *error = lab_or_none(p->checked.error);
+    size_t all = strlen(error), end = all;
+    char *text = NULL;
+    if (p->checked.part != LAB_PART_NONE && all > SHORT_ERROR) { /* (the field shows it whole) */
+        end = SHORT_ERROR;
         while (end && error[end] != ' ') end--;
-        snprintf(error + end, sizeof error - end, " …");
     }
-    snprintf(text, sizeof text, "%s%s%s", where, *where ? ": " : "", error);
-    say(p, text, theme_of(p)->danger_text);
+    lab_say(&text, "%s%s%.*s%s", where, *where ? ": " : "", (int)end, error, end < all ? " …" : "");
+    say(p, text ? text : "Out of memory", theme_of(p)->danger_text);
+    free(text);
 }
 
 /* what is known of the training, and whether it can be started now */
@@ -247,8 +249,13 @@ static void on_checked(const lab_startable *c, void *user) {
     int part;
     if (p->timer) return; /* it is another training again */
     p->is_checked = 1;
-    p->checked = *c;
-    if (!c->is_valid) refuse(p, c->part, c->error);
+    if (lab_startable_copy(&p->checked, c)) {
+        lab_startable_free(&p->checked);
+        p->checked = *c;
+        p->checked.error = NULL;
+        lab_say(&p->checked.error, "Out of memory");
+    }
+    if (!c->is_valid) refuse(p, c->part, lab_or_none(p->checked.error));
     else if (find_conflict(p, &part, why, sizeof why)) refuse(p, part, why);
     else if (!p->is_told) show_problem(p, LAB_PART_NONE, "");
     show_outcome(p);
@@ -262,9 +269,9 @@ static void check(nodis_window *win, uint64_t id, void *user) {
     (void)win, (void)id;
     p->timer = 0;
     lab_subject_name(&p->subject, model, sizeof model);
-    if (*model && p->subject.refusal[0]) {
+    if (*model && p->subject.refusal) {
         refused.part = LAB_PART_MODEL;
-        snprintf(refused.error, sizeof refused.error, "%s", p->subject.refusal);
+        refused.error = p->subject.refusal; /* (on_checked copies it) */
         on_checked(&refused, p);
         return;
     }
@@ -359,8 +366,8 @@ static void show_log(lab_train *p, const char *log) {
 static void show_run(lab_train *p, const lab_local_run *run) {
     lab_clear(p->live);
     if (p->is_training) lab_live_show(p->live, &run->live, theme_of(p));
-    show_log(p, run->log);
-    lab_place(p->here.body, p->log, p->result, run->log[0] != '\0');
+    show_log(p, lab_or_none(run->log));
+    lab_place(p->here.body, p->log, p->result, run->log && run->log[0] != '\0');
 }
 
 static void show_result(lab_train *p, const char *text, nodis_color color) {
@@ -374,7 +381,7 @@ static void on_trained(const char *error, int part, const lab_local_run *run, vo
     lab_train *p = user;
     p->is_training = 0;
     show_run(p, run);
-    show_result(p, error ? error : run->outcome, error ? theme_of(p)->danger_text : theme_of(p)->text);
+    show_result(p, error ? error : lab_or_none(run->outcome), error ? theme_of(p)->danger_text : theme_of(p)->text);
     lab_str(p->here.title, "text", error ? "The training on this computer failed" : "Trained on this computer");
     lab_color(p->here.title, "color", theme_of(p)->text);
     lab_detach(p->stop);
@@ -441,7 +448,7 @@ static void on_started(const char *error, int part, const lab_started *s, void *
         show_outcome(p);
         return;
     }
-    say(p, s->plan, theme_of(p)->success_text);
+    say(p, lab_or_none(s->plan), theme_of(p)->success_text);
     if (is_copy) {
         lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
         c.name = s->model;
@@ -454,7 +461,7 @@ static void on_started(const char *error, int part, const lab_started *s, void *
         lab_entry_set(entry_of(p, "--as"), "", ""); /* (the name is taken now) */
         change(p);
         p->is_told = 1;
-        say(p, s->plan, theme_of(p)->success_text);
+        say(p, lab_or_none(s->plan), theme_of(p)->success_text);
     }
     show_outcome(p);
     if (only_queues || p->app->pages.current != LAB_PAGE_TRAIN) return; /* (or the user is at something else) */
@@ -465,7 +472,7 @@ static void on_started(const char *error, int part, const lab_started *s, void *
         return;
     }
     lab_app_open_plan(p->app, &w);
-    lab_plan_view_tell(&p->app->jobs.plan, s->plan);
+    lab_plan_view_tell(&p->app->jobs.plan, lab_or_none(s->plan));
 }
 
 static void on_cancel(nodis_event *ev, void *user) {
@@ -648,6 +655,8 @@ void lab_train_free(lab_train *p) {
     size_t i;
     if (!p->app) return;
     lab_subject_free(&p->subject);
+    lab_startable_free(&p->checked);
+    lab_option_values_free(p->form.options, LAB_TRAIN_COUNT);
     lab_command_box_free(&p->command);
     for (i = 0; i < LAB_TRAIN_COUNT; i++) free_entry(&p->options[i]);
     lab_sourcelist_free(&p->data);

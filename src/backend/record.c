@@ -12,7 +12,6 @@
 
 #define COUNT(a) (sizeof(a) / sizeof(a)[0])
 #define VALUE_DEPTH 2 /* a value of a run in the list of them */
-#define MOST_NAMES 10000 /* that an image tries, when others are there */
 
 struct lab_record {
     SDL_AtomicInt uses;
@@ -298,26 +297,26 @@ static void write_table(lab_json *j, const char *table) {
     line_free(names, columns);
 }
 
-static void name_class(const lab_result *r, int k, char *out, size_t n) {
-    if (r->class_names) snprintf(out, n, "%s", r->class_names[k].name);
-    else snprintf(out, n, "%d", k + 1);
+/* its name, whole, or its number in *number */
+static const char *name_class(const lab_result *r, int k, char number[24]) {
+    if (r->class_names) return r->class_names[k].name;
+    snprintf(number, 24, "%d", k + 1);
+    return number;
 }
 
 /* how often a class was taken for which: a row for each class */
 static void write_classes(lab_json *j, const lab_result *r) {
-    char name[sizeof r->class_names->name], count[24];
+    char number[24], count[24];
     int row, column;
     lab_json_key(j, "Classes");
     lab_json_open(j, '[');
     for (row = 0; row < r->classes; row++) {
         lab_json_open(j, '{');
-        name_class(r, row, name, sizeof name);
         lab_json_key(j, "Class");
-        lab_json_string(j, name);
+        lab_json_string(j, name_class(r, row, number));
         for (column = 0; column < r->classes; column++) {
-            name_class(r, column, name, sizeof name);
             snprintf(count, sizeof count, "%lld", r->confusion[row * r->classes + column]);
-            lab_json_key(j, name);
+            lab_json_key(j, name_class(r, column, number));
             lab_json_number(j, count);
         }
         lab_json_close(j, '}');
@@ -404,7 +403,7 @@ static int is_same(const char *path, const lab_written *image) {
 
 /* Write it into the folder, under its own name, or with a number behind that when another file has it. Returns its
  * path, to free; NULL = err says why not. */
-static char *save_image(const lab_written *image, const char *folder, char *err, size_t n) {
+static char *save_image(const lab_written *image, const char *folder, char **err) {
     const char *name = strrchr(image->path, '/'), *ending;
     size_t length = strlen(folder), room;
     int number;
@@ -419,11 +418,11 @@ static char *save_image(const lab_written *image, const char *folder, char *err,
     room = length + strlen(name) + 24;
     path = malloc(room);
     if (!path) {
-        snprintf(err, n, "Out of memory");
+        lab_say(err, "Out of memory");
         return NULL;
     }
     if (length && strchr("/\\", folder[length - 1])) length--;
-    for (number = 1; number < MOST_NAMES; number++) {
+    for (number = 1; number > 0; number++) { /* (until a name is free, or a file cannot be written) */
         char more[16] = "";
         int is_there;
         if (number > 1) snprintf(more, sizeof more, "-%d", number);
@@ -433,7 +432,7 @@ static char *save_image(const lab_written *image, const char *folder, char *err,
         if (is_there > 0 || (is_there < 0 && SDL_SaveFile(path, image->bytes, image->size))) return path;
         if (is_there < 0) break;
     }
-    snprintf(err, n, "%s cannot be written: %s", path, lab_platform_why());
+    lab_say(err, "%s cannot be written: %s", path, lab_platform_why());
     free(path);
     return NULL;
 }
@@ -445,12 +444,12 @@ static void images_free(char **all, size_t count) {
 }
 
 /* their paths then, to free */
-static char **save_images(const lab_record *k, const char *folder, char *err, size_t n) {
+static char **save_images(const lab_record *k, const char *folder, char **err) {
     size_t i, count = k->result.file_count;
     char **all = calloc(count, sizeof *all);
-    if (!all) snprintf(err, n, "Out of memory");
+    if (!all) lab_say(err, "Out of memory");
     for (i = 0; all && i < count; i++) {
-        all[i] = save_image(&k->result.files[i], folder, err, n);
+        all[i] = save_image(&k->result.files[i], folder, err);
         if (all[i]) continue;
         images_free(all, count);
         return NULL;
@@ -460,7 +459,7 @@ static char **save_images(const lab_record *k, const char *folder, char *err, si
 
 /* ------------------------------------------------------------- all of them */
 
-int lab_export_run(const lab_export *x, char **text, char *err, size_t errn) {
+int lab_export_run(const lab_export *x, char **text, char **err) {
     lab_json j = {0};
     size_t i;
     int failed = 0;
@@ -471,7 +470,7 @@ int lab_export_run(const lab_export *x, char **text, char *err, size_t errn) {
         const lab_record *k = x->all[i];
         char **images = NULL;
         if (lab_record_has_images(k)) {
-            images = save_images(k, x->folder, err, errn);
+            images = save_images(k, lab_or_none(x->folder), err);
             failed = !images;
         }
         if (!failed) write_record(&j, k, images);
@@ -479,14 +478,14 @@ int lab_export_run(const lab_export *x, char **text, char *err, size_t errn) {
     }
     if (!x->text) lab_json_close(&j, ']');
     if (!failed && j.out.is_broken) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
         failed = 1;
     }
-    if (!failed && x->file[0]) {
+    if (!failed && x->file && x->file[0]) {
         lab_text_add(&j.out, "\n", 1);
         lab_platform_clear_why();
         failed = !SDL_SaveFile(x->file, j.out.s, j.out.n);
-        if (failed) snprintf(err, errn, "%s cannot be written: %s", x->file, lab_platform_why());
+        if (failed) lab_say(err, "%s cannot be written: %s", x->file, lab_platform_why());
     }
     if (failed) lab_text_free(&j.out);
     *text = j.out.s;
@@ -499,5 +498,7 @@ void lab_export_free(lab_export *x) {
     for (i = 0; i < x->count; i++) lab_record_free(x->all[i]);
     free(x->all);
     free(x->text);
+    free(x->folder);
+    free(x->file);
     free(x);
 }

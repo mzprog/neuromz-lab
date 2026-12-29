@@ -2,11 +2,14 @@
  * (nmzc_devices_get), with the preferences of the profile in a context of its own. */
 #include "devices.h"
 
+#include "server.h"
+
 #include "layer.h"
 
 #include <neuromz_client.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int lab_devices_init(void) { return 0; } /* (each context has its preferences: nothing is shared to guard) */
@@ -71,25 +74,29 @@ void lab_devices_describe(const lab_config *c, void (*say)(void *user, const cha
 
 void lab_devices_read(const lab_config *c, lab_status *s) {
     nmzc_devices d;
+    lab_device *all;
     size_t i;
     read_devices(c, &d);
-    s->device_count = 0;
+    if ((all = calloc(d.count + 1, sizeof *all)) == NULL) return; /* (without memory, those of before stay) */
     for (i = 0; i < d.count; i++) {
         const nmzc_device *x = &d.all[i];
-        lab_device *out = &s->devices[s->device_count++];
-        memset(out, 0, sizeof *out);
+        lab_device *out = &all[i];
         snprintf(out->name, sizeof out->name, "%s", x->name);
         out->ready = x->ready;
-        if (!x->ready) {
-            snprintf(out->reason, sizeof out->reason, "%s", x->note);
-            continue;
+        if (!lab_copy_text(&out->description, x->ready ? x->device : "") ||
+            !lab_copy_text(&out->reason, x->ready ? "" : x->note)) {
+            lab_devices_free(all, i + 1);
+            return;
         }
-        snprintf(out->description, sizeof out->description, "%s", x->device);
+        if (!x->ready) continue;
         out->total_mb = x->total_mb;
         out->free_mb = x->free_mb;
         if (x->cc_major)
             snprintf(out->compute_capability, sizeof out->compute_capability, "%d.%d", x->cc_major % 100,
                      x->cc_minor % 100);
     }
+    lab_devices_free(s->devices, s->device_count);
+    s->devices = all;
+    s->device_count = d.count;
     snprintf(s->default_device, sizeof s->default_device, "%s", d.chosen);
 }

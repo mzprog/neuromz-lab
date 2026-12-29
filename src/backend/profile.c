@@ -65,27 +65,31 @@ static int find_after(const edit *e, lab_conffile *f, const char *profile, const
 
 /* Give the value to every line of the key, or take the lines out for "". */
 static int set_lines(edit *e, const char *profile, const char *key, const char *value) {
-    lab_conffile f;
+    lab_conffile f = {0};
     size_t done = 0;
     int found;
     while ((found = find_after(e, &f, profile, key, done)) > 0) {
         if (*value) done++;
         if (*value ? replace(e, f.at + (size_t)(f.value - f.line), strlen(f.value), value)
-                   : replace(e, f.at, f.next - f.at, ""))
+                   : replace(e, f.at, f.next - f.at, "")) {
+            lab_conf_end(&f);
             return -1;
+        }
     }
+    lab_conf_end(&f);
     return found;
 }
 
 /* a new line at the end of the profile's section */
 static int add_line(edit *e, const char *profile, const char *key, const char *value) {
-    lab_conffile f;
+    lab_conffile f = {0};
     lab_conf_item item;
     size_t at = 0;
     char line[1100];
     lab_conf_begin(&f, e->path, e->text);
     while ((item = lab_conf_next(&f, e->m)) > 0)
         if (!strcmp(f.section, profile)) at = f.next;
+    lab_conf_end(&f);
     if (item) return -1;
     snprintf(line, sizeof line, "%s = %s", key, value);
     return insert_line(e, at, line);
@@ -183,26 +187,36 @@ static int take_changes(lab_config *c, const lab_profile_values *was, const lab_
 
 /* 1 = the text has a section of this name; 0; -1 */
 static int has_section(const edit *e, const char *profile) {
-    lab_conffile f;
-    return *profile ? find_after(e, &f, profile, NULL, 0) : 0;
+    lab_conffile f = {0};
+    int found = *profile ? find_after(e, &f, profile, NULL, 0) : 0;
+    lab_conf_end(&f);
+    return found;
 }
 
 /* the same name in `default`, if it is there */
 static int rename_default(edit *e, const char *was, const char *now) {
-    lab_conffile f;
+    lab_conffile f = {0};
     size_t n;
     int found;
     for (n = 0; (found = find_after(e, &f, "", "default", n)) > 0; n++)
-        if (!strcmp(f.value, was) && replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
+        if (!strcmp(f.value, was) && replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) {
+            found = -1;
+            break;
+        }
+    lab_conf_end(&f);
     return found;
 }
 
 /* another name for a section, in all its parts */
 static int rename_section(edit *e, const char *was, const char *now) {
-    lab_conffile f;
+    lab_conffile f = {0};
     int found;
     while ((found = find_after(e, &f, was, NULL, 0)) > 0)
-        if (replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) return -1;
+        if (replace(e, f.at + (size_t)(f.value - f.line), strlen(was), now)) {
+            found = -1;
+            break;
+        }
+    lab_conf_end(&f);
     return found;
 }
 
@@ -217,10 +231,11 @@ static int add_section(edit *e, const char *profile, int local) {
 
 /* 1 = it is the one that `default` names, by its last line; 0; -1 */
 static int is_default(const edit *e, const char *profile) {
-    lab_conffile f;
+    lab_conffile f = {0};
     int found, is = 0;
     lab_conf_begin(&f, e->path, e->text);
     while ((found = find(&f, "", "default", e->m)) > 0) is = !strcmp(f.value, profile);
+    lab_conf_end(&f);
     return found ? found : is;
 }
 
@@ -246,12 +261,16 @@ static size_t before_empty_lines(const char *text, size_t at) {
 
 /* Take a section out, in all its parts, with the empty lines above them. */
 static int remove_section(edit *e, const char *profile) {
-    lab_conffile f;
+    lab_conffile f = {0};
     int found;
     while ((found = find_after(e, &f, profile, NULL, 0)) > 0) {
         size_t at = before_empty_lines(e->text, f.at);
-        if (replace(e, at, end_of_section(&f) - at, "")) return -1;
+        if (replace(e, at, end_of_section(&f) - at, "")) {
+            found = -1;
+            break;
+        }
     }
+    lab_conf_end(&f);
     return found;
 }
 
@@ -358,7 +377,7 @@ static char *corrected(const char *path, const char *name, const lab_fault *faul
     lab_fault now = {0};
     lab_message then = {ignored, sizeof ignored, &now};
     lab_config c;
-    lab_conffile f;
+    lab_conffile f = {0};
     edit e;
     size_t n;
     if (!text) return NULL;
@@ -367,6 +386,7 @@ static char *corrected(const char *path, const char *name, const lab_fault *faul
     while (f.number < fault->line && lab_conf_line(&f)) {
     }
     n = lab_conf_length(&f);
+    lab_conf_end(&f); /* (f's numbers are kept) */
     if (f.number != fault->line || strlen(fault->text) != n || strncmp(e.text + f.at, fault->text, n)) {
         lab_fail(m, "client.conf has changed meanwhile: open this profile again");
     } else if (has_control_character(line)) {

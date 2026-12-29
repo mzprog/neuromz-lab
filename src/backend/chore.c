@@ -61,18 +61,22 @@ void lab_chore_model_name(const char *path, int is_import, char *out, size_t n) 
 __attribute__((format(printf, 2, 3)))
 #endif
 static void tell(lab_chored *out, const char *format, ...) {
-    char line[2600], *all;
+    char *line = NULL, *all;
     size_t used = out->text ? strlen(out->text) : 0, more;
     va_list args;
+    int failed;
     va_start(args, format);
-    vsnprintf(line, sizeof line, format, args);
+    failed = lab_vsay(&line, format, args); /* (whole: it may be what the command wrote) */
     va_end(args);
+    if (failed) return; /* (then it stays untold) */
     more = strlen(line);
     all = realloc(out->text, used + more + 2);
-    if (!all) return; /* (then it stays untold) */
-    if (used) all[used++] = '\n';
-    memcpy(all + used, line, more + 1);
-    out->text = all;
+    if (all) {
+        if (used) all[used++] = '\n';
+        memcpy(all + used, line, more + 1);
+        out->text = all;
+    }
+    free(line);
 }
 
 /* the line without " on server HOST:PORT", which Lab tells in its own words */
@@ -104,9 +108,8 @@ static void tell_output(lab_chored *out, const lab_layer_ran *r) {
 }
 
 /* the reason of the k-th file that was refused: the program's k-th "error: " line, without the server it names */
-static void refusal(const lab_layer_ran *r, size_t k, char *out, size_t n) {
+static void refusal(const lab_layer_ran *r, size_t k, lab_text *out) {
     const char *at = lab_text_of(&r->err), *line;
-    *out = '\0';
     for (line = at; *line; line += strcspn(line, "\n"), line += *line == '\n') {
         const char *why = line + 7, *server;
         size_t len = strcspn(line, "\n");
@@ -114,14 +117,14 @@ static void refusal(const lab_layer_ran *r, size_t k, char *out, size_t n) {
         server = strstr(why, "server ");
         if (server && server < line + len && (server = strstr(server, ": ")) != NULL && server < line + len)
             why = server + 2; /* ("error: server HOST:PORT: ...") */
-        snprintf(out, n, "%.*s", (int)(line + len - why), why);
+        lab_text_add(out, why, (size_t)(line + len - why)); /* (whole, as the server wrote it) */
         return;
     }
 }
 
 /* each file that was sent, as Lab says it: "day1.csv is the dataset day1-csv-..."; when one was refused, why each was
  * and how many are there, in err (0: all are) */
-static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char *err, size_t errn) {
+static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char **err) {
     const json *all = json_get(r->step, "datasets");
     lab_chored good = {0}, bad = {0};
     size_t i, sent = 0, refused = 0;
@@ -133,9 +136,10 @@ static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char *err, siz
             tell(&good, "%s is the dataset %s", file, out->name);
             sent++;
         } else {
-            char why[1200];
-            refusal(r, refused++, why, sizeof why);
-            tell(&bad, "%s: %s", file, why[0] ? why : r->error);
+            lab_text why = {0};
+            refusal(r, refused++, &why);
+            tell(&bad, "%s: %s", file, why.n ? lab_text_of(&why) : lab_text_of(&r->error));
+            lab_text_free(&why);
         }
     }
     if (!refused) {
@@ -145,31 +149,29 @@ static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char *err, siz
     free(good.text); /* (what went wrong is told) */
     if (all->count > 1) {
         out->text = bad.text;
-        snprintf(err, errn, "%d of %d files are uploaded", (int)sent, (int)all->count);
+        lab_say(err, "%d of %d files are uploaded", (int)sent, (int)all->count);
     } else {
         free(bad.text);
-        snprintf(err, errn, "%s", r->error);
+        lab_say(err, "%s", lab_text_of(&r->error));
     }
     return -1;
 }
 
 /* ----------------------------------------------------------- the commands */
 
-#define MOST_WORDS 40
+#define OWN_WORDS 12 /* the most that a chore has besides its files: "pack FILE --out PATH --header ..." is 10 */
 
 typedef struct words {
-    const char *at[MOST_WORDS];
+    const char **at; /* room for the files and OWN_WORDS more */
     int n;
 } words;
 
-static void add(words *w, const char *word) {
-    if (w->n < MOST_WORDS) w->at[w->n++] = word;
-}
+static void add(words *w, const char *word) { w->at[w->n++] = word; }
 
 /* (a file in the way is refused before the work: the command would take its place) */
-static int is_in_the_way(const lab_chore *x, char *err, size_t errn) {
+static int is_in_the_way(const lab_chore *x, char **err) {
     if (x->overwrite || !SDL_GetPathInfo(x->path, NULL)) return 0;
-    snprintf(err, errn, "%s is there already", x->path);
+    lab_say(err, "%s is there already", x->path);
     return 1;
 }
 
@@ -200,8 +202,7 @@ static void hash_of(const char *path, char out[65]) {
 
 /* `load FILE` replaces a model of that name: unless that is wanted, it is refused when there is one, but not when it
  * holds this file already (the program keeps it as it is) */
-static int is_taken(const lab_login *l, const char *project, const char *name, const char *path, char *err,
-                    size_t errn) {
+static int is_taken(const lab_login *l, const char *project, const char *name, const char *path, char **err) {
     static const char *const list[] = {"models", "list"};
     lab_layer_ran r;
     const json *all;
@@ -209,7 +210,7 @@ static int is_taken(const lab_login *l, const char *project, const char *name, c
     size_t i;
     int taken = 0;
     if (lab_layer_run_words(l, project, "", 2, list, NULL, &r)) {
-        snprintf(err, errn, "%s", r.error);
+        lab_say(err, "%s", lab_text_of(&r.error));
         lab_layer_ran_free(&r);
         return 1;
     }
@@ -222,28 +223,28 @@ static int is_taken(const lab_login *l, const char *project, const char *name, c
         if (!taken) break; /* (the same file) */
     }
     lab_layer_ran_free(&r);
-    if (taken) snprintf(err, errn, "There is a model %s already", name);
+    if (taken) lab_say(err, "There is a model %s already", name);
     return taken;
 }
 
-static int words_for(const lab_chore *x, words *w, char *err, size_t errn) {
+static int words_for(const lab_chore *x, words *w, char **err) {
     size_t i;
     switch (x->kind) {
     case LAB_CHORE_DATASETS:
         add(w, "datasets"), add(w, "upload");
-        for (i = 0; i < x->files.count && i < MOST_WORDS - 8; i++) add(w, x->files.args[i]);
+        for (i = 0; i < x->files.count; i++) add(w, x->files.args[i]); /* (every one) */
         if (x->format[0]) add(w, "--format"), add(w, x->format);
         if (x->with_images) add(w, "--images");
         return 0;
     case LAB_CHORE_MODEL: add(w, "load"), add(w, x->files.args[0]); return 0;
     case LAB_CHORE_IMPORT:
-        if (x->is_local && is_in_the_way(x, err, errn)) return -1;
+        if (x->is_local && is_in_the_way(x, err)) return -1;
         add(w, "import"), add(w, x->files.args[0]);
         if (!x->is_local && x->name[0]) add(w, "--name"), add(w, x->name);
         if (!x->is_local && x->overwrite) add(w, "--overwrite");
         return 0;
     case LAB_CHORE_PACK:
-        if (is_in_the_way(x, err, errn)) return -1;
+        if (is_in_the_way(x, err)) return -1;
         add(w, "pack"), add(w, x->files.args[0]), add(w, "--out"), add(w, x->path);
         if (x->header >= 0) add(w, x->header ? "--header" : "--no-header");
         if (x->delimiter[0]) add(w, "--delimiter"), add(w, x->delimiter);
@@ -253,8 +254,7 @@ static int words_for(const lab_chore *x, words *w, char *err, size_t errn) {
     return 0;
 }
 
-int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls *calls, lab_chored *out, char *err,
-                  size_t errn) {
+int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls *calls, lab_chored *out, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     const char *project = x->project[0] ? x->project : c->project;
     lab_layer_ran r;
@@ -263,21 +263,33 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
     int failed;
     memset(out, 0, sizeof *out);
     if (!x->files.count) {
-        snprintf(err, errn, "There is no file");
+        lab_say(err, "There is no file");
         return -1;
     }
-    if (words_for(x, &w, err, errn)) return -1;
+    w.at = calloc(x->files.count + OWN_WORDS, sizeof *w.at);
+    if (!w.at) {
+        lab_say(err, "Out of memory");
+        return -1;
+    }
+    if (words_for(x, &w, err)) {
+        free(w.at);
+        return -1;
+    }
     if (x->kind == LAB_CHORE_MODEL || (x->kind == LAB_CHORE_IMPORT && !x->is_local)) { /* (Lab says so itself) */
         if (x->kind == LAB_CHORE_IMPORT && x->name[0]) snprintf(name, sizeof name, "%s", x->name);
         else lab_chore_model_name(x->files.args[0], x->kind == LAB_CHORE_IMPORT, name, sizeof name);
-        if (!x->overwrite && name[0] && is_taken(&l, project, name, x->files.args[0], err, errn)) return -1;
+        if (!x->overwrite && name[0] && is_taken(&l, project, name, x->files.args[0], err)) {
+            free(w.at);
+            return -1;
+        }
     }
     if (x->kind == LAB_CHORE_PACK || (x->kind == LAB_CHORE_IMPORT && x->is_local))
         failed = lab_layer_run_saving(&l, "", "", x->kind == LAB_CHORE_IMPORT ? x->path : NULL, w.n, w.at, calls, &r);
     else failed = lab_layer_run_words(&l, project, "", w.n, w.at, calls, &r);
+    free(w.at);
     if (x->kind == LAB_CHORE_DATASETS && json_get(r.step, "datasets")) {
-        const int refused = tell_datasets(&r, out, err, errn);
-        if (failed && !refused) snprintf(err, errn, "%s", r.error); /* (before a file was tried) */
+        const int refused = tell_datasets(&r, out, err);
+        if (failed && !refused) lab_say(err, "%s", lab_text_of(&r.error)); /* (before a file was tried) */
         failed = failed || refused;
         lab_layer_ran_free(&r);
         return failed ? -1 : 0;
@@ -293,7 +305,7 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
     } else {
         tell_output(out, &r);
     }
-    if (failed) snprintf(err, errn, "%s", r.error);
+    if (failed) lab_say(err, "%s", lab_text_of(&r.error));
     lab_layer_ran_free(&r);
     return failed ? -1 : 0;
 }

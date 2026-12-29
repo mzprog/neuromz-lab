@@ -24,7 +24,7 @@ static const lab_details *known(void *page) {
     lab_models_page *p = page;
     const lab_status *s = p->app->status;
     const lab_models *m = s && s->connection == LAB_CONNECTION_CONNECTED ? s->models : NULL;
-    if (!m || m->error[0]) return NULL;
+    if (!m || m->error) return NULL;
     snprintf(p->list.name, sizeof p->list.name, "%s", m->project);
     snprintf(p->list.role, sizeof p->list.role, "%s", s->role);
     p->list.models = m->all;
@@ -195,13 +195,12 @@ void lab_models_page_free(lab_models_page *p) {
 /* ---------------------------------------------------------------- showing */
 
 static void show_list(lab_models_page *p, const lab_status *s) {
-    char text[1300];
+    char text[200];
     if (!s->models) return;
-    if (s->models->error[0]) snprintf(text, sizeof text, "%s", s->models->error);
-    else snprintf(text, sizeof text, "The models of the project %s", s->models->project);
+    snprintf(text, sizeof text, "The models of the project %s", s->models->project);
     show_loading(p, 0);
-    lab_str(p->about, "text", text);
-    lab_place(p->content, p->known, NULL, !s->models->error[0]);
+    lab_str(p->about, "text", s->models->error ? s->models->error : text); /* (the server's words, whole) */
+    lab_place(p->content, p->known, NULL, !s->models->error);
     lab_items_show(&p->items);
 }
 

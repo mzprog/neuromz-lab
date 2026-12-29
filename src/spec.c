@@ -1,6 +1,8 @@
 /* spec.c — a new model as the user writes it, and the command that says the same. */
 #include "spec.h"
 
+#include "backend/text.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -441,18 +443,52 @@ static void add_input(const lab_spec *s, lab_command *c, int *layers) {
     *layers = (int)(b->layers[LAB_LAYERS_IMAGE].count + b->layers[LAB_LAYERS_TEXT].count);
 }
 
-void lab_option_write(const lab_field *f, const lab_option_value *v, char *out, size_t n) {
-    write_value(f, v->text, v->more, out, n);
+char *lab_option_written(const lab_field *f, const lab_option_value *v) {
+    const char *text = lab_or_none(v->text), *more = lab_or_none(v->more);
+    size_t n = strlen(text) + strlen(more) + 64; /* (a choice's written part is short) */
+    const lab_choice *c = f->choices;
+    char *out;
+    while (c && c->value && strcmp(c->value, text)) c++;
+    if (c && c->value && c->more) n += strlen(c->written);
+    out = malloc(n);
+    if (out) write_value(f, text, more, out, n);
+    return out;
+}
+
+int lab_option_value_set(lab_option_value *v, const char *text, const char *more) {
+    char *t = NULL, *m = NULL;
+    if (lab_say(&t, "%s", text) || lab_say(&m, "%s", more)) {
+        free(t);
+        free(m);
+        return -1;
+    }
+    free(v->text);
+    free(v->more);
+    v->text = t;
+    v->more = m;
+    return 0;
+}
+
+void lab_option_values_free(lab_option_value *all, size_t count) {
+    size_t i;
+    for (i = 0; i < count; i++) {
+        free(all[i].text);
+        free(all[i].more);
+        all[i].text = all[i].more = NULL;
+    }
 }
 
 static void add_option(lab_command *c, size_t option, const lab_option_value *v) {
     const lab_field *f = &lab_options[option];
     int part = LAB_PART_OPTION + (int)option;
-    char value[1100];
-    lab_option_write(f, v, value, sizeof value);
-    if (!value[0]) return;
-    if (f->key[0]) lab_command_add(c, f->key, part);
-    if (f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
+    char *value = lab_option_written(f, v);
+    if (!value) {
+        c->is_broken = 1;
+        return;
+    }
+    if (value[0] && f->key[0]) lab_command_add(c, f->key, part);
+    if (value[0] && f->type != LAB_FIELD_FLAG) lab_command_add(c, value, part);
+    free(value);
 }
 
 void lab_spec_command(const lab_spec *s, lab_command *c) {
@@ -674,6 +710,17 @@ static void find_output(reading *r) {
     if (read_layer(word, LAB_MODEL_IMAGE, 0, &x)) l->all[l->count - 1] = x;
 }
 
+/* An option's value, whole, into *v; 0: it is not this field's (or there is no memory) */
+static int read_option(const lab_field *f, const char *piece, lab_option_value *v) {
+    size_t n = strlen(piece) + 2;
+    char *text = calloc(1, n), *more = calloc(1, n);
+    int found = text && more && read_value(f, piece, text, n, more, n);
+    if (found) found = !lab_option_value_set(v, text, more);
+    free(text);
+    free(more);
+    return found;
+}
+
 /* the option at c->args[*i], and its value */
 static int take_option(reading *r, const lab_command *c, size_t *i) {
     size_t k;
@@ -684,12 +731,11 @@ static int take_option(reading *r, const lab_command *c, size_t *i) {
         lab_field alone = *f;
         alone.key = "";
         if (f->type == LAB_FIELD_FLAG || !f->key[0]) {
-            if (read_value(f, c->args[*i], v->text, sizeof v->text, v->more, sizeof v->more)) return 1;
+            if (read_option(f, c->args[*i], v)) return 1;
             continue;
         }
         if (strcmp(c->args[*i], f->key)) continue;
-        return ++*i < c->count &&
-               read_value(&alone, c->args[*i], v->text, sizeof v->text, v->more, sizeof v->more);
+        return ++*i < c->count && read_option(&alone, c->args[*i], v);
     }
     return 0;
 }
@@ -734,11 +780,13 @@ int lab_spec_read(lab_spec *s, const lab_command *c, char *why, size_t n) {
     find_output(&r);
     if (failed) {
         free_body(r.body);
+        lab_option_values_free(to->options, LAB_OPTION_COUNT);
     } else {
         free_body(&s->bodies[to->kind]);
         s->kind = to->kind;
         s->bodies[to->kind] = *r.body;
-        memcpy(s->options, to->options, sizeof s->options);
+        lab_option_values_free(s->options, LAB_OPTION_COUNT);
+        memcpy(s->options, to->options, sizeof s->options); /* (they are its own now) */
     }
     free(to);
     return failed ? -1 : 0;
@@ -761,6 +809,7 @@ int lab_spec_init(lab_spec *s) {
 void lab_spec_free(lab_spec *s) {
     int i;
     for (i = 0; i < LAB_MODEL_KIND_COUNT; i++) free_body(&s->bodies[i]);
+    lab_option_values_free(s->options, LAB_OPTION_COUNT);
 }
 
 /* ------------------------------------------------------------ what is empty */
@@ -795,8 +844,8 @@ static int layer_problem(const lab_spec_layers *l, size_t i, char *why, size_t n
 static int option_problem(const lab_spec *s, size_t option, char *why, size_t n) {
     const lab_option_value *v = &s->options[option];
     const lab_choice *c = lab_options[option].choices;
-    while (c && c->value && strcmp(c->value, v->text)) c++;
-    if (!c || !c->value || !c->more || c->written[0] || v->more[0]) return 0;
+    while (c && c->value && strcmp(c->value, lab_or_none(v->text))) c++;
+    if (!c || !c->value || !c->more || c->written[0] || lab_or_none(v->more)[0]) return 0;
     snprintf(why, n, "%s: say which outputs have which loss", lab_options[option].label);
     return -1;
 }

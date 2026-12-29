@@ -53,6 +53,7 @@ void lab_sort_models(lab_stored *all, size_t count) {
 
 void lab_models_free(lab_models *m) {
     if (!m) return;
+    free(m->error);
     free(m->all);
     free(m);
 }
@@ -61,8 +62,8 @@ lab_models *lab_models_copy(const lab_models *m) {
     lab_models *c = lab_copy_of(m, sizeof *m);
     if (!c) return NULL;
     c->all = lab_copy_of(m->all, m->count * sizeof *m->all);
-    if (c->all) return c;
-    free(c);
+    if (lab_copy_text(&c->error, m->error) && c->all) return c;
+    lab_models_free(c);
     return NULL;
 }
 
@@ -73,7 +74,7 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
     snprintf(m->project, sizeof m->project, "%s", project);
     if (lab_server_list(v, project, 1, &m->all, &m->count, e)) {
         m->count = 0;
-        if (lab_note_refusal(v, e, m->error, sizeof m->error)) {
+        if (lab_note_refusal(v, e, &m->error)) {
             lab_models_free(m);
             return -1;
         }
@@ -86,10 +87,13 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
 
 void lab_model_free(lab_model *m) {
     if (!m) return;
+    free(m->error);
+    free(m->told);
+    free(m->structure_path);
     free(m->structure);
-    free(m->facts);
-    free(m->layers);
-    free(m->settings);
+    lab_facts_free(m->facts, m->fact_count);
+    lab_layers_free(m->layers, m->layer_count);
+    lab_facts_free(m->settings, m->setting_count);
     free(m->versions);
     free(m->jobs);
     free(m);
@@ -97,14 +101,22 @@ void lab_model_free(lab_model *m) {
 
 lab_model *lab_model_copy(const lab_model *m) {
     lab_model *c = lab_copy_of(m, sizeof *m);
+    int texts;
     if (!c) return NULL;
-    c->facts = lab_copy_of(m->facts, m->fact_count * sizeof *m->facts);
-    c->layers = lab_copy_of(m->layers, m->layer_count * sizeof *m->layers);
-    c->settings = lab_copy_of(m->settings, m->setting_count * sizeof *m->settings);
+    c->facts = lab_facts_copy(m->facts, m->fact_count);
+    c->layers = lab_layers_copy(m->layers, m->layer_count);
+    c->settings = lab_facts_copy(m->settings, m->setting_count);
+    if (!c->facts) c->fact_count = 0;
+    if (!c->layers) c->layer_count = 0;
+    if (!c->settings) c->setting_count = 0;
     c->versions = lab_copy_of(m->versions, m->version_count * sizeof *m->versions);
     c->jobs = lab_copy_of(m->jobs, m->job_count * sizeof *m->jobs);
     c->structure = m->structure ? lab_copy_of(m->structure, m->structure_size) : NULL;
-    if (c->facts && c->layers && c->settings && c->versions && c->jobs && !c->structure == !m->structure) return c;
+    texts = lab_copy_text(&c->error, m->error);
+    texts = lab_copy_text(&c->told, m->told) && texts;
+    texts = lab_copy_text(&c->structure_path, m->structure_path) && texts;
+    if (texts && c->facts && c->layers && c->settings && c->versions && c->jobs && !c->structure == !m->structure)
+        return c;
     lab_model_free(c);
     return NULL;
 }
@@ -114,7 +126,7 @@ static int read_structure(lab_server *v, lab_model *m, nmzp_error *e) {
     lab_request r;
     nmzp_val *head = NULL;
     nmzp_buf data;
-    char why[600];
+    char *why = NULL;
     int failed;
     if (lab_server_can(v, "model-structure", e)) return -1;
     lab_request_begin(&r, "models.download", v->project);
@@ -123,7 +135,8 @@ static int read_structure(lab_server *v, lab_model *m, nmzp_error *e) {
     nmzp_buf_init(&data);
     failed = lab_request_download(v, &r, &head, nmzp_write_to_buf, &data, e);
     nmzp_val_free(head);
-    if (!failed && lab_structure_read(data.data, data.len, m, why, sizeof why)) failed = lab_refuse(e, why);
+    if (!failed && lab_structure_read(data.data, data.len, m, &why)) failed = lab_refuse(e, lab_or_none(why));
+    free(why);
     if (!failed && v->keep_structure) { /* (the model's for a dialog: it keeps it) */
         m->structure = data.data;
         m->structure_size = data.len;
@@ -135,14 +148,14 @@ static int read_structure(lab_server *v, lab_model *m, nmzp_error *e) {
 
 /* what `before` has of it; 0 = no memory */
 static int take_structure(lab_model *m, const lab_model *before) {
-    m->facts = lab_copy_of(before->facts, before->fact_count * sizeof *before->facts);
-    m->layers = lab_copy_of(before->layers, before->layer_count * sizeof *before->layers);
-    m->settings = lab_copy_of(before->settings, before->setting_count * sizeof *before->settings);
+    m->facts = lab_facts_copy(before->facts, before->fact_count);
+    m->layers = lab_layers_copy(before->layers, before->layer_count);
+    m->settings = lab_facts_copy(before->settings, before->setting_count);
+    if (m->facts) m->fact_count = before->fact_count;
+    if (m->layers) m->layer_count = before->layer_count;
+    if (m->settings) m->setting_count = before->setting_count;
     if (!m->facts || !m->layers || !m->settings) return 0;
     m->traits = before->traits;
-    m->fact_count = before->fact_count;
-    m->layer_count = before->layer_count;
-    m->setting_count = before->setting_count;
     return 1;
 }
 
@@ -151,23 +164,22 @@ static int take_structure(lab_model *m, const lab_model *before) {
 static int read_summary(lab_server *v, lab_model *m, nmzp_error *e) {
     lab_request r;
     nmzp_val *a;
-    char loss[40], norm[40], config[600];
+    int failed;
     lab_request_begin(&r, "models.describe", v->project);
     nmzp_mw_kstr(&r.w, "name", m->name);
     if (lab_request_send(v, &r, &a, e)) return -1;
-    lab_get_text(a, "loss", loss, sizeof loss);
-    lab_get_text(a, "normalization", norm, sizeof norm);
-    lab_get_text(nmzp_get(a, "config"), "summary", config, sizeof config);
-    snprintf(m->told, sizeof m->told, "%s, %s, %s", loss, norm, config);
+    failed = lab_say(&m->told, "%s, %s, %s", lab_or_none(nmzp_get_str(a, "loss")),
+                     lab_or_none(nmzp_get_str(a, "normalization")),
+                     lab_or_none(nmzp_get_str(nmzp_get(a, "config"), "summary")));
     nmzp_val_free(a);
-    return 0;
+    return failed ? lab_no_memory(e) : 0;
 }
 
 /* Take the structure of `before`, if it has it, and read it if not. A server needs its whole file to say it: it is not
  * asked for with each check. */
 static int find_structure(lab_server *v, lab_model *m, const lab_model *before, nmzp_error *e) {
     if (read_summary(v, m, e)) return -1;
-    if (!before || before->error[0] || strcmp(before->name, m->name) || strcmp(before->told, m->told) ||
+    if (!before || before->error || !before->told || strcmp(before->name, m->name) || strcmp(before->told, m->told) ||
         before->about.version != m->about.version || before->about.changed != m->about.changed ||
         before->about.size != m->about.size)
         return read_structure(v, m, e);
@@ -247,14 +259,17 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
     if (!m) return lab_no_memory(e);
     snprintf(m->name, sizeof m->name, "%s", name);
     if (!find_in_list(all, m)) {
-        if (all->error[0]) snprintf(m->error, sizeof m->error, "%s", all->error);
-        else snprintf(m->error, sizeof m->error, "The project %s has no model named %s", all->project, name);
+        if (all->error ? lab_say(&m->error, "%s", all->error)
+                       : lab_say(&m->error, "The project %s has no model named %s", all->project, name)) {
+            lab_model_free(m);
+            return lab_no_memory(e);
+        }
         *out = m;
         return 0;
     }
     if (!m->versions) failed = lab_no_memory(e);
     else failed = find_structure(v, m, before, e) || read_jobs(v, m, before, e);
-    if (failed) failed = lab_note_refusal(v, e, m->error, sizeof m->error);
+    if (failed) failed = lab_note_refusal(v, e, &m->error);
     if (failed) lab_model_free(m);
     else *out = m;
     return failed ? -1 : 0;
@@ -263,15 +278,7 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
 /* --------------------------------------------------- a file of this computer */
 
 /* where it is, after what it is; 0 = no memory */
-static int add_path(lab_model *m, const char *path) {
-    lab_fact *all = realloc(m->facts, (m->fact_count + 1) * sizeof *all);
-    if (!all) return 0;
-    m->facts = all;
-    all += m->fact_count++;
-    snprintf(all->name, sizeof all->name, "File");
-    snprintf(all->value, sizeof all->value, "%s", path);
-    return 1;
-}
+static int add_path(lab_model *m, const char *path) { return !lab_fact_add(&m->facts, &m->fact_count, "File", "%s", path); }
 
 lab_model *lab_model_of_file(const char *path, const char *name) {
     lab_model *m = calloc(1, sizeof *m);
@@ -282,10 +289,15 @@ lab_model *lab_model_of_file(const char *path, const char *name) {
     snprintf(m->about.name, sizeof m->about.name, "%s", name);
     m->about.loss = m->about.val = NAN;
     if (!SDL_GetPathInfo(path, &info)) {
-        snprintf(m->error, sizeof m->error, "There is no file %s", path);
-        return m;
+        if (!lab_say(&m->error, "There is no file %s", path)) return m;
+        lab_model_free(m);
+        return NULL;
     }
-    if (lab_structure_read_file(path, m, m->error, sizeof m->error)) return m;
+    if (lab_structure_read_file(path, m, &m->error)) {
+        if (m->error) return m;
+        lab_model_free(m);
+        return NULL;
+    }
     m->about.size = (long long)info.size;
     m->about.changed = (long long)(info.modify_time / SDL_NS_PER_SECOND);
     m->about.created = (long long)(info.create_time / SDL_NS_PER_SECOND);

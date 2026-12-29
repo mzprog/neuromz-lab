@@ -153,7 +153,7 @@ static int file_words(const lab_change *c, words *w, const char **model, const c
     *save = NULL;
     if (c->kind == LAB_CHANGE_COPY && c->number) { /* (a copy without the optimizer's state) */
         if (!c->flag && SDL_GetPathInfo(new_path, NULL)) {
-            snprintf(out->error, sizeof out->error, "%.1100s exists (--overwrite replaces it)", new_path);
+            lab_say(&out->error, "%s exists (--overwrite replaces it)", new_path);
             return -1;
         }
         *model = path, add(w, "save"), add(w, new_path), add(w, "--no-optimizer");
@@ -219,11 +219,12 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
     if (!failed && c->kind == LAB_CHANGE_CANCEL && !strcmp(lab_layer_text(&r, "cancelled"), "0")) {
         /* it had ended: the program says so ("Job j1 has already succeeded") and counts it as not cancelled */
         const char *said = lab_text_of(&r.out);
-        snprintf(r.error, sizeof r.error, "%.*s", (int)strcspn(said, "\n"), said);
+        r.error.n = 0;
+        lab_text_add(&r.error, said, strcspn(said, "\n"));
         failed = -1;
     }
     if (!failed) take_result(c, &r, out);
-    else snprintf(out->error, sizeof out->error, "%s", r.error);
+    else lab_say(&out->error, "%s", lab_text_of(&r.error));
     out->reached = r.reached;
     lab_layer_ran_free(&r);
     return failed ? -1 : 0;

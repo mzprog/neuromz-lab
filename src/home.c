@@ -57,7 +57,7 @@ static void fill_devices(lab_home *h, nodis_node *body, const lab_status *s) {
         lab_spacer(top);
         state = lab_label(top, d->ready ? "ready" : "not usable");
         lab_color(state, "color", d->ready ? t->success_text : t->text_muted);
-        lab_paragraph(device, d->ready ? d->description : d->reason, t->text_muted);
+        lab_paragraph(device, d->ready ? d->description : d->reason, t->text_muted); /* (never NULL) */
         if (!d->ready || d->total_mb <= 0) continue;
         if (d->free_mb >= 0) snprintf(text, sizeof text, "%.0f MiB, %.0f MiB free", d->total_mb, d->free_mb);
         else snprintf(text, sizeof text, "%.0f MiB", d->total_mb);
@@ -301,7 +301,7 @@ static void show_not_connected(lab_home *h, const lab_status *s) {
     lab_clear(h->problem);
     lab_connection_problem(s, text, sizeof text);
     lab_wrap(lab_heading(h->problem, text, h->theme->font_large));
-    lab_paragraph(h->problem, s->error, h->theme->text);
+    lab_paragraph(h->problem, lab_or_none(s->error), h->theme->text);
     if (!seconds) text[0] = '\0'; /* only when asked */
     else if (seconds < 120) snprintf(text, sizeof text, "Trying again every %llu s", seconds);
     else snprintf(text, sizeof text, "Trying again every %llu min", (seconds + 59) / 60);

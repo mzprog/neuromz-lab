@@ -23,12 +23,12 @@ typedef struct lab_export {
     lab_record **all;
     size_t count;
     char *text;      /* written as it is, in place of the records, if not NULL (malloc'd; freed with it) */
-    char folder[1024];
-    char file[1024]; /* for the text; "": it goes into no file */
+    char *folder;    /* for the images, whole (malloc'd; freed with it); NULL: none */
+    char *file;      /* for the text, whole (the same); NULL: it goes into no file */
 } lab_export;
 
-/* Do it. 0 = ok: *text is to free; -1 = err says why not. */
-int lab_export_run(const lab_export *x, char **text, char *err, size_t errn);
+/* Do it. 0 = ok: *text is to free; -1 = *err says why not (whole, to free). */
+int lab_export_run(const lab_export *x, char **text, char **err);
 /* frees *x, too, and its records */
 void lab_export_free(lab_export *x);
 

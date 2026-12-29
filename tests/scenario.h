@@ -64,6 +64,9 @@ void copy_first_job(int number);
 void copy_first_job_as_stage(int number, const char *batch, int k, int n, const char *state);
 /* a request by the admin: op, its arguments (names and texts in turn, then NULL), and a number if it has one */
 void as_admin(const test_server *v, const char *op, const char *const *args, const char *number, long long value);
+/* count requests op on one connection, the i-th with key = format of i (1 to count) and args */
+void as_admin_count(const test_server *v, const char *op, const char *key, const char *format, int count,
+                    const char *const *args);
 /* a port that takes connections and says nothing */
 void open_silent_port(void);
 /* a port of this test where nothing listens (it listened there, and stopped): a server that cannot be reached */
@@ -92,6 +95,8 @@ void with_local(void);
 int connecting(void);
 int connected(void);
 int not_connected(void);
+/* why the app is not connected, as the status says it: "" when it says nothing */
+const char *status_error(void);
 
 typedef struct step {
     int (*until)(void);
@@ -110,6 +115,7 @@ extern Uint64 step_since; /* when the step before ended */
 /* The longest pass of the window's loop from now on, in ms; longest_pass_ms() says it. */
 void measure_passes(void);
 double longest_pass_ms(void);
+double longest_wall_ms(void); /* the same with the time other programs had the processor */
 /* Ask the server a few times again, each when the answer before shows; then a step's `until` is so. refresh_ms: the
  * longest pass of the best of them. (What the computer does besides makes a pass longer now and then.) */
 void start_refreshes(void);

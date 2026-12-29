@@ -22,8 +22,7 @@ static void on_bytes(const nmzc_progress *p, void *user) {
 
 static int is_stopped(void *user) { return ((running *)user)->stopped; }
 
-int lab_download_run(const lab_config *c, const lab_download *d, lab_download_fn fn, void *user, char *err,
-                     size_t errn) {
+int lab_download_run(const lab_config *c, const lab_download *d, lab_download_fn fn, void *user, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     const char *words[6];
     running r = {fn, user, 0};
@@ -41,7 +40,7 @@ int lab_download_run(const lab_config *c, const lab_download *d, lab_download_fn
         if (d->without_optimizer) words[n++] = "--no-optimizer";
         failed = lab_layer_run_words(&l, c->project, d->name, n, words, &calls, &ran);
     }
-    if (failed) snprintf(err, errn, "%s", ran.error);
+    if (failed) lab_say(err, "%s", lab_text_of(&ran.error));
     lab_layer_ran_free(&ran);
     return failed ? -1 : 0;
 }

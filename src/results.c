@@ -4,6 +4,7 @@
 
 #include "app.h"
 #include "backend/backend.h"
+#include "backend/config.h"
 #include "format.h"
 #include "ui.h"
 
@@ -13,7 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOST_RESULTS 40
 #define MOST_IMAGES 60    /* of one run, that show */
 #define MOST_FIGURES 40   /* the text has all */
 #define SMALL_IMAGE 160   /* one with fewer pixels is shown so large, each pixel a square */
@@ -22,7 +22,7 @@
 #define LEAST_LINES 1
 #define MOST_LINES 14
 #define LINE_LENGTH 80    /* of one that has to wrap, about */
-#define CELL 9            /* the most characters of a class in the table */
+#define CELL 9            /* the least width of a column in the table of the classes: one widens to its longest name */
 
 static const nodis_theme *theme_of(const lab_results *r) { return nodis_window_theme(r->app->win); }
 
@@ -104,8 +104,8 @@ static void on_exported(const char *error, const char *text, void *user) {
     lab_results *r = user;
     end_export(r);
     if (error) r->told(error, 1, r->user);
-    else if (!r->is_copy) r->told(r->saved, 0, r->user);
-    else if (SDL_SetClipboardText(text)) r->told(r->saved, 0, r->user);
+    else if (!r->is_copy) r->told(lab_or_none(r->saved), 0, r->user);
+    else if (SDL_SetClipboardText(text)) r->told(lab_or_none(r->saved), 0, r->user);
     else r->told(LAB_NO_CLIPBOARD, 1, r->user);
 }
 
@@ -113,9 +113,9 @@ static void on_exported(const char *error, const char *text, void *user) {
 static void write_export(lab_results *r) {
     lab_export *x = r->export;
     const char *what = x->count == 1 ? "The result is" : "The results are";
-    if (!r->is_copy) snprintf(r->saved, sizeof r->saved, "%s in %s", what, x->file);
-    else if (x->folder[0]) snprintf(r->saved, sizeof r->saved, "%s copied; the images are in %s", what, x->folder);
-    else snprintf(r->saved, sizeof r->saved, "%s copied", what);
+    if (!r->is_copy) lab_say(&r->saved, "%s in %s", what, lab_or_none(x->file));
+    else if (x->folder && x->folder[0]) lab_say(&r->saved, "%s copied; the images are in %s", what, x->folder);
+    else lab_say(&r->saved, "%s copied", what);
     r->export = NULL;
     lab_backend_export(r->app->backend, x, on_exported, r);
 }
@@ -132,18 +132,22 @@ static void on_folder(nodis_window *win, nodis_status status, const char *const 
         refuse_export(r, status);
         return;
     }
-    snprintf(r->export->folder, sizeof r->export->folder, "%s", paths[0]);
+    if (lab_say(&r->export->folder, "%s", paths[0])) { /* (whole) */
+        end_export(r);
+        r->told("Out of memory", 1, r->user);
+        return;
+    }
     write_export(r);
 }
 
-/* the folder of a file; it is "/" for one that is right under that */
-static void folder_of(const char *path, char *out, size_t n) {
+/* the folder of a file; it is "/" for one that is right under that. 0 = ok; -1 = no memory */
+static int folder_of(const char *path, char **out) {
     const char *slash = strrchr(path, '/');
 #if defined(_WIN32)
     const char *other = strrchr(path, '\\');
     if (other && (!slash || other > slash)) slash = other;
 #endif
-    snprintf(out, n, "%.*s", slash ? (int)(slash - path) + (slash == path) : 1, slash ? path : ".");
+    return lab_say(out, "%.*s", slash ? (int)(slash - path) + (slash == path) : 1, slash ? path : ".");
 }
 
 static void on_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count, void *user) {
@@ -156,9 +160,12 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
         return;
     }
     n = strlen(paths[0]);
-    snprintf(x->file, sizeof x->file, "%s%s", paths[0],
-             n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json");
-    folder_of(x->file, x->folder, sizeof x->folder);
+    if (lab_say(&x->file, "%s%s", paths[0], n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json") ||
+        folder_of(x->file, &x->folder)) { /* (whole) */
+        end_export(r);
+        r->told("Out of memory", 1, r->user);
+        return;
+    }
     write_export(r);
 }
 
@@ -289,7 +296,8 @@ lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *co
     o->busy = lab_node(o->card.body, "spinner");
     lab_str(o->busy, "text", "Starting");
     lab_place(r->list, o->card.panel, nodis_node_first_child(r->list), 1);
-    if (r->count > MOST_RESULTS && !r->all[r->count - 1]->busy) take_out(r, r->all[r->count - 1]);
+    if ((long long)r->count > lab_config_lab_number("most_results", LAB_MOST_RESULTS) && !r->all[r->count - 1]->busy)
+        take_out(r, r->all[r->count - 1]);
     show_head(r);
     return o;
 }
@@ -370,10 +378,11 @@ static void add_numbers(lab_outcome *o, const lab_result *x) {
         lab_figure(row, x->numbers[i].name, x->numbers[i].value, t);
 }
 
-/* a class in a column of the table: its name, or its number */
-static void write_class(const lab_result *x, int k, char *out, size_t n) {
-    if (x->class_names) snprintf(out, n, "%.*s", CELL, x->class_names[k].name);
-    else snprintf(out, n, "%d", k + 1);
+/* a class in a column of the table: its name, whole, or its number in *number */
+static const char *class_of(const lab_result *x, int k, char number[24]) {
+    if (x->class_names) return x->class_names[k].name;
+    snprintf(number, 24, "%d", k + 1);
+    return number;
 }
 
 /* the table of the classes, as a text of columns */
@@ -381,18 +390,18 @@ static void add_confusion(lab_outcome *o, const lab_result *x) {
     const nodis_theme *t = theme_of(o->list);
     lab_text table = {0};
     nodis_node *view;
-    char name[40];
-    int r, c;
-    lab_muted(o->card.body, "How often a class (rows) was taken for a class (columns)", t);
-    lab_text_say(&table, "%*s", CELL, "");
-    for (c = 0; c < x->classes; c++) {
-        write_class(x, c, name, sizeof name);
-        lab_text_say(&table, " %*s", CELL, name);
+    char number[24];
+    int r, c, width = CELL;
+    for (c = 0; c < x->classes; c++) { /* (every name whole: the columns are as wide as the longest) */
+        size_t n = strlen(class_of(x, c, number));
+        if (n > (size_t)width && n < 100000) width = (int)n;
     }
+    lab_muted(o->card.body, "How often a class (rows) was taken for a class (columns)", t);
+    lab_text_say(&table, "%*s", width, "");
+    for (c = 0; c < x->classes; c++) lab_text_say(&table, " %*s", width, class_of(x, c, number));
     for (r = 0; r < x->classes; r++) {
-        write_class(x, r, name, sizeof name);
-        lab_text_say(&table, "\n%-*s", CELL, name);
-        for (c = 0; c < x->classes; c++) lab_text_say(&table, " %*lld", CELL, x->confusion[r * x->classes + c]);
+        lab_text_say(&table, "\n%-*s", width, class_of(x, r, number));
+        for (c = 0; c < x->classes; c++) lab_text_say(&table, " %*lld", width, x->confusion[r * x->classes + c]);
     }
     view = lab_node(o->card.body, "textview");
     lab_check(nodis_node_set_bool(view, "wrap", 0));
@@ -484,6 +493,8 @@ void lab_results_free(lab_results *r) {
         free(r->all[i]);
     }
     lab_export_free(r->export);
+    free(r->saved);
+    r->saved = NULL;
     if (r->head && !nodis_node_parent(r->head)) nodis_node_free(r->head);
     free(r->all);
 }

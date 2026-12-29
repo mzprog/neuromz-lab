@@ -7,7 +7,8 @@
 
 typedef struct lab_preset {
     char name[65];
-    char summary[200]; /* the first line of its comments: what it is for; "" */
+    char summary[300]; /* the first line of its comments: what it is for; "" (the command layer's room for it, whole:
+                          nmzc_preset's summary[300]) */
     int is_edited;     /* the user's copy of one that comes with NeuroMZ, which has another version now */
 } lab_preset;
 

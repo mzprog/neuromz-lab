@@ -11,9 +11,10 @@
 typedef struct lab_changed {
     lab_pruned pruned;     /* LAB_CHANGE_PRUNE's, */
     char made[32];         /* the batch of LAB_CHANGE_CREATE_BATCH, */
-    char secret[64];       /* the token of LAB_CHANGE_CREATE_TOKEN, */
+    char secret[512];      /* the token of LAB_CHANGE_CREATE_TOKEN (the command layer's room for one:
+                              nmzc_profile's token[512]), */
     lab_released released; /* and what LAB_CHANGE_RELEASE did */
-    char error[1200];      /* why it failed */
+    char *error;           /* why it failed, whole, to free; NULL: it did not, or no memory to say it */
     int reached;           /* a server refused it (else none was reached, or it was not asked) */
 } lab_changed;
 

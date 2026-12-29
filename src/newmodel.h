@@ -21,7 +21,9 @@ typedef struct lab_newmodel {
     nodis_node *scroll;
     lab_entry kind, preset, name, folder, size, image, first; /* the first card */
     lab_entry overwrite;
-    lab_choice presets[129]; /* those there are, for their dropdown; the names are in all_presets */
+    lab_choice *presets;     /* those there are, for their dropdown, NULL after the last (the names are in all_presets);
+                                NULL: none yet */
+    lab_field preset_field;  /* the dropdown's, which has them */
     lab_preset *all_presets;
     size_t preset_count;
     nodis_node *save_preset, *restore_presets, *delete_preset; /* in the head; the last while one is chosen */

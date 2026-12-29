@@ -37,7 +37,7 @@ static int is_told(const lab_plan_view *v, const lab_status *s) {
 static const lab_plan *known(const lab_plan_view *v) {
     const lab_status *s = v->app->status;
     if (!is_told(v, s)) return v->early;
-    return !s->plan->error[0] ? s->plan : NULL;
+    return !s->plan->error ? s->plan : NULL;
 }
 
 /* (the view's own: it has only its stages) */
@@ -59,7 +59,7 @@ static lab_plan *early_plan(const lab_status *s, const lab_jobs_wanted *w, const
     const char *batch = w->batch;
     lab_plan *p;
     size_t i;
-    if (!list || list->error[0]) return NULL;
+    if (!list || list->error) return NULL;
     for (i = 0; !batch[0] && *job && i < list->count; i++)
         if (!strcmp(list->all[i].id, job)) batch = list->all[i].batch;
     if (!batch[0] && *job && s->job && !strcmp(s->job->job.id, job)) batch = s->job->job.batch;
@@ -157,7 +157,7 @@ static void stage_cell(void *user, size_t i, int what, char *out, size_t n) {
     case STAGE_VERSION: snprintf(out, n, "%s", x->job.version); break;
     case STAGE_STATE:
         lab_job_cell(&x->job, LAB_JOB_STATE, out, n);
-        if (x->failure[0]) snprintf(out, n, "%s: %.200s", lab_job_state(&x->job), x->failure);
+        if (x->failure) snprintf(out, n, "%s: %s", lab_job_state(&x->job), x->failure);
         break;
     case STAGE_LOSS: lab_format_loss(loss_of(p, x), out, n); break;
     case STAGE_VAL: lab_format_loss(val_of(p, x), out, n); break;
@@ -314,7 +314,7 @@ static char *plan_json(const lab_plan *p, const lab_stage *only) {
         json_time(&j, "started", x->job.started);
         json_time(&j, "finished", x->job.finished);
         lab_json_key(&j, "failure");
-        if (x->failure[0]) lab_json_string(&j, x->failure);
+        if (x->failure) lab_json_string(&j, x->failure);
         else lab_json_null(&j);
         lab_json_close(&j, '}');
     }
@@ -350,21 +350,27 @@ static void end_export(lab_plan_view *v) {
     if (v->view) show_copying(v, known(v) ? known(v) : v->early);
 }
 
+/* how it went: in the plan it is of while that is open; a failure, when it is not, in a message of its own */
+static void tell_export(lab_plan_view *v, const char *text, int is_wrong) {
+    if (v->view && !strcmp(v->wanted.model, v->exported)) note(v, text, is_wrong);
+    else if (is_wrong && *text)
+        lab_check(nodis_window_alert(v->app->win, v->is_copy ? "The plan is not copied" : "The plan is not exported",
+                                     text, "Close", NULL, NULL));
+}
+
 static void on_exported(const char *error, const char *text, void *user) {
     lab_plan_view *v = user;
-    int is_copy = v->is_copy;
+    if (error) tell_export(v, error, 1);
+    else if (v->is_copy && !SDL_SetClipboardText(text)) tell_export(v, LAB_NO_CLIPBOARD, 1);
+    else tell_export(v, lab_or_none(v->saved), 0);
     end_export(v);
-    if (!v->view) return; /* (the monitor was left meanwhile) */
-    if (error) note(v, error, 1);
-    else if (is_copy && !SDL_SetClipboardText(text)) note(v, LAB_NO_CLIPBOARD, 1);
-    else note(v, v->saved, 0);
 }
 
 /* It has its place: write it. */
 static void write_export(lab_plan_view *v) {
     lab_export *x = v->export;
     v->export = NULL;
-    note(v, v->is_copy ? "Copying…" : "Exporting…", 0);
+    tell_export(v, v->is_copy ? "Copying…" : "Exporting…", 0);
     lab_backend_export(v->app->backend, x, on_exported, v);
 }
 
@@ -372,16 +378,19 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
     lab_plan_view *v = user;
     size_t n;
     (void)win;
-    if (!v->export) return; /* (the monitor was left meanwhile) */
+    if (!v->export) return; /* (the window is closing) */
     if (status != NODIS_OK || !count) {
+        tell_export(v, status != NODIS_OK ? lab_no_file_dialog() : "", status != NODIS_OK);
         end_export(v);
-        note(v, status != NODIS_OK ? lab_no_file_dialog() : "", status != NODIS_OK);
         return;
     }
     n = strlen(paths[0]);
-    snprintf(v->export->file, sizeof v->export->file, "%s%s", paths[0],
-             n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json");
-    snprintf(v->saved, sizeof v->saved, "The plan is in %s", v->export->file);
+    if (lab_say(&v->export->file, "%s%s", paths[0], n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json") ? "" : ".json") ||
+        lab_say(&v->saved, "The plan is in %s", v->export->file)) { /* (whole) */
+        tell_export(v, "Out of memory", 1);
+        end_export(v);
+        return;
+    }
     write_export(v);
 }
 
@@ -402,9 +411,11 @@ static void start_export(lab_plan_view *v, const lab_stage *only, int is_copy) {
     v->export = x;
     v->is_copy = is_copy;
     v->is_exporting = 1;
+    snprintf(v->exported, sizeof v->exported, "%s", v->wanted.model);
     show_copying(v, p);
     if (is_copy) {
-        snprintf(v->saved, sizeof v->saved, only ? "Stage %lld is copied" : "The plan is copied", only ? only->k : 0LL);
+        if (only) lab_say(&v->saved, "Stage %lld is copied", only->k);
+        else lab_say(&v->saved, "The plan is copied");
         write_export(v);
         return;
     }
@@ -493,7 +504,9 @@ void lab_plan_view_free(lab_plan_view *v) {
     struct lab_app *app = v->app;
     lab_jobs_wanted wanted = v->wanted;
     free_early(v);
-    lab_export_free(v->export); /* (a file was being chosen: what comes of that is dropped) */
+    lab_export_free(v->export); /* (the window is closing: a file was being chosen, what comes of that is dropped) */
+    free(v->saved);
+    v->saved = NULL;
     if (!nodis_node_parent(v->note)) nodis_node_free(v->note);
     if (!nodis_node_parent(v->copy_all)) nodis_node_free(v->copy_all);
     if (!nodis_node_parent(v->save)) nodis_node_free(v->save);
@@ -530,7 +543,7 @@ void lab_plan_view_show(lab_plan_view *v, const lab_status *s) {
     free_early(v); /* (the server's now) */
     lab_detach(v->loading);
     if (p) show_all(v, p);
-    say(v, p ? "" : s->plan->error, theme_of(v)->danger_text);
+    say(v, p ? "" : lab_or_none(s->plan->error), theme_of(v)->danger_text);
     lab_place(v->content, v->known, NULL, p && p->count);
 }
 
@@ -555,8 +568,16 @@ void lab_plan_view_tell(lab_plan_view *v, const char *text) {
 void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *job) {
     static const lab_jobs_wanted nothing;
     int was_open = v->view != NULL;
+    lab_plan_view kept = *v; /* (what is copied or exported goes on) */
+    v->export = NULL;
+    v->saved = NULL;
+    lab_plan_view_free(v); /* (another one is built anew, with nothing else of the one before) */
+    v->export = kept.export;
+    v->is_exporting = kept.is_exporting;
+    v->is_copy = kept.is_copy;
+    v->saved = kept.saved;
+    memcpy(v->exported, kept.exported, sizeof v->exported);
     v->wanted = w ? *w : nothing;
-    lab_plan_view_free(v); /* (another one is built anew, with nothing of the one before) */
     if (!w || !w->model[0]) {
         if (was_open) lab_give_back_memory(); /* (the monitor is left) */
         return;

@@ -48,15 +48,15 @@ static int find_part(const lab_training *t, const lab_order *o, const lab_layer_
     int part;
     if (!e->reached || e->code <= 0) return LAB_PART_NONE;
     if (e->code == NMZP_E_CONFLICT && at < c->count) return c->parts[at];
-    for (i = 0; e->sending[0] && strstr(e->error, "upload") && source_at(o, i, &part); i++) /* (of the file sent) */
+    for (i = 0; e->sending[0] && strstr(lab_text_of(&e->error), "upload") && source_at(o, i, &part); i++) /* (of the file sent) */
         if (is_that_file(e->sending, source_at(o, i, &part))) return part;
     for (i = 0; i < c->count; i++)
-        if (!strncmp(c->args[i], "--", 2) && strstr(e->error, c->args[i])) return c->parts[i];
+        if (!strncmp(c->args[i], "--", 2) && strstr(lab_text_of(&e->error), c->args[i])) return c->parts[i];
     for (i = 0; source_at(o, i, &part); i++)
-        if (strstr(e->error, source_at(o, i, &part))) return part;
+        if (strstr(lab_text_of(&e->error), source_at(o, i, &part))) return part;
     for (i = 0; i < sizeof words / sizeof words[0]; i++) {
         at = lab_command_find(c, words[i][1]);
-        if (at < c->count && strstr(e->error, words[i][0])) return c->parts[at];
+        if (at < c->count && strstr(lab_text_of(&e->error), words[i][0])) return c->parts[at];
     }
     return LAB_PART_NONE;
 }
@@ -78,27 +78,29 @@ static void read_started(const lab_training *t, const lab_order *o, const lab_la
     }
     if (out->jobs > 1) { /* the plan's paragraph: its first line, then its own lines (indented), without the indent */
         const char *plan = strstr(text, "Plan: ");
-        size_t used = 0;
-        for (line = plan ? plan + 6 : NULL; line && *line && used < sizeof out->plan - 1;) {
+        lab_text all = {0}; /* (whole: each line of the plan) */
+        for (line = plan ? plan + 6 : NULL; line && *line;) {
             size_t n = strcspn(line, "\n");
-            used += (size_t)snprintf(out->plan + used, sizeof out->plan - used, "%s%.*s", used ? "\n" : "", (int)n, line);
+            if (all.n) lab_text_add(&all, "\n", 1);
+            lab_text_add(&all, line, n);
             line += n + (line[n] == '\n');
             if (strncmp(line, "  ", 2)) break; /* (what follows is the program's of its jobs) */
             line += strspn(line, " ");
         }
+        if (all.n && !all.is_broken) out->plan = all.s;
+        else lab_text_free(&all);
         return;
     }
     snprintf(out->first, sizeof out->first, "%s", lab_layer_job(r));
     snprintf(out->last, sizeof out->last, "%s", out->first);
-    if (o->as)
-        snprintf(out->plan, sizeof out->plan, "Model %s: a copy of %s, trained by job %s", o->as, t->model, out->first);
-    else snprintf(out->plan, sizeof out->plan, "Job %s trains %s", out->first, out->model);
+    if (o->as) lab_say(&out->plan, "Model %s: a copy of %s, trained by job %s", o->as, t->model, out->first);
+    else lab_say(&out->plan, "Job %s trains %s", out->first, out->model);
 }
 
 /* --------------------------------------------------------------- all of it */
 
 int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_calls *calls, lab_started *out,
-                   int *part, char *err, size_t errn) {
+                   int *part, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     lab_order *o = malloc(sizeof *o);
     const char **words = calloc(t->command.count + 2, sizeof *words);
@@ -109,9 +111,9 @@ int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_c
     memset(out, 0, sizeof *out);
     *part = LAB_PART_NONE;
     if (!o || !words) {
-        snprintf(err, errn, "Out of memory");
+        lab_say(err, "Out of memory");
     } else if (lab_order_read(o, t, NULL, &checked)) {
-        snprintf(err, errn, "%s", checked.error);
+        lab_say(err, "%s", checked.error);
         *part = checked.part;
         lab_order_free(o);
     } else {
@@ -122,7 +124,7 @@ int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_c
         if (failed && lab_layer_job(&r)[0] && !strcmp(lab_layer_text(&r, "state"), "failed"))
             failed = 0; /* the job was made and failed as it prepared: its page tells why, as for one that fails later */
         if (failed) {
-            snprintf(err, errn, "%s", r.error);
+            lab_say(err, "%s", lab_text_of(&r.error));
             *part = find_part(t, o, &r);
         } else {
             read_started(t, o, &r, out);

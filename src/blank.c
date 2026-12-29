@@ -67,7 +67,7 @@ void lab_blank_show(lab_blank *m, const lab_status *s) {
     else if (s->local) snprintf(title, sizeof title, "%s", m->local_title);
     else snprintf(title, sizeof title, "Connecting to %s", s->host);
     lab_str(m->title, "text", title);
-    lab_str(m->text, "text", lost ? s->error : m->local_text);
+    lab_str(m->text, "text", lost ? lab_or_none(s->error) : m->local_text);
     lab_place(nodis_node_parent(m->title), m->text, NULL, lost || s->local);
     lab_place(nodis_node_parent(m->title), m->waits, NULL, !lost && !s->local);
     lab_place(m->buttons, m->retry, NULL, lost);

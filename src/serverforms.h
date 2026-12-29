@@ -10,14 +10,16 @@ typedef struct lab_server_forms {
     lab_changer *changer;
     char user[65];       /* whose password it is, or whose token */
     int is_own;          /* that is the user themself */
-    char text[300];      /* what is said when it is done */
+    char *text;          /* what is said when it is done, whole; NULL: nothing (or no memory) */
     nodis_node *secret;  /* the dialog with the new token; NULL: it is closed */
     nodis_node *copied;  /* in it: what came of its Copy button */
-    char token[64];
+    char token[512];     /* the new token, as the status had it (the command layer's room for one) */
 } lab_server_forms;
 
 /* user create */
 void lab_new_user_open(lab_server_forms *x, lab_changer *changer);
+/* Free what it says: before the window. */
+void lab_server_forms_free(lab_server_forms *x);
 /* user passwd NAME */
 void lab_new_password_open(lab_server_forms *x, lab_changer *changer, const char *user);
 /* token create */

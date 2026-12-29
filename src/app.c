@@ -19,10 +19,12 @@
 
 static void show_connection(lab_app *app) {
     const lab_status *s = app->status;
-    char text[320], tooltip[sizeof s->error + 64];
+    size_t room = strlen(lab_or_none(s->error)) + 64; /* (the server's words, whole) */
+    char text[320], *tooltip = malloc(room);
     lab_connection_text(s, text, sizeof text);
-    lab_connection_tooltip(s, lab_clock(), tooltip, sizeof tooltip);
-    lab_app_set_connection(app, s->connection, text, tooltip);
+    if (tooltip) lab_connection_tooltip(s, lab_clock(), tooltip, room);
+    lab_app_set_connection(app, s->connection, text, tooltip ? tooltip : "");
+    free(tooltip);
 }
 
 static void show_status(const lab_status *s, void *user) {
@@ -213,12 +215,16 @@ nodis_status lab_app_create(lab_app **out) {
     lab_app *app = calloc(1, sizeof *app);
     *out = NULL;
     if (!app) return NODIS_ERR_NOMEM;
+    lab_doing(lab_no_window());
     lab_check(nodis_window_create(&app->win, LAB_NAME, WINDOW_WIDTH, WINDOW_HEIGHT));
     if (app->win) {
+        lab_doing("Lab's fonts and icons could not be loaded");
         lab_check(nodis_window_set_theme(app->win, &theme));
         lab_check(lab_assets_load(app->win));
+        lab_doing("Lab's window could not be made");
         build(app);
     }
+    lab_doing("Lab stopped working");
     if (lab_failed() != NODIS_OK) {
         lab_app_free(app);
         return lab_failed();

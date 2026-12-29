@@ -35,7 +35,7 @@ struct lab_results {
     lab_export *export; /* what the user chooses a place for */
     int is_exporting;   /* that, or it is written now */
     int is_copy;        /* for the clipboard */
-    char saved[1200];   /* what is told when it is written */
+    char *saved;        /* what is told when it is written, whole; NULL: nothing (or no memory) */
     /* what came of a copy or an export, set by the page */
     void (*told)(const char *text, int is_wrong, void *user);
     void *user;

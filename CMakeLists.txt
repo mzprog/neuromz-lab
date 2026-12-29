@@ -117,6 +117,7 @@ nodis_copy_runtime_dlls(neuromz_lab)
 # The tests run the app's window with SDL's dummy video driver and drive it with SDL events. SDL's software renderer
 # on a plain framebuffer: no GL is loaded.
 #   smoke       the window and its layout
+#   limits      what Lab reads and keeps, past every number that it held once: no part and no text is cut
 #   config      the client configuration, read by Lab and by the neuromz program
 #   connect-*   the connection, to a neuromz-server that the test starts on a free port
 #   home-*      the Home page: its figures against those of the neuromz program, and its states
@@ -182,18 +183,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(lab_testing PRIVATE "LAB_TEST_CHILD=\"$<TARGET_FILE:lab_test_child>\"")
 endif()
 add_dependencies(lab_testing lab_test_child)
-foreach(t smoke_test config_test profile_test connect_test home_test projects_test items_test models_test
+foreach(t smoke_test limits_test config_test profile_test connect_test home_test projects_test items_test models_test
           newmodel_test train_test run_test look_test jobs_test batches_test files_test here_test server_test
           switch_test settings_test size_test guard_test ends_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
+  if(t STREQUAL "limits_test") # (it calls the backend alone, which uses the app's format.c)
+    target_link_libraries(${t} PRIVATE "$<LINK_GROUP:RESCAN,lab_app,lab_backend>")
+  endif()
   if(t STREQUAL "guard_test")
     target_link_libraries(${t} PRIVATE lab_backend neuromz_client::neuromz_client) # (it calls the layer)
   endif()
   add_dependencies(${t} neuromz_lab) # the fonts and icons it copies
   nodis_copy_runtime_dlls(${t})
 endforeach()
-set_target_properties(lab_testing smoke_test config_test connect_test home_test projects_test items_test
+set_target_properties(lab_testing smoke_test limits_test config_test connect_test home_test projects_test items_test
                       models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
                       here_test server_test switch_test size_test guard_test ends_test
                       PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -224,9 +228,10 @@ set(LAB_TEST_DIR "${CMAKE_BINARY_DIR}/test-files") # each test has a folder ther
 add_test(NAME clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${LAB_TEST_DIR})
 set_tests_properties(clean PROPERTIES FIXTURES_SETUP files)
 add_test(NAME smoke COMMAND smoke_test)
+add_test(NAME limits COMMAND limits_test)
 add_test(NAME config COMMAND config_test ${_cli_program} ${LAB_TEST_DIR}/config)
 add_test(NAME profile COMMAND profile_test ${_cli_program} ${LAB_TEST_DIR}/profile)
-set(LAB_TESTS smoke config profile)
+set(LAB_TESTS smoke limits config profile)
 foreach(s server password refused silent close close-unanswered local broken)
   add_test(NAME connect-${s} COMMAND connect_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS connect-${s})
@@ -241,7 +246,11 @@ foreach(s figures project names hidden created lost back refused no-login locked
   add_test(NAME home-${s} COMMAND home_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-${s})
   list(APPEND LAB_TESTS home-${s})
 endforeach()
-foreach(s list keyboard several details use delete delete-current members hero home owner limits rights local reads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # (the time a thread waits for a processor is known there)
+  add_test(NAME home-busy COMMAND home_test busy ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-busy)
+  list(APPEND LAB_TESTS home-busy)
+endif()
+foreach(s list keyboard pages several details use delete delete-current members hero home owner limits rights local reads)
   add_test(NAME projects-${s} COMMAND projects_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
@@ -255,7 +264,7 @@ foreach(s list table again actions many busy menu details commands grow download
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()
-foreach(s numbers image series text about drawing wrong layers vocabulary reader refused local)
+foreach(s numbers image series text about drawing wrong layers vocabulary many-tokens reader refused local)
   add_test(NAME newmodel-${s} COMMAND newmodel_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/newmodel-${s})
   list(APPEND LAB_TESTS newmodel-${s})
@@ -270,12 +279,12 @@ foreach(s numbers numbers-there images images-there recurrent recurrent-there at
   add_test(NAME look-${s} COMMAND look_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/look-${s})
   list(APPEND LAB_TESTS look-${s})
 endforeach()
-foreach(s write letters several names about chat draw image numbers classes rows sample file dataset test table digits
+foreach(s write letters several names about chat draw image numbers wide classes rows sample file dataset test table digits
           noise stop pieces follow wrong reader choose switch local local-chat local-stop)
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()
-foreach(s list actions prune running output plan plan-reads steps states many reader own trainer local)
+foreach(s list actions prune running output output-setting plan plan-reads steps states many reader own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
 endforeach()
@@ -355,6 +364,12 @@ endforeach()
 add_test(NAME guard-xdg COMMAND guard_test xdg ${LAB_TEST_DIR}/guard-xdg ${CMAKE_BINARY_DIR})
 set_tests_properties(guard-xdg PROPERTIES FIXTURES_REQUIRED files ENVIRONMENT "${_guarded}"
                      PASS_REGULAR_EXPRESSION "guard: refuses to set it: XDG_CONFIG_HOME .* is not inside the temporary")
+# Lab's own words on stderr when it cannot start (here no window can open), not SDL's or Nodis's (round 4c)
+add_test(NAME startup-words COMMAND neuromz_lab)
+set_tests_properties(startup-words PROPERTIES
+                     ENVIRONMENT "${_guarded};XDG_CONFIG_HOME=${LAB_TEST_GUARD}/home/.config;SDL_VIDEO_DRIVER=no-such-driver"
+                     PASS_REGULAR_EXPRESSION "^neuromz-lab: Lab's window could not open[^\n]*\n$"
+                     FAIL_REGULAR_EXPRESSION "SDL|NODIS_|no-such-driver")
 
 if(LAB_SANITIZE)
   set_property(TEST ${LAB_TESTS} APPEND PROPERTY ENVIRONMENT

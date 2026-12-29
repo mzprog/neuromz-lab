@@ -17,7 +17,7 @@ typedef struct lab_known_text {
 typedef struct lab_checked {
     int is_valid;
     int part;        /* what in the command is wrong, a LAB_PART_..., */
-    char error[1000]; /* and why */
+    char *error;     /* and why, whole; NULL: nothing (to free: lab_checked_free) */
     int outputs;     /* when the outputs of a text model are not its vocabulary: how many it needs; else 0 */
     int is_taken;    /* a file of the model's name is there, on this computer */
     /* Of a valid one: */
@@ -30,7 +30,10 @@ typedef struct lab_checked {
     size_t setting_count;
 } lab_checked;
 
+/* Its texts and settings: free them. */
+void lab_checked_free(lab_checked *c);
+
 /* It takes milliseconds, or up to some seconds for a model of a hundred million parameters. *known may be all 0. */
-void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out);
+void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out); /* (*out is made new) */
 
 #endif /* LAB_CHECK_H */

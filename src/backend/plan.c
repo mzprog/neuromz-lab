@@ -9,8 +9,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* (each stage's failure is its own: a stage that is copied has a copy of it) */
+
+/* a copy of a stage into *to; 0 = no memory (then it has no failure) */
+static int copy_stage(lab_stage *to, const lab_stage *from) {
+    *to = *from;
+    to->failure = NULL;
+    return lab_copy_text(&to->failure, from->failure);
+}
+
+/* the stages of a plan, as many as it has (only the changed ones of a change) */
+static size_t stage_count(const lab_plan *p) { return p->is_change ? p->changed_count : p->count; }
+
 void lab_plan_free(lab_plan *p) {
+    size_t i;
     if (!p) return;
+    for (i = 0; p->stages && i < stage_count(p); i++) free(p->stages[i].failure);
+    free(p->error);
     free(p->stages);
     free(p->changed);
     free(p);
@@ -18,11 +33,15 @@ void lab_plan_free(lab_plan *p) {
 
 lab_plan *lab_plan_copy(const lab_plan *p) {
     lab_plan *c = lab_copy_of(p, sizeof *p);
-    size_t n = p->is_change ? p->changed_count : p->count;
+    size_t i, n = stage_count(p);
+    int texts = 1;
     if (!c) return NULL;
-    c->stages = lab_copy_of(p->stages, n * sizeof *p->stages);
+    c->error = NULL;
+    c->stages = calloc(n + 1, sizeof *c->stages);
     c->changed = p->is_change ? lab_copy_of(p->changed, p->changed_count * sizeof *p->changed) : NULL;
-    if (c->stages && (!p->is_change || c->changed)) return c;
+    for (i = 0; c->stages && i < n; i++) texts = copy_stage(&c->stages[i], &p->stages[i]) && texts;
+    texts = lab_copy_text(&c->error, p->error) && texts;
+    if (texts && c->stages && (!p->is_change || c->changed)) return c;
     lab_plan_free(c);
     return NULL;
 }
@@ -30,22 +49,28 @@ lab_plan *lab_plan_copy(const lab_plan *p) {
 lab_plan *lab_plan_change(lab_plan *p) {
     lab_plan *c = lab_copy_of(p, sizeof *p);
     size_t i, n = 0;
+    int texts = 1;
     if (!c) return NULL;
     for (i = 0; i < p->count; i++) n += p->stages[i].is_changed != 0;
-    c->stages = malloc((n + 1) * sizeof *c->stages);
+    c->error = NULL;
+    c->stages = calloc(n + 1, sizeof *c->stages);
     c->changed = malloc((n + 1) * sizeof *c->changed);
     c->is_change = 1;
     c->changed_count = 0;
-    if (!c->stages || !c->changed) {
+    if (!c->stages || !c->changed || !lab_copy_text(&c->error, p->error)) {
         lab_plan_free(c);
         return NULL;
     }
     for (i = 0; i < p->count; i++) {
         if (!p->stages[i].is_changed) continue;
-        c->stages[c->changed_count] = p->stages[i];
+        texts = copy_stage(&c->stages[c->changed_count], &p->stages[i]) && texts;
         c->changed[c->changed_count++] = i;
-        p->stages[i].is_changed = 0;
     }
+    if (!texts) {
+        lab_plan_free(c);
+        return NULL;
+    }
+    for (i = 0; i < p->count; i++) p->stages[i].is_changed = 0;
     return c;
 }
 
@@ -58,10 +83,18 @@ int lab_plan_apply(lab_plan *base, lab_plan *change) {
     lab_stage *stages = base->stages;
     size_t i, count = base->count;
     if (!change->is_change || change->serial != base->serial || change->count != count) return -1;
-    for (i = 0; i < change->changed_count; i++)
-        if (change->changed[i] < count) stages[change->changed[i]] = change->stages[i];
+    for (i = 0; i < change->changed_count; i++) { /* (its stages are the base's now, with their failures) */
+        lab_stage *x = &change->stages[i];
+        if (change->changed[i] < count) {
+            free(stages[change->changed[i]].failure);
+            stages[change->changed[i]] = *x;
+        } else {
+            free(x->failure);
+        }
+    }
     free(change->stages);
     free(change->changed);
+    free(base->error);
     *base = *change; /* (what is not a stage, as it is now) */
     base->stages = stages;
     base->count = count;
@@ -86,7 +119,7 @@ int lab_plan_join(lab_plan *older, lab_plan *newer) {
         for (k = 0; k < newer->changed_count && newer->changed[k] != older->changed[i]; k++) {
         }
         if (k < newer->changed_count) continue;
-        newer->stages[newer->changed_count] = older->stages[i];
+        if (!copy_stage(&newer->stages[newer->changed_count], &older->stages[i])) return -1;
         newer->changed[newer->changed_count++] = older->changed[i];
     }
     return 0;
@@ -124,7 +157,8 @@ static int take_stages(lab_plan *p, const lab_plan *before, const nmzp_val *jobs
         size_t k;
         for (k = 0; k < n && strcmp(p->stages[k].job.id, before->stages[i].job.id); k++) {
         }
-        if (k == n) p->stages[p->count++] = before->stages[i]; /* (it has ended since: look_at_all asks) */
+        if (k == n && !copy_stage(&p->stages[p->count++], &before->stages[i])) /* (it has ended since: look_at_all asks) */
+            return -1;
     }
     if (!p->batch[0]) { /* in turn: the oldest first, as if each were a stage */
         for (i = 0; i < p->count; i++) {
@@ -149,11 +183,16 @@ static size_t current(const lab_plan *p) {
     return i;
 }
 
-static void read_failure(const nmzp_val *item, lab_stage *x) {
-    nmzp_error e;
-    memset(&e, 0, sizeof e);
-    lab_get_text(nmzp_get(item, "error"), "message", e.message, sizeof e.message);
-    if (e.message[0]) lab_error_text(&e, x->failure, sizeof x->failure);
+/* 0 = ok; -1 = no memory */
+static int read_failure(const nmzp_val *item, lab_stage *x) {
+    nmzp_error e = {0};
+    const char *said = nmzp_get_str(nmzp_get(item, "error"), "message");
+    int failed;
+    if (!said || !*said) return 0;
+    nmzp_error_say(&e, "%s", said);
+    failed = lab_error_copy(&e, &x->failure); /* (whole, as the server wrote it) */
+    nmzp_error_clear(&e);
+    return failed;
 }
 
 /* Ask about the i-th one: how far it is, or why it failed. A job of no plan counts in turn, as if it were a stage. */
@@ -164,7 +203,10 @@ static int look_at(lab_server *v, lab_plan *p, size_t i, nmzp_error *e) {
     size_t k;
     if (lab_server_ask_job(v, x->job.id, 0, &item, e)) return -1;
     lab_read_job(item, &x->job);
-    read_failure(item, x);
+    if (read_failure(item, x)) {
+        nmzp_val_free(item);
+        return lab_no_memory(e);
+    }
     x->is_changed = 1;
     for (k = 0; k < p->count; k++) {
         if (strcmp(p->stages[k].job.state, "succeeded")) continue;
@@ -193,9 +235,10 @@ static int look_at_all(lab_server *v, lab_plan *p, const lab_plan *before, nmzp_
     for (i = 0; i < p->count; i++) {
         lab_stage *x = &p->stages[i];
         for (k = 0; before && k < before->count; k++)
-            if (!strcmp(before->stages[k].job.id, x->job.id) && !strcmp(before->stages[k].job.state, x->job.state))
-                memcpy(x->failure, before->stages[k].failure, sizeof x->failure);
-        if ((i == at || (!strcmp(x->job.state, "failed") && !x->failure[0])) && look_at(v, p, i, e)) return -1;
+            if (!strcmp(before->stages[k].job.id, x->job.id) && !strcmp(before->stages[k].job.state, x->job.state) &&
+                (free(x->failure), !lab_copy_text(&x->failure, before->stages[k].failure)))
+                return lab_no_memory(e);
+        if ((i == at || (!strcmp(x->job.state, "failed") && !x->failure)) && look_at(v, p, i, e)) return -1;
         if (!p->batch[0] && i != at && !lab_job_has_ended(x->job.state) && look_at(v, p, i, e)) return -1;
     }
     if (at == p->count) p->live.id[0] = '\0';
@@ -215,7 +258,8 @@ static void keep_what_is_known(lab_plan *p, const lab_plan *before) {
     for (i = 0; i < p->count; i++) {
         const lab_stage *was = &before->stages[i];
         lab_stage *x = &p->stages[i];
-        x->is_changed = memcmp(&x->job, &was->job, sizeof x->job) || x->k != was->k || strcmp(x->failure, was->failure);
+        x->is_changed = memcmp(&x->job, &was->job, sizeof x->job) || x->k != was->k ||
+                        strcmp(lab_or_none(x->failure), lab_or_none(was->failure));
     }
 }
 
@@ -242,7 +286,7 @@ int lab_server_plan(lab_server *v, const lab_jobs_wanted *w, const lab_plan *bef
     nmzp_val_free(jobs);
     if (!failed) failed = look_at_all(v, p, before, e);
     if (!failed) keep_what_is_known(p, before);
-    if (failed) failed = lab_note_refusal(v, e, p->error, sizeof p->error);
+    if (failed) failed = lab_note_refusal(v, e, &p->error);
     if (failed) lab_plan_free(p);
     else *out = p;
     return failed ? -1 : 0;

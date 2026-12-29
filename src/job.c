@@ -28,7 +28,7 @@ static const nodis_theme *theme_of(const lab_job_view *v) { return nodis_window_
 static const lab_job_details *known(const lab_job_view *v) {
     const lab_status *s = v->app->status;
     const lab_job_details *d = s && s->connection == LAB_CONNECTION_CONNECTED ? s->job : NULL;
-    return d && v->id[0] && !strcmp(d->job.id, v->id) && !d->error[0] ? d : NULL;
+    return d && v->id[0] && !strcmp(d->job.id, v->id) && !d->error ? d : NULL;
 }
 
 /* the same as a list with this one job, for what can be done with it */
@@ -110,7 +110,7 @@ static void rank_cell(void *user, size_t i, int what, char *out, size_t n) {
         if (!isnan(x->weight)) snprintf(out, n, "%.4g", x->weight);
         break;
     case RANK_VERDICT: snprintf(out, n, "%s", x->verdict); break;
-    default: snprintf(out, n, "%s", x->targets); break;
+    default: snprintf(out, n, "%s", lab_or_none(x->targets)); break;
     }
 }
 
@@ -273,11 +273,12 @@ static void place_actions(lab_job_view *v, const lab_job_details *d) {
 /* why it does not run, or did not end well */
 static void show_news(lab_job_view *v, const lab_job_details *d) {
     const nodis_theme *t = theme_of(v);
-    char text[900];
-    if (d->failure[0]) snprintf(text, sizeof text, "%s", d->failure);
-    else snprintf(text, sizeof text, "It waits %s", d->waits_for);
-    lab_str(v->news, "text", text);
-    lab_color(v->news, "color", d->failure[0] ? t->danger_text : t->text_muted);
+    char *text = NULL; /* (the server's words, whole) */
+    if (d->failure) lab_say(&text, "%s", d->failure);
+    else lab_say(&text, "It waits %s", lab_or_none(d->waits_for));
+    lab_str(v->news, "text", text ? text : "Out of memory");
+    free(text);
+    lab_color(v->news, "color", d->failure ? t->danger_text : t->text_muted);
 }
 
 /* (a text that is the same stays as it is, with what is selected in it) */
@@ -320,7 +321,7 @@ static void place_parts(lab_job_view *v, const lab_job_details *d) {
     if (d->epoch_count) next = v->epochs.panel;
     lab_place(v->known, v->live.panel, next, d->live.id[0] != '\0');
     if (d->live.id[0]) next = v->live.panel;
-    lab_place(v->known, v->news, next, d->failure[0] || d->waits_for[0]);
+    lab_place(v->known, v->news, next, d->failure || d->waits_for);
 }
 
 static void show_all(lab_job_view *v, const lab_job_details *d) {
@@ -485,7 +486,7 @@ void lab_job_view_show(lab_job_view *v, const lab_status *s) {
     lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, d != NULL);
     if (d && v->is_refused) lab_changer_say(&v->changer, "", theme_of(v)->text_muted);
-    if (!d) lab_changer_say(&v->changer, s->job->error, theme_of(v)->danger_text);
+    if (!d) lab_changer_say(&v->changer, lab_or_none(s->job->error), theme_of(v)->danger_text);
     v->is_refused = !d;
     lab_changer_allow(&v->changer);
 }

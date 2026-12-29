@@ -11,15 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_FACTS 32
-#define MAX_NOTES 16
-#define OUTPUT_START (256 << 10) /* so many bytes of a prediction's rows are shown: all of them can be saved */
-
 void lab_job_details_free(lab_job_details *d) {
     if (!d) return;
-    free(d->facts);
-    free(d->notes);
-    free(d->ranks);
+    free(d->error);
+    free(d->waits_for);
+    free(d->failure);
+    lab_facts_free(d->facts, d->fact_count);
+    lab_facts_free(d->notes, d->note_count);
+    lab_ranks_free(d->ranks, d->rank_count);
     free(d->samples);
     free(d->output);
     free(d->epochs);
@@ -30,10 +29,16 @@ lab_job_details *lab_job_details_copy(const lab_job_details *d) {
     lab_job_details *c = lab_copy_of(d, sizeof *d);
     int texts;
     if (!c) return NULL;
-    c->facts = lab_copy_of(d->facts, d->fact_count * sizeof *d->facts);
-    c->notes = lab_copy_of(d->notes, d->note_count * sizeof *d->notes);
-    c->ranks = lab_copy_of(d->ranks, d->rank_count * sizeof *d->ranks);
-    texts = lab_copy_text(&c->samples, d->samples);
+    c->facts = lab_facts_copy(d->facts, d->fact_count);
+    c->notes = lab_facts_copy(d->notes, d->note_count);
+    c->ranks = lab_ranks_copy(d->ranks, d->rank_count);
+    if (!c->facts) c->fact_count = 0;
+    if (!c->notes) c->note_count = 0;
+    if (!c->ranks) c->rank_count = 0;
+    texts = lab_copy_text(&c->error, d->error);
+    texts = lab_copy_text(&c->waits_for, d->waits_for) && texts;
+    texts = lab_copy_text(&c->failure, d->failure) && texts;
+    texts = lab_copy_text(&c->samples, d->samples) && texts;
     texts = lab_copy_text(&c->output, d->output) && texts;
     c->epochs = lab_copy_of(d->epochs, d->epoch_count * sizeof *d->epochs);
     if (c->facts && c->notes && c->ranks && c->epochs && texts) return c;
@@ -43,31 +48,30 @@ lab_job_details *lab_job_details_copy(const lab_job_details *d) {
 
 /* ------------------------------------------------------------- the facts */
 
-/* the next of the facts, or of the notes */
-static void add(lab_fact *list, size_t *count, const char *name, const char *format, ...) {
-    lab_fact *f = &list[(*count)++];
+/* the next of the facts, or of the notes; without memory for it the details are broken (read_item says so) */
+#if defined(__GNUC__)
+__attribute__((format(printf, 5, 6)))
+#endif
+static void add(lab_job_details *d, lab_fact **list, size_t *count, const char *name, const char *format, ...) {
     va_list args;
     va_start(args, format);
-    snprintf(f->name, sizeof f->name, "%s", name);
-    vsnprintf(f->value, sizeof f->value, format, args);
+    if (lab_fact_vadd(list, count, name, format, args)) d->is_broken = 1;
     va_end(args);
 }
 
-#define FACT(name, ...) add(d->facts, &d->fact_count, name, __VA_ARGS__)
-#define NOTE(name, ...) add(d->notes, &d->note_count, name, __VA_ARGS__)
+#define FACT(name, ...) add(d, &d->facts, &d->fact_count, name, __VA_ARGS__)
+#define NOTE(name, ...) add(d, &d->notes, &d->note_count, name, __VA_ARGS__)
 
 static const char *plural(long long count) { return count == 1 ? "" : "s"; }
 
-/* the texts of a list, or its numbers, with a comma between them */
-static void join(const nmzp_val *list, char *out, size_t n) {
-    size_t i, used = 0;
+/* the texts of a list, or its numbers, with a comma between them: all of them */
+static void join(const nmzp_val *list, lab_text *out) {
+    size_t i;
     double number;
-    *out = '\0';
-    for (i = 0; list && list->type == NMZP_ARRAY && i < list->n && used < n; i++) {
+    for (i = 0; list && list->type == NMZP_ARRAY && i < list->n; i++) {
         const char *text = nmzp_str(list->items[i]), *comma = i ? ", " : "";
-        if (text) used += (size_t)snprintf(out + used, n - used, "%s%s", comma, text);
-        else if (nmzp_num(list->items[i], &number))
-            used += (size_t)snprintf(out + used, n - used, "%s%.4g", comma, number);
+        if (text) lab_text_say(out, "%s%s", comma, text);
+        else if (nmzp_num(list->items[i], &number)) lab_text_say(out, "%s%.4g", comma, number);
     }
 }
 
@@ -128,11 +132,14 @@ static void add_model(lab_job_details *d, const nmzp_val *item) {
 static void add_plan(lab_job_details *d, const nmzp_val *item) {
     const nmzp_val *resumed = nmzp_get(item, "resumed");
     long long batch = lab_get_int(resumed, "batch", 0), times = lab_get_int(resumed, "times", 1);
-    char after[60], how_often[60] = "", tags[600];
+    char after[60], how_often[60] = "";
+    lab_text tags = {0};
     if (d->job.stage) FACT("Stage", "%lld of %lld of its plan", d->job.stage, d->job.stages);
     if (d->job.batch[0]) FACT("Batch of jobs", "%s", d->job.batch);
-    join(nmzp_get(item, "tags"), tags, sizeof tags);
-    if (tags[0]) FACT("Tags", "%s", tags);
+    join(nmzp_get(item, "tags"), &tags);
+    if (tags.is_broken) d->is_broken = 1;
+    if (tags.n) FACT("Tags", "%s", lab_text_of(&tags));
+    lab_text_free(&tags);
     if (lab_get_int(resumed, "epoch", -1) < 0) return;
     if (batch > 0) snprintf(after, sizeof after, "after batch %lld", batch);
     else snprintf(after, sizeof after, "from its start");
@@ -185,13 +192,17 @@ static int read_ranking(lab_job_details *d, const nmzp_val *from) {
     size_t count = groups && groups->type == NMZP_ARRAY ? groups->n : 0, i;
     double loss = lab_get_number(from, "base_loss"), scales = lab_get_number(from, "scale_ratio");
     long long repeats = lab_get_int(from, "repeats", 0), total = lab_get_int(from, "groups_total", (long long)count);
-    char text[900];
+    lab_text text = {0};
     d->ranks = calloc(count + 1, sizeof *d->ranks);
     if (!d->ranks) return -1;
+    d->rank_count = count;
     for (i = 0; i < count; i++) {
         lab_rank *x = &d->ranks[i];
         size_t verdict;
-        lab_get_text(groups->items[i], "name", x->name, sizeof x->name);
+        if (!lab_copy_text(&x->name, lab_or_none(nmzp_get_str(groups->items[i], "name")))) {
+            lab_text_free(&text);
+            return -1;
+        }
         x->inputs = lab_get_int(groups->items[i], "inputs", 0);
         x->delta = lab_get_number(groups->items[i], "delta");
         x->ci95 = lab_get_number(groups->items[i], "ci95");
@@ -199,19 +210,28 @@ static int read_ranking(lab_job_details *d, const nmzp_val *from) {
         verdict = judge(x->delta, x->ci95, isnan(loss) ? 0 : loss);
         x->verdict = verdicts[verdict].text;
         is_met[verdict] = 1;
-        if (has_targets) join(nmzp_get(groups->items[i], "targets"), x->targets, sizeof x->targets);
+        if (has_targets) join(nmzp_get(groups->items[i], "targets"), &text);
+        if (text.is_broken || !lab_copy_text(&x->targets, lab_text_of(&text))) {
+            lab_text_free(&text);
+            return -1;
+        }
+        text.n = 0;
     }
-    d->rank_count = count;
+    lab_text_free(&text);
     qsort(d->ranks, count, sizeof *d->ranks, by_delta);
     if (nmzp_is_nil(from)) return 0;
     NOTE("Groups", total > (long long)count ? "%lld of %lld measured" : "%lld", (long long)count, total);
     if (lab_get_int(from, "samples", 0)) NOTE("Samples", "%lld", lab_get_int(from, "samples", 0));
     if (repeats) NOTE("Shuffled", "%lld time%s each", repeats, plural(repeats));
     if (!isnan(loss)) NOTE("Loss, nothing shuffled", "%.6g", loss);
-    join(base, text, sizeof text);
-    if (has_targets) NOTE("The same by target", "%s", text);
-    join(nmzp_get(from, "seeds"), text, sizeof text);
-    if (text[0]) NOTE("Seeds", "%s", text);
+    join(base, &text);
+    if (has_targets) NOTE("The same by target", "%s", lab_text_of(&text));
+    if (text.is_broken) d->is_broken = 1;
+    lab_text_free(&text);
+    join(nmzp_get(from, "seeds"), &text);
+    if (text.n) NOTE("Seeds", "%s", lab_text_of(&text));
+    if (text.is_broken) d->is_broken = 1;
+    lab_text_free(&text);
     if (scales > 10)
         NOTE("Scales", "those of the inputs differ %.0f times: go by the change of the loss, not by the weights",
              scales);
@@ -245,7 +265,7 @@ static int read_samples(lab_job_details *d, const nmzp_val *sample) {
 
 typedef struct output_start {
     char *text;
-    size_t length;
+    size_t length, most; /* so many bytes of the rows are shown (client.conf's job_output_bytes): all can be saved */
     nmzp_val *head; /* the answer's: how many bytes there are (it is gone after a download that was stopped) */
     long long size;
 } output_start;
@@ -253,7 +273,7 @@ typedef struct output_start {
 /* not 0: that is enough */
 static int keep_start(void *user, const void *p, size_t n) {
     output_start *o = user;
-    size_t left = OUTPUT_START - o->length;
+    size_t left = o->most - o->length;
     o->size = lab_get_int(o->head, "size", 0);
     memcpy(o->text + o->length, p, n < left ? n : left);
     o->length += n < left ? n : left;
@@ -263,20 +283,21 @@ static int keep_start(void *user, const void *p, size_t n) {
 /* the first rows of a prediction, whole ones */
 static int read_output(lab_server *v, lab_job_details *d, nmzp_error *e) {
     lab_request r;
-    output_start o = {malloc(OUTPUT_START + 1), 0, NULL, 0};
+    output_start o = {NULL, 0, 0, NULL, 0};
     int failed;
-    if (!o.text) return lab_no_memory(e);
+    o.most = (size_t)lab_config_lab_number("job_output_bytes", LAB_JOB_OUTPUT_BYTES);
+    if ((o.text = malloc(o.most + 1)) == NULL) return lab_no_memory(e);
     lab_request_begin(&r, "jobs.output", "");
     nmzp_mw_kstr(&r.w, "id", d->job.id);
     failed = lab_request_download(v, &r, &o.head, keep_start, &o, e);
     d->output_size = o.size;
     nmzp_val_free(o.head);
-    if (failed && o.length < OUTPUT_START) {
+    if (failed && o.length < o.most) {
         free(o.text);
         return -1;
     }
     if (failed) {
-        memset(e, 0, sizeof *e);
+        nmzp_error_clear(e);
         while (o.length && o.text[o.length - 1] != '\n') o.length--;
     }
     o.text[o.length] = '\0';
@@ -346,27 +367,28 @@ static int find_epochs(lab_server *v, lab_job_details *d, const nmzp_val *item, 
 /* ------------------------------------------------------------------ all of it */
 
 static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_details *before) {
-    nmzp_error failure;
+    nmzp_error failure = {0};
     int is_ranking;
+    const char *said = nmzp_get_str(nmzp_get(item, "error"), "message");
     lab_read_job(item, &d->job);
     lab_get_text(item, "project", d->project, sizeof d->project);
-    if (d->job.is_paused) snprintf(d->waits_for, sizeof d->waits_for, "until it is resumed");
-    else lab_get_text(item, "waiting", d->waits_for, sizeof d->waits_for);
-    memset(&failure, 0, sizeof failure);
-    lab_get_text(nmzp_get(item, "error"), "message", failure.message, sizeof failure.message);
-    if (failure.message[0]) lab_error_text(&failure, d->failure, sizeof d->failure);
+    if (d->job.is_paused && lab_say(&d->waits_for, "until it is resumed")) return -1;
+    if (!d->job.is_paused && lab_take_text(item, "waiting", &d->waits_for)) return -1;
+    if (said && *said) { /* (whole, as the server wrote it) */
+        nmzp_error_say(&failure, "%s", said);
+        if (lab_error_copy(&failure, &d->failure)) d->is_broken = 1;
+    }
+    nmzp_error_clear(&failure);
     if (before) d->live = before->live;
     if (lab_job_works(d->job.state)) lab_read_live(item, NULL, &d->live);
     else memset(&d->live, 0, sizeof d->live);
-    d->facts = calloc(MAX_FACTS, sizeof *d->facts);
-    d->notes = calloc(MAX_NOTES, sizeof *d->notes);
-    if (!d->facts || !d->notes) return -1;
     add_facts(d, item);
+    if (d->is_broken) return -1;
     is_ranking = !strcmp(d->job.type, "importance");
     return read_ranking(d, !is_ranking ? NULL
                            : nmzp_is_nil(nmzp_get(item, "result")) ? nmzp_get(item, "partial")
                                                                    : nmzp_get(item, "result")) ||
-           read_samples(d, nmzp_get(item, "sample"));
+           d->is_broken || read_samples(d, nmzp_get(item, "sample"));
 }
 
 /* with_role: the user's role in the job's project is asked for, too, and not only what it was */
@@ -385,7 +407,7 @@ static int read_details(lab_server *v, const char *id, const lab_job_details *be
     if (!failed && before) snprintf(d->role, sizeof d->role, "%s", before->role);
     if (!failed && with_role) failed = lab_server_role(v, d->project, d->role, sizeof d->role, e);
     if (!failed) failed = find_output(v, d, before, e);
-    if (failed) failed = lab_note_refusal(v, e, d->error, sizeof d->error);
+    if (failed) failed = lab_note_refusal(v, e, &d->error);
     snprintf(d->job.id, sizeof d->job.id, "%s", id);
     if (failed) lab_job_details_free(d);
     else *out = d;

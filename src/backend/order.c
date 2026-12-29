@@ -3,6 +3,8 @@
 #include "order.h"
 
 #include "name.h"
+#include "server.h"
+#include "text.h"
 
 #include <SDL3/SDL.h>
 
@@ -23,9 +25,15 @@ static int wrong(lab_startable *out, int part, const char *format, ...) {
     va_list args;
     out->part = part;
     va_start(args, format);
-    vsnprintf(out->error, sizeof out->error, format, args);
+    lab_vsay(&out->error, format, args); /* (whole) */
     va_end(args);
     return -1;
+}
+
+/* What a check of the sources says, kept when it failed (failed: its -1; why: its words). Returns failed. */
+static int told(lab_startable *out, int failed, const char *why) {
+    if (failed) lab_say(&out->error, "%s", why);
+    return failed;
 }
 
 /* the library's words, for one who sees the option that they are about: "--epochs needs a ..." without its name */
@@ -34,7 +42,7 @@ static int wrong_option(lab_startable *out, int part, const char *option) {
     size_t n = strlen(option);
     if (!strncmp(said, option, n) && said[n]) said += n + strspn(said + n, ": ");
     wrong(out, part, "%s", said);
-    out->error[0] = (char)SDL_toupper((unsigned char)out->error[0]);
+    if (out->error) out->error[0] = (char)SDL_toupper((unsigned char)out->error[0]);
     return -1;
 }
 
@@ -48,6 +56,7 @@ typedef struct reading {
     const char *window_option; /* the first that needs a window, */
     int window_part;
     int val_rows_part, length_part, as_part, label_part;
+    char why[2400]; /* what the sources say is wrong: Lab's own words, and up to two paths of theirs */
 } reading;
 
 static int part_of(const reading *r) { return r->t->command.parts[r->i]; }
@@ -288,7 +297,7 @@ static int read_option(reading *r, const char *a) {
         if (o->validation.count == LAB_MOST_VALIDATIONS)
             return wrong(r->out, part_of(r), "At most 16 files validate a training");
         /* (a pattern or a folder is none here) */
-        return lab_sources_name(&o->validation, v, part_of(r), r->out->error, sizeof r->out->error);
+        return told(r->out, lab_sources_name(&o->validation, v, part_of(r), r->why, sizeof r->why), r->why);
     }
     done = read_training(r, a);
     if (done > 0) done = read_own(r, a);
@@ -421,7 +430,8 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
     if (r->t->use) validates = 1;            /* ("mnist" is its test set) */
     else if (!r->t->is_local) validates = 0; /* (there it is the training set wherever it is named) */
     if (kind == LAB_SOURCE_CIFAR && r->t->is_local) {
-        if (!lab_source_cifar(spec, validates, paths, out->error, sizeof out->error)) {
+        if (!lab_source_cifar(spec, validates, paths, r->why, sizeof r->why)) {
+            told(out, -1, r->why);
             out->part = part;
             return -1;
         }
@@ -429,7 +439,8 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
         return check_file(r, spec, part);
     }
     if (kind == LAB_SOURCE_IDX) {
-        if (lab_source_idx(spec, validates, images, labels, sizeof images, out->error, sizeof out->error)) {
+        if (lab_source_idx(spec, validates, images, labels, sizeof images, r->why, sizeof r->why)) {
+            told(out, -1, r->why);
             out->part = part;
             return -1;
         }
@@ -492,8 +503,8 @@ int lab_order_read(lab_order *o, const lab_training *t, const nmz_train_opts *tr
         int part = c->parts[r.i];
         int failed;
         if (part >= LAB_PART_VALIDATION) failed = read_option(&r, a);
-        else if (t->use) failed = lab_sources_name(&o->data, a, part, out->error, sizeof out->error);
-        else failed = lab_sources_add(&o->data, a, part, out->error, sizeof out->error);
+        else if (t->use) failed = told(out, lab_sources_name(&o->data, a, part, r.why, sizeof r.why), r.why);
+        else failed = told(out, lab_sources_add(&o->data, a, part, r.why, sizeof r.why), r.why);
         if (failed && out->part == LAB_PART_NONE) out->part = part;
         if (failed) return -1;
     }
@@ -514,6 +525,20 @@ void lab_training_check(const lab_training *t, lab_startable *out) {
         wrong(out, LAB_PART_NONE, "Out of memory");
     }
     free(o);
+}
+
+void lab_startable_free(lab_startable *s) {
+    free(s->error);
+    s->error = NULL;
+}
+
+int lab_startable_copy(lab_startable *out, const lab_startable *in) {
+    char *error = NULL;
+    if (!lab_copy_text(&error, in->error)) return -1;
+    free(out->error);
+    *out = *in;
+    out->error = error;
+    return 0;
 }
 
 void lab_training_free(lab_training *t) {

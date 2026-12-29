@@ -29,10 +29,13 @@ typedef struct lab_plan_view {
     int loss, val;       /* its lines */
     lab_table stages;
 
+    /* What was asked to be copied or exported: it goes on when the plan is left or another one opened, until it is
+     * written (and a failure is told then, wherever the window is). */
     lab_export *export;     /* what the user chooses a file for */
     int is_exporting;       /* that, or it is written now */
     int is_copy;            /* for the clipboard */
-    char saved[1200];       /* what is told when it is written */
+    char *saved;            /* what is told when it is written, whole; NULL: nothing (or no memory) */
+    char exported[130];     /* the model whose plan that is */
 
     lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
     lab_plan *early;        /* the stages that the window knew of when it was opened, shown until the server tells */

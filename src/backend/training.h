@@ -42,7 +42,7 @@ lab_training *lab_training_copy(const lab_training *t);
 typedef struct lab_startable {
     int is_valid;
     int part;         /* what is wrong, a LAB_PART_..., */
-    char error[1200]; /* and why */
+    char *error;      /* and why, whole; NULL: nothing is wrong, or there was no memory to say it */
     char missing[24]; /* the option of LAB_PART_MISSING: "--out" */
     /* Of a valid one: */
     int files, datasets;  /* the data on this computer, the patterns and folders among them read; and those on the
@@ -51,6 +51,10 @@ typedef struct lab_startable {
     long long bytes;      /* of the files, those for the validation among them */
 } lab_startable;
 
+/* *out is made new: what it had is not freed. */
 void lab_training_check(const lab_training *t, lab_startable *out);
+/* Its error: free it; copy it (0 = ok; -1 = no memory, and *out is as it was; out is freed first). */
+void lab_startable_free(lab_startable *s);
+int lab_startable_copy(lab_startable *out, const lab_startable *in);
 
 #endif /* LAB_TRAINING_H */
