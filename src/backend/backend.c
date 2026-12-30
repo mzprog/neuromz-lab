@@ -55,25 +55,26 @@ typedef enum wake {
 
 /* what the UI shows, besides what is in every status */
 typedef struct wanted {
-    char project[65]; /* all about this one; "": about none */
+    char project[LAB_NAME_SIZE]; /* all about this one; "": about none */
     int models;       /* the models of the project in use, */
-    char model[130];  /* and all about this one of them; "": about none, */
-    char folder[1024]; /* which is on this computer a file in here */
+    char model[LAB_NAME_SIZE];  /* and all about this one of them; "": about none, */
+    const char *folder; /* which is on this computer a file in here: kept (lab_lasting), whole; NULL is "" */
     lab_jobs_wanted jobs;
     int site;         /* the server itself, */
-    char user[65];    /* with what this user of it stores and may; "": oneself */
+    char user[LAB_NAME_SIZE];    /* with what this user of it stores and may; "": oneself */
 } wanted;
 
 /* something to change, that the UI asked for, and how it ended */
 typedef struct pending {
     struct pending *next;
-    lab_change change;    /* its texts are these: */
-    char name[200], other[1024], value[1000], project[1024]; /* (two may be paths) */
+    lab_change change;    /* its texts are these, whole: in texts */
+    char *name, *other, *value, *project;
     int goes_on;    /* the next one was asked for together with it */
     lab_done_fn fn; /* the UI's */
     void *user;
     int worked;
     char *error; /* why it did not, whole; NULL: it is not known yet, or there was no memory to say it */
+    char texts[]; /* (a flexible array member) */
 } pending;
 
 /* a change of the configuration, that the UI asked for */
@@ -101,7 +102,7 @@ typedef struct making {
     int is_check;
     lab_known_text known; /* from the last check, and for the next */
     lab_checked checked;  /* what that found; or */
-    char name[130];       /* the name of the model that was made, */
+    char name[LAB_NAME_SIZE];       /* the name of the model that was made, */
     int part;             /* or what was wrong with it */
     lab_text explained;   /* why it is as it is */
 } making;
@@ -161,7 +162,7 @@ typedef struct exporting {
 /* a model that a dialog is about, read beside all else */
 typedef struct reading {
     int is_file;
-    char where[1024], name[130]; /* its folder, or its project ("": the one in use) */
+    char *where, name[LAB_NAME_SIZE]; /* its folder, whole, or its project ("": the one in use) */
     lab_model *model;            /* what came of it */
 } reading;
 
@@ -221,10 +222,10 @@ typedef struct session {
     /* the thread's own */
     pending *finished;     /* what has changed: the next status shown brings it */
     int used;              /* the user chose a project here: */
-    char project[65];      /* this one ("": their default one), whatever the configuration says */
-    char loaded[130];      /* the model that is loaded, in the project of this name; "": none */
+    char project[LAB_NAME_SIZE];      /* this one ("": their default one), whatever the configuration says */
+    char loaded[LAB_NAME_SIZE];      /* the model that is loaded, in the project of this name; "": none */
     unsigned long long plan_sent; /* the plan (its serial) of the last status shown, whole or what changed; 0: none */
-    char loaded_in[65];
+    char loaded_in[LAB_NAME_SIZE];
 } session;
 
 /* a password that the user gave for a profile, for this run */
@@ -462,7 +463,7 @@ static void deliver(void *user) {
             !strcmp(x->name, b->shown->user)) && !strcmp(b->shown->signed_in, "password"))
             keep_password(b, b->shown->profile, x->value);
         if (x->fn) x->fn(x->worked ? NULL : x->error ? x->error : "Out of memory", x->user);
-        memset(x->value, 0, sizeof x->value); /* (it may be a password) */
+        memset(x->value, 0, strlen(x->value)); /* (it may be a password) */
         free(x->error);
         free(x);
     }
@@ -867,7 +868,7 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
 /* The same on this computer, where that is a model at most. */
 static void read_here(session *n, const lab_config *c, lab_status *s) {
     wanted open;
-    char path[sizeof open.folder + sizeof open.model + 8];
+    char *path;
     SDL_LockMutex(n->mutex);
     open = n->open;
     n->opened = 0;
@@ -875,8 +876,9 @@ static void read_here(session *n, const lab_config *c, lab_status *s) {
     lab_model_free(s->model);
     lab_site_free(s->site);
     s->site = open.site ? lab_site_here(c, s) : NULL;
-    lab_trainer_find(open.folder, open.model, path, sizeof path);
-    s->model = open.models && open.model[0] ? lab_model_of_file(path, open.model) : NULL;
+    path = open.models && open.model[0] ? lab_trainer_find(lab_or_none(open.folder), open.model) : NULL;
+    s->model = path ? lab_model_of_file(path, open.model) : NULL;
+    free(path);
 }
 
 /* Look at the jobs that the UI shows. */
@@ -1394,10 +1396,10 @@ static void run_reading(session *n) {
     char *why = NULL;
     int works;
     if (x->is_file) {
-        char path[1200];
-        lab_trainer_find(x->where, x->name, path, sizeof path);
-        x->model = lab_model_of_file(path, x->name);
+        char *path = lab_trainer_find(x->where, x->name);
+        x->model = path ? lab_model_of_file(path, x->name) : NULL;
         works = x->model && !x->model->error && lab_copy_text(&x->model->structure_path, path);
+        free(path);
         if (x->model && x->model->error) lab_say(&why, "%s", x->model->error);
     } else {
         lab_server *v = malloc(sizeof *v);
@@ -1460,7 +1462,7 @@ static void free_all(pending *list) {
 static void making_free(making *m) {
     if (!m) return;
     lab_text_free(&m->explained);
-    lab_command_free(&m->wish.command);
+    lab_wish_free(&m->wish);
     lab_checked_free(&m->checked);
     free(m);
 }
@@ -1506,6 +1508,7 @@ static void chore_free(chore *x) {
 static void reading_free(reading *x) {
     if (!x) return;
     lab_model_free(x->model);
+    free(x->where);
     free(x);
 }
 
@@ -1798,9 +1801,9 @@ void lab_backend_open_project(lab_backend *b, const char *name) {
 }
 
 void lab_backend_open_models(lab_backend *b, int on, const char *model, const char *folder) {
-    if (b->open.models == on && !strcmp(b->open.model, model) && !strcmp(b->open.folder, folder)) return;
+    if (b->open.models == on && !strcmp(b->open.model, model) && !strcmp(lab_or_none(b->open.folder), folder)) return;
     b->open.models = on;
-    snprintf(b->open.folder, sizeof b->open.folder, "%s", folder);
+    b->open.folder = lab_lasting(folder); /* (a folder of models: there are few) */
     snprintf(b->open.model, sizeof b->open.model, "%s", model);
     read_soon(b);
 }
@@ -1823,22 +1826,30 @@ void lab_backend_open_jobs(lab_backend *b, const lab_jobs_wanted *w) {
     read_soon(b);
 }
 
-/* a text of a change, in the place that keeps it */
-static const char *keep_text(char *place, size_t n, const char *text) {
-    snprintf(place, n, "%s", text ? text : "");
+/* a text of a change, in the place that keeps it, *at: what follows it there */
+static char *keep_text(char **at, const char *text) {
+    char *place = *at;
+    size_t n = strlen(text ? text : "") + 1;
+    memcpy(place, text ? text : "", n);
+    *at += n;
     return place;
 }
+
+/* (the room for a text of a change) */
+static size_t room_of(const char *text) { return strlen(text ? text : "") + 1; }
 
 void lab_backend_change_all(lab_backend *b, const lab_change *all, size_t count, lab_done_fn fn, void *user) {
     session *n = b->now;
     pending *list = NULL, *x;
     size_t i;
-    for (i = 0; i < count && (x = calloc(1, sizeof *x)) != NULL; i++) {
+    for (i = 0; i < count && (x = calloc(1, sizeof *x + room_of(all[i].name) + room_of(all[i].other) +
+                                             room_of(all[i].value) + room_of(all[i].project))) != NULL; i++) {
+        char *at = x->texts;
         x->change = all[i];
-        x->change.name = keep_text(x->name, sizeof x->name, all[i].name);
-        x->change.other = keep_text(x->other, sizeof x->other, all[i].other);
-        x->change.value = keep_text(x->value, sizeof x->value, all[i].value);
-        x->change.project = keep_text(x->project, sizeof x->project, all[i].project);
+        x->change.name = x->name = keep_text(&at, all[i].name);
+        x->change.other = x->other = keep_text(&at, all[i].other);
+        x->change.value = x->value = keep_text(&at, all[i].value);
+        x->change.project = x->project = keep_text(&at, all[i].project);
         x->goes_on = i + 1 < count;
         x->fn = fn;
         x->user = user;
@@ -1922,7 +1933,7 @@ void lab_backend_download(lab_backend *b, const char *model, const char *path, i
                           lab_progress_fn progress, lab_done_fn fn, void *user) {
     lab_download d = {0};
     snprintf(d.name, sizeof d.name, "%s", model);
-    snprintf(d.path, sizeof d.path, "%s", path);
+    d.path = lab_lasting(path); /* (a file that is downloaded to: few) */
     d.without_optimizer = without_optimizer;
     start_download(b, &d, progress, fn, user);
 }
@@ -1931,7 +1942,7 @@ void lab_backend_save_output(lab_backend *b, const char *job, const char *path, 
                              lab_done_fn fn, void *user) {
     lab_download d = {0};
     snprintf(d.name, sizeof d.name, "%s", job);
-    snprintf(d.path, sizeof d.path, "%s", path);
+    d.path = lab_lasting(path); /* (a file that is downloaded to: few) */
     d.is_output = 1;
     start_download(b, &d, progress, fn, user);
 }
@@ -2712,10 +2723,9 @@ void lab_backend_read_model(lab_backend *b, int is_file, const char *where, cons
     e.reading = calloc(1, sizeof *e.reading);
     if (e.reading) {
         e.reading->is_file = is_file;
-        snprintf(e.reading->where, sizeof e.reading->where, "%s", where);
         snprintf(e.reading->name, sizeof e.reading->name, "%s", name);
         e.login = is_file ? NULL : copy_login(b);
-        if (!is_file && !e.login) {
+        if ((!is_file && !e.login) || !lab_copy_text(&e.reading->where, where ? where : "")) {
             reading_free(e.reading);
             e.reading = NULL;
         }

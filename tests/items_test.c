@@ -185,7 +185,7 @@ static void forget_outcome(void) { lab_str(one()->changer.outcome, "text", ""); 
 /* each model with what `models list` says of it */
 static void at_models(void) {
     const lab_details *d = details();
-    char size[48], when[32], want[600];
+    char size[48], when[32], want[600 + 2 * LAB_NAME_SIZE];
     size_t i;
     CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (3)"));
     CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (2)"));
@@ -228,7 +228,7 @@ static int no_versions(void) { return !lab_table_row(table(LAB_ITEMS_MODELS), "x
 
 static void at_datasets(void) {
     const lab_details *d = details();
-    char size[48], when[32], want[600];
+    char size[48], when[32], want[600 + 2 * LAB_NAME_SIZE];
     size_t i;
     cli_in_music("datasets", "list", NULL, NULL);
     CHECK(d->dataset_count == 2);

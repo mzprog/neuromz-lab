@@ -26,6 +26,12 @@ typedef enum lab_failure {
 
 #define LAB_THIS_COMPUTER "this computer" /* the host of a local profile */
 
+/* Room for a name, whole: a model's, a dataset's, a project's, a user's, a token's, a version's (MODEL@LABEL). Lab has
+ * no bound of its own for one: this is the server's. A name becomes a file name there (PROTOCOL.md §2), and a server
+ * refuses one longer than its file system takes (invalid_name, 255 bytes at most: a name has only A-Z a-z 0-9 . _ -,
+ * one byte each); a model of this computer is a file too. Until round 5c Lab kept 64 of them, or 128, 129 or 199. */
+#define LAB_NAME_SIZE 256
+
 /* The longest name of a profile: what the command layer holds of one (nmzc_profile's name, nmzc_conf_line's section:
  * 64 bytes with the end). A longer one is refused when it is given, not cut. */
 #define LAB_MOST_PROFILE_NAME 63
@@ -54,19 +60,19 @@ typedef struct lab_limit {
 } lab_limit;
 
 typedef struct lab_project {
-    char name[65], owner[65];
+    char name[LAB_NAME_SIZE], owner[LAB_NAME_SIZE];
     char role[16];   /* the user's there, as the server decides it: "" for none */
     int is_default;  /* the user's default project */
     long long usage; /* bytes stored; -1 when unknown */
 } lab_project;
 
 typedef struct lab_member {
-    char user[65], role[16]; /* "reader", "trainer", "owner" */
+    char user[LAB_NAME_SIZE], role[16]; /* "reader", "trainer", "owner" */
 } lab_member;
 
 /* a model, a saved version of one (NAME@LABEL), or a dataset of a project */
 typedef struct lab_stored {
-    char name[200], owner[65];
+    char name[LAB_NAME_SIZE], owner[LAB_NAME_SIZE];
     char kind[16];     /* where a model is kept: "server", "client"; the format of a dataset: "csv" */
     char made_by[32];  /* the job that made a model's version; "": none did */
     char *path;        /* the file on the server that a dataset is, when it was not uploaded, whole; NULL: none (a
@@ -86,13 +92,12 @@ typedef struct lab_stored {
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
 } lab_stored;
 
-#define LAB_MAX_TAGS 4 /* PROTOCOL.md §12.4: a job has at most 4 tags, names of up to 24 characters */
 
 /* a job, whoever's it is, as the lists of jobs tell it */
 typedef struct lab_job {
-    char id[32], type[16], state[16], owner[65], model[128], dataset[128];
+    char id[32], type[16], state[16], owner[LAB_NAME_SIZE], model[LAB_NAME_SIZE], dataset[LAB_NAME_SIZE];
     char batch[32];            /* what it was asked for in, together with others: the stages of a plan; "" */
-    char version[80];          /* the label of the version it saved, "@stage101"; "" */
+    char version[LAB_NAME_SIZE];          /* the label of the version it saved, "@stage101"; "" */
     char after[32];            /* the job that it waits for; "" */
     long long created, started, finished; /* seconds since 1970; 0: not yet */
     long long stage, stages;   /* its place in a plan, from 1; 0: it is in none */
@@ -103,14 +108,15 @@ typedef struct lab_job {
     int is_paused;             /* it waits, and does not start */
     int is_waiting;            /* it waits for something else than its turn */
     int is_gone;               /* the model it was on is deleted: it is not the one that has this name now */
-    char project[65];          /* where it is, */
+    char project[LAB_NAME_SIZE];          /* where it is, */
     char role[16];             /* and the user's role there, in a list of all projects; "" in the others */
-    char tags[LAB_MAX_TAGS][25]; /* that it was asked for with; "": no more */
+    const char *tags; /* that it was asked for with, "a,b,c" (a tag is a name: it has no comma), kept (lab_lasting): any
+                       * number, of any length; NULL or "": none */
 } lab_job;
 
 /* a batch of the queue: jobs that belong together */
 typedef struct lab_batch {
-    char id[32], state[16], owner[65];
+    char id[32], state[16], owner[LAB_NAME_SIZE];
     char label[129];           /* what the user calls it; "" */
     long long created;         /* seconds since 1970 */
     long long jobs, finished;  /* how many are in it, and have ended */
@@ -130,9 +136,9 @@ typedef struct lab_setting {
 
 /* all that a server tells about one project */
 typedef struct lab_details {
-    char name[65];
+    char name[LAB_NAME_SIZE];
     char *error; /* why the server does not show it, and then nothing else is known; NULL: it does */
-    char owner[65], role[32]; /* the role is the user's in it */
+    char owner[LAB_NAME_SIZE], role[32]; /* the role is the user's in it */
     int is_default;           /* the user's default project */
     long long created, usage; /* bytes stored; -1 when unknown */
     lab_member *members;
@@ -152,7 +158,7 @@ typedef struct lab_details {
 
 /* the models of the project in use */
 typedef struct lab_models {
-    char project[65];
+    char project[LAB_NAME_SIZE];
     char *error;      /* why the server does not list them; NULL: it does */
     lab_stored *all;  /* by name; the versions of a model right after it */
     size_t count;
@@ -186,7 +192,7 @@ typedef struct lab_traits {
 
 /* all that a server tells about one model, or one version of it, in the project in use */
 typedef struct lab_model {
-    char name[130];
+    char name[LAB_NAME_SIZE];
     char *error; /* why the server does not show it, and then nothing else is known; NULL: it does */
     lab_stored about;
     lab_traits traits;
@@ -210,7 +216,7 @@ lab_model *lab_model_copy(const lab_model *m); /* NULL: no memory */
 
 /* a job that works: the figures that the neuromz program's `jobs wait` shows */
 typedef struct lab_live {
-    char id[32], model[128];    /* id "": none works */
+    char id[32], model[LAB_NAME_SIZE];    /* id "": none works */
     char batch[32];             /* of its plan; "": it is in none */
     long long attempt;          /* a job that is retried begins anew */
     char phase[64];             /* what it is at: "training 45%", "saving", "rows 30/100 30%"; "" between two */
@@ -241,7 +247,7 @@ typedef struct lab_sent {
 
 /* a training that a server has queued */
 typedef struct lab_started {
-    char model[130];  /* that is trained: the copy, if one was asked for */
+    char model[LAB_NAME_SIZE];  /* that is trained: the copy, if one was asked for */
     char batch[32];   /* the plan's; "": it is one job */
     char first[32], last[32]; /* its jobs */
     int jobs;
@@ -258,7 +264,7 @@ typedef struct lab_local_run {
 
 /* the jobs of the project in use, or of all that the user sees */
 typedef struct lab_jobs {
-    char project[65]; /* the one in use */
+    char project[LAB_NAME_SIZE]; /* the one in use */
     int is_everywhere;
     char *error;      /* why the server does not list them; NULL: it does */
     lab_job *all;     /* the newest first, */
@@ -291,7 +297,7 @@ typedef struct lab_epoch {
 typedef struct lab_job_details {
     char *error; /* why the server does not show it, and then only its id is known; NULL: it does */
     lab_job job;
-    char project[65], role[32]; /* where it is, and the user's role there */
+    char project[LAB_NAME_SIZE], role[32]; /* where it is, and the user's role there */
     char *waits_for;            /* what it waits for, in words, whole; NULL: nothing */
     char *failure;              /* why it failed, as the server wrote it; NULL */
     lab_live live;              /* while it works */
@@ -321,7 +327,7 @@ typedef struct lab_stage {
  * its newest plan. When that job is in no plan, the model's jobs that have not ended, in turn. */
 typedef struct lab_plan {
     char *error;       /* why the server does not show it; NULL: it does */
-    char project[65], model[130];
+    char project[LAB_NAME_SIZE], model[LAB_NAME_SIZE];
     char batch[32];    /* "": it is no plan */
     lab_stage *stages; /* in their order; none: no job of the model runs or waits, and it has no plan */
     size_t count;
@@ -342,7 +348,7 @@ typedef struct lab_site_fact {
 
 /* one of its users */
 typedef struct lab_user {
-    char name[65], project[65]; /* the default project */
+    char name[LAB_NAME_SIZE], project[LAB_NAME_SIZE]; /* the default project */
     char *projects;             /* those they are in, with their role: "music (owner), default (reader)"; never NULL */
     int is_admin, has_password; /* (one without a password signs in with tokens only) */
     long long created, tokens;  /* when, in seconds since 1970; and how many tokens they have */
@@ -350,16 +356,17 @@ typedef struct lab_user {
 
 /* a token to sign in with */
 typedef struct lab_token {
-    char id[132]; /* USER/NAME */
-    char user[65], name[65];
+    char id[2 * LAB_NAME_SIZE]; /* USER/NAME */
+    char user[LAB_NAME_SIZE], name[LAB_NAME_SIZE];
     char scope[32], key[24]; /* what it may: "read,train"; and how the server's log names it */
     long long created, expires, used; /* seconds since 1970; 0: never */
 } lab_token;
 
 /* something that a user stores */
 typedef struct lab_kept {
-    char id[300]; /* the next three, in one */
-    char kind[16], project[65], name[200]; /* "model", "client_model", "dataset", "job", "upload", "import" */
+    char id[16 + 2 * LAB_NAME_SIZE]; /* the next three, in one */
+    char kind[16]; /* "model", "client_model", "dataset", "job", "upload", "import" */
+    char project[LAB_NAME_SIZE], name[LAB_NAME_SIZE];
     long long size; /* in bytes */
 } lab_kept;
 
@@ -374,7 +381,7 @@ typedef struct lab_storage {
 /* all about the server itself */
 typedef struct lab_site {
     char *error;      /* why the server does not say it; NULL: it does */
-    char user[65];    /* whose storage and settings these are */
+    char user[LAB_NAME_SIZE];    /* whose storage and settings these are */
     lab_site_fact *facts;
     lab_user *users;   /* by name: all for an admin, else only oneself; none on a server without accounts */
     lab_token *tokens; /* of these */
@@ -397,8 +404,9 @@ typedef struct lab_jobs_wanted {
     int list;        /* the jobs of the project in use, */
     int everywhere;  /* or of all projects */
     char job[32];    /* all about this one; "": about none */
-    char model[130]; /* the plan of this model; "": none */
-    char project[65], batch[32]; /* where that is ("": in the project in use), and which ("": as lab_plan says) */
+    char model[LAB_NAME_SIZE]; /* the plan of this model; "": none */
+    char project[LAB_NAME_SIZE]; /* where that is ("": in the project in use), */
+    char batch[32];              /* and which ("": as lab_plan says) */
 } lab_jobs_wanted;
 
 /* what a `jobs prune` deleted, or would delete */
@@ -428,7 +436,8 @@ typedef struct lab_status {
     int local;        /* the profile is this computer, not a server */
 
     /* The rest is known from the first connection on, new with each check, and stays when the connection is lost. */
-    char user[65], role[32], role_project[65]; /* the role is the user's in that project; "" for a local profile */
+    char user[LAB_NAME_SIZE], role[32]; /* the role is the user's in that project; "" for a local profile */
+    char role_project[LAB_NAME_SIZE];
     char signed_in[32];                        /* how: "token", "password", "none" */
     int is_admin;    /* the user is an admin of the server */
     int may_train;   /* the login may do more than read */
@@ -458,7 +467,7 @@ typedef struct lab_status {
     lab_released released; /* by the last LAB_CHANGE_RELEASE */
     char secret[512];     /* the token that a LAB_CHANGE_CREATE_TOKEN made: only in the status that brings its end (the
                              command layer's room for a token: nmzc_profile's token[512]) */
-    char loaded[130];     /* the model that is loaded: the one to work with; "": none */
+    char loaded[LAB_NAME_SIZE];     /* the model that is loaded: the one to work with; "": none */
 } lab_status;
 
 #endif /* LAB_STATUS_H */

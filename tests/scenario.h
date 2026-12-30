@@ -70,6 +70,8 @@ void as_admin_count(const test_server *v, const char *op, const char *key, const
 /* It reads sizes of data past 2^31 - 1 (it has the capability wide-sizes, PROTOCOL.md §4.5): a server of NeuroMZ 2.3 or
  * later, and not one before (the tests also run with a neuromz-server of round 4a in the place of the one built here). */
 int reads_wide_sizes(const test_server *v);
+/* the server has this capability (PROTOCOL.md's: "no-fixed-limits", ...) */
+int server_has(const test_server *v, const char *capability);
 /* a port that takes connections and says nothing */
 void open_silent_port(void);
 /* a port of this test where nothing listens (it listened there, and stopped): a server that cannot be reached */
@@ -119,6 +121,11 @@ extern Uint64 step_since; /* when the step before ended */
 void measure_passes(void);
 double longest_pass_ms(void);
 double longest_wall_ms(void); /* the same with the time other programs had the processor */
+/* What the window's thread worked in its longest pass since: its processor time (Linux, macOS; elsewhere as
+ * longest_pass_ms). Neither what other programs do nor what it waits for (a lock that another thread of Lab holds,
+ * while that thread waits for a processor) is in it. */
+double longest_work_ms(void);
+double work_ms(void); /* all that it has worked */
 /* Ask the server a few times again, each when the answer before shows; then a step's `until` is so. refresh_ms: the
  * longest pass of the best of them. (What the computer does besides makes a pass longer now and then.) */
 void start_refreshes(void);

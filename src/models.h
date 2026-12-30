@@ -26,7 +26,7 @@ typedef struct lab_models_page {
     char folder[1024];     /* whose file is in this folder */
     lab_changer changer;   /* of the list */
     lab_details list;      /* what that knows: the models of the project */
-    char profile[64], project[65]; /* whose models it shows */
+    char profile[64], project[LAB_NAME_SIZE]; /* whose models it shows */
 } lab_models_page;
 
 void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);

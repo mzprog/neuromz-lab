@@ -8,7 +8,7 @@
 /* It must stay for as long as a dialog of it is open. */
 typedef struct lab_server_forms {
     lab_changer *changer;
-    char user[65];       /* whose password it is, or whose token */
+    char user[LAB_NAME_SIZE];       /* whose password it is, or whose token */
     int is_own;          /* that is the user themself */
     char *text;          /* what is said when it is done, whole; NULL: nothing (or no memory) */
     nodis_node *secret;  /* the dialog with the new token; NULL: it is closed */

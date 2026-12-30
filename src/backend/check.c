@@ -347,12 +347,12 @@ static void read_characters(checker *k, const char *path, lab_known_text *out) {
 static int64_t characters_of(checker *k, const char *path, const SDL_PathInfo *info, lab_known_text *known) {
     lab_known_text now = {0};
     size_t i;
-    snprintf(now.path, sizeof now.path, "%s", path);
+    now.path = lab_lasting(path); /* (a file that is checked: few) */
     for (i = 0; i < k->command.count; i++)
         if (keep_rules(&k->command, i, NULL)) SDL_strlcat(now.rules, k->command.args[i], sizeof now.rules);
     now.size = (long long)info->size;
     now.changed = (long long)info->modify_time;
-    if (known->vocabulary && !strcmp(now.path, known->path) && !strcmp(now.rules, known->rules) &&
+    if (known->vocabulary && !strcmp(now.path, lab_or_none(known->path)) && !strcmp(now.rules, known->rules) &&
         now.size == known->size && now.changed == known->changed) {
         k->text = *known;
         return known->vocabulary;
@@ -368,12 +368,12 @@ static int64_t vocabulary_of(checker *k, lab_known_text *known) {
     const lab_command *c = &k->command;
     size_t bpe = lab_command_find(c, "--bpe"), at = lab_command_find(c, "--vocab") + 1;
     const char *name = at < c->count ? c->args[at] : "";
-    char path[1100], ignored[200];
+    char *path = lab_platform_resolve(name, k->wish->folder), ignored[200];
     SDL_PathInfo info;
     int is_here;
     int64_t count;
-    lab_platform_resolve(name, k->wish->folder, path, sizeof path);
-    is_here = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+    is_here = path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
+    if (!is_here) free(path);
     if (!is_here && !k->wish->is_local && !lab_name_problem(name, ignored, sizeof ignored))
         return bpe + 1 < c->count ? number_of(c->args[bpe + 1]) : -1; /* (a dataset of the server) */
     if (!is_here) {
@@ -381,9 +381,9 @@ static int64_t vocabulary_of(checker *k, lab_known_text *known) {
         k->out->part = c->parts[at];
         return 0;
     }
-    if (bpe + 1 < c->count) return number_of(c->args[bpe + 1]);
-    count = characters_of(k, path, &info, known);
-    if (!count) put_error(k, c->parts[at]);
+    count = bpe + 1 < c->count ? number_of(c->args[bpe + 1]) : characters_of(k, path, &info, known);
+    free(path);
+    if (!count && bpe + 1 >= c->count) put_error(k, c->parts[at]);
     return count;
 }
 
@@ -554,11 +554,13 @@ static int count_all(checker *k) {
 static void prepare_tokenizer(checker *k) {
     lab_command *c = &k->command;
     size_t at = lab_command_find(c, "--tokenizer");
-    char path[1100];
+    char *path;
     if (at + 1 >= c->count) return;
     if (k->wish->is_local) {
-        lab_platform_resolve(c->args[at + 1], k->wish->folder, path, sizeof path);
-        lab_command_replace(c, at + 1, path);
+        path = lab_platform_resolve(c->args[at + 1], k->wish->folder);
+        if (path) lab_command_replace(c, at + 1, path);
+        else c->is_broken = 1;
+        free(path);
     } else if (lab_command_find(c, "--vocab") == c->count && lab_command_find(c, "--bpe") == c->count) {
         lab_command_replace(c, at, "--vocab");
         lab_command_replace(c, at + 1, "tokenizer"); /* (as a dataset of the server) */
@@ -566,10 +568,13 @@ static void prepare_tokenizer(checker *k) {
 }
 
 static int is_taken(const lab_wish *w) {
-    char path[1200];
-    if (!w->is_local || !w->name[0]) return 0;
-    snprintf(path, sizeof path, "%s/%s.nmz", w->folder, w->name);
-    return SDL_GetPathInfo(path, NULL);
+    char *path = NULL;
+    int is;
+    if (!w->is_local || !w->name || !w->name[0]) return 0;
+    if (lab_say(&path, "%s/%s.nmz", lab_or_none(w->folder), w->name)) return 0;
+    is = SDL_GetPathInfo(path, NULL);
+    free(path);
+    return is;
 }
 
 void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {

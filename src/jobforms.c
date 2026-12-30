@@ -3,12 +3,15 @@
 #include "jobforms.h"
 
 #include "app.h"
+#include "backend/server.h"
+#include "backend/text.h"
 #include "format.h"
 #include "ui.h"
 
 #include <SDL3/SDL_filesystem.h>
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,8 +48,8 @@ static int check_prune(lab_form *f, char *why, size_t n) {
 static void put_change(const lab_prune *x, lab_change *c, int is_question) {
     memset(c, 0, sizeof *c);
     c->kind = LAB_CHANGE_PRUNE;
-    c->name = x->tag;
-    c->other = x->model;
+    c->name = lab_or_none(x->tag);
+    c->other = lab_or_none(x->model);
     c->value = x->state;
     c->number = x->older_than;
     c->flag = is_question;
@@ -75,17 +78,15 @@ static void prune(void *user) {
     lab_changer_start(x->changer, "Deleting the jobs…", &c, 1, on_pruned, x);
 }
 
-/* what is asked for, in words: "Those of the project music that failed, more than 3d ago, on the model xor." */
-static void describe(const lab_prune *x, char *out, size_t n) {
+/* what is asked for, in words: "Those of the project music that failed, more than 3d ago, on the model xor.", whole */
+static void describe(const lab_prune *x, lab_text *out) {
     const char *how = !x->state[0] ? "finished" : !strcmp(x->state, "cancelled") ? "were cancelled" : x->state;
-    size_t used = (size_t)(x->is_everywhere
-                               ? snprintf(out, n, "Those of all projects that you see that %s", how)
-                               : snprintf(out, n, "Those of the project %s that %s",
-                                          x->changer->app->status->role_project, how));
-    if (x->age[0]) used += (size_t)snprintf(out + used, n - used, ", more than %s ago", x->age);
-    if (x->model[0]) used += (size_t)snprintf(out + used, n - used, ", on the model %s", x->model);
-    if (x->tag[0]) used += (size_t)snprintf(out + used, n - used, ", with the tag %s", x->tag);
-    snprintf(out + used, n - used, ". Models stay; the output of predictions is deleted. This cannot be undone.");
+    if (x->is_everywhere) lab_text_say(out, "Those of all projects that you see that %s", how);
+    else lab_text_say(out, "Those of the project %s that %s", x->changer->app->status->role_project, how);
+    if (x->age[0]) lab_text_say(out, ", more than %s ago", x->age);
+    if (x->model && x->model[0]) lab_text_say(out, ", on the model %s", x->model);
+    if (x->tag && x->tag[0]) lab_text_say(out, ", with the tag %s", x->tag);
+    lab_text_say(out, ". Models stay; the output of predictions is deleted. This cannot be undone.");
 }
 
 /* The server has said how many there are: the user is asked about these. */
@@ -93,7 +94,8 @@ static void on_counted(const char *error, void *user) {
     lab_form *f = user;
     lab_prune *x = f->user;
     const lab_pruned *found = &f->app->status->pruned;
-    char title[100], some[48], text[800];
+    char title[100], some[48];
+    lab_text text = {0};
     lab_form_end(f, error);
     if (error) return;
     if (!found->jobs) {
@@ -103,8 +105,10 @@ static void on_counted(const char *error, void *user) {
     }
     count_jobs((long long)found->jobs, some, sizeof some);
     snprintf(title, sizeof title, "Delete %s?", some);
-    describe(x, text, sizeof text);
-    lab_changer_ask(x->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER, prune, x);
+    describe(x, &text);
+    lab_changer_ask(x->changer, title, text.is_broken ? "Out of memory" : lab_text_of(&text), "Delete", NULL,
+                    NODIS_CONFIRM_DANGER, prune, x);
+    lab_text_free(&text);
 }
 
 static void count_them(lab_form *f) {
@@ -113,12 +117,22 @@ static void count_them(lab_form *f) {
     lab_change c;
     snprintf(x->state, sizeof x->state, "%s", strcmp(state, ends[0]) ? state : "");
     snprintf(x->age, sizeof x->age, "%s", lab_form_value(f, PRUNE_AGE));
-    snprintf(x->model, sizeof x->model, "%s", lab_form_value(f, PRUNE_MODEL));
-    snprintf(x->tag, sizeof x->tag, "%s", lab_form_value(f, PRUNE_TAG));
+    lab_prune_free(x);
+    if (!lab_copy_text(&x->model, lab_form_value(f, PRUNE_MODEL)) ||
+        !lab_copy_text(&x->tag, lab_form_value(f, PRUNE_TAG))) {
+        lab_form_end(f, "Out of memory");
+        return;
+    }
     x->older_than = x->age[0] ? read_age(x->age) : 0;
     x->is_everywhere = lab_form_is_checked(f, PRUNE_EVERYWHERE);
     put_change(x, &c, 1);
     lab_backend_change(f->app->backend, &c, on_counted, f);
+}
+
+void lab_prune_free(lab_prune *x) {
+    free(x->model);
+    free(x->tag);
+    x->model = x->tag = NULL;
 }
 
 void lab_prune_open(lab_prune *x, lab_changer *changer, const char *tag, int is_everywhere) {
@@ -145,11 +159,11 @@ enum { BATCH_LABEL = 0, BATCH_JOBS };
 #define MOST_JOBS 100000
 
 /* 0: none is said; -1: it is no number that a batch can have */
-static long read_jobs(const char *text) {
+static int64_t read_jobs(const char *text) {
     char *end;
-    long count = strtol(text, &end, 10);
+    long long count = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
     if (!*text) return 0;
-    return *end || count < 1 || count > MOST_JOBS ? -1 : count;
+    return *end || count < 1 || count > MOST_JOBS ? -1 : (int64_t)count;
 }
 
 static int check_batch(lab_form *f, char *why, size_t n) {
@@ -200,15 +214,16 @@ static int check_output(lab_form *f, char *why, size_t n) { return lab_form_chec
 static void on_saved(const char *error, void *user) {
     lab_form *f = user;
     lab_output_target *x = f->user;
-    char text[1200];
-    snprintf(text, sizeof text, "The output of %s is saved in %s", x->id, x->path);
-    if (!error) lab_changer_end(x->changer, NULL, text);
+    char *text = NULL;
+    if (lab_say(&text, "The output of %s is saved in %s", x->id, lab_or_none(x->path))) text = NULL;
+    if (!error) lab_changer_end(x->changer, NULL, text ? text : "Out of memory");
+    free(text);
     lab_form_end(f, error);
 }
 
 static void save_output(lab_form *f) {
     lab_output_target *x = f->user;
-    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, 0));
+    x->path = lab_lasting(lab_form_value(f, 0));
     lab_form_download(0, 0, f);
     lab_backend_save_output(f->app->backend, x->id, x->path, lab_form_download, on_saved, f);
 }

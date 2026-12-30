@@ -32,10 +32,10 @@ typedef enum lab_source_kind {
 } lab_source_kind;
 
 lab_source_kind lab_source_kind_of(const char *spec);
-/* The two files of the first of these. `validates`: "mnist" is its test set then. 0 = both are there; -1 = why says
- * which is not. */
-int lab_source_idx(const char *spec, int validates, char *images, char *labels, size_t each, char *why, size_t n);
-/* the files of the second (up to 5); returns how many; 0 = why says which is not there */
-int lab_source_cifar(const char *spec, int validates, char paths[5][1024], char *why, size_t n);
+/* The two files of the first of these: *images, the file of the images, whole, to free. `validates`: "mnist" is its
+ * test set then. 0 = both are there; -1 = why says which is not (*images is NULL). */
+int lab_source_idx(const char *spec, int validates, char **images, char *why, size_t n);
+/* how many files the second has (up to 5); 0 = why says which is not there */
+int lab_source_cifar(const char *spec, int validates, char *why, size_t n);
 
 #endif /* LAB_SOURCES_H */

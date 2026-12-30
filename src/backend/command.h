@@ -39,13 +39,17 @@ void lab_command_free(lab_command *c);
 /* a model to make, as `new ... --name NAME [--overwrite]` */
 typedef struct lab_wish {
     lab_command command; /* the rest of it */
-    char name[80];       /* "": none was given */
+    char *name;          /* whole, as it was typed; NULL or "": none was given */
     int overwrite;
     int is_local;        /* a file of this computer, NAME.nmz in this folder, where relative paths begin, too */
-    char folder[1024];
+    char *folder;        /* (NULL is "") */
 } lab_wish;
 
-/* a copy of all of it; its command may be broken */
+/* a copy of all of it; its command may be broken (and is, when there is no memory for the rest) */
 void lab_wish_copy(lab_wish *to, const lab_wish *from);
+/* the same of texts: a copy of each; its command is broken when there is no memory for one */
+void lab_wish_set(lab_wish *w, const char *name, const char *folder);
+/* It is empty then. */
+void lab_wish_free(lab_wish *w);
 
 #endif /* LAB_COMMAND_H */

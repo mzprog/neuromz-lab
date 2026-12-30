@@ -675,7 +675,7 @@ static void at_monitor_open(void) {
 }
 static int is_stage_copied(void) { return has(plan()->note, "is copied"); }
 static void at_stage_copied(void) {
-    char *text = SDL_GetClipboardText(), want[100], model[200];
+    char *text = SDL_GetClipboardText(), want[100], model[200 + LAB_NAME_SIZE];
     const char *at = text;
     int stages = 0;
     snprintf(want, sizeof want, "\"job\": \"%s\"", live_job);
@@ -690,7 +690,7 @@ static void at_stage_copied(void) {
 static void at_stages(void) {
     const lab_plan *p = app->status->plan;
     const char *said = waited_text();
-    char want[300], loss[40], val[40], time[40];
+    char want[300 + 2 * LAB_NAME_SIZE], loss[40], val[40], time[40];
     size_t i;
     CHECK(p && p->count == 3 && p->total == 3 && !p->live.id[0] && !in_window(plan()->live.panel));
     CHECK(says(plan()->chart, "legend", "top")); /* (above the plot, where it covers nothing) */
@@ -857,7 +857,8 @@ static void plan_and_back(int i) {
 }
 static const act acts[] = {{"sorting", sort_jobs},     {"another page", turn_page},     {"searching", search_jobs},
                            {"a state", choose_state},  {"selecting a page", select_all}, {"a status", refresh},
-                           {"another page of Lab", go_away}, {"a job", open_and_back}, {"a plan", plan_and_back}};
+                           {"another page of Lab", go_away}, {"a job", open_and_back}, {"a plan", plan_and_back},
+                           {"a slow pass (on purpose)", slow_pass}};
 static int all_acted(void) { return all_done(acts, COUNT(acts)); }
 static void open_plan(void) { plan_and_back(0); }
 static int is_big_plan(void) { return is_plan() && app->status->plan && app->status->plan->count == STAGES; }

@@ -37,14 +37,14 @@ typedef struct lab_model_view {
     nodis_node *details, *lines;      /* what else is known, closed at first */
     nodis_node *choices, *reasons;    /* of a model that was made just now, why it is as it is; else not there */
 
-    char name[130];     /* the model; "": none is open */
+    char name[LAB_NAME_SIZE];     /* the model; "": none is open */
     int is_refused;     /* the outcome says why the server does not show the model */
     lab_changer changer;
     lab_details list;   /* what that knows: the versions */
     lab_change_kind doing;   /* the last change */
     lab_model_target target; /* what an open dialog is about */
     lab_form_kind edit;      /* the dialog that changes a setting, */
-    char edit_title[48], edited[130], setting[24]; /* its title, and of which model it changes which */
+    char edit_title[48], edited[LAB_NAME_SIZE], setting[24]; /* its title, and of which model it changes which */
     char number[24];    /* a layer's: its name in the table */
 } lab_model_view;
 

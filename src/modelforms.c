@@ -8,6 +8,7 @@
 #include "format.h"
 #include "backend/platform.h"
 #include "backend/structure.h"
+#include "backend/text.h"
 
 #include <SDL3/SDL.h>
 
@@ -46,11 +47,11 @@ static void send(lab_form *f, const lab_change *change, lab_done_fn fn) {
 /* A new file is written at the path in this field; a relative one starts in the model's folder. */
 static int check_new_file(lab_form *f, size_t field, int may_replace, char *why, size_t n) {
     const lab_model_target *x = f->user;
-    const char *path = lab_form_value(f, field);
-    char whole[1200];
+    char *whole = lab_platform_resolve(lab_form_value(f, field), x->project);
     SDL_PathInfo info;
-    lab_platform_resolve(path, x->project, whole, sizeof whole);
-    if (!SDL_GetPathInfo(whole, &info)) return 0;
+    int is_there = whole && SDL_GetPathInfo(whole, &info);
+    free(whole);
+    if (!is_there) return 0;
     if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "This is a folder: add the name of a file");
     else if (!may_replace) snprintf(why, n, "This file is there already");
     return *why ? -1 : 0;
@@ -89,7 +90,7 @@ static void copy(lab_form *f) {
 }
 
 static void fill_copy(lab_form *f) {
-    char path[1200];
+    char path[1200 + LAB_NAME_SIZE];
     if (((const lab_model_target *)f->user)->is_file) {
         suggest_file(f, "-copy", path, sizeof path);
         lab_form_file(f, "File of the copy", path, LAB_FORM_SAVES);
@@ -113,7 +114,7 @@ static int check_rename(lab_form *f, char *why, size_t n) {
 static void on_renamed(const char *error, void *user) {
     lab_form *f = user;
     lab_model_target *x = f->user;
-    char text[1200];
+    char text[1200 + LAB_NAME_SIZE];
     snprintf(text, sizeof text, "%s is renamed to %s", x->name, x->other);
     end(f, error, text);
 }
@@ -224,7 +225,7 @@ static int check_reinit(lab_form *f, char *why, size_t n) {
 static void on_reinit(const char *error, void *user) {
     lab_form *f = user;
     const lab_model_target *x = f->user;
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     snprintf(text, sizeof text, "%s has new random weights", x->name);
     end(f, error, text);
 }
@@ -251,14 +252,15 @@ static int check_download(lab_form *f, char *why, size_t n) { return lab_form_ch
 static void on_downloaded(const char *error, void *user) {
     lab_form *f = user;
     const lab_model_target *x = f->user;
-    char text[1200];
-    snprintf(text, sizeof text, "%s is downloaded to %s", x->name, x->path);
-    end(f, error, text);
+    char *text = NULL;
+    if (lab_say(&text, "%s is downloaded to %s", x->name, lab_or_none(x->path))) text = NULL;
+    end(f, error, text ? text : "Out of memory");
+    free(text);
 }
 
 static void download(lab_form *f) {
     lab_model_target *x = f->user;
-    snprintf(x->path, sizeof x->path, "%s", lab_form_value(f, 0));
+    x->path = lab_lasting(lab_form_value(f, 0));
     lab_form_download(0, 0, f);
     lab_backend_download(f->app->backend, x->name, x->path, lab_form_is_checked(f, SAVE_WITHOUT_OPTIMIZER),
                          lab_form_download, on_downloaded, f);

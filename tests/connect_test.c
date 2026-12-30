@@ -84,7 +84,7 @@ static void check_cli(const char *command, const char *what, const char *want) {
 
 static void check_as_cli(void) {
     const lab_status *s = app->status;
-    char want[512];
+    char want[512 + 2 * LAB_NAME_SIZE];
     size_t i;
     snprintf(want, sizeof want, "%s %s (", s->server, s->version);
     check_cli("show", "server", want);

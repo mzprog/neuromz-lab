@@ -23,9 +23,26 @@ void lab_chore_free(lab_chore *x) {
     free(x);
 }
 
+/* (a text of the copy, at *at: what follows it there) */
+static const char *copy_text(char **at, const char *text) {
+    char *place = *at;
+    size_t n = strlen(text ? text : "") + 1;
+    memcpy(place, text ? text : "", n);
+    *at += n;
+    return place;
+}
+
 lab_chore *lab_chore_copy(const lab_chore *x) {
-    lab_chore *copy = lab_copy_of(x, sizeof *x);
+    const size_t texts = strlen(x->name ? x->name : "") + strlen(x->path ? x->path : "") +
+                         strlen(x->wide ? x->wide : "") + 3;
+    lab_chore *copy = malloc(sizeof *x + texts); /* (the texts follow it) */
+    char *at;
     if (!copy) return NULL;
+    at = (char *)(copy + 1);
+    *copy = *x;
+    copy->name = copy_text(&at, x->name);
+    copy->path = copy_text(&at, x->path);
+    copy->wide = copy_text(&at, x->wide);
     memset(&copy->files, 0, sizeof copy->files);
     lab_command_copy(&copy->files, &x->files, NULL, NULL);
     if (!copy->files.is_broken) return copy;
@@ -40,18 +57,22 @@ static int is_folder(const char *path) {
 
 void lab_chore_model_name(const char *path, int is_import, char *out, size_t n) {
     static const char kept[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
-    char base[1200], ignored[200];
-    char *end = base + snprintf(base, sizeof base, "%.1100s", path), *dot;
+    char *base = NULL, ignored[200], *end, *dot;
     const char *from;
     size_t i;
+    *out = '\0';
+    if (!lab_copy_text(&base, path) || !base) return; /* (whole: a path has any length) */
+    end = base + strlen(base);
     while (end > base + 1 && (end[-1] == '/' || end[-1] == '\\')) *--end = '\0';
     from = lab_source_file_name(base);
     dot = is_import && !is_folder(path) ? strrchr(from, '.') : strstr(from, ".nmz");
     if (dot) *dot = '\0';
-    for (i = 0; from[i] && i < 64 && i + 1 < n; i++)
+    for (i = 0; from[i] && i + 1 < n; i++) /* (a name has any length: one that a server cannot keep, it refuses) */
         out[i] = strchr(kept, from[i]) && (from[i] != '.' || i) ? from[i] : '-';
+    if (from[i]) i = 0; /* (it does not fit: none, rather than another) */
     while (i && out[i - 1] == '.') i--;
     out[i] = '\0';
+    free(base);
     if (lab_name_problem(out, ignored, sizeof ignored)) *out = '\0';
 }
 
@@ -259,7 +280,7 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
     const char *project = x->project[0] ? x->project : c->project;
     lab_layer_ran r;
     words w = {0};
-    char name[80] = "";
+    char name[LAB_NAME_SIZE] = "";
     int failed;
     memset(out, 0, sizeof *out);
     if (!x->files.count) {
@@ -276,9 +297,9 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
         return -1;
     }
     if (x->kind == LAB_CHORE_MODEL || (x->kind == LAB_CHORE_IMPORT && !x->is_local)) { /* (Lab says so itself) */
-        if (x->kind == LAB_CHORE_IMPORT && x->name[0]) snprintf(name, sizeof name, "%s", x->name);
-        else lab_chore_model_name(x->files.args[0], x->kind == LAB_CHORE_IMPORT, name, sizeof name);
-        if (!x->overwrite && name[0] && is_taken(&l, project, name, x->files.args[0], err)) {
+        const char *named = x->kind == LAB_CHORE_IMPORT && x->name[0] ? x->name : name; /* (whole) */
+        if (named == name) lab_chore_model_name(x->files.args[0], x->kind == LAB_CHORE_IMPORT, name, sizeof name);
+        if (!x->overwrite && named[0] && is_taken(&l, project, named, x->files.args[0], err)) {
             free(w.at);
             return -1;
         }

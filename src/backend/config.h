@@ -16,10 +16,10 @@ typedef struct lab_config {
     char host[256];
     int port;
     char token[512];                               /* a login with a token, or: */
-    char user[65];                                 /* ... with this user's password: */
+    char user[65];                                 /* ... with this user's password (nmzc_profile's has 64): */
     char password[512];                            /* kept in the file (only Lab reads that), or: */
     char password_command[512], password_env[64];  /* what a command prints, or a variable */
-    char project[65];                              /* the project to work in ("": the user's default) */
+    char project[LAB_NAME_SIZE];                   /* the project to work in ("": the user's default) */
     char save[8];                                  /* "server", "client" or "" */
     char cpu_kernels[16], gpu_driver[16];          /* "": the library's default */
     char cudnn_path[1024], cuda_module[1024];      /* "": where the library looks for them */

@@ -145,10 +145,15 @@ static void server_words(const lab_change *c, words *w, const char **model) {
 
 /* The same on this computer: the model is the file c->name in the folder c->project. -1 = out->error says why it is
  * not made. */
-static int file_words(const lab_change *c, words *w, const char **model, const char **save, char *path, char *new_path,
-                      size_t n, lab_changed *out) {
-    lab_trainer_find(c->project, c->name, path, n);
-    if (c->other[0]) lab_platform_resolve(c->other, c->project, new_path, n);
+static int file_words(const lab_change *c, words *w, const char **model, const char **save, char **paths,
+                      lab_changed *out) {
+    char *path = paths[0] = lab_trainer_find(c->project, c->name), *new_path;
+    new_path = paths[1] = c->other[0] ? lab_platform_resolve(c->other, c->project) : NULL;
+    if (!path || (c->other[0] && !new_path)) {
+        lab_say(&out->error, "Out of memory");
+        return -1;
+    }
+    if (!new_path) new_path = "";
     *model = "";
     *save = NULL;
     if (c->kind == LAB_CHANGE_COPY && c->number) { /* (a copy without the optimizer's state) */
@@ -202,13 +207,17 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
     lab_layer_ran r;
     lab_layer_calls calls;
     const char *model = "", *in = "", *save = NULL;
-    char path[1200], new_path[1200] = "";
+    char *paths[2] = {NULL, NULL}; /* the model's file, and the new one: whole */
     int failed;
     memset(out, 0, sizeof *out);
     memset(&w, 0, sizeof w);
     memset(&calls, 0, sizeof calls);
     if (is_local && lab_change_is_of_file(c->kind)) {
-        if (file_words(c, &w, &model, &save, path, new_path, sizeof path, out)) return -1;
+        if (file_words(c, &w, &model, &save, paths, out)) {
+            free(paths[0]);
+            free(paths[1]);
+            return -1;
+        }
     } else {
         server_words(c, &w, &model);
         if (is_in_project(c->kind) && !(c->project && !strcmp(c->project, LAB_ALL_PROJECTS)))
@@ -227,5 +236,7 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
     else lab_say(&out->error, "%s", lab_text_of(&r.error));
     out->reached = r.reached;
     lab_layer_ran_free(&r);
+    free(paths[0]);
+    free(paths[1]);
     return failed ? -1 : 0;
 }

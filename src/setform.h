@@ -30,7 +30,7 @@ typedef struct lab_setform {
     void *user;
     const char *inherits;         /* what the checkbox says that inheriting is */
     lab_form_kind kind;           /* of its dialog, */
-    char title[200];              /* with this title */
+    char title[200 + LAB_NAME_SIZE];              /* with this title */
     lab_set_choice *all;          /* what there was to choose from when it was opened: every one, */
     const char **labels;          /* and their labels, NULL after the last */
     size_t count, room;

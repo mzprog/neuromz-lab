@@ -35,14 +35,13 @@ static int is_connected(const lab_newmodel *p) {
 
 /* ------------------------------------------------------------- the command */
 
-/* the model as the form has it now, to free with its command */
+/* the model as the form has it now, to free (lab_wish_free) */
 static void read_wish(const lab_newmodel *p, lab_wish *w) {
     memset(w, 0, sizeof *w);
     lab_spec_command(&p->spec, &w->command);
-    snprintf(w->name, sizeof w->name, "%s", lab_entry_text(&p->name));
+    lab_wish_set(w, lab_entry_text(&p->name), p->is_local ? lab_entry_text(&p->folder) : "");
     w->overwrite = *lab_entry_text(&p->overwrite) != '\0';
     w->is_local = p->is_local;
-    if (p->is_local) snprintf(w->folder, sizeof w->folder, "%s", lab_entry_text(&p->folder));
 }
 
 static void show_command(lab_newmodel *p) {
@@ -52,7 +51,7 @@ static void show_command(lab_newmodel *p) {
     line = w.command.is_broken ? NULL : lab_spec_line(&w);
     lab_command_box_show(&p->command, line);
     free(line);
-    lab_command_free(&w.command);
+    lab_wish_free(&w);
 }
 
 /* ------------------------------------------------------------- the checks */
@@ -222,7 +221,7 @@ static void check(nodis_window *win, uint64_t id, void *user) {
     }
     read_wish(p, &w);
     lab_backend_check(p->app->backend, &w, on_checked, p);
-    lab_command_free(&w.command);
+    lab_wish_free(&w);
 }
 
 /* The form has changed: the command is another one, and it is checked when the user pauses. */
@@ -272,8 +271,8 @@ static void fill(lab_newmodel *p) {
     size_t i;
     snprintf(kind, sizeof kind, "%d", (int)p->spec.kind);
     lab_entry_set(&p->kind, kind, "");
-    lab_entry_set(&p->size, b->size, "");
-    lab_entry_set(&p->image, b->image, "");
+    lab_entry_set(&p->size, lab_or_none(b->size), "");
+    lab_entry_set(&p->image, lab_or_none(b->image), "");
     lab_entry_set(&p->first, b->image_first ? "image" : "text", "");
     for (i = 0; i < LAB_OPTION_COUNT; i++)
         lab_entry_set(&p->options[i], lab_or_none(p->spec.options[i].text), lab_or_none(p->spec.options[i].more));
@@ -314,8 +313,8 @@ static void on_kind(void *user) {
 static void on_input(void *user) {
     lab_newmodel *p = user;
     lab_spec_body *b = &p->spec.bodies[p->spec.kind];
-    snprintf(b->size, sizeof b->size, "%s", lab_entry_text(&p->size));
-    snprintf(b->image, sizeof b->image, "%s", lab_entry_text(&p->image));
+    b->size = lab_lasting(lab_entry_text(&p->size)); /* (whole) */
+    b->image = lab_lasting(lab_entry_text(&p->image));
     b->image_first = p->spec.kind == LAB_MODEL_JOIN || !strcmp(lab_entry_text(&p->first), "image");
     change(p);
 }
@@ -355,7 +354,7 @@ static void read_presets(lab_newmodel *p, const char *wanted, const char *text) 
     lab_choice *choices;
     size_t i, count = lab_presets_list(&p->all_presets);
     nodis_node *n;
-    char chosen[65];
+    char chosen[LAB_NAME_SIZE];
     snprintf(chosen, sizeof chosen, "%s", wanted);
     while ((n = nodis_node_next_sibling(nodis_node_first_child(p->preset.control))) != NULL) nodis_node_free(n);
     choices = realloc(p->presets, (count + 1) * sizeof *choices); /* (every one) */
@@ -386,7 +385,7 @@ static void on_save_preset(nodis_event *ev, void *user) {
     (void)ev;
     read_wish(p, &w);
     lab_preset_save_open(&p->forms, &w.command, lab_entry_text(&p->preset));
-    lab_command_free(&w.command);
+    lab_wish_free(&w);
 }
 
 static void on_restore_presets(nodis_event *ev, void *user) {
@@ -445,7 +444,7 @@ static void on_create(nodis_event *ev, void *user) {
     say(p, "Creating the model…", theme_of(p)->text_muted);
     show_outcome(p);
     lab_backend_create(p->app->backend, &w, on_progress, on_made, p);
-    lab_command_free(&w.command);
+    lab_wish_free(&w);
 }
 
 /* --------------------------------------------------------------- building */
@@ -634,7 +633,7 @@ void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
 }
 
 void lab_newmodel_open(lab_newmodel *p) {
-    char why[1400] = "", chosen[65];
+    char why[1400] = "", chosen[LAB_NAME_SIZE];
     lab_presets_prepare(why, sizeof why);
     snprintf(chosen, sizeof chosen, "%s", lab_entry_text(&p->preset));
     read_presets(p, chosen, why);

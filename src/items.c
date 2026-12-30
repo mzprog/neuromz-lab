@@ -336,7 +336,7 @@ static void open_model(void *user, size_t i) {
     lab_items *x = user;
     lab_app *app = x->changer->app;
     const char *current = app->status->role_project;
-    char title[120], text[500];
+    char title[120 + LAB_NAME_SIZE], text[500 + LAB_NAME_SIZE];
     remember(x, i);
     if (!strcmp(x->project, current)) {
         lab_app_open_model(app, x->name);

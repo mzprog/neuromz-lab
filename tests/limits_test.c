@@ -1,15 +1,26 @@
 /* limits_test.c — what Lab reads and keeps has no fixed number of parts and no fixed length: each case is past what Lab
  * held before (16 settings, 4 devices, a fixed number of facts, texts of a few hundred bytes), and all of it is
  * there, whole, also in the copy that the window gets. No server and no window: the readers get what a server could
- * send.
+ * send. Paths and tags too (round 5c): a path longer than the 1,100 or 1,200 bytes Lab held of one, and more tags than
+ * 4, longer than 24 characters.
  *
- *   limits_test */
+ *   limits_test DIR (a folder of its own, for the files of the paths) */
+#include "backend/asking.h"
+#include "backend/chore.h"
+#include "backend/order.h"
+#include "backend/platform.h"
 #include "backend/server.h"
+#include "backend/sources.h"
 #include "backend/text.h"
+#include "backend/trainer.h"
+#include "jobcells.h"
+#include "spec.h"
 #include "testing.h"
 
+#include <SDL3/SDL.h>
 #include <nmzp.h>
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,10 +148,205 @@ static void check_texts(void) {
     free(big);
 }
 
-int main(void) {
+/* A path of 1,500 bytes and more, in folders of 200-byte names: Lab finds the files in it, by a pattern, by its folder
+ * and by its name, and keeps it whole (round 5c: sources.c gave up past 1,100 bytes, and said nothing). */
+static void check_paths(const char *dir) {
+    lab_text deep = {0};
+    lab_sources s = {0};
+    char *file = NULL, *spec = NULL, *model = NULL, *found, why[300] = "", name[LAB_NAME_SIZE];
+    int i;
+    lab_text_say(&deep, "%s", dir);
+    for (i = 0; i < 8; i++) {
+        char piece[201];
+        memset(piece, 'a' + i, 200);
+        piece[200] = '\0';
+        lab_text_say(&deep, "/%s", piece);
+    }
+    CHECK(!deep.is_broken && deep.n > 1500);
+    if (deep.is_broken) return;
+    CHECK(SDL_CreateDirectory(lab_text_of(&deep)));
+    CHECK(lab_say(&file, "%s/day1.csv", lab_text_of(&deep)) == 0 && SDL_SaveFile(file, "x,y\n1,2\n", 8));
+    CHECK(lab_say(&model, "%s/lab.nmz", lab_text_of(&deep)) == 0);
+    CHECK(lab_say(&spec, "%s/day*.csv", lab_text_of(&deep)) == 0);
+    CHECK(file && spec && model);
+    if (!file || !spec || !model) return;
+    CHECK(lab_sources_add(&s, spec, 0, why, sizeof why) == 0 && s.count == 1 && same_text(s.all[0], file));
+    CHECK(lab_sources_add(&s, lab_text_of(&deep), 0, why, sizeof why) == 0 && s.count == 2 &&
+          same_text(s.all[1], file));
+    CHECK(lab_sources_name(&s, file, 0, why, sizeof why) == 0 && s.count == 3 && same_text(s.all[2], file));
+    if (*why) fprintf(stderr, "  %s\n", why);
+    lab_sources_free(&s);
+    CHECK(SDL_SaveFile(model, "NMZ", 3));
+    found = lab_platform_resolve("day1.csv", lab_text_of(&deep));
+    CHECK(found && same_text(found, file));
+    free(found);
+    found = lab_trainer_find(lab_text_of(&deep), "lab"); /* (its .nmz left out) */
+    CHECK(found && same_text(found, model));
+    free(found);
+    lab_chore_model_name(model, 0, name, sizeof name);
+    CHECK(same_text(name, "lab"));
+    free(spec);
+    free(model);
+    free(file);
+    lab_text_free(&deep);
+}
+
+/* A job of 6 tags of 100 characters: all of them are in it, whole, and in its cell (round 5c: Lab kept 4 of 24). */
+static void check_tags(void) {
+    nmzp_buf b;
+    nmzp_mw w;
+    nmzp_val *item;
+    lab_job j, other;
+    lab_text want = {0};
+    char err[200], *cell;
+    int i;
+    nmzp_buf_init(&b);
+    nmzp_mw_init(&w, &b);
+    nmzp_mw_map(&w);
+    nmzp_mw_kstr(&w, "id", "j1");
+    nmzp_mw_key(&w, "tags");
+    nmzp_mw_arr(&w);
+    for (i = 0; i < 6; i++) {
+        char tag[101];
+        memset(tag, 'a' + i, 100);
+        tag[100] = '\0';
+        nmzp_mw_str(&w, tag);
+        lab_text_say(&want, "%s%s", i ? ", " : "", tag);
+    }
+    nmzp_mw_end_arr(&w);
+    nmzp_mw_end_map(&w);
+    item = nmzp_decode(b.data, b.len, err, sizeof err);
+    CHECK(item != NULL);
+    if (item) {
+        lab_read_job(item, &j);
+        lab_read_job(item, &other);
+        CHECK(j.tags == other.tags && !memcmp(&j, &other, sizeof j)); /* (the same tags: the same text) */
+        cell = calloc(1, want.n + 1);
+        CHECK(cell != NULL);
+        if (cell) lab_job_cell(&j, LAB_JOB_TAGS, cell, want.n + 1);
+        CHECK(cell && same_text(cell, lab_text_of(&want)));
+        free(cell);
+    }
+    nmzp_val_free(item);
+    nmzp_buf_free(&b);
+    lab_text_free(&want);
+}
+
+/* An input of 40 characters, a layer of 40 digits, and a value of 40: read, and written back, whole (round 5c: the
+ * input kept 31 characters, a layer's number 23 and was cut, a value 31, and a word of the command 63). */
+static void check_layers(void) {
+    static const char number[] = "1234567890123456789012345678901234567890";
+    static const char kernel[] = "8:conv:k=3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3x3";
+    static const char size[] = "1x8x8x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1";
+    lab_spec *s = calloc(1, sizeof *s);
+    lab_command c = {0}, back = {0};
+    char why[300] = "";
+    size_t i;
+    int has_number = 0, has_kernel = 0, has_size = 0;
+    CHECK(s && lab_spec_init(s) == 0);
+    if (!s) return;
+    lab_command_add(&c, size, 0);
+    lab_command_add(&c, kernel, 0);
+    lab_command_add(&c, number, 0);
+    lab_command_add(&c, "1", 0);
+    if (lab_spec_read(s, &c, why, sizeof why)) fprintf(stderr, "  the model's command: %s\n", why);
+    lab_spec_command(s, &back);
+    for (i = 0; i < back.count; i++) {
+        has_number |= !strcmp(back.args[i], number);
+        has_kernel |= !strcmp(back.args[i], kernel);
+        has_size |= !strcmp(back.args[i], size);
+    }
+    CHECK(strlen(kernel) > 64 && strlen(size) >= 40 && has_number && has_kernel && has_size);
+    if (!has_number || !has_kernel || !has_size)
+        for (i = 0; i < back.count; i++) fprintf(stderr, "  written: %s\n", back.args[i]);
+    lab_command_free(&back);
+    lab_command_free(&c);
+    lab_spec_free(s);
+    free(s);
+}
+
+/* Each number of a run one past the bound that Lab had of its own (round 5c), read: the program, the library or the
+ * server says what is too many, when it is asked. */
+static void check_asked(void) {
+    static const struct {
+        lab_way way;
+        const char *key, *value;
+        size_t at; /* of the number in lab_ask */
+    } all[] = {
+        {LAB_WAY_WRITE, "--count", "10001", offsetof(lab_ask, count)},  /* (it was 1 to 10000) */
+        {LAB_WAY_DRAW, "--count", "1025", offsetof(lab_ask, count)},    /* (1 to 1024, of images) */
+        {LAB_WAY_WRITE, "--top-k", "1000001", offsetof(lab_ask, top_k)}, /* (0 to 1000000) */
+        {LAB_WAY_IMAGE, "--steps", "100001", offsetof(lab_ask, steps)},  /* (1 to 100000) */
+        {LAB_WAY_FILE, "--batch", "1000001", offsetof(lab_ask, batch)},  /* (1 to 1000000) */
+        {LAB_WAY_ATTENTION, "--layer", "100001", offsetof(lab_ask, layer)},
+        {LAB_WAY_ATTENTION, "--head", "100001", offsetof(lab_ask, head)},  /* (1 to 100000) */
+        {LAB_WAY_COMPARE, "--repeats", "1000001", offsetof(lab_ask, repeats)},
+        {LAB_WAY_WRITE, "--count", "9223372036854775807", offsetof(lab_ask, count)},
+    };
+    size_t i;
+    for (i = 0; i < sizeof all / sizeof *all; i++) {
+        lab_running r = {0};
+        lab_ask a;
+        lab_startable out;
+        int64_t read;
+        r.way = all[i].way;
+        snprintf(r.base.model, sizeof r.base.model, "m");
+        lab_command_add(&r.base.command, all[i].key, LAB_PART_NONE);
+        lab_command_add(&r.base.command, all[i].value, LAB_PART_NONE);
+        lab_ask_read(&a, &r, &out); /* (it may want more: the data, a text; not this number) */
+        memcpy(&read, (const char *)&a + all[i].at, sizeof read);
+        CHECK(read == strtoll(all[i].value, NULL, 10));
+        if (read != strtoll(all[i].value, NULL, 10))
+            fprintf(stderr, "  %s %s: %s\n", all[i].key, all[i].value, out.error ? out.error : "");
+        free(out.error);
+        lab_ask_free(&a);
+        lab_command_free(&r.base.command);
+    }
+}
+
+/* A training on 70 validation files, in a folder that is DIR's: all of them read (round 5c: Lab took 64 at most, and
+ * refused more itself). */
+static void check_validations(const char *dir) {
+    enum { FILES = 70 };
+    lab_training t = {0};
+    lab_order o;
+    lab_startable out;
+    char *file = NULL;
+    int i, failed;
+    t.use = LAB_USE_TRAIN;
+    t.is_local = 1;
+    t.knows_model = 1;
+    t.traits.inputs = t.traits.outputs = 1;
+    t.folder = lab_lasting(dir);
+    snprintf(t.model, sizeof t.model, "m");
+    for (i = 0; i <= FILES; i++) {
+        CHECK(lab_say(&file, "%s/v%d.csv", dir, i) == 0 && SDL_SaveFile(file, "x,y\n1,2\n", 8));
+        if (i) lab_command_add(&t.command, "--val-file", LAB_PART_VALIDATION + i);
+        lab_command_add(&t.command, file, i ? LAB_PART_VALIDATION + i : LAB_PART_DATA);
+        free(file);
+        file = NULL;
+    }
+    failed = lab_order_read(&o, &t, NULL, &out);
+    CHECK(!failed && o.validation.count == FILES && out.validations == FILES);
+    if (failed) fprintf(stderr, "  %s\n", out.error ? out.error : "(no words)");
+    free(out.error);
+    lab_order_free(&o);
+    lab_command_free(&t.command);
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "usage: limits_test DIR\n");
+        return 2;
+    }
     check_settings();
     check_devices();
     check_job();
     check_texts();
+    check_paths(argv[1]);
+    check_tags();
+    check_layers();
+    check_asked();
+    check_validations(argv[1]);
     return checks_done("limits");
 }

@@ -10,7 +10,7 @@ typedef struct lab_profile_values {
     int local;     /* it is this computer, not a server */
     char host[260], port[8]; /* HOST, or HOST:PORT; an IPv6 address is in [ ]; the port "": the default one */
     char token[512];         /* "": none, and so are these: */
-    char user[65], password[512];
+    char user[65], password[512]; /* (the client's nmzc_profile: a user of 64) */
     int has_source; /* (to read) without a password here, the profile says where it comes from */
 } lab_profile_values;
 

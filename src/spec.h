@@ -5,6 +5,7 @@
 #define LAB_SPEC_H
 
 #include "backend/command.h"
+#include "backend/text.h"
 
 #include <stddef.h>
 
@@ -102,7 +103,7 @@ int lab_model_has_join(lab_model_kind kind);
 
 /* a field's: a flag has "1" or "" */
 typedef struct lab_value {
-    char text[32], more[24];
+    const char *text, *more; /* kept (lab_lasting): whole, of any length; NULL is "" (round 5c: 31 and 23 bytes) */
 } lab_value;
 
 /* an option's: whole, as it was typed or read (lab_option_value_set); NULL: "" */
@@ -113,7 +114,7 @@ typedef struct lab_option_value {
 typedef struct lab_spec_layer {
     lab_layer_kind kind;
     int depth;       /* how many res( … ) it is in: their layers follow them */
-    char number[24];
+    const char *number; /* kept (lab_lasting), whole; NULL is "" (round 5c: 23 digits, and a longer one was cut) */
     lab_value values[LAB_LAYER_FIELDS];
 } lab_spec_layer;
 
@@ -124,8 +125,8 @@ typedef struct lab_spec_layers {
 
 /* a kind of model keeps what was written while another is chosen */
 typedef struct lab_spec_body {
-    char size[32];   /* the input: "2", "1x28x28", "64x4", or a text's length */
-    char image[32];  /* the shape of the image beside a text */
+    const char *size;  /* the input: "2", "1x28x28", "64x4", or a text's length (kept: lab_lasting; NULL is "") */
+    const char *image; /* the shape of the image beside a text (the same; round 5c: both kept 31 characters) */
     int image_first; /* before the text */
     lab_spec_layers layers[LAB_LAYERS_AT_COUNT];
 } lab_spec_body;
@@ -145,8 +146,8 @@ void lab_spec_command(const lab_spec *s, lab_command *c);
 /* Take the model that a command says in the place of what is there. 0 = ok; -1 = why says what it has that is not
  * known here, and nothing has changed. */
 int lab_spec_read(lab_spec *s, const lab_command *c, char *why, size_t n);
-/* a layer as the command has it: "8:conv:k=3"; "res(" */
-void lab_spec_write_layer(const lab_spec_layer *x, char *out, size_t n);
+/* a layer as the command has it: "8:conv:k=3"; "res(" (into out, whole; out->is_broken: no memory) */
+void lab_spec_write_layer(const lab_spec_layer *x, lab_text *out);
 /* The command as a line for the neuromz program, "new 2 4 1 --name xor", as its own prompt takes it, and a shell, too,
  * after "neuromz". To free; NULL when there is no memory. */
 char *lab_spec_line(const lab_wish *w);

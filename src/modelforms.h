@@ -2,6 +2,8 @@
 #ifndef LAB_MODELFORMS_H
 #define LAB_MODELFORMS_H
 
+#include "backend/status.h"
+
 struct lab_app;
 
 /* what can be done with a model */
@@ -25,7 +27,7 @@ typedef struct lab_model_target {
     struct lab_app *app;
     int is_file;          /* it is one of this computer, and */
     char project[1024];   /* this is its folder; else its project, "": the one in use */
-    char name[130];
+    char name[LAB_NAME_SIZE];
     int may_change;       /* the user may: then it can grow in place */
     int goes_when_loaded; /* the server deletes it once it was downloaded */
     void (*done)(void *user, const char *text); /* it went well, and `text` says so; the dialog closes then */
@@ -33,7 +35,7 @@ typedef struct lab_model_target {
 
     lab_model_action action; /* what is done */
     char other[1024];        /* the name that this gives, or the path of the new file */
-    char path[1024];         /* the file of a download */
+    const char *path;        /* the file of a download: kept (lab_lasting), whole */
     int is_measured;         /* what follows is known, from the model's structure: */
     long long params;        /* its parameters now, */
     long long grow_params;   /* and what one more block adds; 0: it has none */

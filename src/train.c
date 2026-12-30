@@ -24,7 +24,6 @@
 #define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
 #define MOST_DATA 1000    /* lines; each may be a folder or a pattern */
-#define MOST_VALIDATIONS 16
 
 static const nodis_theme *theme_of(const lab_train *p) { return nodis_window_theme(p->app->win); }
 
@@ -44,7 +43,7 @@ static const char *text_of(const lab_train *p, const char *key) {
 
 /* Read the form: what it has, and the command that this is. */
 static void read_form(lab_train *p) {
-    char path[1024]; /* (the path of a file of this computer) */
+    char *path; /* (the path of a file of this computer, whole) */
     size_t i;
     lab_command_free(&p->form.data);
     lab_command_free(&p->form.validation);
@@ -58,11 +57,11 @@ static void read_form(lab_train *p) {
     if (!p->subject.is_local) return;
     /* (the program saves the model only when it is told where) */
     i = lab_train_find("-o");
-    lab_subject_name(&p->subject, path, sizeof path);
-    if (lab_or_none(p->form.options[i].text)[0])
-        lab_platform_resolve(lab_entry_text(&p->options[i]), "", path, sizeof path);
-    if (lab_option_value_set(&p->form.options[i], path, lab_or_none(p->form.options[i].more)))
+    path = lab_or_none(p->form.options[i].text)[0] ? lab_platform_resolve(lab_entry_text(&p->options[i]), "")
+                                                    : lab_subject_name(&p->subject);
+    if (!path || lab_option_value_set(&p->form.options[i], path, lab_or_none(p->form.options[i].more)))
         p->form.data.is_broken = 1;
+    free(path);
 }
 
 /* the training as the form has it now, to free */
@@ -151,11 +150,12 @@ static const char *part_name(const lab_train *p, int part) {
 static int find_conflict(const lab_train *p, int *part, char *why, size_t n) {
     const lab_status *s = p->app->status;
     const char *copy = text_of(p, "--as");
-    char name[130];
+    char *name;
     const lab_stored *m;
     if (p->subject.is_local) return 0;
-    lab_subject_name(&p->subject, name, sizeof name);
-    m = lab_subject_find(&p->subject, name);
+    name = lab_subject_name(&p->subject);
+    m = name ? lab_subject_find(&p->subject, name) : NULL;
+    free(name);
     if (*copy && lab_subject_find(&p->subject, copy)) {
         *part = LAB_PART_OPTION + (int)lab_train_find("--as");
         snprintf(why, n, "There is a model of that name: choose another");
@@ -245,7 +245,7 @@ static void show_outcome(lab_train *p) {
 
 static void on_checked(const lab_startable *c, void *user) {
     lab_train *p = user;
-    char why[300];
+    char why[300 + LAB_NAME_SIZE];
     int part;
     if (p->timer) return; /* it is another training again */
     p->is_checked = 1;
@@ -265,18 +265,19 @@ static void check(nodis_window *win, uint64_t id, void *user) {
     lab_train *p = user;
     lab_startable refused = {0};
     lab_training t;
-    char model[1024];
+    char *name = lab_subject_name(&p->subject);
+    int has_model = name && *name;
     (void)win, (void)id;
+    free(name);
     p->timer = 0;
-    lab_subject_name(&p->subject, model, sizeof model);
-    if (*model && p->subject.refusal) {
+    if (has_model && p->subject.refusal) {
         refused.part = LAB_PART_MODEL;
         refused.error = p->subject.refusal; /* (on_checked copies it) */
         on_checked(&refused, p);
         return;
     }
     /* (it is checked when the model is known) */
-    if (*model && !p->subject.knows_model && lab_subject_is_connected(&p->subject)) return;
+    if (has_model && !p->subject.knows_model && lab_subject_is_connected(&p->subject)) return;
     read_training(p, &t);
     lab_backend_check_training(p->app->backend, &t, on_checked, p);
     lab_training_free(&t);
@@ -311,7 +312,7 @@ static void on_form(void *user) { change(user); }
 static void on_packed(void *user, const lab_chored *out, const char *text) {
     lab_train *p = user;
     (void)out;
-    lab_sourcelist_add(&p->data, p->files.written);
+    lab_sourcelist_add(&p->data, lab_or_none(p->files.written));
     change(p);
     say(p, text, theme_of(p)->success_text);
 }
@@ -399,7 +400,7 @@ static void on_stop(nodis_event *ev, void *user) {
 
 static void train_here(lab_train *p, const lab_training *t) {
     lab_local_run nothing = {0};
-    char title[200];
+    char title[200 + LAB_NAME_SIZE];
     nothing.live.loss = nothing.live.val = nothing.live.last_val = NAN;
     nothing.live.left_s = nothing.live.plan_left_s = -1;
     p->is_training = 1;
@@ -548,7 +549,8 @@ static void build_data(lab_train *p, const nodis_theme *t) {
     add_card(p->content, &card, "Files that validate it", t);
     lab_sourcelist_build(&p->validation, card.body, p->app->win,
                          "None: then a part of the data can validate it, which is chosen under Batches and epochs",
-                         "check.csv", MOST_VALIDATIONS, on_form, p);
+                         "check.csv", SIZE_MAX, on_form, p); /* (any number: a server before NeuroMZ 2.3 takes
+                                                                        64, which the command layer says) */
 }
 
 static void build_section(lab_train *p, size_t i, const nodis_theme *t) {
@@ -654,6 +656,7 @@ static void free_entry(lab_entry *e) {
 void lab_train_free(lab_train *p) {
     size_t i;
     if (!p->app) return;
+    lab_fileform_free(&p->files);
     lab_subject_free(&p->subject);
     lab_startable_free(&p->checked);
     lab_option_values_free(p->form.options, LAB_TRAIN_COUNT);

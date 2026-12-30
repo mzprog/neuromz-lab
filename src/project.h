@@ -28,16 +28,16 @@ typedef struct lab_project_view {
     int shows_all;
     nodis_node *members_box, *give; /* this button, for its dialog, is there while the user may change them */
     lab_form_kind give_kind; /* of that dialog, */
-    char give_title[120];    /* with this title */
+    char give_title[120 + LAB_NAME_SIZE];    /* with this title */
     nodis_node *tabs, *tab[LAB_PROJECT_TABS];
     nodis_node *uploads, *upload; /* over the datasets, while the user may add one */
     lab_fileform files;    /* what its dialog is about */
     lab_items items[LAB_PROJECT_TABS]; /* the models, the datasets and the jobs, by their kind */
     nodis_node *limits_section, *limits_lines;
     lab_setform limits;    /* under those lines, while the user may change them */
-    char name[65];         /* the project; "": none is open */
+    char name[LAB_NAME_SIZE];         /* the project; "": none is open */
     lab_changer changer;
-    char member[65];       /* who the open question is about */
+    char member[LAB_NAME_SIZE];       /* who the open question is about */
 } lab_project_view;
 
 void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodis_theme *t);

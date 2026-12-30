@@ -23,8 +23,9 @@ int lab_platform_temporary_file(const void *data, size_t size, char *path, size_
 /* Open it as fopen does. */
 FILE *lab_platform_open(const char *path, const char *mode);
 /* The file that a path of the neuromz program names: `~/` at its start is the home folder, and another one that does
- * not start at a root starts in `folder` ("": where Lab runs). */
-void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n);
+ * not start at a root starts in `folder` (NULL or "": where Lab runs). Whole (a path has any length), to free; NULL:
+ * there is no memory for it. */
+char *lab_platform_resolve(const char *path, const char *folder);
 /* Why the last call on a file failed, in Lab's own plain words: "the disk is full". lab_platform_clear_why() before
  * that call, so that what is known of an earlier one does not count. */
 const char *lab_platform_why(void);

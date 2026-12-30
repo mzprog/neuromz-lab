@@ -255,14 +255,16 @@ static void refuse_model(lab_run_page *p, const char *why) {
 static void check(nodis_window *win, uint64_t id, void *user) {
     lab_run_page *p = user;
     lab_running r;
-    char model[1024];
+    char *model;
     (void)win, (void)id;
     p->timer = 0;
-    lab_subject_name(&p->subject, model, sizeof model);
-    if (!*model) {
-        refuse_model(p, "Choose the model that runs");
+    model = lab_subject_name(&p->subject);
+    if (!model || !*model) {
+        refuse_model(p, model ? "Choose the model that runs" : "Out of memory");
+        free(model);
         return;
     }
+    free(model);
     if (p->subject.refusal) {
         refuse_model(p, p->subject.refusal);
         return;
@@ -433,8 +435,9 @@ static void on_way(nodis_event *ev, void *user) {
 
 /* "story@v1 · Write text" */
 static void write_title(const lab_run_page *p, char *out, size_t n) {
-    char model[130], folder[1024];
-    lab_subject_wants(&p->subject, model, sizeof model, folder, sizeof folder);
+    char model[LAB_NAME_SIZE];
+    const char *folder;
+    lab_subject_wants(&p->subject, model, sizeof model, &folder);
     snprintf(out, n, "%s · %s", model, lab_way_name(p->way));
 }
 

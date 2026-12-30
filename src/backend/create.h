@@ -13,6 +13,6 @@
  * *explained the lines that say why the model is as it is, `new --explain`. 0 = ok; -1 = *err says why not (whole, to free), and *part
  * what in the wish is wrong. */
 int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, const lab_layer_calls *calls,
-                   char name[130], int *part, lab_text *explained, char **err);
+                   char name[LAB_NAME_SIZE], int *part, lab_text *explained, char **err);
 
 #endif /* LAB_CREATE_H */

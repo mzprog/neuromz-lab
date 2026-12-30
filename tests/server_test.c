@@ -145,7 +145,7 @@ static void check_people(void) {
     for (i = 0; list && i < list->count && i < site()->user_count; i++) {
         const lab_user *u = &site()->users[i];
         const json *x = json_at(list, i), *in = json_get(x, "projects");
-        char want[200];
+        char want[200 + LAB_NAME_SIZE];
         CHECK(same_text(u->name, json_text(json_get(x, "name"))) && u->is_admin == is_true(x, "admin"));
         CHECK(u->has_password == is_true(x, "password") && u->created == number_of(x, "created"));
         CHECK(same_text(u->project, json_text(json_get(x, "default_project"))));

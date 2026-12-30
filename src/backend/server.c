@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -126,7 +127,8 @@ static int ended(lab_server *v, int was_connected, int rc, nmzp_error *e) {
     e->code = f.reached ? f.code : -1;
     snprintf(e->name, sizeof e->name, "%.*s", (int)sizeof e->name - 1, f.name);
     snprintf(e->job, sizeof e->job, "%.*s", (int)sizeof e->job - 1, f.job);
-    e->retry_after_s = f.retry_after_s;
+    /* (the protocol's error keeps it in a long, 32 bits on Windows: past that, as long as it can) */
+    e->retry_after_s = f.retry_after_s > LONG_MAX ? LONG_MAX : (long)f.retry_after_s;
     if (f.reached) nmzp_error_say(e, "%s", f.server_message); /* (as the server wrote it) */
     else own_words(v, f.message, e);
     l.greeted = l.greeted && !was_connected; /* (one that was there greeted before, and is gone now) */

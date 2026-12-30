@@ -230,7 +230,7 @@ FILE *lab_platform_open(const char *path, const char *mode) {
 #endif
 }
 
-void lab_platform_resolve(const char *path, const char *folder, char *out, size_t n) {
+char *lab_platform_resolve(const char *path, const char *folder) {
 #if defined(_WIN32)
     const char *home = env_or("USERPROFILE", "");
     int is_home = path[0] == '~' && (path[1] == '/' || path[1] == '\\');
@@ -238,9 +238,12 @@ void lab_platform_resolve(const char *path, const char *folder, char *out, size_
     const char *home = env_or("HOME", "");
     int is_home = path[0] == '~' && path[1] == '/';
 #endif
-    if (is_home && *home) snprintf(out, n, "%s%s", home, path + 1);
-    else if (!*folder || is_absolute(path)) snprintf(out, n, "%s", path);
-    else snprintf(out, n, "%s/%s", folder, path);
+    char *out = NULL;
+    int failed;
+    if (is_home && *home) failed = lab_say(&out, "%s%s", home, path + 1);
+    else if (!folder || !*folder || is_absolute(path)) failed = lab_say(&out, "%s", path);
+    else failed = lab_say(&out, "%s/%s", folder, path);
+    return failed ? NULL : out;
 }
 
 int lab_platform_command_line(const char *command, char *out, size_t n) {

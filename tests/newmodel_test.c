@@ -675,7 +675,7 @@ static int are_all_wrong(void) {
 WRONG(with_file, {CHOOSE, "Kind", "Text"}, {TYPE, "Text with its characters", "rain.txt"},
       {CHOOSE, "The text has", "one item in a line"}, {TYPE, "Seed", "7"});
 WRONG(with_tokens, {CHOOSE, "The text has", "Default: by its look"}, {TYPE, "Tokens to learn from it", "300"});
-static char made[2][130];
+static char made[2][LAB_NAME_SIZE];
 static void type_file(void) { do_these(with_file); }
 /* the output layer has as many as the text needs; the name is the server's choice */
 static void create_unnamed(void) {

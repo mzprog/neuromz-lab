@@ -7,9 +7,6 @@
 
 #include <neuromz.h>
 
-#define LAB_MOST_VALIDATIONS 16
-#define LAB_MOST_TAGS 4
-
 /* All texts are the command's, and stay for as long as that does. */
 typedef struct lab_order {
     lab_sources data, validation; /* every file, with the part of the form that it comes from */
@@ -34,13 +31,11 @@ typedef struct lab_order {
     int normalize_part; /* of the form */
     const char *sample;
     int64_t sample_length;                   /* 0: not given */
-    long checkpoint_epochs, checkpoint_minutes; /* -1: not given */
+    int64_t checkpoint_epochs, checkpoint_minutes; /* -1: not given */
     const char *device;
 
     int stages, no_split, no_compress;
     const char *as, *label, *keep_alive, *gpu_driver, *cpu_kernels, *batch, *output;
-    const char *tags[LAB_MOST_TAGS];
-    int tag_count;
 } lab_order;
 
 /* Read it. `train` begins with the settings of the model, if they are at hand (else NULL). 0 = ok; -1 = *out says what

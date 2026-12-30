@@ -391,7 +391,7 @@ static void choose_model(const char *name) {
 static int is_chosen(const char *name) {
     char file[40];
     snprintf(file, sizeof file, is_there ? "lab.%s" : "lab.%s.nmz", name);
-    return page()->subject.knows_model && is_checked() && strstr(page()->subject.current, file) != NULL;
+    return page()->subject.knows_model && is_checked() && strstr(lab_or_none(page()->subject.current), file) != NULL;
 }
 
 /* the first line that is another one, and all of both */
@@ -551,7 +551,7 @@ static const mistake mistakes[] = {
     {"c", bad_at, "Channel, row and column", "", 0},
     {"a", no_rank_data, "data", "", 0},
     {"a", no_group_file, "Groups of inputs", "There is no file nowhere.txt", 0},
-    {"a", bad_repeats, "Shuffles of each group", "It needs a whole number, 1 to 1000, not '0'",
+    {"a", bad_repeats, "Shuffles of each group", "It needs a whole number, 1 or more, not '0'",
      1}, /* (the program refuses it on this computer; with a server it reads it as the usual number) */
     {"a", few_drawn, "Only so many rows, at random", "It needs a whole number of rows, 2 or more", 0},
     {"a", no_row, "Number of the row", "Say which row it is", 1}, /* (without it, it is another view) */

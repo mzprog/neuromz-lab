@@ -193,7 +193,7 @@ DEEDS(validations_deeds, {DATA, "", "day1.csv"}, {DATA, "", "day2.csv"}, {CHECKS
       {CHECKS, "", "check2.csv"}, {TYPE, "Epochs", "2"}, {TICK, "A stage for each file", ""},
       {TYPE, "Keep versions named", "one,two"});
 DEEDS(copy_deeds, {DATA, "", "day1.csv"}, {TYPE, "Train a copy named", "lab.new"}, {TYPE, "Epochs", "2"},
-      {TYPE, "Tags: up to 4, with commas", "night, try-1"}, {TYPE, "Batch of the queue", "b1"},
+      {TYPE, "Tags, with commas", "night, try-1"}, {TYPE, "Batch of the queue", "b1"},
       {TYPE, "Keep the GPU after it", "5m"}, {TYPE, "Checkpoint every", "1"}, {CHOOSE, "Device", "cpu"},
       {TICK, "Send uncompressed", ""}, {TICK, "Do not cut large files", ""});
 DEEDS(names_deeds, {DATA, "", "day*.csv"}, {DATA, "", "@list.txt"}, {DATA, "", "more"}, {TYPE, "Epochs", "1"},
@@ -420,7 +420,7 @@ static void at_no_model(void) {
     choose_in(page()->subject.model.control, "lab.b");
 }
 DEEDS(day_deeds, {DATA, "", "day1.csv"});
-static int is_b(void) { return !strcmp(page()->subject.current, "lab.b") && is_checked(); }
+static int is_b(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.b") && is_checked(); }
 static void at_b(void) {
     CHECK(has(page()->outcome, "Choose the data") && has(page()->subject.way, "|Models|›|lab.b|›|Train"));
     start_deeds(day_deeds);
@@ -436,13 +436,13 @@ static void at_b_command(void) {
 static void load_it(void) { activate(model_view()->actions[LAB_MODEL_LOAD], SDLK_RETURN); }
 static int is_loaded(void) { return !strcmp(app->status->loaded, "lab.a"); }
 static void choose_loaded(void) { choose_in(page()->subject.model.control, "The loaded one: lab.a"); }
-static int is_a(void) { return !strcmp(page()->subject.current, "lab.a") && is_checked(); }
+static int is_a(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.a") && is_checked(); }
 static void at_a(void) { /* (the page was opened from the menu, or from another model) */
     CHECK(may_start() && has(page()->subject.way, "|Models|›|lab.a|›|Train"));
     choose_in(page()->subject.version.control, "v1");
 }
 /* a version stays as it is */
-static int is_v1(void) { return !strcmp(page()->subject.current, "lab.a@v1") && is_checked(); }
+static int is_v1(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.a@v1") && is_checked(); }
 static void at_v1(void) {
     CHECK(has(page()->subject.way, "|Models|›|lab.a@v1|›|Train"));
     CHECK(!may_start() && has(page()->subject.model.problem, "A saved version stays as it is"));
@@ -595,7 +595,6 @@ DEEDS(own_name, {DATA, "", "day1.csv"}, {TYPE, "Train a copy named", "lab.a"});
 DEEDS(taken_name, {DATA, "", "day1.csv"}, {TYPE, "Train a copy named", "lab.b"});
 DEEDS(many_labels, {DATA, "", "day1.csv"}, {TYPE, "Keep versions named", "a,b"});
 DEEDS(bad_label, {DATA, "", "day1.csv"}, {TYPE, "Keep versions named", "a b"});
-DEEDS(many_tags, {DATA, "", "day1.csv"}, {TYPE, "Tags: up to 4, with commas", "a,b,c,d,e"});
 DEEDS(no_window, {DATA, "", "day1.csv"}, {TYPE, "Rows between windows", "2"});
 DEEDS(bad_window, {DATA, "", "day1.csv"}, {TYPE, "Rows in a window", "0"});
 DEEDS(no_columns, {DATA, "", "day1.csv"}, {TYPE, "Rows in a window", "2"});
@@ -631,7 +630,6 @@ static const mistake mistakes[] = {
     {taken_name, "Train a copy named", "There is a model of that name: choose another", 0},
     {many_labels, "Keep versions named", "Several labels, one for each stage, need a stage for each file", 0},
     {bad_label, "Keep versions named", "A name cannot have a space in it", 0},
-    {many_tags, "Tags: up to 4, with commas", "A job has at most 4 tags", 0},
     {no_window, "Rows between windows", "It is about windows of rows, which need a size", 0},
     {bad_window, "Rows in a window", "It needs a whole number of rows, 1 or more, not '0'", 0},
     {no_columns, "Rows in a window", "Windows need the columns", 0},
@@ -840,7 +838,8 @@ static void at_queued(void) {
 
 /* Rows past 2^31 - 1 and 2^32 are taken as they are (round 5b: every size is 64-bit). A server that reads them whole
  * (NeuroMZ 2.3 on) queues the training; an older one (round 4a's) is not sent them, and Lab says why beside the field,
- * as the protocol words it, without the server's port; what fits in 32 bits is queued there as before. */
+ * as the protocol words it, with the server's port (round 5c: Lab left that out); what fits in 32 bits is queued there
+ * as before. */
 static int is_wide; /* the server reads them */
 static void with_sizes(void) {
     with_one();
@@ -869,7 +868,9 @@ static void start_past_32(void) {
     press_start();
 }
 static void at_past_32_started(void) {
-    const char *why = "--limit of 5000000000 is past 2^31-1 (2147483647), which the server at 127.0.0.1 (";
+    char why[200]; /* (the protocol's words as they are, with the port: round 5c) */
+    snprintf(why, sizeof why, "--limit of 5000000000 is past 2^31-1 (2147483647), which the server at 127.0.0.1:%d (",
+             gpu.port);
     printf("%s\n", texts(page()->outcome));
     if (is_wide) {
         CHECK(has(page()->outcome, "Job j1 ") && count_jobs() == 1);
@@ -888,6 +889,49 @@ static void at_fitting(void) {
     printf("%s\n", texts(page()->outcome));
     CHECK(count_jobs() == (is_wide ? 2 : 1) && !*said_beside("Rows of each file")); /* (with every server) */
     cli_in_music("jobs", "wait", "lab.a", NULL);
+    close_window();
+}
+
+/* ----------------------------------------- past the bounds of NeuroMZ 1.2 */
+
+/* Lab has no bound of its own on tags or names (round 5c: 4 tags of 24 characters, names of 64): 5 tags of 40
+ * characters and a copy named with 100 go to the server whole. One that takes them (no-fixed-limits, NeuroMZ 2.3 on)
+ * queues the training with them; to an older one (round 4a's) the command layer does not send them, and what it says
+ * is shown as it says it. */
+#define TAG_40 "a-tag-of-forty-characters-0123456789-xyz"
+#define NAME_100 "a-copy-named-with-a-hundred-characters-0123456789-0123456789-0123456789-0123456789-0123456789-uvwxyz"
+static int is_unbounded; /* the server takes them */
+static void with_limits(void) {
+    with_one();
+    is_unbounded = server_has(&gpu, "no-fixed-limits");
+}
+DEEDS(past_bounds_deeds, {DATA, "", "day1.csv"}, {TYPE, "Epochs", "1"}, {TICK, "Only queue it", ""},
+      {TYPE, "Tags, with commas", TAG_40 "1, " TAG_40 "2, " TAG_40 "3, " TAG_40 "4, " TAG_40 "5"},
+      {TYPE, "Train a copy named", NAME_100});
+static void type_past_bounds(void) { start_deeds(past_bounds_deeds); }
+static void start_past_bounds(void) {
+    CHECK(strlen(TAG_40) == 40 && strlen(NAME_100) == 100);
+    CHECK(may_start() && !*said_beside("Tags, with commas") && !*said_beside("Train a copy named"));
+    press_start();
+}
+static void at_past_bounds(void) {
+    char *job = load_job(1), tag[64];
+    int i;
+    printf("%s\n", texts(page()->outcome));
+    if (is_unbounded) {
+        CHECK(job && count_jobs() == 1 && strstr(job, NAME_100));
+        for (i = 1; i <= 5; i++) {
+            snprintf(tag, sizeof tag, "%s%d", TAG_40, i);
+            CHECK(job && strstr(job, tag));
+        }
+    } else { /* (the client's words, whole: the server at its port, and what it takes) */
+        char server[64];
+        snprintf(server, sizeof server, ", more than the server at 127.0.0.1:%d (neuromz-server ", gpu.port);
+        CHECK(has(page()->outcome, server) &&
+              has(page()->outcome, "): it needs a newer NeuroMZ server (2.3 or later)"));
+        CHECK(count_jobs() == 0);
+    }
+    SDL_free(job);
     close_window();
 }
 
@@ -1018,6 +1062,9 @@ int main(int argc, char **argv) {
         {"detach", with_one, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_detach}, {is_done, at_epochs},
           {is_refused, at_queued}}},
+        {"past-bounds", with_limits, LONG_MS, LONG_MS,
+         {{connected, open_lab}, {is_model, open_page}, {is_page, type_past_bounds}, {is_done, start_past_bounds},
+          {is_refused, at_past_bounds}}},
         {"sizes", with_sizes, LONG_MS, LONG_MS,
          {{connected, open_lab}, {is_model, open_page}, {is_page, type_past_31}, {is_done, at_past_31},
           {is_text_copied, at_past_31_command}, {is_done, at_past_32}, {is_text_copied, start_past_32},

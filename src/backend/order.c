@@ -15,8 +15,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOST_SAMPLED 4000 /* characters */
-#define LONGEST_LABEL 24
 
 /* ------------------------------------------------------------- the errors */
 
@@ -168,13 +166,18 @@ static int read_scale_targets(reading *r, const char *v) {
     return 0;
 }
 
+/* (any number, as the program reads it: a server says what it takes, and one before NeuroMZ 2.3 takes 0 to 100000,
+ * which the command layer says before it sends it) */
 static int read_checkpoint(reading *r, const char *v) {
     char *end;
-    long n = strtol(v, &end, 10);
-    int is_right = end != v && n >= 0 && n <= 100000;
+    long long n;
+    int is_right;
+    errno = 0;
+    n = strtoll(v, &end, 10);
+    is_right = end != v && n >= 0 && errno != ERANGE;
     if (is_right && !*end) r->o->checkpoint_epochs = n;
     else if (is_right && (!strcmp(end, "m") || !strcmp(end, "min"))) r->o->checkpoint_minutes = n;
-    else if (is_right && !strcmp(end, "h") && n <= 100000 / 60) r->o->checkpoint_minutes = 60 * n;
+    else if (is_right && !strcmp(end, "h") && n <= INT64_MAX / 60) r->o->checkpoint_minutes = 60 * n;
     else return wrong(r->out, part_of(r), "A number of epochs (0: none), or a time: 30m, 2h (0m: none)");
     return 0;
 }
@@ -205,7 +208,7 @@ static int read_own(reading *r, const char *a) {
         {"--stride", &o->window.stride, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
         {"--horizon", &o->window.horizon, 0, INT64_MAX, "It needs a whole number of rows, 0 or more"},
         {"--limit", &o->limit, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
-        {"--sample-length", &o->sample_length, 1, MOST_SAMPLED, "It needs 1 to 4000 characters"},
+        {"--sample-length", &o->sample_length, 1, INT64_MAX, "It needs a whole number of characters, 1 or more"},
         {"--shuffle-files-from", &o->shuffle_files_from, 1, 1000000, "It needs an epoch, 1 or more"},
     };
     const struct {
@@ -289,19 +292,12 @@ static int read_option(reading *r, const char *a) {
         return 0;
     }
     if (!strcmp(a, "--detach")) return 0; /* (it is about the program's waiting) */
-    if (!strcmp(a, "--tag")) {
-        const char *v = value_of(r);
-        if (!v) return -1;
-        if (o->tag_count == LAB_MOST_TAGS) return wrong(r->out, part_of(r), "A job has at most 4 tags");
-        if (strlen(v) > LONGEST_LABEL) return wrong(r->out, part_of(r), "A tag has at most 24 characters: '%s'", v);
-        o->tags[o->tag_count++] = v;
-        return 0;
-    }
+    /* (tags and validation files: as many as are given, of any length; a server before NeuroMZ 2.3 takes 4 tags of 24
+     * characters and 64 files, which the command layer says before it sends them) */
+    if (!strcmp(a, "--tag")) return value_of(r) ? 0 : -1;
     if (!strcmp(a, "--val-file")) {
         const char *v = value_of(r);
         if (!v) return -1;
-        if (o->validation.count == LAB_MOST_VALIDATIONS)
-            return wrong(r->out, part_of(r), "At most 16 files validate a training");
         /* (a pattern or a folder is none here) */
         return told(r->out, lab_sources_name(&o->validation, v, part_of(r), r->why, sizeof r->why), r->why);
     }
@@ -312,18 +308,22 @@ static int read_option(reading *r, const char *a) {
 
 /* --------------------------------------------------- what goes together */
 
-/* Several labels go with several stages. */
+/* Several labels go with several stages. Each is a name, of any length (a server before NeuroMZ 2.3 takes 24
+ * characters, which the command layer says before it sends it). */
 static int check_labels(reading *r) {
     const char *p = r->o->label;
-    char one[64], why[200];
+    char *one, why[200];
     if (!p) return 0;
     if (strchr(p, ',') && !r->o->stages)
         return wrong(r->out, r->label_part, "Several labels, one for each stage, need a stage for each file");
     for (;;) {
         size_t n = strcspn(p, ",");
-        snprintf(one, sizeof one, "%.*s", (int)n, p);
-        if (n > LONGEST_LABEL) return wrong(r->out, r->label_part, "A label has at most 24 characters: '%s'", one);
-        if (lab_name_problem(one, why, sizeof why)) return wrong(r->out, r->label_part, "%s", why);
+        int failed;
+        if ((one = lab_copy_of(p, n + 1)) == NULL) return wrong(r->out, r->label_part, "Out of memory");
+        one[n] = '\0';
+        failed = lab_name_problem(one, why, sizeof why);
+        free(one);
+        if (failed) return wrong(r->out, r->label_part, "%s", why);
         if (!p[n]) return 0;
         p += n + 1;
     }
@@ -429,14 +429,14 @@ static int is_known_dataset(const lab_training *t, const char *name) {
 
 /* It is there: a file, or what a name stands for. */
 static int check_source(reading *r, const char *spec, int part, int validates) {
-    char images[1024], labels[1024], why[200], paths[5][1024];
+    char *images, why[200];
     lab_startable *out = r->out;
     lab_source_kind kind = lab_source_kind_of(spec);
     SDL_PathInfo info;
     if (r->t->use) validates = 1;            /* ("mnist" is its test set) */
     else if (!r->t->is_local) validates = 0; /* (there it is the training set wherever it is named) */
     if (kind == LAB_SOURCE_CIFAR && r->t->is_local) {
-        if (!lab_source_cifar(spec, validates, paths, r->why, sizeof r->why)) {
+        if (!lab_source_cifar(spec, validates, r->why, sizeof r->why)) {
             told(out, -1, r->why);
             out->part = part;
             return -1;
@@ -445,12 +445,13 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
         return check_file(r, spec, part);
     }
     if (kind == LAB_SOURCE_IDX) {
-        if (lab_source_idx(spec, validates, images, labels, sizeof images, r->why, sizeof r->why)) {
+        if (lab_source_idx(spec, validates, &images, r->why, sizeof r->why)) {
             told(out, -1, r->why);
             out->part = part;
             return -1;
         }
         if (SDL_GetPathInfo(images, &info)) out->bytes += (long long)info.size;
+        free(images);
         out->files++;
         return check_file(r, spec, part);
     }

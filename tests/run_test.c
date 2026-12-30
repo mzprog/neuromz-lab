@@ -65,7 +65,7 @@ DEEDS(rows_deeds, {WAY, "", "Predict rows of numbers"}, {TYPE, "File with the ro
 DEEDS(sample_deeds, {WAY, "", "Predict one row of data"}, {DATA, "", "train-images-idx3-ubyte"},
       {TYPE, "Number of the row", "3"});
 DEEDS(file_deeds, {WAY, "", "Predict all rows of data"}, {DATA, "", "day1.csv"}, {TYPE, "Only so many rows", "10"},
-      {TYPE, "Input columns", "b,a"}, {TYPE, "Save to", "out.csv"}, {TYPE, "Tags: up to 4, with commas", "try, two"});
+      {TYPE, "Input columns", "b,a"}, {TYPE, "Save to", "out.csv"}, {TYPE, "Tags, with commas", "try, two"});
 DEEDS(dataset_deeds, {WAY, "", "Test it on data"}, {DATASET, "", "points"}, {TYPE, "Rows at once", "16"});
 DEEDS(test_deeds, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Input columns", "b,a"},
       {TYPE, "Target columns", "y"});
@@ -715,8 +715,6 @@ DEEDS(no_data, {WAY, "", "Test it on data"});
 DEEDS(lost_data, {WAY, "", "Test it on data"}, {DATA, "", "nowhere.csv"});
 DEEDS(bad_batch, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Rows at once", "0"});
 DEEDS(bad_limit, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Only so many rows", "0"});
-DEEDS(many_tags, {WAY, "", "Predict all rows of data"}, {DATA, "", "day1.csv"},
-      {TYPE, "Tags: up to 4, with commas", "a,b,c,d,e"});
 DEEDS(no_window, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Rows between windows", "2"});
 DEEDS(no_noise, {WAY, "", "Test it on data"}, {DATA, "", "images.csv"}, {TICK, "Resize the images", ""});
 DEEDS(bad_noise, {WAY, "", "Test it on data"}, {DATA, "", "images.csv"}, {TYPE, "Noise: sigma, 0 to 255", "300"});
@@ -729,7 +727,7 @@ static const mistake mistakes[] = {
     {"lab.w", bad_top_p, "Only up to probability", "It needs a number from 0 to 1", 0},
     {"lab.w", bad_penalty, "Repetition penalty", "It needs a number from 1 to 100", 0},
     {"lab.w", bad_seed, "Seed", "It needs a whole number, 0 or more", 0},
-    {"lab.w", bad_count, "How many", "It needs a whole number, 1 to 10000", 0},
+    {"lab.w", bad_count, "How many", "It needs a whole number, 1 or more, not '0'", 0},
     {"lab.w", bad_context, "Sees so much at once", "It needs a whole number, 1 or more, not '0'", 0},
     {"lab.w", two_texts, "Or the text of a file", "The text is given above already", 0},
     {"lab.w", no_text, "Or the text of a file", "There is no file ", 0},
@@ -753,10 +751,9 @@ static const mistake mistakes[] = {
     {"lab.a", no_sample, "Number of the row", "Say which row it is", 1}, /* (without it, it is another way) */
     {"lab.a", no_data, "data", "", 0},
     {"lab.a", lost_data, "data", "There is no file ", 0},
-    {"lab.a", bad_batch, "Rows at once", "It needs a whole number of rows, 1 to 1000000, not '0'", 0},
+    {"lab.a", bad_batch, "Rows at once", "It needs a whole number of rows, 1 or more, not '0'", 0},
     {"lab.a", bad_limit, "Only so many rows", "It needs a whole number of rows, 1 or more, not '0'",
      1}, /* (the program refuses it on this computer; with a server it reads any text there as "all") */
-    {"lab.a", many_tags, "Tags: up to 4, with commas", "A job has at most 4 tags", 0},
     {"lab.a", no_window, "Rows between windows", "It is about windows of rows, which need a size", 0},
 };
 
@@ -785,7 +782,8 @@ static int are_all_wrong(void) {
         choose_in(page()->subject.model.control, m->model);
         break;
     case 1:
-        if (strcmp(page()->subject.current, m->model) || !page()->subject.knows_model || !is_checked()) return 0;
+        if (strcmp(lab_or_none(page()->subject.current), m->model) || !page()->subject.knows_model || !is_checked())
+            return 0;
         snprintf(text, sizeof text, "|Models|›|%s|›|Run", m->model); /* (it was opened from lab.a) */
         CHECK(has(page()->subject.way, text));
         start_deeds(m->deeds);
@@ -862,7 +860,7 @@ static void at_no_model(void) {
     CHECK(has(page()->outcome, "Model: Choose the model that runs") && !in_window(page()->ways));
     choose_in(page()->subject.model.control, "lab.a");
 }
-static int is_a(void) { return !strcmp(page()->subject.current, "lab.a") && is_checked(); }
+static int is_a(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.a") && is_checked(); }
 DEEDS(short_deeds, {GIVEN, "", "The rain"}, {TYPE, "Seed", "6"});
 static void at_a(void) {
     CHECK(has(page()->subject.way, "|Models|›|lab.a|›|Run")); /* (the way has the model that is chosen now) */
@@ -877,7 +875,7 @@ static void choose_v1(void) {
     CHECK(page()->results.count == 1);
     choose_in(page()->subject.version.control, "v1");
 }
-static int is_v1(void) { return !strcmp(page()->subject.current, "lab.a@v1") && is_checked(); }
+static int is_v1(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.a@v1") && is_checked(); }
 static int are_two(void) { return !is_running() && page()->results.count == 2; }
 static void at_two(void) {
     CHECK(has(page()->subject.way, "|Models|›|lab.a@v1|›|Run"));
@@ -918,7 +916,7 @@ static void at_unsaved(void) {
     choose_in(page()->subject.model.control, "lab.b");
 }
 /* Another model, that runs in other ways; the results stay, until they are removed. */
-static int is_b(void) { return !strcmp(page()->subject.current, "lab.b") && is_checked(); }
+static int is_b(void) { return !strcmp(lab_or_none(page()->subject.current), "lab.b") && is_checked(); }
 static void at_b(void) {
     CHECK(has(page()->subject.way, "|Models|›|lab.b|›|Run"));
     CHECK(!in_window(page()->radios[LAB_WAY_WRITE]) && in_window(page()->radios[LAB_WAY_NUMBERS]));
@@ -1077,12 +1075,13 @@ static void run_past_32(void) {
     press_run();
 }
 static int is_run(void) { return is_over() && page()->results.count == runs + 1; }
-/* the protocol's words for a size that the server cannot read, without its port */
+/* the protocol's words for a size that the server cannot read, as they are: with the server's port (round 5c: Lab
+ * left the port out) */
 static void check_too_large(const char *size) {
     char said[200];
     const char *shown = texts(last()->card.panel);
     printf("%s\n", shown);
-    snprintf(said, sizeof said, "%s is past 2^31-1 (2147483647), which the server at 127.0.0.1 (", size);
+    snprintf(said, sizeof said, "%s is past 2^31-1 (2147483647), which the server at 127.0.0.1:%d (", size, gpu.port);
     CHECK(strstr(shown, said) != NULL);
     CHECK(strstr(shown, "cannot read: it needs a newer NeuroMZ server (2.3 or later)") != NULL);
     CHECK(has(page()->outcome, "It failed: the reason is under Results"));
@@ -1102,7 +1101,9 @@ static void at_fitting(void) {
     CHECK(has(last()->card.panel, "|Loss|")); /* (with every server) */
     choose_in(page()->subject.model.control, "lab.w");
 }
-static int is_w(void) { return !strcmp(page()->subject.current, "lab.w") && page()->subject.knows_model && is_checked(); }
+static int is_w(void) {
+    return !strcmp(lab_or_none(page()->subject.current), "lab.w") && page()->subject.knows_model && is_checked();
+}
 static void type_length(void) { start_deeds(length_deeds); }
 static void at_length(void) {
     CHECK(may_run() && !*said_beside("Length"));

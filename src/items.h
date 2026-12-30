@@ -45,7 +45,7 @@ typedef struct lab_item_action {
 /* an item that something is done with */
 typedef struct lab_item_task {
     char name[LAB_ITEM_NAME];
-    char more[200]; /* what the question says about it besides */
+    char more[200 + LAB_NAME_SIZE]; /* what the question says about it besides */
     char *error;    /* why it was not done; NULL: it was, or is not yet */
 } lab_item_task;
 
@@ -57,7 +57,7 @@ typedef struct lab_items {
     nodis_node *busy;                  /* beside them, while what was done with those goes on: a spinner, and what */
     int with_selected;                 /* what is done now is done with those (and not from a row's menu) */
     nodis_node *menu;                  /* that of a row */
-    char project[65];                  /* where the items are that the menu, a dialog or a change is about, */
+    char project[LAB_NAME_SIZE];       /* where the items are that the menu, a dialog or a change is about, */
     char name[LAB_ITEM_NAME];          /* and the one whose menu is open, or that is opened */
     const lab_item_action *doing;      /* what is asked about, or done, */
     lab_item_task *tasks;              /* with these */

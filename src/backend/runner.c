@@ -42,9 +42,10 @@ const char **lab_run_words(const lab_running *r, int *count) {
     return all;
 }
 
-void lab_run_model(const lab_running *r, char *out, size_t n) {
-    if (r->base.is_local) lab_trainer_find(r->base.folder, r->base.model, out, n);
-    else snprintf(out, n, "%s", r->base.model);
+char *lab_run_model(const lab_running *r) {
+    char *out = NULL;
+    if (r->base.is_local) return lab_trainer_find(lab_or_none(r->base.folder), r->base.model);
+    return lab_say(&out, "%s", r->base.model) ? NULL : out;
 }
 
 int lab_run_option_part(const lab_running *r, const char *option) {
@@ -313,7 +314,11 @@ static int add_file(lab_result *out, const char *path, int keep) {
     out->files = more;
     more += out->file_count++;
     memset(more, 0, sizeof *more);
-    lab_platform_resolve(path, "", more->path, sizeof more->path);
+    more->path = lab_platform_resolve(path, "");
+    if (!more->path) {
+        out->file_count--;
+        return -1;
+    }
     if (keep) { /* (another run may write another image there) */
         size_t n = 0;
         void *bytes = SDL_LoadFile(more->path, &n);
@@ -511,7 +516,7 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
     lab_layer_calls calls = {0};
     lab_layer_ran ran;
     running x = {0};
-    char model[1200];
+    char *model = NULL; /* (whole: a path has any length) */
     const char **words = NULL;
     int count = 0, failed = -1;
     *part = LAB_PART_NONE;
@@ -521,7 +526,7 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
     } else if (lab_ask_read(a, r, &checked)) {
         lab_say(err, "%s", checked.error);
         *part = checked.part;
-    } else if ((words = lab_run_words(r, &count)) == NULL) {
+    } else if ((words = lab_run_words(r, &count)) == NULL || (model = lab_run_model(r)) == NULL) {
         lab_say(err, "Out of memory");
     } else {
         x.r = r;
@@ -534,7 +539,6 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
         calls.job = on_job;
         calls.stop_flag = stop; /* (a job's wait, too) */
         calls.stop = on_stop;
-        lab_run_model(r, model, sizeof model);
         if (r->way == LAB_WAY_COMPARE) { /* (the first of the models that it compares is the run's) */
             memmove(words + 2, words + 1, (size_t)(count - 1) * sizeof *words);
             words[1] = model;
@@ -555,6 +559,7 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
         lab_layer_ran_free(&ran);
     }
     free(words);
+    free(model);
     if (a) lab_ask_free(a);
     free(a);
     return failed ? -1 : 0;

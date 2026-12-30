@@ -228,7 +228,7 @@ set(LAB_TEST_DIR "${CMAKE_BINARY_DIR}/test-files") # each test has a folder ther
 add_test(NAME clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${LAB_TEST_DIR})
 set_tests_properties(clean PROPERTIES FIXTURES_SETUP files)
 add_test(NAME smoke COMMAND smoke_test)
-add_test(NAME limits COMMAND limits_test)
+add_test(NAME limits COMMAND limits_test ${LAB_TEST_DIR}/limits)
 add_test(NAME config COMMAND config_test ${_cli_program} ${LAB_TEST_DIR}/config)
 add_test(NAME profile COMMAND profile_test ${_cli_program} ${LAB_TEST_DIR}/profile)
 set(LAB_TESTS smoke limits config profile)
@@ -270,7 +270,7 @@ foreach(s numbers image series text about drawing wrong layers vocabulary many-t
   list(APPEND LAB_TESTS newmodel-${s})
 endforeach()
 foreach(s files parts dataset validations copy names columns windows text version images digits choose upload wrong
-          refused memory quota reader others detach sizes local stop)
+          refused memory quota reader others detach past-bounds sizes local stop)
   add_test(NAME train-${s} COMMAND train_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/train-${s})
   list(APPEND LAB_TESTS train-${s})
 endforeach()

@@ -81,7 +81,7 @@ const nodis_node *shown_spinner(void) {
 }
 
 void value_in(const nodis_node *n, const char *name, char *out, size_t size) {
-    char want[96];
+    char want[96 + LAB_NAME_SIZE];
     const char *at;
     snprintf(want, sizeof want, "|%s|", name);
     at = strstr(texts(n), want);
@@ -485,21 +485,75 @@ nodis_node *bulk_button(const lab_items *x, lab_change_kind change) {
 
 #define TIMES 8
 #define PASSES 25 /* until it is over */
+/* A pass is smooth when the window's thread works less than so many times the reference: 20 times its 2.5 ms on the
+ * laptop where SMOOTH_MS was set, 50 ms. (An optimized build only: elsewhere SMOOTH_MS, as before.) */
+#define SMOOTH_REFERENCES 20.0
+
+/* The reference: work of the kind that a pass does (it writes pixels, and reads and compares in memory), measured as a
+ * pass is (longest_work_ms). How long it takes is what this computer does now: what else runs beside the test makes a
+ * processor slower (its other half of a core is busy, its clock is lower, its caches and memory are shared), and a
+ * pass of the window as much. Round 5c: jobs-many measured 54.8 ms for a page beside other tests that takes 23.5 ms
+ * alone, as the processor's time of its thread too. The best of three, in ms. */
+#define REFERENCE_BYTES (4u << 20)
+static volatile unsigned reference_sum; /* (what it found: it is done, and not left out) */
+static double reference_ms(void) {
+    static unsigned char *from, *to;
+    double best = 1e9;
+    int k, r;
+    if (!from && ((from = calloc(1, REFERENCE_BYTES)) == NULL || (to = calloc(1, REFERENCE_BYTES)) == NULL)) return 1;
+    for (k = 0; k < 3; k++) {
+        double began = work_ms();
+        unsigned add = 0, i;
+        for (r = 0; r < 2; r++) {
+            memcpy(to, from, REFERENCE_BYTES);
+            for (i = 0; i < REFERENCE_BYTES; i += 16) {
+                from[i] = (unsigned char)(from[i] + to[(i * 7u) & (REFERENCE_BYTES - 1)]);
+                add += from[i] > 128 ? from[i] : 3u * from[i];
+            }
+        }
+        reference_sum = add;
+        best = SDL_min(best, work_ms() - began);
+    }
+    return best > 0 ? best : 1e-3;
+}
+static double reference; /* as it was before the act */
+
+/* (in a pass of the window's loop of its own) */
+static void work_slowly(void *user) {
+    double from = work_ms(), slow = 2 * SMOOTH_REFERENCES * reference;
+    volatile Uint64 sum = 0;
+    (void)user;
+    while (work_ms() - from < slow) sum = sum + 1;
+}
+void slow_pass(int i) {
+    (void)i;
+    CHECK(nodis_window_post(app->win, work_slowly, NULL) == NODIS_OK);
+}
+
 int all_done(const act *acts, size_t count) {
     static const act *done; /* (a step asks once more) */
     static size_t at;
     static int i, waited;
-    static double least[2] = {1e9, 1e9}; /* there, and back */
+    static double least[2] = {1e9, 1e9}, times[2] = {1e9, 1e9}; /* there, and back: in references, and in ms */
+    int is_slow;
     if (acts == done) return 1;
     if (waited) {
         if (++waited < PASSES) return 0;
-        least[i % 2] = SDL_min(least[i % 2], longest_pass_ms());
+        least[i % 2] = SDL_min(least[i % 2], longest_work_ms() / reference);
+        times[i % 2] = SDL_min(times[i % 2], longest_work_ms());
         i++;
     }
     if (i == TIMES) {
-        printf("  %-22s %5.1f ms, and back %5.1f ms\n", acts[at].what, least[0], least[1]);
-        CHECK(least[0] < SMOOTH_MS && least[1] < SMOOTH_MS);
-        least[0] = least[1] = 1e9;
+        is_slow = acts[at].act == slow_pass;
+        printf("  %-24s %5.1f ms, and back %5.1f ms (%4.1f and %4.1f times the reference)\n", acts[at].what, times[0],
+               times[1], least[0], least[1]);
+#ifdef NDEBUG
+        if (is_slow) CHECK(least[0] >= SMOOTH_REFERENCES && least[1] >= SMOOTH_REFERENCES); /* (it is not smooth) */
+        else CHECK(least[0] < SMOOTH_REFERENCES && least[1] < SMOOTH_REFERENCES);
+#else
+        if (!is_slow) CHECK(times[0] < SMOOTH_MS && times[1] < SMOOTH_MS);
+#endif
+        least[0] = least[1] = times[0] = times[1] = 1e9;
         i = 0;
         at++;
     }
@@ -509,6 +563,7 @@ int all_done(const act *acts, size_t count) {
         done = acts;
         return 1;
     }
+    reference = reference_ms();
     acts[at].act(i);
     measure_passes();
     return 0;

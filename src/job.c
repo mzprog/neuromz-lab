@@ -244,7 +244,7 @@ static void show_epochs(lab_job_view *v, const lab_job_details *d) {
 
 static void show_hero(lab_job_view *v, const lab_job_details *d) {
     const lab_job *j = &d->job;
-    char created[48], started[60] = "", time[48], took[60] = "", text[700];
+    char created[48], started[60] = "", time[48], took[60] = "", text[700 + 5 * LAB_NAME_SIZE];
     lab_clear(v->hero.marks);
     lab_state_mark(v->hero.marks, lab_job_state(j), theme_of(v));
     lab_format_time(j->created, created, sizeof created);

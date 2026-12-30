@@ -9,6 +9,7 @@
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_error.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -149,11 +150,11 @@ void lab_new_password_open(lab_server_forms *x, lab_changer *changer, const char
 enum { TOKEN_NAME = 0, TOKEN_SCOPE, TOKEN_HOURS, TOKEN_USER };
 
 /* 0: it never expires; -1: it is no number that the server takes */
-static long read_hours(const char *text) {
+static int64_t read_hours(const char *text) {
     char *end;
-    long hours = strtol(text, &end, 10);
+    long long hours = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
     if (!*text) return 0;
-    return *end || hours < 1 || hours > MOST_HOURS ? -1 : hours;
+    return *end || hours < 1 || hours > MOST_HOURS ? -1 : (int64_t)hours;
 }
 
 static int check_token(lab_form *f, char *why, size_t n) {
@@ -199,7 +200,7 @@ static void on_copy(nodis_event *ev, void *user) {
 static void show_secret(lab_server_forms *x, const char *name) {
     const nodis_theme *t = nodis_window_theme(x->changer->app->win);
     nodis_node *buttons, *text, *copy, *close;
-    char title[100], about[300];
+    char title[100 + LAB_NAME_SIZE], about[300 + LAB_NAME_SIZE];
     snprintf(title, sizeof title, "The token %s", name);
     snprintf(about, sizeof about,
              "It is shown only now: the server does not keep it. Who has it signs in as %s. Put it in a profile, or "
@@ -226,7 +227,7 @@ static void show_secret(lab_server_forms *x, const char *name) {
 static void on_token(const char *error, void *user) {
     lab_form *f = user;
     lab_server_forms *x = f->user;
-    char name[65];
+    char name[LAB_NAME_SIZE];
     snprintf(name, sizeof name, "%s", lab_form_value(f, TOKEN_NAME));
     snprintf(x->token, sizeof x->token, "%s", status_of(x)->secret);
     on_done(error, f);

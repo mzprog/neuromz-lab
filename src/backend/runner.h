@@ -33,7 +33,7 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
 /* the words of the run's command, after the program's options: to free (not the words) */
 const char **lab_run_words(const lab_running *r, int *count);
 /* the model as the command names it: its file here, its name on a server */
-void lab_run_model(const lab_running *r, char *out, size_t n);
+char *lab_run_model(const lab_running *r);
 /* the part of the form that an option comes from; LAB_PART_NONE: none */
 int lab_run_option_part(const lab_running *r, const char *option);
 

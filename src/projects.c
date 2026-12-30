@@ -113,7 +113,7 @@ void lab_projects_free(lab_projects *p) {
 
 static void show_list(lab_projects *p, const lab_status *s) {
     const lab_project *current = NULL, *own = NULL;
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     size_t i;
     for (i = 0; i < s->project_count; i++) {
         if (!strcmp(s->projects[i].name, s->role_project)) current = &s->projects[i];

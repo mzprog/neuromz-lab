@@ -398,7 +398,7 @@ static void on_file(nodis_window *win, nodis_status status, const char *const *p
 static void start_export(lab_plan_view *v, const lab_stage *only, int is_copy) {
     static const nodis_file_filter filter = {"JSON", "json"};
     const lab_plan *p = known(v) ? known(v) : v->early;
-    char name[200];
+    char name[LAB_NAME_SIZE + 16]; /* plan-MODEL.json */
     lab_export *x;
     if (v->is_exporting || !p || !p->count) return;
     x = calloc(1, sizeof *x);
@@ -549,7 +549,7 @@ void lab_plan_view_show(lab_plan_view *v, const lab_status *s) {
 
 /* "Jobs › Plan of xor", or from a job "Jobs › j1460 › Plan of xor" */
 static void show_way(lab_plan_view *v, const char *job) {
-    char text[160];
+    char text[160 + LAB_NAME_SIZE];
     snprintf(text, sizeof text, "Plan of %s", v->wanted.model);
     lab_clear(v->way);
     v->back = lab_step(v->way, lab_page_title(LAB_PAGE_JOBS), theme_of(v));

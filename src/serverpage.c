@@ -222,7 +222,7 @@ static void show_storage(lab_server_page *p, const lab_site *x) {
 
 static void show_limits(lab_server_page *p, const lab_site *x) {
     const nodis_theme *t = theme_of(p);
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     int has_users = p->app->status->has_users;
     snprintf(text, sizeof text, "The limits of %s", x->user);
     lab_str(p->limits_title, "text", text);

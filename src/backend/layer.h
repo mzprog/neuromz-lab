@@ -11,6 +11,7 @@
 
 #include <neuromz_client.h>
 #include <signal.h>
+#include <stdint.h>
 
 /* A context of the layer that only reads: the client configuration (this file; NULL: NEUROMZ_CLIENT_CONFIG or the
  * system's place), and a server when it is started on a profile; it writes nothing anywhere, asks nobody for a
@@ -60,7 +61,7 @@ typedef struct lab_layer_ran {
                           message (lab_text_of) */
     int reached;       /* a server answered, and refused or failed the request */
     int code;          /* then its error's code (NMZP_E_*) */
-    long retry_after_s; /* a login that was locked out: when to try again */
+    int64_t retry_after_s; /* a login that was locked out: when to try again */
     char sending[1024]; /* the last file that it sent to the server ("": none) */
     char followed[32];  /* the last job of the server that it followed ("": none) */
     int detached;       /* it was stopped while it followed that job, which goes on there */

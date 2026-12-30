@@ -14,13 +14,15 @@
 /* Make the paths of the files that the command reads whole ones: they start in the model's folder. */
 static void resolve_paths(lab_command *c, const char *folder) {
     static const char *const options[] = {"--vocab", "--tokenizer"};
-    char path[1100];
+    char *path;
     size_t i, at;
     for (i = 0; i < sizeof options / sizeof options[0]; i++) {
         at = lab_command_find(c, options[i]) + 1;
         if (at >= c->count || !strcmp(c->args[at], "ascii")) continue;
-        lab_platform_resolve(c->args[at], folder, path, sizeof path);
-        lab_command_replace(c, at, path);
+        path = lab_platform_resolve(c->args[at], folder);
+        if (path) lab_command_replace(c, at, path);
+        else c->is_broken = 1;
+        free(path);
     }
 }
 
@@ -44,24 +46,25 @@ static void take_explained(const lab_layer_ran *r, lab_text *explained) {
 }
 
 int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, const lab_layer_calls *calls,
-                   char name[130], int *part, lab_text *explained, char **err) {
+                   char name[LAB_NAME_SIZE], int *part, lab_text *explained, char **err) {
     lab_login l = {c->profile, c->password, NULL};
     lab_command x = {0};
     lab_layer_ran r;
-    char path[1200];
+    char *path = NULL; /* (whole) */
     int failed;
     *part = LAB_PART_NONE;
-    snprintf(name, 130, "%s", w->name);
+    snprintf(name, LAB_NAME_SIZE, "%s", lab_or_none(w->name));
     lab_command_copy(&x, &w->command, NULL, NULL);
     if (w->is_local) {
-        snprintf(path, sizeof path, "%s/%s.nmz", w->folder, w->name);
-        if (!w->overwrite && SDL_GetPathInfo(path, NULL)) { /* (`-o FILE` would take its place) */
+        if (lab_say(&path, "%s/%s.nmz", lab_or_none(w->folder), lab_or_none(w->name))) x.is_broken = 1;
+        if (path && !w->overwrite && SDL_GetPathInfo(path, NULL)) { /* (`-o FILE` would take its place) */
+            free(path);
             lab_command_free(&x);
             *part = LAB_PART_NAME;
             lab_say(err, "%s.nmz is there already", w->name);
             return -1;
         }
-        resolve_paths(&x, w->folder);
+        resolve_paths(&x, lab_or_none(w->folder));
         lab_command_add(&x, "--explain", LAB_PART_NONE);
         failed = x.is_broken ? -1 : 0;
         if (!failed) {
@@ -78,12 +81,14 @@ int lab_create_run(const lab_config *c, const char *project, const lab_wish *w, 
             lab_text_say(&r.error, "Out of memory");
         }
     } else {
-        if (w->name[0]) lab_command_add(&x, "--name", LAB_PART_NONE), lab_command_add(&x, w->name, LAB_PART_NAME);
+        if (w->name && w->name[0])
+            lab_command_add(&x, "--name", LAB_PART_NONE), lab_command_add(&x, w->name, LAB_PART_NAME);
         if (w->overwrite) lab_command_add(&x, "--overwrite", LAB_PART_NONE);
         lab_command_add(&x, "--explain", LAB_PART_NONE);
         failed = lab_layer_run(&l, project, "", "new", &x, calls, &r);
-        if (!failed && !name[0]) snprintf(name, 130, "%s", lab_layer_text(&r, "name"));
+        if (!failed && !name[0]) snprintf(name, LAB_NAME_SIZE, "%s", lab_layer_text(&r, "name"));
     }
+    free(path);
     lab_command_free(&x);
     if (failed) {
         *part = part_of(w, &r);

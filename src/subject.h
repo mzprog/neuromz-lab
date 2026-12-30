@@ -24,9 +24,9 @@ typedef struct lab_subject {
     void (*defaults)(const lab_model *m, void *user);
     void *user;
 
-    char chosen[130];    /* NAME or NAME@LABEL; "": the loaded one */
-    char current[1024];  /* that one, or the path of the file: what is known is about it */
-    char profile[LAB_MOST_PROFILE_NAME + 1], project[65];
+    char chosen[LAB_NAME_SIZE];    /* NAME or NAME@LABEL; "": the loaded one */
+    char *current;        /* that one, or the path of the file: what is known is about it */
+    char profile[LAB_MOST_PROFILE_NAME + 1], project[LAB_NAME_SIZE];
     int is_local;
     lab_command datasets;    /* those of the project, */
     int knows_datasets;      /* if they are known */
@@ -41,10 +41,11 @@ void lab_subject_build(lab_subject *x, struct lab_app *app, lab_page page, nodis
 void lab_subject_free(lab_subject *x);
 
 int lab_subject_is_connected(const lab_subject *x);
-/* the one that it is: NAME or NAME@LABEL, or the path of a file; "": none is chosen */
-void lab_subject_name(const lab_subject *x, char *out, size_t n);
-/* the model that it needs to know, and the folder of its file */
-void lab_subject_wants(const lab_subject *x, char *model, size_t n, char *folder, size_t folder_n);
+/* the one that it is: NAME or NAME@LABEL, or the path of a file, whole, to free; "": none is chosen; NULL: there is no
+ * memory for it */
+char *lab_subject_name(const lab_subject *x);
+/* the model that it needs to know, and the folder of its file (kept: lab_lasting) */
+void lab_subject_wants(const lab_subject *x, char *model, size_t n, const char **folder);
 /* the project's model of this name, as the server lists it; NULL: there is none, or it is not known */
 const lab_stored *lab_subject_find(const lab_subject *x, const char *name);
 /* What the backend checks a command with: all but the command. */

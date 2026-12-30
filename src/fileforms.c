@@ -3,12 +3,15 @@
 
 #include "app.h"
 #include "backend/name.h"
+#include "backend/server.h"
+#include "backend/text.h"
 #include "ui.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_stdinc.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BY_THE_FILE "By the file: CSV or .nmzd"
@@ -47,7 +50,9 @@ static void on_done(const char *error, const lab_chored *out, void *user) {
 static void start(lab_form *f, lab_chore *c) {
     lab_fileform *x = f->user;
     snprintf(c->project, sizeof c->project, "%s", x->project);
-    snprintf(x->written, sizeof x->written, "%s", c->path);
+    free(x->written);
+    x->written = NULL;
+    if (!lab_copy_text(&x->written, c->path)) c->files.is_broken = 1;
     lab_backend_do_chore(x->app->backend, c, on_sending, on_done, f);
     lab_command_free(&c->files);
 }
@@ -110,7 +115,7 @@ static void fill_datasets(lab_form *f) {
 enum { MODEL_FILE = 0, MODEL_REPLACE };
 
 static int check_model(lab_form *f, char *why, size_t n) {
-    char name[80];
+    char name[LAB_NAME_SIZE];
     if (check_file(f, 0, why, n)) return -1;
     lab_chore_model_name(lab_form_value(f, MODEL_FILE), 0, name, sizeof name);
     if (*name) snprintf(f->hint, sizeof f->hint, "It becomes the model %s", name);
@@ -138,7 +143,7 @@ enum { IMPORT_FROM = 0, IMPORT_NAME, IMPORT_REPLACE };
 
 static int check_import(lab_form *f, char *why, size_t n) {
     const char *name = lab_form_value(f, IMPORT_NAME);
-    char own[80];
+    char own[LAB_NAME_SIZE];
     if (*name && lab_name_problem(name, why, n)) return -1;
     if (check_file(f, 1, why, n)) return -1;
     lab_chore_model_name(lab_form_value(f, IMPORT_FROM), 1, own, sizeof own);
@@ -150,7 +155,7 @@ static void import_there(lab_form *f) {
     lab_chore c = {0};
     c.kind = LAB_CHORE_IMPORT;
     lab_command_add(&c.files, lab_form_value(f, IMPORT_FROM), 0);
-    snprintf(c.name, sizeof c.name, "%s", lab_form_value(f, IMPORT_NAME));
+    c.name = lab_form_value(f, IMPORT_NAME);
     c.overwrite = lab_form_is_checked(f, IMPORT_REPLACE);
     start(f, &c);
 }
@@ -167,34 +172,39 @@ static void fill_import(lab_form *f) {
 
 /* ------------------------------------------------------ files written here */
 
-/* The file in the second field, or when it is empty the one beside the first: with another ending. */
-static void target_of(const lab_form *f, const char *ending, char *out, size_t n) {
-    char path[1024];
+/* The file in the second field, or when it is empty the one beside the first: with another ending. Whole, to free;
+ * NULL: there is no memory for it. */
+static char *target_of(const lab_form *f, const char *ending) {
+    char *path = NULL, *out = NULL;
     size_t end;
     const char *dot, *name;
-    if (*lab_form_value(f, 1)) {
-        snprintf(out, n, "%s", lab_form_value(f, 1));
-        return;
-    }
-    snprintf(path, sizeof path, "%s", lab_form_value(f, 0));
+    if (*lab_form_value(f, 1)) return lab_say(&out, "%s", lab_form_value(f, 1)) ? NULL : out;
+    if (lab_say(&path, "%s", lab_form_value(f, 0))) return NULL;
     end = strlen(path);
     while (end > 1 && (path[end - 1] == '/' || path[end - 1] == '\\')) path[--end] = '\0';
     name = strrchr(path, '/') ? strrchr(path, '/') : path;
     dot = is_file(path) ? strrchr(name, '.') : NULL;
-    snprintf(out, n, "%.*s%s", dot ? (int)(dot - path) : (int)end, path, ending);
+    if (dot) end = (size_t)(dot - path);
+    path[end] = '\0';
+    if (lab_say(&out, "%s%s", path, ending)) out = NULL;
+    free(path);
+    return out;
 }
 
 static int check_target(lab_form *f, const char *ending, size_t replace, char *why, size_t n) {
-    char path[1024];
+    char *path = target_of(f, ending);
     SDL_PathInfo info;
-    target_of(f, ending, path, sizeof path);
+    if (!path) {
+        snprintf(why, n, "Out of memory");
+        return -1;
+    }
     if (SDL_GetPathInfo(path, &info)) {
         if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "%s is a folder", path);
         else if (!lab_form_is_checked(f, replace)) snprintf(why, n, "%s is there already", path);
-        if (*why) return -1;
     }
-    snprintf(f->hint, sizeof f->hint, "It is written to %s", path);
-    return 0;
+    if (!*why) snprintf(f->hint, sizeof f->hint, "It is written to %s", path);
+    free(path);
+    return *why ? -1 : 0;
 }
 
 enum { HERE_FROM = 0, HERE_TO, HERE_REPLACE };
@@ -208,9 +218,11 @@ static void import_here(lab_form *f) {
     c.kind = LAB_CHORE_IMPORT;
     c.is_local = 1;
     lab_command_add(&c.files, lab_form_value(f, HERE_FROM), 0);
-    target_of(f, ".nmz", c.path, sizeof c.path);
+    c.path = target_of(f, ".nmz");
+    if (!c.path) c.files.is_broken = 1;
     c.overwrite = lab_form_is_checked(f, HERE_REPLACE);
     start(f, &c);
+    free((void *)c.path);
 }
 
 static void fill_import_here(lab_form *f) {
@@ -240,12 +252,14 @@ static void pack(lab_form *f) {
     lab_chore c = {0};
     c.kind = LAB_CHORE_PACK;
     lab_command_add(&c.files, lab_form_value(f, PACK_FROM), 0);
-    target_of(f, ".nmzd", c.path, sizeof c.path);
+    c.path = target_of(f, ".nmzd");
+    if (!c.path) c.files.is_broken = 1;
     c.header = !strcmp(header, HEADER_YES) ? 1 : !strcmp(header, HEADER_NO) ? 0 : -1;
     snprintf(c.delimiter, sizeof c.delimiter, "%s", lab_form_value(f, PACK_DELIMITER));
-    snprintf(c.wide, sizeof c.wide, "%s", lab_form_value(f, PACK_WIDE));
+    c.wide = lab_form_value(f, PACK_WIDE);
     c.overwrite = lab_form_is_checked(f, PACK_REPLACE);
     start(f, &c);
+    free((void *)c.path);
 }
 
 static void fill_pack(lab_form *f) {
@@ -261,6 +275,11 @@ static void fill_pack(lab_form *f) {
 }
 
 /* ------------------------------------------------------------- opening one */
+
+void lab_fileform_free(lab_fileform *x) {
+    free(x->written);
+    x->written = NULL;
+}
 
 void lab_fileform_open(lab_fileform *x, lab_fileform_kind kind) {
     static const struct {

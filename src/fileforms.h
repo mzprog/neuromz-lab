@@ -10,11 +10,11 @@ struct lab_app;
 /* who opened one */
 typedef struct lab_fileform {
     struct lab_app *app;
-    char project[65]; /* where the files go; "": to the one in use */
+    char project[LAB_NAME_SIZE]; /* where the files go; "": to the one in use */
     /* It went well: `text` says so. (Not when it was closed before that.) */
     void (*done)(void *user, const lab_chored *out, const char *text);
     void *user;
-    char written[1024]; /* the file that it has written here, */
+    char *written; /* the file that it has written here, whole; NULL: none yet */
     int is_import;
 } lab_fileform;
 
@@ -29,5 +29,6 @@ typedef enum lab_fileform_kind {
 
 /* (x stays where it is while the dialog is open.) */
 void lab_fileform_open(lab_fileform *x, lab_fileform_kind kind);
+void lab_fileform_free(lab_fileform *x);
 
 #endif /* LAB_FILEFORMS_H */

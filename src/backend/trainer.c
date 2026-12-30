@@ -35,11 +35,18 @@ static int is_file(const char *path) {
     return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
-void lab_trainer_find(const char *folder, const char *model, char *out, size_t n) {
-    char exact[1200];
-    snprintf(exact, sizeof exact, "%s/%s", folder, model);
-    snprintf(out, n, "%s/%s.nmz", folder, model);
-    if (!is_file(out) && is_file(exact)) snprintf(out, n, "%s", exact);
+char *lab_trainer_find(const char *folder, const char *model) {
+    char *exact = NULL, *out = NULL;
+    if (lab_say(&exact, "%s/%s", folder, model) || lab_say(&out, "%s/%s.nmz", folder, model)) {
+        free(exact);
+        return NULL;
+    }
+    if (!is_file(out) && is_file(exact)) {
+        free(out);
+        return exact;
+    }
+    free(exact);
+    return out;
 }
 
 /* ----------------------------------------------------------- how far it is */
@@ -193,19 +200,21 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
     trainer x = {0};
     lab_layer_calls calls = {0};
     lab_layer_ran ran;
-    char path[1100], output[1100];
+    char *path, *output;
     const char **words;
     size_t at = lab_command_find(&t->command, "-o");
     int count = 0, failed;
     memset(result, 0, sizeof *result);
     result->live.loss = result->live.val = result->live.last_val = NAN;
     result->live.left_s = result->live.plan_left_s = -1;
-    snprintf(result->live.model, sizeof result->live.model, "%.120s", t->model);
+    snprintf(result->live.model, sizeof result->live.model, "%s", t->model);
     *part = LAB_PART_NONE;
-    lab_trainer_find(t->folder, t->model, path, sizeof path);
-    lab_platform_resolve(at + 1 < t->command.count ? t->command.args[at + 1] : path, t->folder, output, sizeof output);
-    words = words_of(t, output, &count);
+    path = lab_trainer_find(lab_or_none(t->folder), t->model);
+    output = path ? lab_platform_resolve(at + 1 < t->command.count ? t->command.args[at + 1] : path, t->folder) : NULL;
+    words = output ? words_of(t, output, &count) : NULL;
     if (!words) {
+        free(path);
+        free(output);
         lab_say(err, "Out of memory");
         return -1;
     }
@@ -229,5 +238,7 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
         if (strstr(lab_text_of(&ran.error), path)) *part = LAB_PART_MODEL;
     }
     lab_layer_ran_free(&ran);
+    free(path);
+    free(output);
     return failed ? -1 : 0;
 }

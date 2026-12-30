@@ -52,7 +52,8 @@ static int number_queue(lab_job *all, waiting *queue, size_t count) {
 void lab_read_job(const nmzp_val *item, lab_job *j) {
     const nmzp_val *stage = nmzp_get(item, "stage"), *result = nmzp_get(item, "result");
     const nmzp_val *tags = nmzp_get(item, "tags");
-    char version[200];
+    const char *version = nmzp_get_str(item, "version_saved");
+    lab_text joined = {0};
     size_t i;
     memset(j, 0, sizeof *j);
     lab_get_text(item, "id", j->id, sizeof j->id);
@@ -64,8 +65,7 @@ void lab_read_job(const nmzp_val *item, lab_job *j) {
     lab_get_text(item, "batch", j->batch, sizeof j->batch);
     lab_get_text(item, "after", j->after, sizeof j->after);
     lab_get_text(item, "project", j->project, sizeof j->project);
-    lab_get_text(item, "version_saved", version, sizeof version);
-    snprintf(j->version, sizeof j->version, "%.79s", version + strcspn(version, "@"));
+    if (version) snprintf(j->version, sizeof j->version, "%s", version + strcspn(version, "@")); /* (it fits: a name) */
     j->created = int_or_0(item, "created");
     j->started = int_or_0(item, "started");
     j->finished = int_or_0(item, "finished");
@@ -79,10 +79,12 @@ void lab_read_job(const nmzp_val *item, lab_job *j) {
     nmzp_get_bool(item, "paused", &j->is_paused);
     nmzp_get_bool(item, "model_gone", &j->is_gone);
     j->is_waiting = nmzp_get_str(item, "waiting") != NULL;
-    for (i = 0; tags && i < tags->n && i < LAB_MAX_TAGS; i++) {
+    for (i = 0; tags && i < tags->n; i++) {
         const char *tag = nmzp_str(tags->items[i]);
-        snprintf(j->tags[i], sizeof j->tags[i], "%s", tag ? tag : "");
+        if (tag && *tag) lab_text_say(&joined, "%s%s", joined.n ? "," : "", tag);
     }
+    j->tags = joined.is_broken ? "" : lab_lasting(lab_text_of(&joined));
+    lab_text_free(&joined);
 }
 
 static void begin_list(lab_request *r, const char *project) {

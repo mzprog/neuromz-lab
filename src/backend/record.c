@@ -16,7 +16,7 @@
 struct lab_record {
     SDL_AtomicInt uses;
     lab_way way;
-    char model[130], version[80]; /* "": none was chosen */
+    char model[LAB_NAME_SIZE], version[LAB_NAME_SIZE]; /* "": none was chosen */
     char *input;   /* these are values in JSON, */
     char *options; /* and this one more of its keys, at its depth */
     char *messages;

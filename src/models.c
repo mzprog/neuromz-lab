@@ -46,7 +46,7 @@ static void on_new_model(nodis_event *ev, void *user) {
 
 /* The file at this path is open, as the model that it is. */
 static void open_file(lab_models_page *p, const char *path) {
-    char folder[1024], name[130];
+    char folder[1024], name[LAB_NAME_SIZE];
     const char *file = strrchr(path, '/');
     size_t end = strlen(path);
 #ifdef _WIN32
@@ -71,7 +71,7 @@ static void on_files_done(void *user, const lab_chored *out, const char *text) {
     lab_models_page *p = user;
     lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
     if (p->app->status->local) {
-        open_file(p, p->files.written);
+        open_file(p, lab_or_none(p->files.written));
         return;
     }
     lab_changer_say(&p->changer, text, nodis_window_theme(p->app->win)->success_text);
@@ -178,6 +178,7 @@ void lab_models_page_build(lab_models_page *p, struct lab_app *app, nodis_node *
 
 void lab_models_page_free(lab_models_page *p) {
     lab_items_free(&p->items);
+    lab_fileform_free(&p->files);
     nodis_node_free(p->new_model);
     nodis_node_free(p->open);
     nodis_node_free(p->import);
@@ -195,7 +196,7 @@ void lab_models_page_free(lab_models_page *p) {
 /* ---------------------------------------------------------------- showing */
 
 static void show_list(lab_models_page *p, const lab_status *s) {
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     if (!s->models) return;
     snprintf(text, sizeof text, "The models of the project %s", s->models->project);
     show_loading(p, 0);

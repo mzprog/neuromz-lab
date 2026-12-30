@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* the rule, in words */
-#define LAB_NAME_RULE "1 to 64 characters: letters (A-Z, a-z), digits, and . _ -"
+#define LAB_NAME_RULE "Letters (A-Z, a-z), digits, and . _ -"
 
 /* 0 = the name is valid; 1 = it is not, and why says what is wrong with it. */
 int lab_name_problem(const char *name, char *why, size_t n);

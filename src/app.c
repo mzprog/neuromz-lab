@@ -71,20 +71,21 @@ static void on_leave_connection(nodis_event *ev, void *user) {
  * name of one that is there, and one of them is trained on the project's datasets.) */
 void lab_app_follow(lab_app *app) {
     lab_jobs_wanted w = {0};
-    char model[130], folder[1024];
+    char model[LAB_NAME_SIZE];
+    const char *folder;
     if (!app->backend) return;
     if (app->pages.current == LAB_PAGE_JOBS) lab_jobs_page_wants(&app->jobs, &w);
     lab_backend_open_jobs(app->backend, &w);
     lab_backend_open_site(app->backend, app->pages.current == LAB_PAGE_SERVER, app->server.wanted);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
     if (app->pages.current == LAB_PAGE_TRAIN) {
-        lab_subject_wants(&app->train.subject, model, sizeof model, folder, sizeof folder);
+        lab_subject_wants(&app->train.subject, model, sizeof model, &folder);
         lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
         lab_backend_open_models(app->backend, 1, model, folder);
         return;
     }
     if (app->pages.current == LAB_PAGE_RUN) {
-        lab_subject_wants(&app->run.subject, model, sizeof model, folder, sizeof folder);
+        lab_subject_wants(&app->run.subject, model, sizeof model, &folder);
         lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
         lab_backend_open_models(app->backend, 1, model, folder);
         return;

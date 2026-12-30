@@ -148,7 +148,7 @@ static const lab_field all[] = {
     TEXT("--keep-alive", "Keep the GPU after it", "As the server does: 10m", LAB_RUN_PROGRAM,
          N | R | M | TABLE | GA | AT | S),
     TEXT("--queue-batch", "Batch of the queue", "None", LAB_RUN_PROGRAM, F | T | IM | S),
-    TEXT("--tag", "Tags: up to 4, with commas", "None", LAB_RUN_PROGRAM, F | T | IM | S),
+    TEXT("--tag", "Tags, with commas", "None", LAB_RUN_PROGRAM, F | T | IM | S),
     FLAG("--no-compress", "Send uncompressed", LAB_RUN_PROGRAM, W | M | F | T | IM | PASS | S),
     FLAG("--detach", "Only queue it", LAB_RUN_PROGRAM, F | T | IM | S),
 };

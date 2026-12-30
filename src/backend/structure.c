@@ -268,18 +268,18 @@ int lab_structure_read_file(const char *path, lab_model *m, char **err) {
 
 int lab_structure_grown(const lab_model *m, long long add, long long *params, long long *bytes, char *err,
                         size_t errn) {
-    char path[1200];
+    char temporary[1200]; /* (the system's folder for them, and a short name) */
+    const char *path = m->structure_path ? m->structure_path : temporary; /* (whole) */
     nmz_net *net = NULL;
     int failed, is_temporary = !m->structure_path;
     if (!m->structure && !m->structure_path) {
         snprintf(err, errn, "The structure of the model is not known");
         return -1;
     }
-    if (is_temporary && lab_platform_temporary_file(m->structure, m->structure_size, path, sizeof path)) {
+    if (is_temporary && lab_platform_temporary_file(m->structure, m->structure_size, temporary, sizeof temporary)) {
         snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
         return -1;
     }
-    if (!is_temporary) snprintf(path, sizeof path, "%s", m->structure_path);
     lab_library_lock();
     failed = nmz_net_load_structure(&net, path) != NMZ_OK ||
              nmz_net_grow(net, add > INT_MAX ? INT_MAX : (int)add) != NMZ_OK; /* (the library says what is too many) */

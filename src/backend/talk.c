@@ -106,7 +106,7 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
     lab_layer_calls calls = {0};
     lab_layer_ran ran;
     talk t = {0};
-    char model[1200];
+    char *model = NULL; /* (whole: a path has any length) */
     const char **words = NULL;
     int count = 0, failed = -1;
     *part = LAB_PART_NONE;
@@ -115,7 +115,7 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
     } else if (lab_ask_read(a, r, &checked)) {
         lab_say(err, "%s", checked.error);
         *part = checked.part;
-    } else if ((words = lab_run_words(r, &count)) == NULL) {
+    } else if ((words = lab_run_words(r, &count)) == NULL || (model = lab_run_model(r)) == NULL) {
         lab_say(err, "Out of memory");
     } else {
         t.r = r;
@@ -126,7 +126,6 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
         calls.read_line = on_read;
         calls.turn = on_turn;
         calls.interactive = 1;
-        lab_run_model(r, model, sizeof model);
         if (r->base.is_local) lab_library_lock();
         failed = lab_layer_run_words(&l, r->base.is_local ? "" : c->project, model, count, words, &calls, &ran);
         if (r->base.is_local) lab_library_unlock();
@@ -140,6 +139,7 @@ int lab_talk_run(const lab_config *c, const lab_running *r, const lab_talker *wi
     lab_text_free(&t.said);
     lab_text_free(&t.error);
     free(words);
+    free(model);
     if (a) lab_ask_free(a);
     free(a);
     return failed ? -1 : 0;

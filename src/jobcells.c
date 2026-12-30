@@ -35,7 +35,8 @@ static void format_progress(const lab_job *j, char *out, size_t n) {
 }
 
 void lab_job_cell(const lab_job *j, int column, char *out, size_t n) {
-    size_t i, used = 0;
+    size_t used = 0;
+    const char *from;
     switch (column) {
     case LAB_JOB_ID: snprintf(out, n, "%s", j->id); break;
     case LAB_JOB_MODEL: snprintf(out, n, "%s", j->model); break;
@@ -62,9 +63,12 @@ void lab_job_cell(const lab_job *j, int column, char *out, size_t n) {
         break;
     case LAB_JOB_VERSION: snprintf(out, n, "%s", j->version); break;
     case LAB_JOB_PROJECT: snprintf(out, n, "%s", j->project); break;
-    case LAB_JOB_TAGS:
-        for (i = 0; i < LAB_MAX_TAGS && j->tags[i][0]; i++)
-            used += (size_t)snprintf(out + used, n - used, "%s%s", i ? ", " : "", j->tags[i]);
+    case LAB_JOB_TAGS: /* "a, b, c"; cut as snprintf cuts when it does not fit (the table asks again with more room) */
+        for (from = j->tags ? j->tags : ""; *from && used + 1 < n; from++) {
+            out[used++] = *from;
+            if (*from == ',' && used + 1 < n) out[used++] = ' ';
+        }
+        if (n) out[used] = '\0';
         break;
     default: lab_format_time(j->created, out, n); break;
     }

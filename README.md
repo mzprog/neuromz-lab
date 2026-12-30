@@ -76,9 +76,11 @@ What `neuromz show server`, `show storage`, `project list` and `show device` say
 of the user runs in the current project, its progress is at the top, with the figures of `neuromz jobs wait MODEL`,
 asked every 5 s. With several, it is the one that started first. "Open monitor" shows its whole plan on the Jobs page.
 
-"New project" creates one. While the name is typed, the dialog says what is wrong with it, by the protocol's rule: 1
-to 64 of `A-Z a-z 0-9 . _ -`, a letter or a digit first, no dot at the end, and no name that Windows keeps for a
-device. The dialog closes when the project is in the list. The current project stays, as with `neuromz project
+"New project" creates one. While the name is typed, the dialog says what is wrong with it, by the protocol's rule:
+`A-Z a-z 0-9 . _ -`, a letter or a digit first, no dot at the end, and no name that Windows keeps for a device. Lab
+has no bound of its own on its length, nor on a model's, a dataset's or a version's: the server refuses a name longer
+than its file system takes, and a server before NeuroMZ 2.3 one of more than 64 characters, in its own words. The
+dialog closes when the project is in the list. The current project stays, as with `neuromz project
 create`. An admin of the server can name another owner there, as with `--owner`. A server with `[auth] mode = both`
 lets a token of its tokens file create a project, but then does not show it to that login, neither here nor in
 `neuromz project list`: the dialog says so, and stays open.
@@ -269,9 +271,15 @@ refuses shows in its words, beside the field if it is about one. To leave the pa
 training. With "Only queue it", `--detach`, the page stays open.
 
 Rows, windows, lengths, positions and the other sizes of data are whole 64-bit numbers, here and on the Run page,
-bounded only where `neuromz`, the protocol or the library bounds them (a test's 1,000,000 rows at once). A server before
-NeuroMZ 2.3 cannot read one past 2,147,483,647: such a request is not sent to it, and the page says why, as the protocol
-words it (`payload_too_large`), beside the field; everything smaller works with it as before.
+bounded only where `neuromz`, the protocol or the library bounds them. A server before NeuroMZ 2.3 cannot read one
+past 2,147,483,647: such a request is not sent to it, and the page says why, as the protocol words it
+(`payload_too_large`, with the server's address), beside the field; everything smaller works with it as before. A job
+has any number of tags, each of any length, and a training any number of validation files; paths have any length. A
+server before NeuroMZ 2.3 takes at most 4 tags of 24 characters, 64 validation files, a test of 1,000,000 rows at once
+and the other bounds of NeuroMZ 1.2: `neuromz` does not send it more, and Lab shows what it says, as it says it. The
+counts of a run (`--count`, `--top-k`, `--steps`, `--batch`, `--repeats`) and the layer and head that it looks at are
+whole 64-bit numbers, too: what is too many for the model, the library or the server, they say. On the New model page
+the input, each layer's number and each value of a layer are kept whole, of any length.
 
 On this computer Lab trains the model itself, one at a time, with the same library and to the same result: the file is
 the one that `neuromz` writes, to the last bit. It is written over the model, or into the file named for it. The page
@@ -440,7 +448,10 @@ projects there, and compare the lists and `client.state` with those of `neuromz`
 keyboard. The items tests do it for what is in a project: they sort, search and turn the pages of its tables, select
 rows in them with the mouse and the keyboard, give each command there to one or several, and with `neuromz` to copies
 of them, also when one of several fails; and they look at the columns as the window gets narrower and wider. With 1,000
-models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an optimized build). The
+models, 1,000 datasets and 1,200 jobs nothing on that page may hold the window for 50 ms (in an optimized build): the
+processor time of the window's thread, counted in times of a reference work that it does just before, so that what
+else runs on the computer makes neither smaller nor larger (20 times; 2.5 ms on the laptop where the 50 ms was set).
+A pass that is made slow on purpose must fail it. A server of a test is waited for until it listens, or has ended. The
 models tests do the same for the Models page and for each tab of a model, with 1,000 models and 100 versions of one.
 They give each command there and with `neuromz` to a copy of the model, and compare the two files to the last byte. The
 jobs tests do it for the Jobs page: the list and each state, the commands, a job while it runs and after it, its

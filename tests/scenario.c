@@ -1,4 +1,7 @@
 /* scenario.c — the app with servers: neuromz-servers of the test's own on free ports of this computer. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* (clock_gettime, the processor time of a thread) */
+#endif
 #include "scenario.h"
 
 #include "ui.h"
@@ -13,8 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-#define PORT_WAIT_MS 30000
+#define PORT_WAIT_MS 30000 /* a start that takes longer is told */
 
 lab_app *app;
 const nodis_theme *theme;
@@ -62,21 +66,44 @@ static void prepare_server(const test_server *v) {
     SDL_free(said);
 }
 
+/* The port that the server writes into its file once it listens (a line: "PORT\n"); 0: not yet, or not whole yet. */
+static int read_port(const char *port_file) {
+    size_t n = 0;
+    char *text = SDL_LoadFile(port_file, &n);
+    int port = text && n && text[n - 1] == '\n' ? atoi(text) : 0;
+    SDL_free(text);
+    return port;
+}
+
+/* It is waited for until it listens, or has ended: however long it takes to start, with what is beside it on the
+ * computer (round 5c: items-select-pages failed under load, its server with thousands of files given 30 s). The test's
+ * own time limit (ctest's) is the bound. A server that has ended is a failure, with its exit code and its log. */
 void start_server(test_server *v) {
-    char config[1024], port_file[1024], number[16];
+    char config[1024], port_file[1024], log[1024], number[16];
     const char *const args[] = {server_program, "--config", config, "--port", number, "--port-file", port_file, NULL};
-    Uint64 end = SDL_GetTicks() + PORT_WAIT_MS;
+    Uint64 began = SDL_GetTicks();
+    int code = 0, has_ended = 0;
     in_folder(v, config, sizeof config, "server.conf");
     in_folder(v, port_file, sizeof port_file, "port");
     SDL_RemovePath(port_file);
     snprintf(number, sizeof number, "%d", v->port);
     v->port = 0;
     v->process = start_program(args, NULL, 0);
-    while (v->process && !v->port && SDL_GetTicks() < end && !SDL_WaitProcess(v->process, false, NULL)) {
-        char *text = SDL_LoadFile(port_file, NULL);
-        v->port = text ? atoi(text) : 0;
-        SDL_free(text);
-        SDL_Delay(20);
+    while (v->process && !v->port && !(has_ended = SDL_WaitProcess(v->process, false, &code))) {
+        v->port = read_port(port_file);
+        if (!v->port) SDL_Delay(20);
+    }
+    if (!v->port && v->process) v->port = read_port(port_file); /* (it wrote it, and ended) */
+    if (SDL_GetTicks() - began > PORT_WAIT_MS)
+        printf("the server %s took %d ms to start\n", v->folder, (int)(SDL_GetTicks() - began));
+    if (has_ended) {
+        char *said;
+        in_folder(v, log, sizeof log, "server.log");
+        said = SDL_LoadFile(log, NULL);
+        fprintf(stderr, "  the server %s ended with exit code %d before it listened; its log:\n%s\n", v->folder, code,
+                said ? said : "(none)");
+        SDL_free(said);
+        CHECK(!"the server ends before it listens");
     }
     CHECK(v->port > 0 && v->port != NMZP_DEFAULT_PORT);
     if (v->port > 0) allow_port(v->port);
@@ -117,7 +144,7 @@ void as_admin(const test_server *v, const char *op, const char *const *args, con
     free(c);
 }
 
-int reads_wide_sizes(const test_server *v) {
+int server_has(const test_server *v, const char *capability) {
     nmzp_client *c = malloc(sizeof *c);
     nmzp_error e = {0};
     int has;
@@ -127,13 +154,15 @@ int reads_wide_sizes(const test_server *v) {
     nmzp_client_init(c, HOST, v->port, NULL);
     nmzp_client_login(c, "boss", PASSWORD);
     CHECK(nmzp_client_connect(c, &e) == 0);
-    has = nmzp_client_has(c, "wide-sizes");
-    printf("the server %s sizes past 2^31 - 1\n", has ? "reads" : "does not read");
+    has = nmzp_client_has(c, capability);
+    printf("the server %s %s\n", has ? "has" : "does not have", capability);
     nmzp_error_clear(&e);
     nmzp_client_free(c);
     free(c);
     return has;
 }
+
+int reads_wide_sizes(const test_server *v) { return server_has(v, "wide-sizes"); }
 
 void as_admin_count(const test_server *v, const char *op, const char *key, const char *format, int count,
                     const char *const *args) {
@@ -201,10 +230,11 @@ char *load_job(int number) {
     in_folder(&gpu, path, sizeof path, name);
     return SDL_LoadFile(path, NULL);
 }
+/* (a server of NeuroMZ 2.3 has "writes" after the id: how often it was written) */
 static char *load_first_job(void) {
-    static const char first[] = "{\"id\":\"j1\",\"type\":\"train\",\"seq\":1,";
+    static const char first[] = "{\"id\":\"j1\",";
     char *job = load_job(1);
-    CHECK(job && !strncmp(job, first, strlen(first)));
+    CHECK(job && !strncmp(job, first, strlen(first)) && strstr(job, "\"type\":\"train\",\"seq\":1,\"project\":"));
     return job;
 }
 /* `rest` is what j1 has after those three */
@@ -409,6 +439,7 @@ const char *status_error(void) { return app->status && app->status->error ? app-
 static const step *next;
 static Uint64 last_pass, longest_pass; /* ns */
 static Uint64 last_waited, longest_measured, longest_wall;
+static Uint64 last_worked, longest_worked;
 static int steps_done;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
 Uint64 step_since;
@@ -443,8 +474,18 @@ static int is_about_file(const nodis_node *n) {
            (app->form.dialog && is_inside(n, app->form.dialog));
 }
 
+/* The protocol's words about a size that the server cannot read name it by its HOST:PORT, and Lab shows them as they
+ * are (round 5c). */
+static int is_protocol_words(const char *text, int port) {
+    char cannot[64], takes[64]; /* (a size past 2^31 - 1, PROTOCOL.md §4.5; more than 1.2 took, §2) */
+    snprintf(cannot, sizeof cannot, "which the server at 127.0.0.1:%d (", port);
+    snprintf(takes, sizeof takes, "more than the server at 127.0.0.1:%d (", port);
+    return (strstr(text, cannot) && strstr(text, "cannot read: it needs a newer NeuroMZ server (2.3 or later)")) ||
+           (strstr(text, takes) && strstr(text, "): it needs a newer NeuroMZ server (2.3 or later)"));
+}
+
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or
- * the path of the client configuration, or what only its reader calls things. */
+ * the protocol's words that name it, or the path of the client configuration, or what only its reader calls things. */
 static int shows_internals(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
     size_t i;
@@ -453,7 +494,8 @@ static int shows_internals(const nodis_node *n) {
     for (i = 0; i < COUNT(keys); i++) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
-        if (has_number(text, gpu.port) || has_number(text, studio.port) || has_number(text, silent_port) ||
+        if ((has_number(text, gpu.port) && !is_protocol_words(text, gpu.port)) || has_number(text, studio.port) ||
+            has_number(text, silent_port) ||
             (strstr(text, dir) && !is_about_file(n)) || strstr(text, "client.conf:") || strstr(text, "KEY")) {
             fprintf(stderr, "  this shows: \"%s\"\n", text);
             return 1;
@@ -464,9 +506,12 @@ static int shows_internals(const nodis_node *n) {
     return 0;
 }
 
-void measure_passes(void) { longest_measured = longest_wall = 0; }
+void measure_passes(void) { longest_measured = longest_wall = longest_worked = 0; }
 double longest_pass_ms(void) { return (double)longest_measured / 1e6; }
 double longest_wall_ms(void) { return (double)longest_wall / 1e6; }
+double longest_work_ms(void) { return (double)longest_worked / 1e6; }
+static Uint64 worked_ns(void);
+double work_ms(void) { return (double)worked_ns() / 1e6; }
 
 /* How long this thread has waited, ready, for a processor that other programs had, in ns (Linux; elsewhere 0). A pass
  * is measured without it: what a busy computer does besides is not what Lab does (round 5a: models-many failed in a
@@ -482,6 +527,16 @@ static Uint64 waited_ns(void) {
 #else
     return 0;
 #endif
+}
+
+/* The processor time of this thread, in ns: what it worked. Where that is not known, the time on the clock without
+ * what it waited for a processor. */
+static Uint64 worked_ns(void) {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    struct timespec t;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0) return (Uint64)t.tv_sec * 1000000000u + (Uint64)t.tv_nsec;
+#endif
+    return SDL_GetTicksNS() - waited_ns();
 }
 
 static int refreshes;
@@ -522,11 +577,12 @@ static void check_spinners(void) {
 
 static void on_pass(void *user) {
     Uint64 now = SDL_GetTicks(), pass = SDL_GetTicksNS() - last_pass, waited = waited_ns() - last_waited;
-    Uint64 lab = pass > waited ? pass - waited : 0;
+    Uint64 lab = pass > waited ? pass - waited : 0, worked = worked_ns() - last_worked;
     (void)user;
     if (pass > longest_pass) longest_pass = pass;
     if (pass > longest_wall) longest_wall = pass;
     if (lab > longest_measured) longest_measured = lab;
+    if (worked > longest_worked) longest_worked = worked;
     CHECK(!shows_internals(nodis_window_root(app->win)));
     check_spinners();
     if (next->until) {
@@ -547,6 +603,7 @@ static void on_pass(void *user) {
     }
     SDL_Delay(5);
     last_waited = waited_ns();
+    last_worked = worked_ns();
     last_pass = SDL_GetTicksNS(); /* (without what the step itself did: it starts and stops servers) */
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
 }
@@ -560,6 +617,7 @@ static void run(const scenario *s) {
     next = s->steps;
     step_since = SDL_GetTicks();
     last_waited = waited_ns();
+    last_worked = worked_ns();
     last_pass = SDL_GetTicksNS();
     CHECK(nodis_window_post(app->win, on_pass, NULL) == NODIS_OK);
     CHECK(lab_app_connect(app, s->check_ms, s->job_ms) == NODIS_OK);

@@ -75,8 +75,25 @@ void lab_command_read_texts(lab_command *c) {
     }
 }
 
+void lab_wish_set(lab_wish *w, const char *name, const char *folder) {
+    free(w->name);
+    free(w->folder);
+    w->name = w->folder = NULL;
+    if (!lab_copy_text(&w->name, name ? name : "") || !lab_copy_text(&w->folder, folder ? folder : ""))
+        w->command.is_broken = 1;
+}
+
 void lab_wish_copy(lab_wish *to, const lab_wish *from) {
     *to = *from;
     memset(&to->command, 0, sizeof to->command);
+    to->name = to->folder = NULL;
     lab_command_copy(&to->command, &from->command, NULL, NULL);
+    lab_wish_set(to, from->name, from->folder);
+}
+
+void lab_wish_free(lab_wish *w) {
+    lab_command_free(&w->command);
+    free(w->name);
+    free(w->folder);
+    w->name = w->folder = NULL;
 }

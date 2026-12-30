@@ -150,7 +150,7 @@ static int has_outcome(void) { return outcome_is(""); }
 /* each project with its owner, the user's role, its size, and which is current, as `project list` says */
 static void check_list(void) {
     const lab_status *s = app->status;
-    char want[300], size[48];
+    char want[300 + 3 * LAB_NAME_SIZE], size[48];
     size_t i;
     cli("project", "list", NULL, NULL);
     CHECK(row_count(list()) == s->project_count && total_has(list(), "|"));

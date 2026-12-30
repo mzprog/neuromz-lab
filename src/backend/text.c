@@ -1,6 +1,8 @@
 /* text.c — a text that grows. */
 #include "text.h"
 
+#include <SDL3/SDL_atomic.h>
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,3 +78,28 @@ int lab_say(char **out, const char *format, ...) {
 }
 
 const char *lab_or_none(const char *s) { return s ? s : ""; }
+
+/* (few: what the jobs of a session have) */
+typedef struct kept {
+    struct kept *next;
+    char s[]; /* (a flexible array member) */
+} kept;
+static kept *kept_texts; /* until the program ends */
+static SDL_SpinLock kept_lock;
+
+const char *lab_lasting(const char *s) {
+    kept *k;
+    size_t n;
+    if (!s || !*s) return "";
+    SDL_LockSpinlock(&kept_lock);
+    for (k = kept_texts; k && strcmp(k->s, s); k = k->next) {
+    }
+    n = strlen(s);
+    if (!k && (k = malloc(sizeof *k + n + 1)) != NULL) {
+        memcpy(k->s, s, n + 1);
+        k->next = kept_texts;
+        kept_texts = k;
+    }
+    SDL_UnlockSpinlock(&kept_lock);
+    return k ? k->s : "";
+}

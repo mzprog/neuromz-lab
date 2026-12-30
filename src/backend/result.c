@@ -6,7 +6,7 @@
 
 void lab_result_clear(lab_result *r) {
     size_t i;
-    for (i = 0; i < r->file_count; i++) free(r->files[i].bytes);
+    for (i = 0; i < r->file_count; i++) free(r->files[i].bytes), free(r->files[i].path);
     free(r->text);
     free(r->notes);
     free(r->files);

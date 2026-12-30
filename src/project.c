@@ -57,7 +57,7 @@ static int end(lab_project_view *v, const char *error, const char *what) {
 
 static void on_used(const char *error, void *user) {
     lab_project_view *v = user;
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     snprintf(text, sizeof text, "%s is the current project now", v->changer.changed);
     end(v, error, text);
 }
@@ -82,7 +82,7 @@ static void on_use_default(nodis_event *ev, void *user) {
 
 static void on_deleted(const char *error, void *user) {
     lab_project_view *v = user;
-    char text[200];
+    char text[200 + LAB_NAME_SIZE];
     snprintf(text, sizeof text, "%s is deleted", v->changer.changed);
     if (end(v, error, text) && !error) lab_projects_close(&v->app->projects, text);
 }
@@ -131,7 +131,7 @@ static void list_contents(const lab_details *d, char *out, size_t n) {
 static void on_delete(nodis_event *ev, void *user) {
     lab_project_view *v = user;
     const lab_details *d = known(v);
-    char title[120], text[400], contents[200];
+    char title[120 + LAB_NAME_SIZE], text[400 + LAB_NAME_SIZE], contents[200];
     (void)ev;
     if (!d) return;
     list_contents(d, contents, sizeof contents);
@@ -201,7 +201,7 @@ static const char *member_of(nodis_node *row) {
 
 static void on_revoke(nodis_event *ev, void *user) {
     lab_project_view *v = user;
-    char title[200], text[200];
+    char title[200 + 2 * LAB_NAME_SIZE], text[200 + 2 * LAB_NAME_SIZE];
     if (v->changer.waiting) return;
     snprintf(v->member, sizeof v->member, "%s", member_of(nodis_node_parent(ev->current)));
     snprintf(title, sizeof title, "Remove %s from %s?", v->member, v->name);
@@ -248,7 +248,7 @@ static const lab_project *default_of(const lab_status *s) {
 static void show_hero(lab_project_view *v, const lab_status *s, const lab_details *d) {
     const lab_project *own = default_of(s);
     int current = !strcmp(v->name, s->role_project);
-    char size[48], when[48], text[400];
+    char size[48], when[48], text[400 + 2 * LAB_NAME_SIZE];
     lab_clear(v->hero.marks);
     if (current) lab_mark(v->hero.marks, "current", theme_of(v));
     if (d->is_default) lab_mark(v->hero.marks, "your default", theme_of(v));
@@ -476,6 +476,7 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
 void lab_project_view_free(lab_project_view *v) {
     int kind;
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_free(&v->items[kind]);
+    lab_fileform_free(&v->files);
     lab_setform_free(&v->limits);
     if (!nodis_node_parent(v->give)) nodis_node_free(v->give);
     nodis_node_free(v->uploads);

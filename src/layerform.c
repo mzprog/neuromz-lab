@@ -2,6 +2,7 @@
  * chosen one has its fields under it, and the buttons that change its place. */
 #include "layerform.h"
 
+#include "backend/text.h"
 #include "ui.h"
 
 #include <inttypes.h>
@@ -69,28 +70,32 @@ static void on_row(nodis_event *ev, void *user) {
     lab_focus(nodis_node_first_child(child_at(l->rows, i)));
 }
 
-/* "2 · Convolution · 8:conv:k=3" */
-static void write_row(const lab_spec_layer *x, size_t i, char *out, size_t n) {
-    char text[400];
-    lab_spec_write_layer(x, text, sizeof text);
-    if (x->kind == LAB_LAYER_RES) snprintf(out, n, "%d · %s", (int)i + 1, lab_layer_types[x->kind].name);
-    else snprintf(out, n, "%d · %s · %s", (int)i + 1, lab_layer_types[x->kind].name, text);
+/* "2 · Convolution · 8:conv:k=3", whole (out->is_broken: no memory) */
+static void write_row(const lab_spec_layer *x, size_t i, lab_text *out) {
+    lab_text text = {0};
+    lab_spec_write_layer(x, &text);
+    out->n = 0;
+    if (x->kind == LAB_LAYER_RES) lab_text_say(out, "%d · %s", (int)i + 1, lab_layer_types[x->kind].name);
+    else lab_text_say(out, "%d · %s · %s", (int)i + 1, lab_layer_types[x->kind].name, lab_text_of(&text));
+    if (text.is_broken) out->is_broken = 1;
+    lab_text_free(&text);
 }
 
 /* a field of the chosen layer */
 static void on_entry(void *user) {
     lab_layerform *f = user;
     lab_spec_layer *x = chosen_layer(f);
-    char line[500];
+    lab_text line = {0};
     int i;
-    snprintf(x->number, sizeof x->number, "%s", f->entry_count ? lab_entry_text(&f->entries[0]) : "");
+    x->number = lab_lasting(f->entry_count ? lab_entry_text(&f->entries[0]) : ""); /* (whole: kept) */
     for (i = 1; i < f->entry_count; i++) {
         lab_value *v = &x->values[i - 1];
-        snprintf(v->text, sizeof v->text, "%s", lab_entry_text(&f->entries[i]));
-        snprintf(v->more, sizeof v->more, "%s", lab_entry_more(&f->entries[i]));
+        v->text = lab_lasting(lab_entry_text(&f->entries[i]));
+        v->more = lab_lasting(lab_entry_more(&f->entries[i]));
     }
-    write_row(x, f->chosen, line, sizeof line);
-    lab_str(nodis_node_first_child(child_at(chosen_list(f)->rows, f->chosen)), "text", line);
+    write_row(x, f->chosen, &line);
+    lab_str(nodis_node_first_child(child_at(chosen_list(f)->rows, f->chosen)), "text", lab_text_of(&line));
+    lab_text_free(&line);
     f->changed(f->user);
 }
 
@@ -165,7 +170,11 @@ static void on_kind(nodis_event *ev, void *user) {
         lab_check(NODIS_ERR_NOMEM);
         return;
     }
-    if (kind == LAB_LAYER_OUT) snprintf(all->all[i].number, sizeof all->all[i].number, "%" PRId64, *known_vocabulary(f));
+    if (kind == LAB_LAYER_OUT) {
+        char number[24]; /* (a 64-bit number) */
+        snprintf(number, sizeof number, "%" PRId64, *known_vocabulary(f));
+        all->all[i].number = lab_lasting(number);
+    }
     choose(f, l->at, i, 1);
     end_change(f);
     lab_focus(f->entry_count ? f->entries[0].control : f->inside);
@@ -242,11 +251,11 @@ static void build_form(lab_layerform *f, nodis_node *row) {
         f->number.type = LAB_FIELD_TEXT;
         f->number.label = type->number;
         lab_entry_build(&f->entries[f->entry_count++], fields, &f->number, f->win, on_entry, f);
-        lab_entry_set(&f->entries[0], x->number, "");
+        lab_entry_set(&f->entries[0], lab_or_none(x->number), "");
         for (i = 0; type->fields[i].type; i++) {
             lab_entry *e = &f->entries[f->entry_count++];
             lab_entry_build(e, fields, &type->fields[i], f->win, on_entry, f);
-            lab_entry_set(e, x->values[i].text, x->values[i].more);
+            lab_entry_set(e, lab_or_none(x->values[i].text), lab_or_none(x->values[i].more));
         }
     }
     build_buttons(f, n, x->kind == LAB_LAYER_RES);
@@ -266,11 +275,12 @@ static void add_row(lab_layerlist *l, size_t i) {
     lab_layerform *f = l->form;
     const lab_spec_layer *x = &layers_of(l)->all[i];
     int is_chosen = f->is_chosen && f->at == l->at && f->chosen == i;
-    char line[500];
+    lab_text line = {0};
     nodis_node *row = lab_node(l->rows, "layer"), *button;
     lab_num(row, "padding_left", INDENT * (double)x->depth);
-    write_row(x, i, line, sizeof line);
-    button = lab_quiet_button(row, line);
+    write_row(x, i, &line);
+    button = lab_quiet_button(row, lab_text_of(&line));
+    lab_text_free(&line);
     lab_str(button, "text_align", "start");
     if (is_chosen) lab_color(button, "border_color", theme_of(f)->accent);
     lab_on_click(button, on_row, l);
@@ -384,9 +394,11 @@ int lab_layerform_follow(lab_layerform *f, int64_t outputs) {
     size_t i;
     int64_t *known = known_vocabulary(f);
     lab_spec_layer *x = find_output(f, &i);
-    if (!x || !outputs || outputs == *known || strtoll(x->number, NULL, 10) != *known) return 0;
+    char number[24]; /* (a 64-bit number) */
+    if (!x || !outputs || outputs == *known || strtoll(lab_or_none(x->number), NULL, 10) != *known) return 0;
     *known = outputs;
-    snprintf(x->number, sizeof x->number, "%" PRId64, outputs);
+    snprintf(number, sizeof number, "%" PRId64, outputs);
+    x->number = lab_lasting(number);
     f->faulty = -1;
     show_list(&f->lists[LAB_LAYERS_MAIN]);
     return 1;
@@ -395,5 +407,5 @@ int lab_layerform_follow(lab_layerform *f, int64_t outputs) {
 void lab_layerform_learn(lab_layerform *f) {
     size_t i;
     const lab_spec_layer *x = find_output(f, &i);
-    if (x) *known_vocabulary(f) = strtoll(x->number, NULL, 10);
+    if (x) *known_vocabulary(f) = strtoll(lab_or_none(x->number), NULL, 10);
 }

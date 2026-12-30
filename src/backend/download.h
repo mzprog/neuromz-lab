@@ -5,7 +5,8 @@
 #include "config.h"
 
 typedef struct lab_download {
-    char name[130], path[1024];
+    char name[LAB_NAME_SIZE];
+    const char *path;      /* kept (lab_lasting), whole */
     int is_output;         /* the name is a job's: its rows, and not a model */
     int without_optimizer; /* without the state that a later training continues from */
 } lab_download;

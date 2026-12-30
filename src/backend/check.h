@@ -8,7 +8,8 @@
 
 /* what the last check read of a text's characters: a long one is not read for each */
 typedef struct lab_known_text {
-    char path[1100], rules[80]; /* the file, and the options that say how it is read */
+    const char *path;           /* the file: kept (lab_lasting), whole; NULL is "" */
+    char rules[80];             /* the options that say how it is read */
     long long size, changed;    /* what the file was then */
     int64_t vocabulary;         /* how many characters it has; 0: nothing is known */
     int has_newline, is_items;  /* a line break is one of them; and each line is a text of its own */

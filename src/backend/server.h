@@ -21,7 +21,7 @@ typedef struct lab_reader lab_reader;
 typedef struct lab_server {
     lab_reader *reader; /* the command layer's context on the profile: its connection is this one */
     int keep_structure; /* a model's structure that is read stays with it (lab_model's) */
-    char project[65];  /* the profile's ("": the user's default) */
+    char project[LAB_NAME_SIZE];  /* the profile's ("": the user's default) */
     int answered;      /* the last request that failed: the server was there, and said no or was refused itself */
     int needs_login;   /* ... and no login was sent: the server takes none that the profile has */
     lab_live live;     /* the user's job that ran at the last look (id "": none), */

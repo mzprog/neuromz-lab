@@ -16,22 +16,22 @@ typedef enum lab_chore_kind {
 
 typedef struct lab_chore {
     lab_chore_kind kind;
-    char project[65];  /* of the server; "": the one in use */
+    char project[LAB_NAME_SIZE];  /* of the server; "": the one in use */
     int is_local;      /* an import: here, and not by the server */
     lab_command files; /* what is read: for datasets as `train` takes them, else one */
     char format[8];    /* of the datasets: "csv", "nmzd", "text"; "": each by its file */
     int with_images;   /* the images that the CSV files name go with them, as for a model that reads images */
-    char name[80];     /* of the model; "": after its file */
+    const char *name;  /* of the model, whole as it was typed; NULL or "": after its file */
     int overwrite;     /* one of this name, or the file that is written */
-    char path[1024];   /* the file that is written here */
+    const char *path;  /* the file that is written here; NULL: none */
     int header;        /* of the CSV: 1 or 0; -1: as it looks */
     char delimiter[8]; /* "": as it looks */
-    char wide[400];    /* the columns that keep 64 bits: their names or numbers, "auto" or "digits"; "": none */
-} lab_chore;
+    const char *wide;  /* the columns that keep 64 bits: their names or numbers, "auto" or "digits"; NULL or "": none */
+} lab_chore; /* (its texts are the asker's: a copy has its own, whole, and "" for NULL) */
 
 /* what came of it */
 typedef struct lab_chored {
-    char name[200]; /* of the dataset (when it is one) or the model */
+    char name[LAB_NAME_SIZE]; /* of the dataset (when it is one) or the model */
     char *text;     /* what to tell: a line for each file; to free */
 } lab_chored;
 

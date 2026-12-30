@@ -48,7 +48,7 @@ static void on_close(nodis_event *ev, void *user) {
 static void open_dialog(lab_password *p, const lab_status *s) {
     const nodis_theme *t = nodis_window_theme(p->app->win);
     nodis_node *buttons;
-    char text[450];
+    char text[450 + LAB_NAME_SIZE];
     p->dialog = lab_dialog("Password", WIDTH, t);
     lab_check(nodis_node_add_handler(p->dialog, NODIS_EVENT_TYPE_CLOSE, on_close, p));
     snprintf(text, sizeof text, "The password of %s on %s, profile %s", s->user, s->host, s->profile);

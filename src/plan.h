@@ -35,7 +35,7 @@ typedef struct lab_plan_view {
     int is_exporting;       /* that, or it is written now */
     int is_copy;            /* for the clipboard */
     char *saved;            /* what is told when it is written, whole; NULL: nothing (or no memory) */
-    char exported[130];     /* the model whose plan that is */
+    char exported[LAB_NAME_SIZE];     /* the model whose plan that is */
 
     lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
     lab_plan *early;        /* the stages that the window knew of when it was opened, shown until the server tells */

@@ -303,11 +303,9 @@ int lab_layers_insert(lab_spec_layers *l, size_t i, lab_layer_kind kind, int dep
     int k;
     x.kind = kind;
     x.depth = depth;
-    while (before > 0 && !l->all[before - 1].number[0]) before--;
-    if (lab_layer_types[kind].number)
-        snprintf(x.number, sizeof x.number, "%s", before ? l->all[before - 1].number : "16");
-    for (k = 0; f[k].type; k++)
-        snprintf(x.values[k].text, sizeof x.values[k].text, "%s", f[k].initial ? f[k].initial : "");
+    while (before > 0 && !lab_or_none(l->all[before - 1].number)[0]) before--;
+    if (lab_layer_types[kind].number) x.number = lab_lasting(before ? l->all[before - 1].number : "16");
+    for (k = 0; f[k].type; k++) x.values[k].text = lab_lasting(f[k].initial ? f[k].initial : "");
     if (!open_gap(l, i, 1)) return -1;
     l->all[i] = x;
     return 0;
@@ -379,45 +377,48 @@ int lab_layers_move(lab_spec_layers *l, size_t *i, int by) { return by < 0 ? mov
 
 /* ------------------------------------------------------ into the command */
 
-/* a value of the field as it stands in the command, without its key; "": there is none */
-static void write_value(const lab_field *f, const char *text, const char *more, char *out, size_t n) {
+/* a value of the field as it stands in the command, without its key: its first part, and *rest ("": none) */
+static const char *write_value(const lab_field *f, const char *text, const char *more, const char **rest) {
     const lab_choice *c = f->choices;
+    text = lab_or_none(text);
+    more = lab_or_none(more);
     while (c && c->value && strcmp(c->value, text)) c++;
-    if (c && c->value && c->more && *more) snprintf(out, n, "%s%s", c->written, more);
-    else snprintf(out, n, "%s", text);
+    *rest = c && c->value && c->more && *more ? more : "";
+    return **rest ? c->written : text;
 }
 
-void lab_spec_write_layer(const lab_spec_layer *x, char *out, size_t n) {
+void lab_spec_write_layer(const lab_spec_layer *x, lab_text *out) {
     const lab_layer_type *type = &lab_layer_types[x->kind];
-    size_t used;
     int i;
+    out->n = 0;
     if (x->kind == LAB_LAYER_RES) {
-        snprintf(out, n, "res(");
+        lab_text_say(out, "res(");
         return;
     }
-    used = (size_t)snprintf(out, n, "%s%s%s", x->number, type->tag[0] ? ":" : "", type->tag);
-    for (i = 0; type->fields[i].type && used < n; i++) {
+    lab_text_say(out, "%s%s%s", lab_or_none(x->number), type->tag[0] ? ":" : "", type->tag);
+    for (i = 0; type->fields[i].type; i++) {
         const lab_field *f = &type->fields[i];
-        char value[64];
-        write_value(f, x->values[i].text, x->values[i].more, value, sizeof value);
-        if (!value[0]) continue;
-        if (f->type == LAB_FIELD_FLAG) used += (size_t)snprintf(out + used, n - used, ":%s", f->key);
-        else used += (size_t)snprintf(out + used, n - used, ":%s%s%s", f->key, f->key[0] ? "=" : "", value);
+        const char *rest, *value = write_value(f, x->values[i].text, x->values[i].more, &rest);
+        if (!value[0] && !rest[0]) continue;
+        if (f->type == LAB_FIELD_FLAG) lab_text_say(out, ":%s", f->key);
+        else lab_text_say(out, ":%s%s%s%s", f->key, f->key[0] ? "=" : "", value, rest);
     }
 }
 
 /* the layers of a list, the first of which has the number `first` */
 static int add_layers(lab_command *c, const lab_spec_layers *l, int first) {
-    char text[300];
+    lab_text text = {0};
     size_t i;
     int k, next;
     for (i = 0; i < l->count; i++) {
         const lab_spec_layer *x = &l->all[i];
-        lab_spec_write_layer(x, text, sizeof text);
-        lab_command_add(c, text, first + (int)i);
+        lab_spec_write_layer(x, &text);
+        if (text.is_broken) c->is_broken = 1;
+        lab_command_add(c, lab_text_of(&text), first + (int)i);
         next = i + 1 < l->count ? l->all[i + 1].depth : 0;
         for (k = x->depth + (x->kind == LAB_LAYER_RES); k > next; k--) lab_command_add(c, ")", first + (int)i);
     }
+    lab_text_free(&text);
     return first + (int)l->count;
 }
 
@@ -426,7 +427,7 @@ static void add_input(const lab_spec *s, lab_command *c, int *layers) {
     int i, image = b->image_first ? 0 : 1, first = 0;
     if (!lab_model_has_join(s->kind)) {
         if (s->kind == LAB_MODEL_TEXT) lab_command_add(c, "text", LAB_PART_NONE);
-        lab_command_add(c, b->size, LAB_PART_SIZE);
+        lab_command_add(c, lab_or_none(b->size), LAB_PART_SIZE);
         return;
     }
     lab_command_add(c, "join(", LAB_PART_NONE);
@@ -434,7 +435,7 @@ static void add_input(const lab_spec *s, lab_command *c, int *layers) {
         int is_image = i == image;
         lab_layers_at at = is_image ? LAB_LAYERS_IMAGE : LAB_LAYERS_TEXT;
         lab_command_add(c, is_image ? "image" : "text", LAB_PART_NONE);
-        lab_command_add(c, is_image ? b->image : b->size, is_image ? LAB_PART_IMAGE : LAB_PART_SIZE);
+        lab_command_add(c, lab_or_none(is_image ? b->image : b->size), is_image ? LAB_PART_IMAGE : LAB_PART_SIZE);
         /* (the image's are counted first, wherever they are) */
         first = is_image ? 0 : (int)b->layers[LAB_LAYERS_IMAGE].count;
         add_layers(c, &b->layers[at], first);
@@ -451,7 +452,10 @@ char *lab_option_written(const lab_field *f, const lab_option_value *v) {
     while (c && c->value && strcmp(c->value, text)) c++;
     if (c && c->value && c->more) n += strlen(c->written);
     out = malloc(n);
-    if (out) write_value(f, text, more, out, n);
+    if (out) {
+        const char *rest, *first = write_value(f, text, more, &rest);
+        snprintf(out, n, "%s%s", first, rest); /* (it fits: n is counted for it) */
+    }
     return out;
 }
 
@@ -537,7 +541,7 @@ static size_t write_group(char **out, const lab_command *c, size_t i) {
 
 char *lab_spec_line(const lab_wish *w) {
     const lab_command *c = &w->command;
-    size_t i, size = 64 + 5 * sizeof w->name;
+    size_t i, size = 64 + 5 * strlen(w->name ? w->name : "");
     char *line, *out;
     for (i = 0; i < c->count; i++) size += 5 * strlen(c->args[i]) + 4;
     line = malloc(size);
@@ -547,7 +551,7 @@ char *lab_spec_line(const lab_wish *w) {
         if (c->parts[i] < LAB_PART_OPTION && strchr(c->args[i], '(')) i = write_group(&out, c, i);
         else out = lab_write_word(out, c->args[i++]);
     }
-    if (w->name[0]) out = lab_write_word(out + sprintf(out, " --name"), w->name);
+    if (w->name && w->name[0]) out = lab_write_word(out + sprintf(out, " --name"), w->name);
     if (w->overwrite) out += sprintf(out, " --overwrite");
     *out = '\0';
     return line;
@@ -556,31 +560,33 @@ char *lab_spec_line(const lab_wish *w) {
 /* ------------------------------------------------------ from a command */
 
 /* the next word of a text; the command may have several in one argument: "res( 8:relu 4 )" */
-static const char *next_word(const char *at, char *out, size_t n) {
+static const char *next_word(const char *at, lab_text *out) {
     size_t length;
     at += strspn(at, " \t");
     length = strcspn(at, " \t");
-    snprintf(out, n, "%.*s", (int)length, at);
+    out->n = 0;
+    lab_text_add(out, at, length); /* (whole: round 5c, a word kept 63 characters) */
     return at + length;
 }
 
-/* `piece` is this field's: "k=3", "relu", "untied"; its value then */
-static int read_value(const lab_field *f, const char *piece, char *text, size_t n, char *more, size_t more_n) {
+/* `piece` is this field's: "k=3", "relu", "untied"; its value then, whole (kept: lab_lasting) */
+static int read_value(const lab_field *f, const char *piece, lab_value *v) {
     size_t key = strlen(f->key);
     const lab_choice *c;
     if (f->type == LAB_FIELD_FLAG) {
-        if (!strcmp(piece, f->key)) snprintf(text, n, "1");
+        if (!strcmp(piece, f->key)) v->text = "1";
         return !strcmp(piece, f->key);
     }
     if (key && (strncmp(piece, f->key, key) || piece[key] != '=')) return 0;
     piece += key ? key + 1 : 0;
-    if (f->type != LAB_FIELD_CHOICE) return snprintf(text, n, "%s", piece) < (int)n;
+    if (f->type != LAB_FIELD_CHOICE) return *(v->text = lab_lasting(piece)) || !*piece;
     for (c = f->choices; c->value; c++) {
         size_t written = c->more ? strlen(c->written) : 0;
         int has_more = c->more && !strncmp(piece, c->written, written) && (written || strpbrk(piece, ":,"));
         if (!has_more && strcmp(piece, c->value)) continue;
-        snprintf(text, n, "%s", c->value);
-        return !has_more || snprintf(more, more_n, "%s", piece + written) < (int)more_n;
+        v->text = c->value;
+        if (has_more) v->more = lab_lasting(piece + written);
+        return 1;
     }
     return 0;
 }
@@ -597,11 +603,13 @@ static lab_layer_kind kind_of(const char *tag, lab_model_kind model, int has_ste
 
 /* "8:conv:k=3:relu"; 0 = it is no layer that is known here */
 static int read_layer(const char *word, lab_model_kind model, int has_steps, lab_spec_layer *x) {
-    char piece[64], tag[16] = "";
+    char tag[16] = "";
+    lab_text piece = {0}; /* (whole) */
     size_t digits = strcspn(word, ":"), length;
     const char *at = word + digits;
     int i;
-    snprintf(x->number, sizeof x->number, "%.*s", (int)digits, word);
+    lab_text_add(&piece, word, digits);
+    x->number = lab_lasting(lab_text_of(&piece));
     if (*at) {
         length = strcspn(at + 1, ":");
         snprintf(tag, sizeof tag, "%.*s", (int)length, at + 1);
@@ -614,13 +622,16 @@ static int read_layer(const char *word, lab_model_kind model, int has_steps, lab
     for (; *at; at += 1 + length) {
         const lab_field *f = lab_layer_types[x->kind].fields;
         length = strcspn(at + 1, ":");
-        snprintf(piece, sizeof piece, "%.*s", (int)length, at + 1);
+        piece.n = 0;
+        lab_text_add(&piece, at + 1, length);
         for (i = 0; f[i].type; i++)
-            if (!x->values[i].text[0] && read_value(&f[i], piece, x->values[i].text, sizeof x->values[i].text,
-                                                    x->values[i].more, sizeof x->values[i].more))
-                break;
-        if (!f[i].type) return 0;
+            if (!lab_or_none(x->values[i].text)[0] && read_value(&f[i], lab_text_of(&piece), &x->values[i])) break;
+        if (!f[i].type || piece.is_broken) {
+            lab_text_free(&piece);
+            return 0;
+        }
     }
+    lab_text_free(&piece);
     return 1;
 }
 
@@ -654,26 +665,32 @@ static lab_model_kind kind_by_input(const char *input, const lab_command *c) {
 }
 
 static lab_model_kind find_kind(const lab_command *c) {
-    char word[64];
-    next_word(c->count ? c->args[0] : "", word, sizeof word);
-    if (!strcmp(word, "text")) return LAB_MODEL_TEXT;
-    if (strncmp(word, "join(", 5)) return kind_by_input(word, c);
-    return lab_command_find(c, "--diffusion") < c->count ? LAB_MODEL_DIFFUSION : LAB_MODEL_JOIN;
+    lab_text first = {0};
+    const char *word;
+    lab_model_kind kind;
+    next_word(c->count ? c->args[0] : "", &first);
+    word = lab_text_of(&first);
+    if (!strcmp(word, "text")) kind = LAB_MODEL_TEXT;
+    else if (strncmp(word, "join(", 5)) kind = kind_by_input(word, c);
+    else kind = lab_command_find(c, "--diffusion") < c->count ? LAB_MODEL_DIFFUSION : LAB_MODEL_JOIN;
+    lab_text_free(&first);
+    return kind;
 }
 
 static int take_word(reading *r, const char *word) {
     lab_spec_layer x = {0};
     if (r->wants) {
-        char *to = r->wants == 2 ? r->body->image : r->body->size;
+        const char **to = r->wants == 2 ? &r->body->image : &r->body->size;
         r->wants = 0;
-        return snprintf(to, sizeof r->body->size, "%s", word) < (int)sizeof r->body->size;
+        *to = lab_lasting(word); /* (whole) */
+        return **to || !*word;
     }
     if (!strcmp(word, "join(")) r->is_joining = 1;
     else if (r->is_joining && !strcmp(word, "text")) r->at = LAB_LAYERS_TEXT, r->wants = 1;
     else if (r->is_joining && !strcmp(word, "image")) {
         r->at = LAB_LAYERS_IMAGE;
         r->wants = 2;
-        r->body->image_first = !r->body->size[0];
+        r->body->image_first = !lab_or_none(r->body->size)[0];
     } else if (r->is_joining && !strcmp(word, "+")) r->has_steps = 0;
     else if (!strcmp(word, ")")) {
         if (r->depth) r->depth--;
@@ -701,23 +718,21 @@ static int take_word(reading *r, const char *word) {
  * output. */
 static void find_output(reading *r) {
     lab_spec_layers *l = &r->body->layers[LAB_LAYERS_MAIN];
-    char word[300];
+    lab_text word = {0};
     lab_spec_layer x = {0};
     if (r->to->kind != LAB_MODEL_IMAGE || !r->has_steps || !l->count) return;
     if (l->all[l->count - 1].kind != LAB_LAYER_BLOCK) return;
-    lab_spec_write_layer(&l->all[l->count - 1], word, sizeof word);
+    lab_spec_write_layer(&l->all[l->count - 1], &word);
     x.depth = l->all[l->count - 1].depth;
-    if (read_layer(word, LAB_MODEL_IMAGE, 0, &x)) l->all[l->count - 1] = x;
+    if (!word.is_broken && read_layer(lab_text_of(&word), LAB_MODEL_IMAGE, 0, &x)) l->all[l->count - 1] = x;
+    lab_text_free(&word);
 }
 
 /* An option's value, whole, into *v; 0: it is not this field's (or there is no memory) */
 static int read_option(const lab_field *f, const char *piece, lab_option_value *v) {
-    size_t n = strlen(piece) + 2;
-    char *text = calloc(1, n), *more = calloc(1, n);
-    int found = text && more && read_value(f, piece, text, n, more, n);
-    if (found) found = !lab_option_value_set(v, text, more);
-    free(text);
-    free(more);
+    lab_value read = {0};
+    int found = read_value(f, piece, &read);
+    if (found) found = !lab_option_value_set(v, lab_or_none(read.text), lab_or_none(read.more));
     return found;
 }
 
@@ -749,6 +764,7 @@ static void free_body(lab_spec_body *b) {
 int lab_spec_read(lab_spec *s, const lab_command *c, char *why, size_t n) {
     lab_spec *to = calloc(1, sizeof *to); /* (only the body of its kind is used) */
     reading r = {0};
+    lab_text word = {0};
     size_t i;
     int failed = !to || c->is_broken;
     snprintf(why, n, "out of memory");
@@ -764,19 +780,23 @@ int lab_spec_read(lab_spec *s, const lab_command *c, char *why, size_t n) {
     for (i = 0; i < c->count && !failed; i++) {
         const char *at = c->args[i];
         size_t option = i;
-        char word[64];
         if (!strncmp(at, "--", 2)) {
             failed = !take_option(&r, c, &i);
             if (failed) snprintf(why, n, "“%s” is not known here", c->args[option]);
             continue;
         }
         while (!failed && *(at = at + strspn(at, " \t"))) {
-            at = next_word(at, word, sizeof word);
-            if (r.wants == 3 && !strcmp(word, "text")) continue; /* (its length follows) */
-            failed = !take_word(&r, word);
-            if (failed) snprintf(why, n, "“%s” is not known here", word);
+            at = next_word(at, &word);
+            if (word.is_broken) {
+                failed = 1; /* (why says: no memory) */
+                break;
+            }
+            if (r.wants == 3 && !strcmp(lab_text_of(&word), "text")) continue; /* (its length follows) */
+            failed = !take_word(&r, lab_text_of(&word));
+            if (failed) snprintf(why, n, "“%s” is not known here", lab_text_of(&word));
         }
     }
+    lab_text_free(&word);
     find_output(&r);
     if (failed) {
         free_body(r.body);
@@ -829,12 +849,12 @@ static int layer_problem(const lab_spec_layers *l, size_t i, char *why, size_t n
         snprintf(why, n, "%s has no layer in it yet", type->name);
         return -1;
     }
-    if (!is_whole(x->number)) {
+    if (!is_whole(lab_or_none(x->number))) {
         snprintf(why, n, "%s needs a whole number, 1 or more, for “%s”", type->name, type->number);
         return -1;
     }
     for (k = 0; type->fields[k].type; k++) {
-        if (!type->fields[k].initial || x->values[k].text[0]) continue;
+        if (!type->fields[k].initial || lab_or_none(x->values[k].text)[0]) continue;
         snprintf(why, n, "%s needs a number for “%s”", type->name, type->fields[k].label);
         return -1;
     }
@@ -855,9 +875,10 @@ int lab_spec_problem(const lab_spec *s, int *part, char *why, size_t n) {
     size_t i;
     int at;
     *part = LAB_PART_SIZE;
-    if (!b->size[0]) return snprintf(why, n, "The size of the input is needed"), -1;
+    if (!lab_or_none(b->size)[0]) return snprintf(why, n, "The size of the input is needed"), -1;
     *part = LAB_PART_IMAGE;
-    if (lab_model_has_join(s->kind) && !b->image[0]) return snprintf(why, n, "The shape of the image is needed"), -1;
+    if (lab_model_has_join(s->kind) && !lab_or_none(b->image)[0])
+        return snprintf(why, n, "The shape of the image is needed"), -1;
     *part = 0;
     for (at = 0; at < LAB_LAYERS_AT_COUNT; at++)
         for (i = 0; i < b->layers[at].count; i++, ++*part)

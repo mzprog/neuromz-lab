@@ -44,8 +44,8 @@ typedef struct lab_server_page {
     lab_changer changer;
     lab_server_forms forms;
     lab_details list;      /* what the changer knows: the users, the tokens and what is stored */
-    char wanted[65];       /* the user that is chosen; "": oneself */
-    char profile[64], limit_of[65];
+    char wanted[LAB_NAME_SIZE];       /* the user that is chosen; "": oneself */
+    char profile[64], limit_of[LAB_NAME_SIZE];
 } lab_server_page;
 
 void lab_server_page_build(lab_server_page *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);

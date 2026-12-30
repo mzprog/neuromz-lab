@@ -7,12 +7,14 @@
 #include "app.h"
 #include "backend/rights.h"
 #include "backend/states.h"
+#include "backend/text.h"
 #include "format.h"
 #include "jobcells.h"
 #include "ui.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TITLE_MIN_WIDTH 240
@@ -98,7 +100,7 @@ static void allow_changes(void *page, int allowed) {
 
 static void on_changed(const char *error, void *user) {
     lab_model_view *v = user;
-    char text[300];
+    char text[300 + LAB_NAME_SIZE];
     switch (v->doing) {
     case LAB_CHANGE_LOAD: snprintf(text, sizeof text, "%s is the loaded model now", v->name); break;
     case LAB_CHANGE_UNLOAD: snprintf(text, sizeof text, "No model is loaded now"); break;
@@ -141,7 +143,7 @@ static void list_versions(const lab_model *m, char *out, size_t n) {
 
 static void ask_to_delete(lab_model_view *v, lab_model_action a) {
     const lab_model *m = known(v);
-    char title[200], text[1400], versions[1000];
+    char title[200 + LAB_NAME_SIZE], text[1400 + 3 * LAB_NAME_SIZE], versions[1000];
     if (a == LAB_MODEL_DELETE_LATEST) {
         snprintf(title, sizeof title, "Delete the latest state of %s?", v->name);
         snprintf(text, sizeof text, "%s as it is now is deleted. It goes on from its newest saved version, which "
@@ -181,11 +183,12 @@ static void open_form(lab_model_view *v, lab_model_action a) {
 
 /* Go to the page that runs or trains it. */
 static void use(const lab_model_view *v, lab_model_action a) {
-    char path[1200];
-    if (is_file(v)) snprintf(path, sizeof path, "%s/%s.nmz", v->app->models.folder, v->name);
-    else snprintf(path, sizeof path, "%s", v->name);
+    char *path = NULL; /* (whole: a path has any length) */
+    if (is_file(v) ? lab_say(&path, "%s/%s.nmz", v->app->models.folder, v->name) : lab_say(&path, "%s", v->name))
+        return;
     if (a == LAB_MODEL_RUN) lab_app_open_run(v->app, path);
     else lab_app_open_train(v->app, path);
+    free(path);
 }
 
 static void on_action(nodis_event *ev, void *user) {
@@ -390,7 +393,8 @@ static void format_losses(const lab_stored *x, char *out, size_t n) {
 
 static void show_hero(lab_model_view *v, const lab_model *m) {
     const lab_stored *x = &m->about;
-    char params[32], size[48], total[48], all[120] = "", losses[80], when[48], text[600];
+    char params[32], size[48], total[48], all[120] = "", losses[80], when[48];
+    char text[600 + 2 * LAB_NAME_SIZE]; /* (made by, and the owner) */
     long long bytes = x->size;
     size_t i;
     for (i = 0; i < m->version_count; i++) bytes += m->versions[i].size;

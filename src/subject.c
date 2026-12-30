@@ -3,6 +3,8 @@
 
 #include "app.h"
 #include "backend/platform.h"
+#include "backend/server.h"
+#include "backend/text.h"
 #include "backend/sources.h"
 #include "card.h"
 #include "trainform.h"
@@ -19,26 +21,27 @@ int lab_subject_is_connected(const lab_subject *x) {
     return x->app->status && x->app->status->connection == LAB_CONNECTION_CONNECTED;
 }
 
-void lab_subject_name(const lab_subject *x, char *out, size_t n) {
+char *lab_subject_name(const lab_subject *x) {
     const lab_status *s = x->app->status;
     const char *file = lab_entry_text(&x->file);
-    *out = '\0';
-    if (!x->is_local) SDL_strlcpy(out, x->chosen[0] || !s ? x->chosen : s->loaded, n);
-    else if (*file) lab_platform_resolve(file, "", out, n);
+    char *out = NULL;
+    if (x->is_local && *file) return lab_platform_resolve(file, "");
+    return lab_say(&out, "%s", x->is_local ? "" : x->chosen[0] || !s ? x->chosen : s->loaded) ? NULL : out;
 }
 
-/* the name of a model, and the folder that it is in: "" for one on a server */
-static const char *split(const lab_subject *x, const char *model, char *folder, size_t n) {
-    const char *name = x->is_local ? lab_source_file_name(model) : model;
-    int at = (int)(name - model);
-    snprintf(folder, n, "%.*s", at > 1 ? at - 1 : at, model);
-    return name;
-}
-
-void lab_subject_wants(const lab_subject *x, char *model, size_t n, char *folder, size_t folder_n) {
-    char path[1024];
-    lab_subject_name(x, path, sizeof path);
-    SDL_strlcpy(model, split(x, path, folder, folder_n), n);
+void lab_subject_wants(const lab_subject *x, char *model, size_t n, const char **folder) {
+    char *path = lab_subject_name(x);
+    const char *name = path && x->is_local ? lab_source_file_name(path) : lab_or_none(path);
+    int at = path ? (int)(name - path) : 0;
+    *model = '\0';
+    *folder = "";
+    if (!path) return;
+    SDL_strlcpy(model, name, n); /* (a name of a file, or a model's: it fits) */
+    if (at) {
+        path[at > 1 ? at - 1 : at] = '\0';
+        *folder = lab_lasting(path); /* (the folder that it is in) */
+    }
+    free(path);
 }
 
 const lab_stored *lab_subject_find(const lab_subject *x, const char *name) {
@@ -52,7 +55,7 @@ const lab_stored *lab_subject_find(const lab_subject *x, const char *name) {
 /* ------------------------------------------------------------ the command */
 
 void lab_subject_read(const lab_subject *x, lab_training *t) {
-    lab_subject_wants(x, t->model, sizeof t->model, t->folder, sizeof t->folder);
+    lab_subject_wants(x, t->model, sizeof t->model, &t->folder);
     t->is_local = x->is_local;
     t->traits = x->traits;
     t->knows_model = x->knows_model;
@@ -69,17 +72,25 @@ int lab_subject_is_relative(const lab_subject *x, const char *text) {
 char *lab_subject_command(const lab_subject *x, const char *word, const lab_command *c, int is_relative, char *title,
                           size_t n) {
     const lab_status *s = x->app->status;
-    char model[1024], words[5200], *here = SDL_GetCurrentDirectory();
-    lab_subject_name(x, model, sizeof model);
-    if (!strcmp(word, "compare") && *model) { /* (it is the first of those that this compares) */
-        *lab_write_word(words + sprintf(words, "%s", word), model) = '\0';
+    char *model = lab_subject_name(x), *words = NULL, *here = SDL_GetCurrentDirectory(), *line;
+    if (model && !strcmp(word, "compare") && *model) { /* (it is the first of those that this compares) */
+        words = malloc(strlen(word) + 5 * strlen(model) + 4 + 1); /* (lab_write_word's room for it) */
+        if (words) *lab_write_word(words + sprintf(words, "%s", word), model) = '\0';
         *model = '\0';
         word = words;
+    }
+    if (!model || !word) {
+        free(model);
+        SDL_free(here);
+        return NULL;
     }
     snprintf(title, n, "The same command%s%s", here && is_relative ? ", in the folder " : "",
              here && is_relative ? here : "");
     SDL_free(here);
-    return lab_command_line(s && strcmp(s->profile, s->default_profile) ? s->profile : "", model, word, c);
+    line = lab_command_line(s && strcmp(s->profile, s->default_profile) ? s->profile : "", model, word, c);
+    free(model);
+    free(words);
+    return line;
 }
 
 /* ------------------------------------------------------------ the way back */
@@ -92,20 +103,29 @@ static void on_back(nodis_event *ev, void *user) {
 
 static void on_to_model(nodis_event *ev, void *user) {
     lab_subject *x = user;
-    char model[sizeof x->current], folder[sizeof x->current];
+    char *model = NULL; /* (a copy: to show its page may change x->current) */
     const char *name;
     (void)ev;
-    snprintf(model, sizeof model, "%s", x->current); /* (to show its page may change that) */
-    name = split(x, model, folder, sizeof folder);
-    if (x->is_local) lab_app_open_file(x->app, folder, name);
-    else lab_app_open_model(x->app, model);
+    if (!lab_copy_text(&model, lab_or_none(x->current)) || !model) return;
+    name = x->is_local ? lab_source_file_name(model) : model;
+    if (x->is_local) { /* (the folder that it is in, and its name) */
+        int at = (int)(name - model);
+        char *named = NULL;
+        if (lab_copy_text(&named, name)) {
+            model[at > 1 ? at - 1 : at] = '\0';
+            lab_app_open_file(x->app, model, named);
+        }
+        free(named);
+    } else {
+        lab_app_open_model(x->app, model);
+    }
+    free(model);
 }
 
 /* The way has the model that is chosen now, "Models › xor › Train"; without one it is "Models › Train". */
 static void show_model(lab_subject *x) {
     const nodis_theme *t = nodis_window_theme(x->app->win);
-    char folder[sizeof x->current];
-    const char *name = split(x, x->current, folder, sizeof folder);
+    const char *name = x->is_local ? lab_source_file_name(lab_or_none(x->current)) : lab_or_none(x->current);
     if (x->to_model && *name) { /* (it may have the focus) */
         lab_str(x->to_model, "text", name);
         return;
@@ -126,9 +146,9 @@ static void offer_models(lab_subject *x) {
     const lab_status *s = x->app->status;
     const lab_models *m = s->models;
     lab_command names = {0}, versions = {0};
-    char model[1024], base[130], text[200];
+    char *model = lab_subject_name(x), base[LAB_NAME_SIZE], text[200 + LAB_NAME_SIZE];
     size_t i;
-    lab_subject_name(x, model, sizeof model);
+    if (!model) return;
     snprintf(base, sizeof base, "%.*s", (int)strcspn(model, "@"), model);
     for (i = 0; m && i < m->count; i++) {
         const char *name = m->all[i].name, *at = strchr(name, '@');
@@ -143,6 +163,7 @@ static void offer_models(lab_subject *x) {
     lab_entry_set_default(&x->model, text);
     lab_entry_set(&x->model, x->chosen[0] ? base : "", "");
     lab_entry_set(&x->version, model[strlen(base)] ? model + strlen(base) + 1 : "", "");
+    free(model);
 }
 
 /* Learn what is known of the model. Returns 1 when that is something else than before. */
@@ -150,9 +171,11 @@ static int learn_model(lab_subject *x, const lab_status *s) {
     static const lab_traits none;
     const lab_model *m = s->connection == LAB_CONNECTION_CONNECTED ? s->model : NULL;
     lab_traits before = x->traits;
-    char name[130], folder[1024], *refusal = x->refusal; /* (the one before) */
+    char name[LAB_NAME_SIZE], *refusal = x->refusal; /* (the one before) */
+    const char *folder;
     int knew = x->knows_model, is_other;
-    lab_subject_wants(x, name, sizeof name, folder, sizeof folder);
+    lab_subject_wants(x, name, sizeof name, &folder);
+    (void)folder;
     if (m && strcmp(m->name, name)) m = NULL;
     if (!m && *name && s->connection != LAB_CONNECTION_CONNECTED) return 0; /* (it is as it was, once that is back) */
     x->knows_model = m && !m->error;
@@ -181,10 +204,13 @@ static int learn_datasets(lab_subject *x, const lab_status *s) {
 
 /* Forget the model that was chosen before, if it is another one now. Returns whether it is. */
 static int forget_model(lab_subject *x) {
-    char now[sizeof x->current];
-    lab_subject_name(x, now, sizeof now);
-    if (!strcmp(now, x->current)) return 0;
-    snprintf(x->current, sizeof x->current, "%s", now);
+    char *now = lab_subject_name(x);
+    if (!now || !strcmp(now, lab_or_none(x->current))) {
+        free(now);
+        return 0;
+    }
+    free(x->current);
+    x->current = now;
     show_model(x);
     x->knows_model = 0;
     free(x->refusal);
@@ -220,9 +246,10 @@ static void on_model(void *user) {
 static void on_version(void *user) {
     lab_subject *x = user;
     const char *label = lab_entry_text(&x->version);
-    char model[1024];
-    lab_subject_name(x, model, sizeof model);
+    char *model = lab_subject_name(x);
+    if (!model) return;
     snprintf(x->chosen, sizeof x->chosen, "%.*s%s%s", (int)strcspn(model, "@"), model, *label ? "@" : "", label);
+    free(model);
     change_model(x);
 }
 
@@ -265,6 +292,8 @@ static void free_entry(lab_entry *e) {
 void lab_subject_free(lab_subject *x) {
     free(x->refusal);
     x->refusal = NULL;
+    free(x->current);
+    x->current = NULL;
     free_entry(&x->model);
     free_entry(&x->version);
     free_entry(&x->file);
@@ -285,7 +314,9 @@ void lab_subject_forget(lab_subject *x, const lab_status *s) {
     snprintf(x->profile, sizeof x->profile, "%s", s->profile);
     snprintf(x->project, sizeof x->project, "%s", s->role_project);
     x->is_local = s->local;
-    x->chosen[0] = x->current[0] = '\0';
+    x->chosen[0] = '\0';
+    free(x->current);
+    x->current = NULL;
     x->knows_model = x->knows_datasets = 0;
     free(x->refusal);
     x->refusal = NULL;

@@ -121,9 +121,14 @@ typedef struct act {
     const char *what;
     void (*act)(int i);
 } act;
-/* Do each a few times, and say how long its longest pass took: it must be smooth. (What the computer does besides
- * makes a pass longer now and then, so the best time counts.) 1 = all are done. */
+/* Do each a few times, and say how long its longest pass took: it must be smooth. What is measured is what the
+ * window's thread works (longest_work_ms), in times of a reference that it works just before the act: a busy computer
+ * makes both slower (round 5c: jobs-many measured 54.8 ms for "another page of Lab" beside other tests, 23.5 ms alone).
+ * A window that freezes is still found on the clock (MAX_PASS_MS). The best time counts. 1 = all are done. */
 int all_done(const act *acts, size_t count);
+/* An act that makes a pass slow: the window's thread works twice as much in it as a smooth pass may. Its pass must not
+ * be smooth: the measure sees a page that is slow, however busy the computer is. */
+void slow_pass(int i);
 
 /* ----------------------------------------------------- the neuromz program */
 

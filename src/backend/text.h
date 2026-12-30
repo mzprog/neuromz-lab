@@ -31,4 +31,9 @@ int lab_vsay(char **out, const char *format, va_list args);
 /* a text that may be NULL, as one: "" */
 const char *lab_or_none(const char *s);
 
+/* The text, kept until the program ends, and never changed: the same text gives the same one, so that what has it can
+ * be copied and compared as it is (a job's tags in a lab_job). Any thread may ask. "" for "", and when there is no
+ * memory for it. */
+const char *lab_lasting(const char *s);
+
 #endif /* LAB_TEXT_H */

@@ -334,9 +334,10 @@ static void check_password(void) {
     CHECK(same_text(err, "password_command (exit 3) failed or printed nothing"));
 }
 
-/* what is wrong with a name, in words */
+/* what is wrong with a name, in words; a name has any length (NeuroMZ 2.3: it was 1 to 64 characters) */
 static void check_names(void) {
 #define TEXT_64 LONG_40 "012345678901234567890123"
+#define TEXT_320 TEXT_64 TEXT_64 TEXT_64 TEXT_64 TEXT_64
     static const struct {
         const char *name, *why; /* NULL: nothing */
     } names[] = {
@@ -350,7 +351,9 @@ static void check_names(void) {
         {" x", "A name cannot have a space in it"},
         {"caf\xc3\xa9s", "A name cannot have \xc3\xa9 in it"},
         {"a/b c", "A name cannot have / in it"},
-        {TEXT_64 "x", "The name has 65 characters, and 64 is the most"},
+        {TEXT_64 "x", NULL},
+        {TEXT_320 TEXT_320 TEXT_320 TEXT_320, NULL},
+        {TEXT_320 " x", "A name cannot have a space in it"},
         {".hidden", "A name begins with a letter or a digit"},
         {"-x", "A name begins with a letter or a digit"},
         {"v1.", "A name cannot end with a dot"},

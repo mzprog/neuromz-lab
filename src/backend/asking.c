@@ -150,12 +150,13 @@ static const char **text_of(lab_ask *a, const char *key) {
     return NULL;
 }
 
-/* 0 = read; -1 = it is wrong; 1 = it is none of these. A size of data (a length, a count of rows or characters, a
- * position, a row's number) is bounded only by its 64 bits, as the program reads it: a server that cannot read one past
- * 2^31 - 1 says so when it is asked (PROTOCOL.md §4.5). The others are bounded where the protocol or the library is. */
+/* 0 = read; -1 = it is wrong; 1 = it is none of these. Each is bounded only by its 64 bits here: what the program, the
+ * library or a server takes it says itself when it is asked, as it wrote it (a size of data past 2^31 - 1 to a server
+ * before NeuroMZ 2.3, PROTOCOL.md §4.5; the count of the images that a model draws, a layer that the model has, a
+ * test's rows at once to a server before 2.3, ...). (Round 5c: Lab had its own bounds on --count, --top-k, --steps, --batch,
+ * --layer, --head and --repeats.) */
 static int read_whole(reading *g, const char *key, const char *value, int part) {
     lab_ask *a = g->a;
-    const int draws = g->r->way == LAB_WAY_DRAW;
     const int ranks = g->r->way == LAB_WAY_IMPORTANCE;
     const struct {
         const char *key;
@@ -164,22 +165,21 @@ static int read_whole(reading *g, const char *key, const char *value, int part) 
         const char *rule;
     } all[] = {
         {"--length", &a->length, 1, INT64_MAX, "It needs a whole number, 1 or more"},
-        {"--count", &a->count, 1, draws ? 1024 : 10000,
-         draws ? "It needs a whole number, 1 to 1024" : "It needs a whole number, 1 to 10000"},
-        {"--top-k", &a->top_k, 0, 1000000, "It needs a whole number, 0 or more"},
+        {"--count", &a->count, 1, INT64_MAX, "It needs a whole number, 1 or more"},
+        {"--top-k", &a->top_k, 0, INT64_MAX, "It needs a whole number, 0 or more"},
         {"--context", &a->context, 1, INT64_MAX, "It needs a whole number, 1 or more"},
-        {"--steps", &a->steps, 1, 100000, "It needs a whole number, 1 or more"},
-        {"--batch", &a->batch, 1, 1000000, "It needs a whole number of rows, 1 to 1000000"}, /* (PROTOCOL.md's) */
+        {"--steps", &a->steps, 1, INT64_MAX, "It needs a whole number, 1 or more"},
+        {"--batch", &a->batch, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
         {"--sample", ranks ? &a->drawn : &a->sample, ranks ? 2 : 1, INT64_MAX,
          ranks ? "It needs a whole number of rows, 2 or more" : "It needs the number of a row, 1 for the first one"},
         {"sample", &a->sample, 1, INT64_MAX, "It needs the number of a row, 1 for the first one"},
-        {"--layer", &a->layer, 1, 1000, "It needs the number of a layer, 1 for the first one"},
-        {"--head", &a->head, 1, 100000, "It needs the number of a head, 1 for the first one"},
+        {"--layer", &a->layer, 1, INT64_MAX, "It needs the number of a layer, 1 for the first one"},
+        {"--head", &a->head, 1, INT64_MAX, "It needs the number of a head, 1 for the first one"},
         {"--unit", &a->unit, 1, INT_MAX, "It needs the number of a unit, 1 for the first one"}, /* (the program's) */
         {"--pos", &a->pos, 0, INT64_MAX, "It needs a position, 0 for the first one"},
         {"--from", &a->from, 0, INT64_MAX, "It needs a whole number of characters, 0 or more"},
         {"--chars", &a->chars, 2, INT64_MAX, "It needs a whole number of characters, 2 or more"},
-        {"--repeats", &a->repeats, 1, 1000, "It needs a whole number, 1 to 1000"},
+        {"--repeats", &a->repeats, 1, INT64_MAX, "It needs a whole number, 1 or more"},
     };
     size_t i;
     for (i = 0; i < COUNT(all); i++) {

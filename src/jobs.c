@@ -77,10 +77,20 @@ static int is_batch(const char *id, const char *name) {
     return strlen(id) == n && !strncmp(id, name, n);
 }
 
+/* the next of a job's tags at *at ("a,b,c"): 1 = one is in *tag and *n */
+static int next_tag(const char **at, const char **tag, size_t *n) {
+    if (!*at || !**at) return 0;
+    *tag = *at;
+    *n = strcspn(*at, ",");
+    *at += *n + ((*at)[*n] == ',');
+    return 1;
+}
+
 static int has_tag(const lab_job *j, const char *tag) {
-    int i;
-    for (i = 0; i < LAB_MAX_TAGS && j->tags[i][0]; i++)
-        if (!strcmp(j->tags[i], tag)) return 1;
+    const char *at = j->tags, *one;
+    size_t n;
+    while (next_tag(&at, &one, &n))
+        if (n == strlen(tag) && !strncmp(one, tag, n)) return 1;
     return 0;
 }
 
@@ -121,14 +131,21 @@ static void add_batch(lab_command *names, const char *id, const char *label) {
 
 static void offer_filters(lab_jobs_page *p, const lab_jobs *j) {
     lab_command tags = {0}, batches = {0};
-    size_t i, k;
+    lab_text one = {0};
+    size_t i, n;
     for (i = 0; i < j->batch_count; i++) add_batch(&batches, j->batches[i].id, j->batches[i].label);
     for (i = 0; i < j->count; i++) {
         const lab_job *x = &j->all[i];
-        for (k = 0; k < LAB_MAX_TAGS && x->tags[k][0]; k++)
-            if (!offers(&tags, x->tags[k])) lab_command_add(&tags, x->tags[k], LAB_PART_NONE);
+        const char *at = x->tags, *tag;
+        while (next_tag(&at, &tag, &n)) {
+            one.n = 0;
+            lab_text_add(&one, tag, n);
+            if (!one.is_broken && !offers(&tags, lab_text_of(&one)))
+                lab_command_add(&tags, lab_text_of(&one), LAB_PART_NONE);
+        }
         if (x->batch[0] && strcmp(x->project, j->project)) add_batch(&batches, x->batch, "");
     }
+    lab_text_free(&one);
     offer(p, &p->batches, &batches, ALL_BATCHES);
     offer(p, &p->tags, &tags, ALL_TAGS);
 }
@@ -258,6 +275,7 @@ void lab_jobs_page_free(lab_jobs_page *p) {
     lab_chooser_free(&p->tags);
     lab_chooser_free(&p->batches);
     free(p->picked);
+    lab_prune_free(&p->pruning);
     nodis_node_free(p->prune);
     nodis_node_free(p->new_batch);
     nodis_node_free(p->known);
@@ -339,7 +357,7 @@ static void describe(const lab_jobs_page *p, const lab_jobs *j, char *out, size_
 /* the tab that is in front, and what it is about; the other is shown when it is chosen */
 static void show_tabs(lab_jobs_page *p, const lab_jobs *j) {
     int64_t selected = 0;
-    char text[600];
+    char text[600 + 2 * LAB_NAME_SIZE];
     lab_table_title(p->tab[TAB_JOBS], "Jobs", j->count);
     lab_table_title(p->tab[TAB_BATCHES], "Batches", j->batch_count);
     nodis_node_get_int(nodis_node_parent(p->tab[0]), "selected", &selected);

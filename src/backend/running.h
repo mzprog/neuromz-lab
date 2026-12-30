@@ -70,7 +70,7 @@ typedef struct lab_number {
 } lab_number;
 
 typedef struct lab_written {
-    char path[1024];
+    char *path;  /* whole */
     void *bytes; /* of an image: what was written there, */
     size_t size; /* so many */
 } lab_written;

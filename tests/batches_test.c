@@ -270,7 +270,7 @@ static void show_batches(void) { show_tab(1); }
 /* The program's line says what Lab's does, but a running batch's mini-batches done: the program is asked after Lab,
  * so it may tell more of them. */
 static int says_batch(const char *all, const lab_batch *b, const char *held) {
-    char head[200], tail[200];
+    char head[200 + LAB_NAME_SIZE], tail[200 + LAB_NAME_SIZE];
     const char *at;
     snprintf(head, sizeof head, "  %-8s %-11s jobs %lld/%lld finished%s, ", b->id, b->state, b->finished, b->jobs, held);
     snprintf(tail, sizeof tail, "/%lld%s mini-batches  %s  ", b->total, b->is_open ? "+" : "", b->owner);
@@ -290,7 +290,7 @@ static void check_batches(void) {
     CHECK(row_count(batch_list()) == j->batch_count);
     for (i = 0; i < j->batch_count; i++) {
         const lab_batch *b = &j->batches[i];
-        char held[80] = "", want[400], jobs[160], row[400];
+        char held[80] = "", want[400 + LAB_NAME_SIZE], jobs[160], row[400];
         if (b->held) snprintf(held, sizeof held, ", %lld held for room in the queue", b->held);
         snprintf(want, sizeof want, "  %-8s %-11s jobs %lld/%lld finished%s, %lld/%lld%s mini-batches  %s  ", b->id,
                  b->state, b->finished, b->jobs, held, b->done, b->total, b->is_open ? "+" : "", b->owner);

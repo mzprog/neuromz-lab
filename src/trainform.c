@@ -1,6 +1,8 @@
 /* trainform.c — a training as the user writes it, and its command. */
 #include "trainform.h"
 
+#include "backend/text.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,7 +86,7 @@ static const lab_field own[] = {
     CHOICE("--cpu-kernels", "Kernels of the CPU", "Default: the profile's", kernels, LAB_TRAIN_PROGRAM, H),
     TEXT("--keep-alive", "Keep the GPU after it", "As the server does: 10m", LAB_TRAIN_PROGRAM, S),
     TEXT("--queue-batch", "Batch of the queue", "None", LAB_TRAIN_PROGRAM, S),
-    TEXT("--tag", "Tags: up to 4, with commas", "None", LAB_TRAIN_PROGRAM, S),
+    TEXT("--tag", "Tags, with commas", "None", LAB_TRAIN_PROGRAM, S),
     FLAG("--no-compress", "Send uncompressed", LAB_TRAIN_PROGRAM, S),
     FLAG("--detach", "Only queue it", LAB_TRAIN_PROGRAM, S),
 };
@@ -112,19 +114,21 @@ size_t lab_train_find(const char *key) {
 
 /* ----------------------------------------------------------- the command */
 
-/* "a, b": an option for each */
+/* "a, b": an option for each (any number, each of any length) */
 void lab_add_tags(lab_command *c, const char *text, int part) {
-    char one[200];
+    lab_text one = {0};
     while (*text) {
         size_t n = strcspn(text, ","), length = n;
         const char *next = text + n + (text[n] == ',');
         while (length && *text == ' ') text++, length--;
         while (length && text[length - 1] == ' ') length--;
-        snprintf(one, sizeof one, "%.*s", (int)length, text);
-        if (length) lab_command_add(c, "--tag", part);
-        if (length) lab_command_add(c, one, part);
+        one.n = 0;
+        lab_text_add(&one, text, length);
+        if (one.is_broken) c->is_broken = 1;
+        if (length && !one.is_broken) lab_command_add(c, "--tag", part), lab_command_add(c, lab_text_of(&one), part);
         text = next;
     }
+    lab_text_free(&one);
 }
 
 static void add_option(lab_command *c, size_t i, const lab_option_value *v) {
