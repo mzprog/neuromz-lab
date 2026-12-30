@@ -4,10 +4,13 @@
 #include "settings.h"
 
 #include "app.h"
+#include "backend/server.h"
+#include "backend/text.h"
 #include "card.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define LIST_WIDTH 260
@@ -58,7 +61,8 @@ static void hide(lab_secret *x, int hidden) {
     lab_str(x->show, "text", hidden ? "Show" : "Hide");
 }
 
-/* 0 = ok; -1 = the text is too long, and that is said */
+/* (a host and a port: a DNS name is 253 bytes at most, a port 5 digits) 0 = ok; -1 = the text is too long, and that
+ * is said */
 static int take(lab_settings *s, const nodis_node *input, const char *what, char *out, size_t n) {
     char text[80];
     if (snprintf(out, n, "%s", text_of(input, "value")) < (int)n) return 0;
@@ -67,37 +71,48 @@ static int take(lab_settings *s, const nodis_node *input, const char *what, char
     return -1;
 }
 
-/* What the form says; the login that is not chosen is empty. 0 = ok; -1 = why not is said. */
+/* the same of a text of any length, whole (round 5c: a name, a token, a user or a password past its array was refused
+ * so); -1 = no memory, and that is said */
+static int take_whole(lab_settings *s, const nodis_node *input, char **out) {
+    if (!lab_config_set(out, text_of(input, "value"))) return 0;
+    say(s, "Out of memory", nodis_window_theme(s->app->win)->danger_text);
+    return -1;
+}
+
+/* What the form says, into v (all 0, or what this read: its texts are freed first); the login that is not chosen is
+ * empty. 0 = ok; -1 = why not is said. */
 static int read_form(lab_settings *s, lab_profile_values *v) {
-    memset(v, 0, sizeof *v);
-    v->has_source = s->was.has_source;
+    int has_source = s->was.has_source;
+    lab_profile_values_free(v);
+    v->has_source = has_source;
     v->local = !is_server(s);
-    if (take(s, s->name, "name", v->name, sizeof v->name) || take(s, s->host, "host", v->host, sizeof v->host) ||
+    if (take_whole(s, s->name, &v->name) || take(s, s->host, "host", v->host, sizeof v->host) ||
         take(s, s->port, "port", v->port, sizeof v->port))
         return -1;
-    if (!with_password(s)) return take(s, s->token.input, "token", v->token, sizeof v->token);
-    if (take(s, s->user, "user", v->user, sizeof v->user)) return -1;
-    return take(s, s->password.input, "password", v->password, sizeof v->password);
+    if (!with_password(s)) return take_whole(s, s->token.input, &v->token);
+    if (take_whole(s, s->user, &v->user)) return -1;
+    return take_whole(s, s->password.input, &v->password);
 }
 
 static void fill(lab_settings *s, const lab_profile_values *v) {
     lab_backend_cancel_test(s->app->backend);
     lab_enable(s->test, 1);
-    lab_str(s->title, "text", v->name[0] ? v->name : "New profile");
-    lab_str(s->name, "value", v->name);
+    const char *name = lab_or_none(v->name), *user = lab_or_none(v->user), *token = lab_or_none(v->token);
+    lab_str(s->title, "text", name[0] ? name : "New profile");
+    lab_str(s->name, "value", name);
     lab_str(s->mode, "value", v->local ? LOCAL : SERVER);
     lab_str(s->host, "value", v->host);
     lab_str(s->port, "value", v->port);
-    lab_str(s->login, "value", v->user[0] && !v->token[0] ? WITH_PASSWORD : WITH_TOKEN);
-    lab_str(s->user, "value", v->user);
+    lab_str(s->login, "value", user[0] && !token[0] ? WITH_PASSWORD : WITH_TOKEN);
+    lab_str(s->user, "value", user);
     hide(&s->token, 1);
     hide(&s->password, 1);
-    lab_str(s->token.input, "value", v->token);
-    lab_str(s->password.input, "value", v->password);
+    lab_str(s->token.input, "value", token);
+    lab_str(s->password.input, "value", lab_or_none(v->password));
     lab_str(s->password.input, "placeholder", v->has_source ? "From where the profile says" : "Asked when connecting");
     arrange(s);
     say(s, "", nodis_window_theme(s->app->win)->text_muted);
-    lab_enable(s->remove, v->name[0] && strcmp(v->name, LAB_LOCAL_PROFILE));
+    lab_enable(s->remove, name[0] && strcmp(name, LAB_LOCAL_PROFILE));
     s->was.has_source = v->has_source;
     read_form(s, &s->was); /* (what the form cannot show is no change) */
     s->was_with_password = with_password(s);
@@ -105,41 +120,49 @@ static void fill(lab_settings *s, const lab_profile_values *v) {
 
 /* something in the form is not saved */
 static int is_changed(lab_settings *s) {
-    lab_profile_values now;
-    if (s->fault.line) return strcmp(text_of(s->line.input, "value"), s->fault.text) != 0;
+    lab_profile_values now = {0};
+    int changed;
+    if (s->fault.line) return strcmp(text_of(s->line.input, "value"), lab_or_none(s->fault.text)) != 0;
     if (!text_of(s->mode, "value")[0]) return 0; /* it was never filled */
-    return read_form(s, &now) || memcmp(&now, &s->was, sizeof now) || with_password(s) != s->was_with_password;
+    changed = read_form(s, &now) || !lab_profile_values_same(&now, &s->was) || with_password(s) != s->was_with_password;
+    lab_profile_values_free(&now);
+    return changed;
 }
 
 /* Show the faulty line of a profile ("": of the file) in place of the form. */
 static void show_line(lab_settings *s, const char *name) {
     lab_backend_cancel_test(s->app->backend);
-    memset(&s->was, 0, sizeof s->was);
-    snprintf(s->was.name, sizeof s->was.name, "%s", name);
+    lab_profile_values_free(&s->was);
+    lab_config_set(&s->was.name, name); /* (whole; without memory: "") */
     lab_str(s->line_title, "text", *name ? name : "Your settings");
-    lab_str(s->why, "text", s->fault.why);
+    lab_str(s->why, "text", lab_or_none(s->fault.why));
     hide(&s->line, 1);
-    lab_str(s->line.input, "value", s->fault.text);
+    lab_str(s->line.input, "value", lab_or_none(s->fault.text));
     say(s, "", nodis_window_theme(s->app->win)->text_muted);
 }
 
-/* Show a profile, as it is in the file now. */
-static void load(lab_settings *s, const char *name) {
-    lab_profile_values v;
-    char err[1200] = "";
-    int wrong = lab_profile_fault(name, &s->fault), failed = 0;
+/* Show a profile, as it is in the file now. (name may be the one in s->was: it is copied first.) */
+static void load(lab_settings *s, const char *name_in) {
+    lab_profile_values v = {0};
+    char *err = NULL, *name = NULL; /* (whole: round 5c had 1200 bytes) */
+    int wrong, failed = 0;
+    if (!lab_copy_text(&name, lab_or_none(name_in))) return; /* (no memory: it stays as it is) */
+    wrong = lab_profile_fault(name, &s->fault);
     place(s->columns, s->form, !s->fault.line);
-    place(s->columns, s->repair, s->fault.line);
+    place(s->columns, s->repair, s->fault.line != 0);
     if (s->fault.line) {
         show_line(s, name);
     } else {
-        failed = lab_profile_read(name, &v, err, sizeof err);
+        failed = lab_profile_read(name, &v, &err);
         if (!*name) v.local = 0; /* (a new one is for a server) */
         fill(s, &v);
     }
+    lab_profile_values_free(&v);
     if (failed || (wrong && !s->fault.line))
-        say(s, failed ? err : s->fault.why, nodis_window_theme(s->app->win)->danger_text);
+        say(s, failed ? err ? err : "Out of memory" : lab_or_none(s->fault.why), nodis_window_theme(s->app->win)->danger_text);
     if (s->app->status) lab_settings_show(s, s->app->status);
+    free(err);
+    free(name);
 }
 
 /* ---------------------------------------------------------- the questions */
@@ -160,13 +183,16 @@ static void ask(lab_settings *s, const char *title, const char *text, const char
 }
 
 static void load_wanted(lab_settings *s) {
-    load(s, s->wanted);
-    if (!s->wanted[0]) lab_focus(s->name); /* (a new one: its name comes first) */
+    load(s, lab_or_none(s->wanted));
+    if (!lab_or_none(s->wanted)[0]) lab_focus(s->name); /* (a new one: its name comes first) */
 }
 
 /* Show another profile, or a new one (""), in the form. */
 static void go_to(lab_settings *s, const char *name) {
-    snprintf(s->wanted, sizeof s->wanted, "%s", name);
+    char *wanted = NULL;
+    if (!lab_copy_text(&wanted, name)) return; /* (whole; no memory: it stays where it is) */
+    free(s->wanted);
+    s->wanted = wanted;
     s->goes_on = s->is_saving;
     if (s->is_saving) return; /* (it goes there when that is over) */
     if (is_changed(s)) ask(s, "Discard changes?", "The changes in the form are not saved.", "Discard", 0, load_wanted);
@@ -188,26 +214,28 @@ static int end_saving(lab_settings *s, const char *error) {
 
 /* what the user wanted to see meanwhile */
 static void go_on(lab_settings *s) {
-    char name[sizeof s->wanted];
-    snprintf(name, sizeof name, "%s", s->wanted);
-    if (s->goes_on) go_to(s, name);
+    char *name = NULL;
+    if (s->goes_on && lab_copy_text(&name, lab_or_none(s->wanted))) go_to(s, name);
+    free(name);
 }
 
 static void on_deleted(const char *error, void *user) {
     lab_settings *s = user;
-    char name[64], text[100];
-    snprintf(text, sizeof text, "%s is deleted", s->was.name);
+    char *text = NULL; /* (whole) */
+    lab_say(&text, "%s is deleted", lab_or_none(s->was.name));
     if (end_saving(s, error)) {
-        lab_config_default(name, sizeof name);
-        load(s, name);
-        say(s, text, nodis_window_theme(s->app->win)->success_text);
+        char *name = lab_config_default();
+        load(s, lab_or_none(name));
+        free(name);
+        say(s, lab_or_none(text), nodis_window_theme(s->app->win)->success_text);
     }
+    free(text);
     go_on(s);
 }
 
 static void delete_profile(lab_settings *s) {
     begin_saving(s, "Deleting…");
-    lab_backend_delete_profile(s->app->backend, s->was.name, on_deleted, s);
+    lab_backend_delete_profile(s->app->backend, lab_or_none(s->was.name), on_deleted, s);
 }
 
 /* -------------------------------------------------------- what is clicked */
@@ -223,11 +251,12 @@ static void on_add(nodis_event *ev, void *user) {
 
 static void on_delete(nodis_event *ev, void *user) {
     lab_settings *s = user;
-    char text[200];
+    char *text = NULL; /* (whole) */
     (void)ev;
     if (s->is_saving) return;
-    snprintf(text, sizeof text, "%s will be removed from client.conf. This cannot be undone.", s->was.name);
+    if (lab_say(&text, "%s will be removed from client.conf. This cannot be undone.", lab_or_none(s->was.name))) return;
     ask(s, "Delete this profile?", text, "Delete", NODIS_CONFIRM_DANGER, delete_profile);
+    free(text);
 }
 
 /* what was found is about other values */
@@ -257,12 +286,14 @@ static void on_tested(int works, const char *text, void *user) {
 
 static void on_test(nodis_event *ev, void *user) {
     lab_settings *s = user;
-    lab_profile_values now;
+    lab_profile_values now = {0};
     (void)ev;
-    if (read_form(s, &now)) return;
-    say(s, "Connecting…", nodis_window_theme(s->app->win)->text_muted);
-    lab_enable(s->test, 0);
-    lab_backend_test_profile(s->app->backend, &s->was, &now, on_tested, s);
+    if (!read_form(s, &now)) {
+        say(s, "Connecting…", nodis_window_theme(s->app->win)->text_muted);
+        lab_enable(s->test, 0);
+        lab_backend_test_profile(s->app->backend, &s->was, &now, on_tested, s); /* (it reads them now) */
+    }
+    lab_profile_values_free(&now);
 }
 
 /* what lab_settings_save asked for is over */
@@ -275,12 +306,16 @@ static void tell(lab_settings *s, const char *error) {
 static void on_saved(const char *error, void *user) {
     lab_settings *s = user;
     if (end_saving(s, error)) {
-        memcpy(&s->was, &s->saved, sizeof s->was); /* (is_changed compares all of it) */
+        lab_profile_values was = {0};
+        if (!lab_profile_values_copy(&was, &s->saved)) { /* (is_changed compares all of it; without memory, as it was) */
+            lab_profile_values_free(&s->was);
+            s->was = was;
+        }
         if (is_changed(s)) { /* (typed meanwhile: it stays, and is not saved) */
-            lab_str(s->title, "text", s->was.name);
+            lab_str(s->title, "text", lab_or_none(s->was.name));
             lab_settings_show(s, s->app->status);
         } else {
-            load(s, s->saved.name);
+            load(s, lab_or_none(s->saved.name));
         }
         say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
@@ -304,14 +339,18 @@ static void on_save(nodis_event *ev, void *user) {
 
 static void on_corrected(const char *error, void *user) {
     lab_settings *s = user;
-    char name[64];
-    snprintf(name, sizeof name, "%s", s->was.name);
+    char *name = NULL; /* (whole) */
+    if (!lab_copy_text(&name, lab_or_none(s->was.name))) name = NULL;
     if (end_saving(s, error)) {
-        if (!*name) lab_config_default(name, sizeof name); /* (it was the whole file that could not be read) */
-        load(s, name);
-        if (!s->fault.why[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
+        if (name && !*name) { /* (it was the whole file that could not be read) */
+            free(name);
+            name = lab_config_default();
+        }
+        load(s, lab_or_none(name));
+        if (!lab_or_none(s->fault.why)[0]) say(s, "Saved", nodis_window_theme(s->app->win)->success_text);
     }
-    tell(s, error ? error : s->fault.line ? s->fault.why : NULL); /* (another line may be faulty now) */
+    free(name);
+    tell(s, error ? error : s->fault.line ? lab_or_none(s->fault.why) : NULL); /* (another line may be faulty now) */
     go_on(s);
 }
 
@@ -319,14 +358,13 @@ static void on_corrected(const char *error, void *user) {
 static void correct_line(lab_settings *s, const char *line) {
     if (s->is_saving) return;
     begin_saving(s, "Saving…");
-    lab_backend_correct_profile(s->app->backend, s->was.name, &s->fault, line, on_corrected, s);
+    lab_backend_correct_profile(s->app->backend, lab_or_none(s->was.name), &s->fault, line, on_corrected, s);
 }
 
 static void on_save_line(nodis_event *ev, void *user) {
     lab_settings *s = user;
-    char line[sizeof s->fault.text];
     (void)ev;
-    if (!take(s, s->line.input, "line", line, sizeof line)) correct_line(s, line);
+    correct_line(s, text_of(s->line.input, "value")); /* (whole: round 5c refused a line past 1023 bytes) */
 }
 
 static void on_take_out(nodis_event *ev, void *user) {
@@ -494,29 +532,38 @@ void lab_settings_free(lab_settings *s) {
     nodis_node_free(s->account);
     nodis_node_free(s->form);
     nodis_node_free(s->repair);
+    lab_profile_values_free(&s->was);
+    lab_profile_values_free(&s->saved);
+    lab_fault_free(&s->fault);
+    free(s->wanted);
+    s->wanted = NULL;
 }
 
 /* --------------------------------------------------------------- the page */
 
 void lab_settings_open(lab_settings *s) {
-    if (!s->is_saving && !is_changed(s)) load(s, s->app->status ? s->app->status->profile : "");
+    if (!s->is_saving && !is_changed(s)) load(s, s->app->status ? lab_or_none(s->app->status->profile) : "");
 }
 
-/* the profile in use, or the default one when it is not in the file */
-static void profile_to_correct(const lab_status *status, char *out, size_t n) {
+/* the profile in use, or the default one when it is not in the file: whole, to free (NULL: no memory) */
+static char *profile_to_correct(const lab_status *status) {
+    const char *name = lab_or_none(status->profile);
+    char *out = NULL;
     size_t i;
-    snprintf(out, n, "%s", status->profile);
-    for (i = 0; i < status->profile_count && strcmp(status->profiles[i].name, out); i++) {
+    for (i = 0; i < status->profile_count && strcmp(lab_or_none(status->profiles[i].name), name); i++) {
     }
-    if (status->profile_count && i == status->profile_count) lab_config_default(out, n);
+    if (status->profile_count && i == status->profile_count) return lab_config_default();
+    return lab_copy_text(&out, name) ? out : NULL;
 }
 
 void lab_settings_correct(lab_settings *s, const lab_status *status) {
-    lab_fault fault;
-    char name[64];
-    profile_to_correct(status, name, sizeof name);
+    lab_fault fault = {0};
+    char *name = profile_to_correct(status);
+    if (!name) return; /* (no memory) */
     /* what the user types in its form already may be the correction */
-    if (!is_changed(s) || strcmp(s->was.name, name) || lab_profile_fault(name, &fault)) go_to(s, name);
+    if (!is_changed(s) || strcmp(lab_or_none(s->was.name), name) || lab_profile_fault(name, &fault)) go_to(s, name);
+    lab_fault_free(&fault);
+    free(name);
     if (s->agreed) return; /* (asked about other changes first) */
     if (s->fault.line) lab_focus(s->line.input);
     else if (status->failure == LAB_FAILURE_SAVED_PASSWORD && with_password(s)) lab_focus(s->password.input);
@@ -527,20 +574,18 @@ void lab_settings_add(lab_settings *s) { go_to(s, ""); }
 int lab_settings_is_changed(lab_settings *s) { return is_changed(s); }
 
 void lab_settings_save(lab_settings *s, lab_settings_fn fn, void *user) {
-    char line[sizeof s->fault.text];
     s->then = fn;
     s->then_user = user;
     if (s->is_saving) return; /* (told when that is over) */
     if (s->fault.line) {
-        if (!take(s, s->line.input, "line", line, sizeof line)) correct_line(s, line);
-        else tell(s, text_of(s->line_outcome, "text"));
+        correct_line(s, text_of(s->line.input, "value")); /* (whole) */
     } else if (save_form(s)) {
         tell(s, text_of(s->outcome, "text"));
     }
 }
 
 void lab_settings_discard(lab_settings *s) {
-    if (!s->is_saving) load(s, s->was.name);
+    if (!s->is_saving) load(s, lab_or_none(s->was.name)); /* (load copies it first) */
 }
 
 static void add_entry(lab_settings *s, const char *name, const char *where, int chosen) {
@@ -559,10 +604,11 @@ void lab_settings_show(lab_settings *s, const lab_status *status) {
     lab_clear(s->list);
     for (i = 0; i < status->profile_count; i++) {
         const lab_profile *p = &status->profiles[i];
-        char where[320];
+        const char *name = lab_or_none(p->name);
+        char where[320]; /* (a host: 253 bytes at most) */
         snprintf(where, sizeof where, "%s%s", p->host[0] ? p->host : "server",
-                 strcmp(p->name, status->profile) ? "" : " · current");
-        add_entry(s, p->name, where, !strcmp(p->name, s->was.name));
+                 strcmp(name, lab_or_none(status->profile)) ? "" : " · current");
+        add_entry(s, name, where, !strcmp(name, lab_or_none(s->was.name)));
     }
-    if (!s->was.name[0] && !s->fault.line) add_entry(s, "New profile", "not saved yet", 1);
+    if (!lab_or_none(s->was.name)[0] && !s->fault.line) add_entry(s, "New profile", "not saved yet", 1);
 }

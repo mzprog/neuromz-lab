@@ -32,7 +32,7 @@ void lab_new_batch_open(lab_new_batch *x, lab_changer *changer);
 typedef struct lab_output_target {
     lab_changer *changer;
     char id[32];
-    const char *path; /* kept (lab_lasting), whole */
+    const char *path; /* held (lab_hold), whole: the last one */
 } lab_output_target;
 
 void lab_output_open(lab_output_target *x, lab_changer *changer, const char *id);

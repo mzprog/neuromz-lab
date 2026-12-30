@@ -14,57 +14,111 @@
 #include "backend.h"
 #include "conffile.h"
 #include "layer.h"
+#include "server.h"
 
 #include <SDL3/SDL.h>
 #include <nmzp.h>
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static void take(lab_config *c, const nmzc_profile *p) {
-    memset(c, 0, sizeof *c);
-    snprintf(c->profile, sizeof c->profile, "%s", p->name[0] ? p->name : LAB_LOCAL_PROFILE);
-    c->local = p->local;
-    snprintf(c->host, sizeof c->host, "%s", p->host);
-    c->port = p->port ? p->port : NMZP_DEFAULT_PORT;
-    snprintf(c->token, sizeof c->token, "%s", p->token);
-    snprintf(c->user, sizeof c->user, "%s", p->user);
-    snprintf(c->password, sizeof c->password, "%s", p->password);
-    snprintf(c->password_command, sizeof c->password_command, "%s", p->password_command);
-    snprintf(c->password_env, sizeof c->password_env, "%s", p->password_env);
-    snprintf(c->project, sizeof c->project, "%s", p->project);
-    snprintf(c->save, sizeof c->save, "%s", p->save);
-    snprintf(c->cpu_kernels, sizeof c->cpu_kernels, "%s", p->cpu_kernels);
-    snprintf(c->gpu_driver, sizeof c->gpu_driver, "%s", p->gpu_driver);
-    snprintf(c->cudnn_path, sizeof c->cudnn_path, "%s", p->cudnn_path);
-    snprintf(c->cuda_module, sizeof c->cuda_module, "%s", p->cuda_module);
-    snprintf(c->compress, sizeof c->compress, "%s", p->compress);
-    snprintf(c->compress_level, sizeof c->compress_level, "%s", p->compress_level);
-    c->reply_timeout_ms = p->reply_timeout_ms[0] ? strtoll(p->reply_timeout_ms, NULL, 10) : LAB_TIMEOUT_S * 1000LL;
+void lab_wipe_free(char *text) {
+    if (text) {
+        volatile char *v = text;
+        size_t i, n = strlen(text);
+        for (i = 0; i < n; i++) v[i] = 0;
+    }
+    free(text);
 }
 
-static void give(lab_config *c, nmzc_profile *p) {
-    memset(p, 0, sizeof *p);
-    snprintf(p->name, sizeof p->name, "%s", c->profile);
-    p->local = c->local;
-    snprintf(p->host, sizeof p->host, "%s", c->host);
-    p->port = c->port;
-    snprintf(p->user, sizeof p->user, "%s", c->user);
-    snprintf(p->password, sizeof p->password, "%s", c->password);
-    snprintf(p->password_command, sizeof p->password_command, "%s", c->password_command);
-    snprintf(p->password_env, sizeof p->password_env, "%s", c->password_env);
+int lab_config_set(char **field, const char *text) {
+    char *copy = NULL;
+    if (!lab_copy_text(&copy, lab_or_none(text))) return -1;
+    lab_wipe_free(*field); /* (it may be a password) */
+    *field = copy;
+    return 0;
 }
+
+/* (its texts, by their place in it) */
+#define TEXTS(c) {&(c)->profile, &(c)->token, &(c)->user, &(c)->password, &(c)->password_command, &(c)->password_env, \
+                  &(c)->project, &(c)->cudnn_path, &(c)->cuda_module}
+
+void lab_config_free(lab_config *c) {
+    char **all[] = TEXTS(c);
+    size_t i;
+    for (i = 0; i < sizeof all / sizeof *all; i++) lab_wipe_free(*all[i]);
+    memset(c, 0, sizeof *c);
+}
+
+int lab_config_copy(lab_config *to, const lab_config *from) {
+    char **all[] = TEXTS(to);
+    size_t i;
+    int failed = 0;
+    *to = *from;
+    for (i = 0; i < sizeof all / sizeof *all; i++) {
+        const char *text = *all[i];
+        *all[i] = NULL;
+        if (!failed && text && !lab_copy_text(all[i], text)) failed = 1;
+    }
+    if (!failed) return 0;
+    lab_config_free(to);
+    return -1;
+}
+
+/* c: what the layer read (c's texts are freed first); 0 = ok, -1 = no memory */
+static int take(lab_config *c, const nmzc_profile *p) {
+    const char *name = lab_or_none(p->name);
+    lab_config_free(c);
+    c->local = p->local;
+    snprintf(c->host, sizeof c->host, "%s", lab_or_none(p->host)); /* (it fits: the layer took it) */
+    c->port = p->port ? p->port : NMZP_DEFAULT_PORT;
+    snprintf(c->save, sizeof c->save, "%s", lab_or_none(p->save));
+    snprintf(c->cpu_kernels, sizeof c->cpu_kernels, "%s", lab_or_none(p->cpu_kernels));
+    snprintf(c->gpu_driver, sizeof c->gpu_driver, "%s", lab_or_none(p->gpu_driver));
+    snprintf(c->compress, sizeof c->compress, "%s", lab_or_none(p->compress));
+    snprintf(c->compress_level, sizeof c->compress_level, "%s", lab_or_none(p->compress_level));
+    c->reply_timeout_ms = lab_or_none(p->reply_timeout_ms)[0] ? strtoll(p->reply_timeout_ms, NULL, 10)
+                                                               : LAB_TIMEOUT_S * 1000LL;
+    if (lab_config_set(&c->profile, name[0] ? name : LAB_LOCAL_PROFILE) || lab_config_set(&c->token, p->token) ||
+        lab_config_set(&c->user, p->user) || lab_config_set(&c->password, p->password) ||
+        lab_config_set(&c->password_command, p->password_command) || lab_config_set(&c->password_env, p->password_env) ||
+        lab_config_set(&c->project, p->project) || lab_config_set(&c->cudnn_path, p->cudnn_path) ||
+        lab_config_set(&c->cuda_module, p->cuda_module)) {
+        lab_config_free(c);
+        return -1;
+    }
+    return 0;
+}
+
+/* p: what the layer gets a password with, from c (its own copies, which nmzc_profile_free frees); 0 = ok, -1 = no
+ * memory */
+static int give(const lab_config *c, nmzc_profile *p) {
+    memset(p, 0, sizeof *p);
+    p->local = c->local;
+    p->port = c->port;
+    if (lab_config_set(&p->name, c->profile) || lab_config_set(&p->host, c->host) ||
+        lab_config_set(&p->user, c->user) || lab_config_set(&p->password, c->password) ||
+        lab_config_set(&p->password_command, c->password_command) || lab_config_set(&p->password_env, c->password_env))
+        return -1;
+    return 0;
+}
+
+/* the profile that the line read last is in ("": above the profiles) */
+static const char *section_of(const nmzc_conf_line *l) { return lab_or_none(l->profile); }
 
 /* the line of the last `key` above the profiles or in this one (0: none) */
-static int last_line(const char *text, const char *key, const char *profile) {
+static int64_t last_line(const char *text, const char *key, const char *profile) {
     nmzc_conf_line l;
-    int kind, line = 0;
+    int kind;
+    int64_t line = 0;
     memset(&l, 0, sizeof l);
     l.text = text ? text : "";
     while ((kind = nmzc_conf_line_next(&l)) != NMZC_CONF_END)
-        if (kind == NMZC_CONF_KEY && !strcmp(l.key, key) && (!l.section[0] || !strcmp(l.section, profile)))
+        if (kind == NMZC_CONF_KEY && !strcmp(l.key, key) && (!section_of(&l)[0] || !strcmp(section_of(&l), profile)))
             line = l.number;
+    nmzc_conf_line_free(&l); /* (it may stop at a broken line) */
     return line;
 }
 
@@ -93,60 +147,64 @@ static const words k_preferences[] = {
     {"reply_timeout_ms", "not a whole number of milliseconds, 1 or more"},
 };
 
-/* the line of the file, as it is written */
-static void line_text(const char *text, int line, char *out, size_t n) {
+/* the line of the file, as it is written, whole, to free (NULL: none, or no memory) */
+static char *line_text(const char *text, int64_t line) {
     nmzc_conf_line l;
+    char *out = NULL;
     memset(&l, 0, sizeof l);
     l.text = text;
-    out[0] = '\0';
     while (l.number < line && nmzc_conf_line_next(&l) != NMZC_CONF_END) {
     }
     if (l.number == line) {
         size_t k = l.next - l.at;
         while (k && strchr("\r\n", text[l.at + k - 1])) k--;
-        snprintf(out, n, "%.*s", (int)k, text + l.at);
+        if ((out = malloc(k + 1)) != NULL) {
+            memcpy(out, text + l.at, k);
+            out[k] = '\0';
+        }
     }
     nmzc_conf_line_free(&l); /* (it stops before the end) */
+    return out;
 }
 
 /* what is wrong: the layer's message as it is, and for the user Lab's words and the line they are about */
 static int blame(lab_message *m, const char *path, const char *text, const char *profile, const char *message,
-                 int line) {
-    char lead[1100];
+                 int64_t line) {
+    char *lead = NULL;
     const char *said = message;
     lab_fault *f = m->fault;
     size_t i;
     lab_fail(m, "%s", message);
     if (!f) return -1;
-    memset(f, 0, sizeof *f);
-    snprintf(lead, sizeof lead, "%s:%d: ", path, line);
-    if (line && !strncmp(message, lead, strlen(lead))) said = message + strlen(lead);
-    snprintf(f->why, sizeof f->why, "%s", said); /* (else the layer's own words) */
+    lab_fault_free(f);
+    if (line && !lab_say(&lead, "%s:%" PRId64 ": ", path, line) && !strncmp(message, lead, strlen(lead)))
+        said = message + strlen(lead);
+    free(lead);
+    lab_say(&f->why, "%s", said); /* (else the layer's own words; each whole) */
     for (i = 0; line && i < sizeof k_words / sizeof k_words[0]; i++)
-        if (!strncmp(said, k_words[i].says, strlen(k_words[i].says))) snprintf(f->why, sizeof f->why, k_words[i].words, profile);
-    if (!line && strstr(message, " has no host")) snprintf(f->why, sizeof f->why, "The profile %s has no host", profile);
+        if (!strncmp(said, k_words[i].says, strlen(k_words[i].says))) lab_say(&f->why, k_words[i].words, profile);
+    if (!line && strstr(message, " has no host")) lab_say(&f->why, "The profile %s has no host", profile);
     if (!line && strstr(message, "(NEUROMZ_PROJECT) is not a valid name"))
-        snprintf(f->why, sizeof f->why, "The variable NEUROMZ_PROJECT is not a name that a project can have");
+        lab_say(&f->why, "The variable NEUROMZ_PROJECT is not a name that a project can have");
     if (!line && (strstr(message, ": no [") || strstr(message, ": no client configuration at ")))
-        snprintf(f->why, sizeof f->why, "There is no profile %s", profile);
+        lab_say(&f->why, "There is no profile %s", profile);
     for (i = 0; !line && !strncmp(message, "client.conf: ", 13) && i < sizeof k_preferences / sizeof k_preferences[0]; i++)
         if (strstr(message, k_preferences[i].says) && (line = last_line(text, k_preferences[i].says, profile)) > 0) {
-            snprintf(f->why, sizeof f->why, "The setting %s in client.conf is %s", k_preferences[i].says,
-                     k_preferences[i].words);
+            lab_say(&f->why, "The setting %s in client.conf is %s", k_preferences[i].says, k_preferences[i].words);
             break;
         }
     f->line = line;
-    if (line && text) line_text(text, line, f->text, sizeof f->text);
+    if (line && text) f->text = line_text(text, line);
     return -1;
 }
 
 long long lab_config_lab_number(const char *key, long long otherwise) {
-    char path[1100], *text, *end;
+    char *path = lab_config_path(), *text, *end;
     nmzc_conf_line read;
     long long value = otherwise;
     int kind;
-    lab_config_path(path, sizeof path);
-    text = SDL_LoadFile(path, NULL);
+    text = path ? SDL_LoadFile(path, NULL) : NULL;
+    free(path);
     if (!text) return otherwise;
     memset(&read, 0, sizeof read);
     read.text = text;
@@ -160,34 +218,43 @@ long long lab_config_lab_number(const char *key, long long otherwise) {
     return value;
 }
 
-void lab_config_path(char *out, size_t n) {
+char *lab_config_path(void) {
     lab_reader *r = lab_reader_open(NULL);
-    if (r) nmzc_client_config_path(lab_reader_ctx(r), out, n);
-    else snprintf(out, n, "client.conf");
+    char *path = r ? nmzc_client_config_path(lab_reader_ctx(r)) : NULL;
     lab_reader_close(r);
+    return path;
 }
 
+/* c's texts are freed first: c is all 0, or what one of these read */
 int lab_config_read_text(const char *path, const char *text, const char *profile, lab_config *c, lab_message *m) {
     lab_reader *r = lab_reader_open(path);
     nmzc_profile p;
-    char message[1200];
-    int line = 0, failed;
-    memset(c, 0, sizeof *c);
+    char *message = NULL;
+    int64_t line = 0;
+    int failed;
+    lab_config_free(c);
     if (!r) return lab_fail(m, "out of memory");
-    failed = nmzc_profile_read_text(lab_reader_ctx(r), path, text, profile, &p, message, sizeof message, &line);
+    memset(&p, 0, sizeof p);
+    failed = nmzc_profile_read_text(lab_reader_ctx(r), path, text, profile, &p, &message, &line);
     lab_reader_close(r);
-    take(c, &p);
-    if (failed && profile && *profile) snprintf(c->profile, sizeof c->profile, "%s", profile);
+    if (take(c, &p)) {
+        nmzc_profile_free(&p); /* (a password: wiped) */
+        free(message);
+        return lab_fail(m, "out of memory");
+    }
+    nmzc_profile_free(&p);
+    if (failed && profile && *profile) lab_config_set(&c->profile, profile);
     else if (failed) { /* the default one's name, for the words */
         nmzc_conf_line l;
         memset(&l, 0, sizeof l);
         l.text = text ? text : "";
         while (nmzc_conf_line_next(&l) > NMZC_CONF_END)
-            if (l.key && !l.section[0] && !strcmp(l.key, "default")) snprintf(c->profile, sizeof c->profile, "%s", l.value);
+            if (l.key && !section_of(&l)[0] && !strcmp(l.key, "default")) lab_config_set(&c->profile, l.value);
         nmzc_conf_line_free(&l); /* (it may stop at a broken line) */
     }
-    memset(&p, 0, sizeof p); /* (a password) */
-    return failed ? blame(m, path, text, c->profile, message, line) : 0;
+    if (failed) failed = blame(m, path, text, lab_or_none(c->profile), message ? message : "out of memory", line);
+    free(message);
+    return failed;
 }
 
 int lab_config_read(const char *path, const char *profile, lab_config *c, lab_message *m) {
@@ -197,66 +264,81 @@ int lab_config_read(const char *path, const char *profile, lab_config *c, lab_me
     return failed;
 }
 
-void lab_config_default(char *out, size_t n) {
-    char path[1024], ignored[64];
-    lab_message m = {ignored, sizeof ignored, NULL};
-    lab_config c;
-    lab_config_path(path, sizeof path);
-    lab_config_read(path, "", &c, &m);
-    snprintf(out, n, "%s", c.profile);
+char *lab_config_default(void) {
+    char *path = lab_config_path(), *name = NULL;
+    lab_message m = {NULL, NULL};
+    lab_config c = {0};
+    if (path) lab_config_read(path, "", &c, &m);
+    lab_message_give(&m, NULL, 0);
+    if (path && !lab_copy_text(&name, lab_or_none(c.profile))) name = NULL;
+    lab_config_free(&c);
+    free(path);
+    return name;
 }
 
 /* ----------------------------------------------------------- loosely */
 
-/* a key with a mistake is as one that is not there (a port: 0) */
-static void set_loosely(lab_config *c, const char *key, const char *value) {
-    long port;
+/* a key with a mistake is as one that is not there (a port: 0); -1 = no memory */
+static int set_loosely(lab_config *c, const char *key, const char *value) {
+    int64_t port;
     if (!strcmp(key, "mode")) {
         if (!strcmp(value, "local") || !strcmp(value, "remote")) c->local = !strcmp(value, "local");
     } else if (!strcmp(key, "host")) {
         if (nmzp_parse_hostport(value, c->host, sizeof c->host, &c->port)) c->host[0] = '\0';
         else c->local = 0;
     } else if (!strcmp(key, "port")) {
-        port = atol(value);
-        c->port = port >= 1 && port <= 65535 ? (int)port : 0;
+        char *end;
+        port = strtoll(value, &end, 10); /* (64 bits: a long is 32 on Windows) */
+        c->port = *value && !*end && port >= 1 && port <= 65535 ? (int)port : 0; /* (round 5c: atol, "12x" was 12) */
     } else {
 #define TEXT(name)                                                       \
-    if (!strcmp(key, #name)) snprintf(c->name, sizeof c->name, "%s", value)
+    if (!strcmp(key, #name)) return lab_config_set(&c->name, value) /* (whole) */
+#define WORD(name)                                                       \
+    if (!strcmp(key, #name)) snprintf(c->name, sizeof c->name, "%s", strlen(value) < sizeof c->name ? value : "")
         TEXT(token);
         TEXT(user);
         TEXT(password);
         TEXT(password_env);
         TEXT(password_command);
         TEXT(project);
-        TEXT(save);
-        TEXT(cpu_kernels);
-        TEXT(gpu_driver);
         TEXT(cudnn_path);
-        TEXT(compress);
-        TEXT(compress_level);
+        TEXT(cuda_module);
+        WORD(save); /* (a word that does not fit is none of the words: as one that is not there) */
+        WORD(cpu_kernels);
+        WORD(gpu_driver);
+        WORD(compress);
+        WORD(compress_level);
 #undef TEXT
+#undef WORD
     }
+    return 0;
 }
 
 int lab_config_read_loosely(const char *path, const char *text, const char *profile, lab_config *c, lab_message *m) {
     nmzc_conf_line l;
     int kind, found = 0;
-    memset(c, 0, sizeof *c);
+    lab_config_free(c);
     c->local = 1;
     c->port = NMZP_DEFAULT_PORT;
-    snprintf(c->profile, sizeof c->profile, "%s", profile);
+    if (lab_config_set(&c->profile, profile)) return lab_fail(m, "out of memory");
     memset(&l, 0, sizeof l);
     l.text = text ? text : "";
     while ((kind = nmzc_conf_line_next(&l)) != NMZC_CONF_END) {
         if (kind == NMZC_CONF_BROKEN) {
-            char message[1200];
-            snprintf(message, sizeof message, "%s:%d: %s", path, l.number, l.problem);
+            char *message = NULL;
+            int64_t line = l.number;
+            int failed = lab_say(&message, "%s:%" PRId64 ": %s", path, line, l.problem);
             nmzc_conf_line_free(&l);
-            return blame(m, path, text, profile, message, l.number);
+            failed = failed ? lab_fail(m, "out of memory") : blame(m, path, text, profile, message, line);
+            free(message);
+            return failed;
         }
-        if (kind != NMZC_CONF_KEY || strcmp(l.section, profile)) continue;
+        if (kind != NMZC_CONF_KEY || strcmp(section_of(&l), profile)) continue;
         found++;
-        set_loosely(c, l.key, l.value);
+        if (set_loosely(c, l.key, l.value)) {
+            nmzc_conf_line_free(&l);
+            return lab_fail(m, "out of memory");
+        }
     }
     return found;
 }
@@ -272,26 +354,28 @@ static int has_profile(const lab_profile *list, size_t n, const char *name) {
 /* add one to the list, with the host it has (none when a line of it is wrong); 0 = ok, -1 = no memory */
 static int add_profile(lab_profile **list, size_t *n, const char *name, const char *path, const char *text) {
     lab_profile *more = realloc(*list, (*n + 1) * sizeof *more), *p;
-    char ignored[64];
-    lab_fault fault;
-    lab_message m = {ignored, sizeof ignored, &fault};
-    lab_config c;
+    lab_fault fault = {0};
+    lab_message m = {NULL, &fault}; /* (only its fault is wanted) */
+    lab_config c = {0};
     if (!more) return -1;
     *list = more;
     p = &more[(*n)++];
     memset(p, 0, sizeof *p);
-    snprintf(p->name, sizeof p->name, "%s", name);
+    p->name = lab_hold(name); /* (whole) */
     if (lab_config_read_text(path, text, name, &c, &m)) { /* (what is wrong elsewhere leaves its host as it is) */
-        if (fault.line) return 0;
-        lab_config_read_loosely(path, text, name, &c, &m);
+        if (!fault.line) lab_config_read_loosely(path, text, name, &c, &m);
+        else lab_config_free(&c);
     }
     p->local = c.local;
-    snprintf(p->host, sizeof p->host, "%s", c.local ? LAB_THIS_COMPUTER : c.host);
+    snprintf(p->host, sizeof p->host, "%s", fault.line ? "" : c.local ? LAB_THIS_COMPUTER : c.host);
+    lab_config_free(&c);
+    lab_fault_free(&fault);
+    lab_message_give(&m, NULL, 0);
     return 0;
 }
 
 size_t lab_config_profiles(const char *path, lab_profile **out) {
-    char *text = SDL_LoadFile(path, NULL), first[64] = "";
+    char *text = SDL_LoadFile(path, NULL), *first = NULL; /* (whole) */
     nmzc_conf_line l;
     size_t n = 0;
     int kind, more = 0;
@@ -300,35 +384,51 @@ size_t lab_config_profiles(const char *path, lab_profile **out) {
     l.text = text ? text : "";
     while (!more && (kind = nmzc_conf_line_next(&l)) != NMZC_CONF_END) {
         if (kind == NMZC_CONF_BROKEN) more = 1;
-        else if (kind == NMZC_CONF_KEY && !l.section[0] && !strcmp(l.key, "default"))
-            snprintf(first, sizeof first, "%s", l.value);
-        else if (kind == NMZC_CONF_KEY && !has_profile(*out, n, l.section) && l.section[0])
-            more = add_profile(out, &n, l.section, path, text);
+        else if (kind == NMZC_CONF_KEY && !section_of(&l)[0] && !strcmp(l.key, "default"))
+            more = lab_say(&first, "%s", l.value);
+        else if (kind == NMZC_CONF_KEY && !has_profile(*out, n, section_of(&l)) && section_of(&l)[0])
+            more = add_profile(out, &n, section_of(&l), path, text);
     }
     nmzc_conf_line_free(&l); /* (it may stop before the end) */
-    if (!more && !has_profile(*out, n, first) && !has_profile(*out, n, LAB_LOCAL_PROFILE))
+    if (!more && !has_profile(*out, n, lab_or_none(first)) && !has_profile(*out, n, LAB_LOCAL_PROFILE))
         more = add_profile(out, &n, LAB_LOCAL_PROFILE, path, "");
     SDL_free(text);
+    free(first);
     if (!more) return n;
-    free(*out);
+    lab_profiles_free(*out, n);
     *out = NULL;
     return 0;
 }
 
+void lab_profiles_free(lab_profile *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) lab_let_go(all[i].name);
+    free(all);
+}
+
+lab_profile *lab_profiles_copy(const lab_profile *all, size_t count) {
+    lab_profile *c = lab_copy_of(all, count * sizeof *all);
+    size_t i;
+    for (i = 0; c && i < count; i++) c[i].name = lab_hold(all[i].name);
+    return c;
+}
+
 /* ----------------------------------------------------------- the password */
 
-int lab_config_password(lab_config *c, char *err, size_t errn) {
+int lab_config_password(lab_config *c, char **why) {
     lab_reader *r = lab_reader_open(NULL);
     nmzc_profile p;
-    int rc;
-    if (!r) {
-        snprintf(err, errn, "out of memory");
-        return -1;
+    int rc = -1;
+    free(*why);
+    *why = NULL;
+    if (r && !give(c, &p)) {
+        rc = nmzc_profile_password(lab_reader_ctx(r), &p, why); /* (*why whole, the layer's) */
+        if (lab_config_set(&c->password, p.password)) rc = -1;
+    } else {
+        memset(&p, 0, sizeof p);
     }
-    give(c, &p);
-    rc = nmzc_profile_password(lab_reader_ctx(r), &p, err, errn);
+    nmzc_profile_free(&p); /* (the password wiped) */
     lab_reader_close(r);
-    snprintf(c->password, sizeof c->password, "%s", p.password);
-    memset(&p, 0, sizeof p);
+    if (rc && !*why) lab_say(why, "out of memory");
     return rc;
 }

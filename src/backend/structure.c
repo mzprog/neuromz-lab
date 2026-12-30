@@ -5,6 +5,7 @@
 #include "library.h"
 #include "platform.h"
 #include "server.h"
+#include "text.h"
 
 #include <SDL3/SDL.h>
 #include <neuromz.h>
@@ -146,17 +147,18 @@ static int add_escaped(lab_model *m, const char *name, const char *text) {
     return failed;
 }
 
-/* The longest that the library writes of a training setting: it says no length, and they are numbers, names and a
- * loss's spec. */
-#define SETTING_TEXT 1000
-
 /* 0 = ok; -1 = there is no memory */
 static int add_settings(lab_model *m, const nmz_net *net) {
-    char value[SETTING_TEXT];
     int i;
-    for (i = 0; i < nmz_train_setting_count(); i++) {
-        nmz_net_train_setting(net, i, value, sizeof value);
-        if (add_setting(m, nmz_train_setting_name(i), "%s", value)) return -1;
+    for (i = 0; i < nmz_train_setting_count(); i++) { /* (each whole: the steps of lr-steps have any number) */
+        size_t n = nmz_net_train_setting_size(net, i); /* (with its end; round 5c cut one at 999 bytes) */
+        char *value = malloc(n ? n : 1);
+        int failed = !value;
+        if (value) *value = '\0';
+        if (value && n) nmz_net_train_setting(net, i, value, n);
+        failed = failed || add_setting(m, nmz_train_setting_name(i), "%s", value);
+        free(value);
+        if (failed) return -1;
     }
     if (!nmz_net_is_sequence(net) &&
         add_setting(m, "normalize", "%s", nmz_norm_name(nmz_net_normalization(net, NULL, NULL, NULL, NULL))))
@@ -266,24 +268,34 @@ int lab_structure_read_file(const char *path, lab_model *m, char **err) {
     return failed ? -1 : 0;
 }
 
-int lab_structure_grown(const lab_model *m, long long add, long long *params, long long *bytes, char *err,
-                        size_t errn) {
-    char temporary[1200]; /* (the system's folder for them, and a short name) */
-    const char *path = m->structure_path ? m->structure_path : temporary; /* (whole) */
+int lab_structure_open_failure(const char *path, char **err) {
+    nmz_net *net = NULL;
+    int failed;
+    lab_library_lock();
+    if (nmz_net_load_structure(&net, path) != NMZ_OK) failed = lab_say(err, "%s", nmz_last_error());
+    else failed = lab_say(err, "The file %s is there now", path); /* (it came meanwhile) */
+    nmz_net_free(net);
+    lab_library_unlock();
+    return failed;
+}
+
+int lab_structure_grown(const lab_model *m, long long add, long long *params, long long *bytes, char **err) {
+    char *temporary = NULL; /* (the system's folder for them, and a short name: whole) */
+    const char *path = m->structure_path;
     nmz_net *net = NULL;
     int failed, is_temporary = !m->structure_path;
     if (!m->structure && !m->structure_path) {
-        snprintf(err, errn, "The structure of the model is not known");
+        lab_say(err, "The structure of the model is not known");
         return -1;
     }
-    if (is_temporary && lab_platform_temporary_file(m->structure, m->structure_size, temporary, sizeof temporary)) {
-        snprintf(err, errn, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
+    if (is_temporary && !(path = temporary = lab_platform_temporary_file(m->structure, m->structure_size))) {
+        lab_say(err, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
         return -1;
     }
     lab_library_lock();
     failed = nmz_net_load_structure(&net, path) != NMZ_OK ||
              nmz_net_grow(net, add > INT_MAX ? INT_MAX : (int)add) != NMZ_OK; /* (the library says what is too many) */
-    if (failed) snprintf(err, errn, "%s", nmz_last_error());
+    if (failed) lab_say(err, "%s", nmz_last_error()); /* (the library's words whole: round 5c cut them at the caller's size) */
     if (!failed) {
         *params = nmz_net_param_count(net);
         *bytes = (long long)nmz_net_param_bytes(net);
@@ -291,18 +303,20 @@ int lab_structure_grown(const lab_model *m, long long add, long long *params, lo
     nmz_net_free(net);
     lab_library_unlock();
     if (is_temporary) SDL_RemovePath(path);
+    free(temporary);
     return failed ? -1 : 0;
 }
 
 int lab_structure_read(const void *file, size_t size, lab_model *m, char **err) {
-    char path[1100];
+    char *path = lab_platform_temporary_file(file, size); /* (the library reads files; whole) */
     int failed;
-    if (lab_platform_temporary_file(file, size, path, sizeof path)) { /* (the library reads files) */
+    if (!path) {
         lab_say(err, "A temporary file is needed to read the model, and cannot be written: %s", SDL_GetError());
         return -1;
     }
     failed = lab_structure_read_file(path, m, err);
     SDL_RemovePath(path);
+    free(path);
     return failed;
 }
 

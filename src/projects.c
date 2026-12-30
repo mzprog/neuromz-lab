@@ -8,6 +8,7 @@
 #include "projects.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "backend/rights.h"
 #include "ui.h"
 
@@ -150,8 +151,8 @@ static void open_or_close(lab_projects *p, const char *name) {
 }
 
 void lab_projects_show(lab_projects *p, const lab_status *s) {
-    if (strcmp(p->profile, s->profile)) { /* another one's projects */
-        snprintf(p->profile, sizeof p->profile, "%s", s->profile);
+    if (strcmp(lab_or_none(p->profile), lab_or_none(s->profile))) { /* another one's projects */
+        lab_held_set(&p->profile, lab_or_none(s->profile));
         open_or_close(p, "");
         say(p, "", nodis_window_theme(p->app->win)->text_muted);
     }

@@ -9,6 +9,7 @@
 #include "backend/config.h"
 #include "backend/name.h"
 #include "backend/platform.h"
+#include "backend/text.h"
 #include "testing.h"
 
 #include <stdio.h>
@@ -28,6 +29,7 @@ typedef struct sample {
 } sample;
 
 #define LONG_40 "0123456789012345678901234567890123456789"
+#define LONG_320 LONG_40 LONG_40 LONG_40 LONG_40 LONG_40 LONG_40 LONG_40 LONG_40
 
 static const sample samples[] = {
     {.what = "a server by default, and this computer",
@@ -102,7 +104,9 @@ static const sample samples[] = {
     {.what = "no = in a profile that is not used",
      .text = "default = a\n[a]\nmode = local\n[b]\nhost\n", .error = ":5: expected KEY = VALUE"},
     {.what = "no ]", .text = "default = a\n[a\nmode = local\n", .error = ":2: a bad [profile] line"},
-    {.what = "a long name", .text = "[" LONG_40 LONG_40 "]\n", .error = ":1: a bad [profile] line"},
+    /* (a name of any length: round 5c's layer held 63 bytes, and a longer one was a bad line) */
+    {.what = "a long name", .text = "default = " LONG_320 "\n[" LONG_320 "]\nmode = local\n",
+     .want = {.profile = LONG_320, .local = 1}},
     {.what = "a mode", .text = "default = a\n[a]\nmode = far\n", .error = ":3: mode is local or remote"},
     {.what = "a URL", .text = "default = a\n[a]\nhost = http://127.0.0.1\n",
      .error = ":3: host is HOST or HOST:PORT, not a URL (the server does not speak HTTP)"},
@@ -140,8 +144,9 @@ static void check_program(const char *profile, const lab_config *c, const char *
     } else if (c->local) {
         snprintf(want, sizeof want, "Device: cpu, ready");
     } else {
+        const char *user = c->user ? c->user : "", *project = c->project ? c->project : "";
         snprintf(want, sizeof want, "error: server %s:%d (profile %s)%s%s%s%s: cannot connect", c->host, c->port,
-                 c->profile, c->user[0] ? ", user " : "", c->user, c->project[0] ? ", project " : "", c->project);
+                 c->profile, user[0] ? ", user " : "", user, project[0] ? ", project " : "", project);
     }
     CHECK(said && strstr(said, want));
     if (said && !strstr(said, want)) fprintf(stderr, "  the program says: %s\n  expected: %s\n", said, want);
@@ -153,20 +158,24 @@ static void check_program(const char *profile, const lab_config *c, const char *
 static void check_words(const lab_fault *fault, const sample *s) {
     const char *line = s->text;
     int i;
-    CHECK(fault->why[0] && !strstr(fault->why, conf));
+    CHECK(fault->why && fault->why[0] && !strstr(fault->why, conf));
     CHECK(!strstr(fault->why, "KEY") && !strstr(fault->why, "client.conf:"));
     CHECK(s->error[0] != ':' || fault->line == atoi(s->error + 1));
     if (!fault->line) return;
     for (i = 1; i < fault->line; i++) line = strchr(line, '\n') + 1;
-    CHECK(fault->text[0] && !strncmp(line, fault->text, strlen(fault->text)));
+    CHECK(fault->text && fault->text[0] && !strncmp(line, fault->text, strlen(fault->text)));
+    if (!fault->text) return;
     CHECK(strchr("\r\n", line[strlen(fault->text)]) != NULL);
 }
 
+/* a text of c, as the test's want has it (NULL there: "") */
+static int is_text(const char *got, const char *want) { return same_text(got ? got : "", want ? want : ""); }
+
 static void check_sample(const sample *s) {
-    lab_config c;
+    lab_config c = {0};
     lab_fault fault = {0};
-    char err[1200] = "", want[2400];
-    lab_message m = {err, sizeof err, &fault};
+    char want[2400];
+    lab_message m = {NULL, &fault}; /* (its text whole: round 5c, char err[1200]) */
     int broken;
     SDL_RemovePath(conf);
     SDL_RemovePath(state);
@@ -178,28 +187,31 @@ static void check_sample(const sample *s) {
     if (s->error) {
         snprintf(want, sizeof want, "%s%s%s", s->error[0] == ':' ? conf : "", s->error,
                  s->error[strlen(s->error) - 1] == ' ' ? conf : "");
-        CHECK(same_text(err, want));
+        CHECK(is_text(m.text, want));
         check_words(&fault, s);
     } else {
-        CHECK(same_text(err, "") && !fault.why[0]);
-        CHECK(same_text(c.profile, s->want.profile));
+        CHECK(!m.text && !fault.why);
+        CHECK(is_text(c.profile, s->want.profile));
         CHECK(c.local == s->want.local);
         CHECK(same_text(c.host, s->want.host));
         CHECK(c.port == (s->want.port ? s->want.port : 6769));
-        CHECK(same_text(c.token, s->want.token));
-        CHECK(same_text(c.user, s->want.user));
-        CHECK(same_text(c.password_command, s->want.password_command));
-        CHECK(same_text(c.password_env, s->want.password_env));
-        CHECK(same_text(c.project, s->want.project));
+        CHECK(is_text(c.token, s->want.token));
+        CHECK(is_text(c.user, s->want.user));
+        CHECK(is_text(c.password_command, s->want.password_command));
+        CHECK(is_text(c.password_env, s->want.password_env));
+        CHECK(is_text(c.project, s->want.project));
         CHECK(same_text(c.save, s->want.save));
         CHECK(same_text(c.cpu_kernels, s->want.cpu_kernels));
         CHECK(same_text(c.gpu_driver, s->want.gpu_driver));
-        CHECK(same_text(c.cudnn_path, s->want.cudnn_path));
-        CHECK(same_text(c.cuda_module, s->want.cuda_module));
+        CHECK(is_text(c.cudnn_path, s->want.cudnn_path));
+        CHECK(is_text(c.cuda_module, s->want.cuda_module));
         CHECK(same_text(c.compress, s->want.compress));
         CHECK(same_text(c.compress_level, s->want.compress_level));
     }
-    check_program(s->profile, &c, broken ? err : NULL);
+    check_program(s->profile, &c, broken ? (m.text ? m.text : "") : NULL);
+    lab_config_free(&c);
+    lab_fault_free(&fault);
+    lab_message_give(&m, NULL, 0);
 }
 
 /* the profiles in the file's order: "name host" (or "name local") for each, joined by ", " */
@@ -233,26 +245,29 @@ static void check_list(const char *text, const char *want) {
                  all[i].local ? "local" : all[i].host);
     }
     CHECK(same_text(got, want));
-    free(all);
+    lab_profiles_free(all, n);
 }
 
 /* NEUROMZ_CLIENT_CONFIG, else the system's place */
 static void check_path(void) {
-    char path[1024], xdg[1024], want[1100];
+    char *path, xdg[1024], want[1100];
     const char *temp = SDL_getenv("TMPDIR") && SDL_getenv("TMPDIR")[0] ? SDL_getenv("TMPDIR") : "/tmp";
-    lab_config_path(path, sizeof path);
+    path = lab_config_path();
     CHECK(same_text(path, conf));
+    free(path);
 #if !defined(_WIN32)
     snprintf(xdg, sizeof xdg, "%s/neuromz-lab-xdg", temp); /* (the guard takes none outside the temporary folder) */
     snprintf(want, sizeof want, "%s/neuromz/client.conf", xdg);
     set_variable("NEUROMZ_CLIENT_CONFIG", NULL);
     set_variable("XDG_CONFIG_HOME", xdg);
-    lab_config_path(path, sizeof path);
+    path = lab_config_path();
     CHECK(same_text(path, want));
+    free(path);
     set_variable("XDG_CONFIG_HOME", NULL);
     set_variable("HOME", "/home/sam");
-    lab_config_path(path, sizeof path);
+    path = lab_config_path();
     CHECK(same_text(path, "/home/sam/.config/neuromz/client.conf"));
+    free(path);
 #endif
 }
 
@@ -261,14 +276,16 @@ static void check_path(void) {
 static void check_saved_password(void) {
     static const char text[] = "default = a\n[a]\nhost = 127.0.0.1:1\nuser = sam\npassword = a b;c # mine\n"
                                "password_command = exit 3\n[b]\nhost = 127.0.0.1:1\n";
-    lab_config c;
-    char err[1200];
-    lab_message m = {err, sizeof err, NULL};
+    lab_config c = {0};
+    char *why = NULL;
+    lab_message m = {NULL, NULL};
     set_variable("NEUROMZ_PROJECT", NULL);
     CHECK(write_private(conf, text) == 0);
     CHECK(lab_config_read(conf, "", &c, &m) == 0 && same_text(c.password, "a b;c"));
-    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "a b;c"));
-    CHECK(lab_config_read(conf, "b", &c, &m) == 0 && !c.password[0]);
+    CHECK(lab_config_password(&c, &why) == 0 && same_text(c.password, "a b;c") && !why);
+    CHECK(lab_config_read(conf, "b", &c, &m) == 0 && (!c.password || !c.password[0]));
+    lab_config_free(&c);
+    lab_message_give(&m, NULL, 0);
 }
 
 /* Lab's own keys before the profiles: the budgets of the command check (the program passes over them) */
@@ -318,20 +335,95 @@ static void check_lab_settings(void) {
     SDL_RemovePath(conf);
 }
 
+/* n bytes of letters (to free) */
+static char *letters(size_t n, char first) {
+    char *s = malloc(n + 1);
+    size_t i;
+    if (!s) return NULL;
+    for (i = 0; i < n; i++) s[i] = (char)(first + (char)(i % 26));
+    s[n] = '\0';
+    return s;
+}
+
+/* the same, without saying what either is (a token, a password: never in the test's output) */
+static int is_secret_text(const char *got, const char *want) { return got && want && !strcmp(got, want); }
+
+/* Every text of a profile whole, past the arrays that round 5c had for them (profile[64], token[512], user[65],
+ * password[512], password_command[512], password_env[64], cudnn_path[1024], cuda_module[1024]): read, listed,
+ * copied, and a password that its command prints. */
+static void check_long_texts(void) {
+    char *name = letters(300, 'a'), *token = letters(5000, 'a'), *user = letters(300, 'a'),
+         *password = letters(3000, 'A'), *variable = letters(200, 'A'), *project = letters(300, 'a'), /* (a name: a to z) */
+         *cudnn = letters(2000, 'c'), *cuda = letters(2000, 'd'), *text = NULL,
+         *printed = letters(2000, 'a'); /* (a to z: no character of the shell's) */
+    lab_config c = {0}, copy = {0};
+    lab_profile *all = NULL;
+    lab_message m = {NULL, NULL};
+    char *why = NULL;
+    size_t n, i;
+    CHECK(name && token && user && password && variable && project && cudnn && cuda && printed);
+    if (!name || !token || !user || !password || !variable || !project || !cudnn || !cuda || !printed) return;
+    set_variable("NEUROMZ_PROJECT", NULL);
+    SDL_RemovePath(state);
+    CHECK(!lab_say(&text,
+                   "default = %s\ncuda_module = /%s\n[%s]\nhost = 127.0.0.1:1\ntoken = %s\nuser = %s\npassword = %s\n"
+                   "password_command = echo %s\npassword_env = %s\nproject = %s\ncudnn_path = /%s\n",
+                   name, cuda, name, token, user, password, printed, variable, project, cudnn)); /* (cuda_module: above) */
+    CHECK(text && write_private(conf, text) == 0);
+    CHECK(lab_config_read(conf, "", &c, &m) == 0 && !m.text);
+    CHECK(c.profile && strlen(c.profile) == 300 && same_text(c.profile, name));
+    CHECK(c.token && strlen(c.token) == 5000 && is_secret_text(c.token, token));
+    CHECK(c.user && strlen(c.user) == 300 && same_text(c.user, user));
+    CHECK(c.password && strlen(c.password) == 3000 && is_secret_text(c.password, password));
+    CHECK(c.password_command && strlen(c.password_command) == 2005 && !strncmp(c.password_command, "echo ", 5));
+    CHECK(c.password_env && same_text(c.password_env, variable));
+    CHECK(c.project && same_text(c.project, project));
+    CHECK(c.cudnn_path && strlen(c.cudnn_path) == 2001 && !strcmp(c.cudnn_path + 1, cudnn));
+    CHECK(c.cuda_module && strlen(c.cuda_module) == 2001 && !strcmp(c.cuda_module + 1, cuda));
+    CHECK(lab_config_copy(&copy, &c) == 0 && copy.token != c.token && is_secret_text(copy.token, c.token) &&
+          is_secret_text(copy.password, c.password) && same_text(copy.profile, c.profile) &&
+          same_text(copy.cuda_module, c.cuda_module));
+    lab_config_free(&copy);
+    CHECK(!copy.token && !copy.profile); /* (all 0) */
+    n = lab_config_profiles(conf, &all);
+    for (i = 0; i < n && strcmp(all[i].name, name); i++) {
+    }
+    CHECK(i < n); /* (whole: round 5c's list cut it at 63) */
+    lab_profiles_free(all, n);
+    CHECK(!lab_config_set(&c.password, "")); /* the one that its command prints, whole (the layer's was 511 bytes) */
+    CHECK(lab_config_password(&c, &why) == 0 && !why);
+    CHECK(c.password && strlen(c.password) == 2000 && is_secret_text(c.password, printed));
+    lab_config_free(&c);
+    SDL_RemovePath(conf);
+    free(why);
+    free(text);
+    free(name);
+    free(token);
+    free(user);
+    free(password);
+    free(variable);
+    free(project);
+    free(cudnn);
+    free(cuda);
+    free(printed);
+}
+
 static void check_password(void) {
-    lab_config c = {.user = "sam", .password_env = "LAB_TEST_PASSWORD"};
-    char err[1200];
+    lab_config c = {0};
+    char *why = NULL;
+    CHECK(!lab_config_set(&c.user, "sam") && !lab_config_set(&c.password_env, "LAB_TEST_PASSWORD"));
     set_variable("LAB_TEST_PASSWORD", "from the variable");
-    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "from the variable"));
+    CHECK(lab_config_password(&c, &why) == 0 && same_text(c.password, "from the variable"));
     set_variable("LAB_TEST_PASSWORD", NULL);
-    c.password[0] = '\0';
-    CHECK(lab_config_password(&c, err, sizeof err) == 1 && same_text(err, "no password for sam"));
-    snprintf(c.password_command, sizeof c.password_command, "echo printed");
-    CHECK(lab_config_password(&c, err, sizeof err) == 0 && same_text(c.password, "printed"));
-    c.password[0] = '\0';
-    snprintf(c.password_command, sizeof c.password_command, "exit 3");
-    CHECK(lab_config_password(&c, err, sizeof err) == -1);
-    CHECK(same_text(err, "password_command (exit 3) failed or printed nothing"));
+    CHECK(!lab_config_set(&c.password, ""));
+    CHECK(lab_config_password(&c, &why) == 1 && same_text(why, "no password for sam"));
+    CHECK(!lab_config_set(&c.password_command, "echo printed"));
+    CHECK(lab_config_password(&c, &why) == 0 && same_text(c.password, "printed"));
+    CHECK(!lab_config_set(&c.password, "") && !lab_config_set(&c.password_command, "exit 3"));
+    CHECK(lab_config_password(&c, &why) == -1);
+    CHECK(same_text(why, "password_command (exit 3) failed or printed nothing"));
+    free(why);
+    lab_config_free(&c);
 }
 
 /* what is wrong with a name, in words; a name has any length (NeuroMZ 2.3: it was 1 to 64 characters) */
@@ -362,9 +454,10 @@ static void check_names(void) {
     };
     size_t i;
     for (i = 0; i < COUNT(names); i++) {
-        char why[200] = "";
-        CHECK(lab_name_problem(names[i].name, why, sizeof why) == (names[i].why != NULL));
-        CHECK(same_text(why, names[i].why ? names[i].why : ""));
+        char *why = NULL; /* (whole) */
+        CHECK(lab_name_problem(names[i].name, &why) == (names[i].why != NULL));
+        CHECK(same_text(why ? why : "", names[i].why ? names[i].why : ""));
+        free(why);
     }
 }
 
@@ -405,6 +498,7 @@ int main(int argc, char **argv) {
         check_list(lists[i].text, lists[i].want);
     }
     check_password();
+    check_long_texts();
     check_saved_password();
     check_lab_numbers();
     check_lab_settings();

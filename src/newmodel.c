@@ -4,8 +4,10 @@
 #include "newmodel.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "backend/name.h"
 #include "backend/rights.h"
+#include "backend/server.h"
 #include "format.h"
 #include "ui.h"
 
@@ -18,7 +20,6 @@
 #include <string.h>
 
 #define CHECK_MS 250 /* after the last change */
-#define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
 static const lab_choice no_presets[1]; /* (while there is no memory for them) */
 
@@ -71,19 +72,20 @@ static const lab_stored *find_taken(const lab_newmodel *p, const char *name) {
 }
 
 /* 0 = the name is right; -1 = why says why not ("": there is none yet) */
-static int name_problem(const lab_newmodel *p, char *why, size_t n) {
+static int name_problem(const lab_newmodel *p, char **why) {
     const char *name = lab_entry_text(&p->name);
     const lab_stored *taken = p->is_local ? NULL : find_taken(p, name);
     int overwrites = *lab_entry_text(&p->overwrite) != '\0';
-    *why = '\0';
+    free(*why);
+    *why = NULL; /* ("": there is none yet) */
     if (!*name) return p->is_local || overwrites ? -1 : 0; /* (a server gives it one) */
-    if (lab_name_problem(name, why, n)) return -1;
+    if (lab_name_problem(name, why)) return -1;
     if (taken && !lab_may_change(p->app->status, p->app->status->role, taken->owner)) {
-        snprintf(why, n, "%s has a model of that name: choose another", taken->owner);
+        lab_say(why, "%s has a model of that name: choose another", taken->owner);
         return -1;
     }
     if ((!taken && !(p->is_local && p->checked.is_taken)) || overwrites) return 0;
-    snprintf(why, n, "There is a model of that name: choose another, or overwrite it");
+    lab_say(why, "There is a model of that name: choose another, or overwrite it");
     return -1;
 }
 
@@ -100,18 +102,21 @@ static void show_problem(lab_newmodel *p, int part, const char *why) {
         lab_check(nodis_node_set_state(p->training, NODIS_STATE_OPEN));
 }
 
-/* "17 parameters · 68 B of weights · training in batches of 32 takes 17.0 KiB more" */
-static void describe(const lab_checked *c, char *out, size_t n) {
-    char count[32], weights[32], training[32];
-    size_t used = 0;
+/* "17 parameters · 68 B of weights · training in batches of 32 takes 17.0 KiB more", and then `more`: whole, to free
+ * (NULL: no memory; round 5c had 1400 bytes) */
+static char *describe(const lab_checked *c, const char *more) {
+    char count[32], weights[32], training[32], *weighs = NULL, *trains = NULL, *out = NULL;
     lab_format_count(c->params, count, sizeof count);
     lab_format_bytes(c->weights, weights, sizeof weights);
     lab_format_bytes(c->training, training, sizeof training);
-    if (c->params < 0) used = (size_t)snprintf(out, n, "%s", c->uncounted);
-    else used = (size_t)snprintf(out, n, "%s parameter%s", count, c->params == 1 ? "" : "s");
-    if (c->weights >= 0) used += (size_t)snprintf(out + used, n - used, " · %s of weights", weights);
-    if (c->training >= 0)
-        snprintf(out + used, n - used, " · training in batches of %" PRId64 " takes %s more", c->batch, training);
+    if (c->weights >= 0) lab_say(&weighs, " · %s of weights", weights);
+    if (c->training >= 0) lab_say(&trains, " · training in batches of %" PRId64 " takes %s more", c->batch, training);
+    if (c->params < 0) lab_say(&out, "%s%s%s%s", c->uncounted, lab_or_none(weighs), lab_or_none(trains), more);
+    else lab_say(&out, "%s parameter%s%s%s%s", count, c->params == 1 ? "" : "s", lab_or_none(weighs), lab_or_none(trains),
+                 more);
+    free(weighs);
+    free(trains);
+    return out;
 }
 
 /* what is wrong with the model, for one who may not see the part of the form that it is about; to free (NULL: no
@@ -120,50 +125,46 @@ static char *say_where(const lab_newmodel *p) {
     const char *error = lab_or_none(p->checked.error);
     char where[64] = "", *out = NULL;
     int part = p->checked.part;
-    size_t all = strlen(error), end = all;
     if (part >= 0 && part < LAB_PART_OPTION) lab_layerform_name(&p->layers, part, where, sizeof where);
     else if (part >= LAB_PART_OPTION && strncmp(error, lab_options[part - LAB_PART_OPTION].label,
                                                 strlen(lab_options[part - LAB_PART_OPTION].label)))
         snprintf(where, sizeof where, "%s", lab_options[part - LAB_PART_OPTION].label);
-    if (part != LAB_PART_NONE && all > SHORT_ERROR) { /* (the field shows it whole) */
-        end = SHORT_ERROR;
-        while (end && error[end] != ' ') end--;
-    }
-    lab_say(&out, "%s%s%.*s%s", where, *where ? ": " : "", (int)end, error, end < all ? " …" : "");
+    lab_say(&out, "%s%s%s", where, *where ? ": " : "", error); /* (whole: round 5c cut it at 200 bytes) */
     return out;
 }
 
 /* what is known of the model, and whether it can be made now */
 static void show_outcome(lab_newmodel *p) {
     const nodis_theme *t = theme_of(p);
-    char why[300], text[1400];
-    int is_named = !name_problem(p, why, sizeof why);
+    char *why = NULL, *text = NULL; /* (whole: round 5c had 300 and 1400 bytes) */
+    int is_named = !name_problem(p, &why);
     int is_busy = p->is_creating || !p->is_known;
     lab_enable(p->save_preset, p->is_known && p->checked.is_valid);
-    lab_entry_say(&p->name, why);
+    lab_entry_say(&p->name, lab_or_none(why));
     lab_place(nodis_node_parent(p->outcome), p->busy, p->outcome, is_busy);
     lab_place(nodis_node_parent(p->outcome), p->create, NULL, may_create(p));
     lab_enable(p->create, !is_busy && p->checked.is_valid && is_named && is_connected(p));
-    if (p->is_creating) return; /* (that says how far it is) */
+    if (p->is_creating) {
+        free(why);
+        return; /* (that says how far it is) */
+    }
     if (!p->is_known) {
         say(p, "Checking…", t->text_muted);
-        return;
-    }
-    if (!p->checked.is_valid) {
+    } else if (!p->checked.is_valid) {
         char *where = say_where(p);
         say(p, where ? where : "Out of memory", t->danger_text);
         free(where);
-        return;
-    }
-    if (p->checked.error) { /* it can be made, but was not */
+    } else if (p->checked.error) { /* it can be made, but was not */
         say(p, p->checked.error, t->danger_text);
-        return;
+    } else {
+        text = describe(&p->checked, !may_create(p) ? " · Your role in this project only reads: it cannot make models"
+                                     : is_named     ? ""
+                                     : lab_or_none(why)[0] ? " · It needs another name"
+                                                           : " · It needs a name");
+        say(p, text ? text : "Out of memory", t->text);
     }
-    describe(&p->checked, text, sizeof text);
-    if (!may_create(p))
-        SDL_strlcat(text, " · Your role in this project only reads: it cannot make models", sizeof text);
-    else if (!is_named) SDL_strlcat(text, *why ? " · It needs another name" : " · It needs a name", sizeof text);
-    say(p, text, t->text);
+    free(text);
+    free(why);
 }
 
 /* the settings that a model gets where nothing is written */
@@ -211,12 +212,13 @@ static void check(nodis_window *win, uint64_t id, void *user) {
     lab_newmodel *p = user;
     lab_checked c = {0};
     lab_wish w;
-    char why[1200]; /* (Lab's own words about the form) */
+    char *why = NULL; /* (Lab's own words about the form, with what was typed: whole, round 5c had 1200 bytes) */
     (void)win, (void)id;
     p->timer = 0;
-    c.error = why;
-    if (lab_spec_problem(&p->spec, &c.part, why, sizeof why)) {
+    if (lab_spec_problem(&p->spec, &c.part, &why)) {
+        c.error = why ? why : "Out of memory";
         on_checked(&c, p);
+        free(why);
         return;
     }
     read_wish(p, &w);
@@ -286,18 +288,18 @@ static void on_layers(void *user) { change(user); }
 /* what the chosen preset is for, or else `text` */
 static void show_preset(lab_newmodel *p, const char *text) {
     const char *name = lab_entry_text(&p->preset);
-    char about[sizeof p->all_presets->summary + 100];
+    char *about = NULL; /* (whole) */
     size_t i;
     for (i = 0; i < p->preset_count && strcmp(p->all_presets[i].name, name); i++) {
     }
-    if (*name && !*text && i < p->preset_count) {
-        snprintf(about, sizeof about, "%s%s%s", p->all_presets[i].summary,
+    if (*name && !*text && i < p->preset_count &&
+        !lab_say(&about, "%s%s%s", p->all_presets[i].summary,
                  *p->all_presets[i].summary && p->all_presets[i].is_edited ? " · " : "",
-                 p->all_presets[i].is_edited ? "This is your edited copy: NeuroMZ comes with another version" : "");
+                 p->all_presets[i].is_edited ? "This is your edited copy: NeuroMZ comes with another version" : ""))
         text = about;
-    }
     lab_str(p->about_preset, "text", text);
     lab_place(nodis_node_parent(nodis_node_parent(p->kind.view)), p->about_preset, NULL, *text != '\0');
+    free(about);
     lab_place(nodis_node_parent(p->save_preset), p->delete_preset, NULL, *name != '\0');
 }
 
@@ -313,8 +315,8 @@ static void on_kind(void *user) {
 static void on_input(void *user) {
     lab_newmodel *p = user;
     lab_spec_body *b = &p->spec.bodies[p->spec.kind];
-    b->size = lab_lasting(lab_entry_text(&p->size)); /* (whole) */
-    b->image = lab_lasting(lab_entry_text(&p->image));
+    lab_held_set(&b->size, lab_entry_text(&p->size)); /* (whole; what it was is let go) */
+    lab_held_set(&b->image, lab_entry_text(&p->image));
     b->image_first = p->spec.kind == LAB_MODEL_JOIN || !strcmp(lab_entry_text(&p->first), "image");
     change(p);
 }
@@ -336,15 +338,19 @@ static void on_preset(void *user) {
     lab_newmodel *p = user;
     const char *name = lab_entry_text(&p->preset);
     lab_command c = {0};
-    char why[300] = "The file of this preset cannot be read";
+    char *why = NULL; /* (whole: round 5c had 300 bytes) */
     show_preset(p, "");
     if (!*name) return;
-    if (!lab_presets_read(name, &c) && !lab_spec_read(&p->spec, &c, why, sizeof why)) {
-        *why = '\0';
+    if (lab_presets_read(name, &c)) {
+        lab_entry_say(&p->preset, "The file of this preset cannot be read");
+    } else if (lab_spec_read(&p->spec, &c, &why)) {
+        lab_entry_say(&p->preset, why ? why : "Out of memory");
+    } else {
         fill(p);
         change(p);
+        lab_entry_say(&p->preset, "");
     }
-    lab_entry_say(&p->preset, why);
+    free(why);
     lab_command_free(&c);
 }
 
@@ -352,14 +358,18 @@ static void on_preset(void *user) {
 static void read_presets(lab_newmodel *p, const char *wanted, const char *text) {
     lab_preset *old = p->all_presets;
     lab_choice *choices;
-    size_t i, count = lab_presets_list(&p->all_presets);
+    size_t i, old_count = p->preset_count, count = lab_presets_list(&p->all_presets);
     nodis_node *n;
-    char chosen[LAB_NAME_SIZE];
-    snprintf(chosen, sizeof chosen, "%s", wanted);
+    char *chosen = NULL; /* (whole; wanted may be a name in the old list) */
+    if (!lab_copy_text(&chosen, wanted)) chosen = NULL;
     while ((n = nodis_node_next_sibling(nodis_node_first_child(p->preset.control))) != NULL) nodis_node_free(n);
     choices = realloc(p->presets, (count + 1) * sizeof *choices); /* (every one) */
     if (choices) p->presets = choices;
-    else count = 0; /* (no memory: none is offered) */
+    if (!choices) { /* (no memory: none is offered) */
+        lab_presets_free(p->all_presets, count);
+        p->all_presets = NULL;
+        count = 0;
+    }
     for (i = 0; i < count; i++) {
         p->presets[i].value = p->presets[i].text = p->all_presets[i].name;
         n = lab_node(p->preset.control, "option");
@@ -369,12 +379,13 @@ static void read_presets(lab_newmodel *p, const char *wanted, const char *text) 
     if (p->presets) p->presets[count].value = NULL;
     p->preset_field.choices = p->presets ? p->presets : no_presets;
     p->preset_count = count;
-    for (i = 0; i < count && strcmp(p->all_presets[i].name, chosen); i++) {
+    for (i = 0; i < count && strcmp(p->all_presets[i].name, lab_or_none(chosen)); i++) {
     }
     lab_entry_set(&p->preset, i < count ? chosen : "", "");
     show_preset(p, text);
     lab_place(nodis_node_parent(p->kind.view), p->preset.view, p->name.view, count > 0);
-    free(old);
+    lab_presets_free(old, old_count);
+    free(chosen);
 }
 
 static void on_presets_changed(void *user, const char *chosen, const char *text) { read_presets(user, chosen, text); }
@@ -419,7 +430,7 @@ static void on_made(const char *error, int part, const char *name, const char *e
         lab_entry_set(&p->overwrite, "", "");
         change(p);
         if (p->app->pages.current != LAB_PAGE_NEW_MODEL) return; /* the user is at something else */
-        if (p->is_local) lab_app_open_file(p->app, p->created_in, name);
+        if (p->is_local) lab_app_open_file(p->app, lab_or_none(p->created_in), name);
         else lab_app_open_model(p->app, name);
         lab_model_view_explain(&p->app->models.one, explained);
         return;
@@ -440,7 +451,8 @@ static void on_create(nodis_event *ev, void *user) {
     p->is_changed = 0;
     free(p->checked.error);
     p->checked.error = NULL;
-    snprintf(p->created_in, sizeof p->created_in, "%s", w.folder);
+    free(p->created_in);
+    if (!lab_copy_text(&p->created_in, w.folder)) p->created_in = NULL;
     say(p, "Creating the model…", theme_of(p)->text_muted);
     show_outcome(p);
     lab_backend_create(p->app->backend, &w, on_progress, on_made, p);
@@ -600,6 +612,8 @@ void lab_newmodel_free(lab_newmodel *p) {
     for (i = 0; i < LAB_OPTION_COUNT; i++) free_entry(&p->options[i]);
     free(p->checked.error);
     p->checked.error = NULL;
+    free(p->created_in);
+    p->created_in = NULL;
     lab_layerform_free(&p->layers);
     if (!nodis_node_parent(p->vocabulary.panel)) nodis_node_free(p->vocabulary.panel);
     if (!nodis_node_parent(p->writing.panel)) nodis_node_free(p->writing.panel);
@@ -607,7 +621,9 @@ void lab_newmodel_free(lab_newmodel *p) {
     if (!nodis_node_parent(p->create)) nodis_node_free(p->create);
     lab_command_box_free(&p->command);
     lab_spec_free(&p->spec);
-    free(p->all_presets);
+    lab_presets_free(p->all_presets, p->preset_count);
+    p->all_presets = NULL;
+    p->preset_count = 0;
     free(p->presets);
     p->presets = NULL;
     if (!nodis_node_parent(p->delete_preset)) nodis_node_free(p->delete_preset);
@@ -618,10 +634,10 @@ void lab_newmodel_free(lab_newmodel *p) {
 /* ---------------------------------------------------------------- showing */
 
 void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
-    int is_other = strcmp(p->profile, s->profile) || p->is_local != s->local;
+    int is_other = strcmp(lab_or_none(p->profile), lab_or_none(s->profile)) || p->is_local != s->local;
     if (is_other || s->connection == LAB_CONNECTION_CONNECTING) p->is_creating = 0;
     if (is_other) {
-        snprintf(p->profile, sizeof p->profile, "%s", s->profile);
+        lab_held_set(&p->profile, lab_or_none(s->profile));
         p->is_local = s->local;
         lab_entry_set_default(&p->name, s->local ? "Needed" : "The server gives it one");
         lab_str(p->command.title, "text", s->local ? "The same command in the neuromz program, in that folder"
@@ -633,9 +649,11 @@ void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
 }
 
 void lab_newmodel_open(lab_newmodel *p) {
-    char why[1400] = "", chosen[LAB_NAME_SIZE];
-    lab_presets_prepare(why, sizeof why);
-    snprintf(chosen, sizeof chosen, "%s", lab_entry_text(&p->preset));
-    read_presets(p, chosen, why);
+    char *why = NULL, *chosen = NULL; /* (whole: round 5c had 1400 bytes for the layer's words, and a name's size) */
+    lab_presets_prepare(&why);
+    if (!lab_copy_text(&chosen, lab_entry_text(&p->preset))) chosen = NULL; /* (a copy: the list is made again) */
+    read_presets(p, lab_or_none(chosen), lab_or_none(why));
+    free(chosen);
+    free(why);
     if (!p->is_known && !p->timer) change(p); /* (it is checked only while it shows) */
 }

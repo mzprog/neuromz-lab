@@ -4,6 +4,7 @@
 
 #include "backend.h"
 #include "guard.h"
+#include "server.h"
 
 #include <SDL3/SDL.h>
 #include <nmzp.h>
@@ -35,13 +36,18 @@ typedef struct running {
     const lab_login *login;
     const lab_layer_calls *calls;
     lab_layer_ran *out;
-    lab_text detach_message; /* what the layer writes when it lets the job go, whole (Lab says so in its own words) */
+    lab_text detach_message; /* what the layer writes when it lets the job go, whole (Lab says so in its own words, with
+                              * the server that the message names) */
 } running;
 
 static void on_write(void *user, int stream, const char *text, size_t n) {
     running *r = user;
     if (r->detach_message.n && n == r->detach_message.n && !memcmp(text, r->detach_message.s, n)) {
-        r->out->detached = 1; /* ("(detached: job J goes on on server HOST:PORT; ...)") */
+        static const char on[] = " goes on on "; /* ("(detached: job J goes on on server HOST:PORT; ...)") */
+        const char *where = strstr(r->detach_message.s, on);
+        r->out->detached = 1;
+        r->out->where.n = 0;
+        if (where) lab_text_add(&r->out->where, where + strlen(on), strcspn(where + strlen(on), ";\n"));
         return;
     }
     if (stream == NMZC_OUT) lab_text_add(&r->out->out, text, n);
@@ -54,7 +60,7 @@ static void on_event(void *user, const nmzc_event *ev) {
     running *r = user;
     if (ev->kind == NMZC_EVENT_PROGRESS && ev->progress->what == NMZC_PROGRESS_BYTES &&
         ev->progress->transfer == NMZC_TRANSFER_SENDING && ev->progress->file)
-        snprintf(r->out->sending, sizeof r->out->sending, "%s", ev->progress->file);
+        r->out->sending.n = 0, lab_text_say(&r->out->sending, "%s", ev->progress->file);
     if (ev->kind == NMZC_EVENT_PROGRESS && r->calls && r->calls->progress)
         r->calls->progress(ev->progress, r->calls->user);
     if (ev->kind == NMZC_EVENT_TURN && r->calls && r->calls->turn)
@@ -84,6 +90,15 @@ static int on_secret(void *user, const char *prompt, char *out, size_t n) {
     return 0;
 }
 
+/* the same of any length, as the layer asks for it when it can (round 5c: only into its 512 bytes); NULL: none */
+static char *on_password(void *user, const char *prompt) {
+    running *r = user;
+    char *out = NULL;
+    (void)prompt;
+    if (!r->calls || !r->calls->secret) return NULL;
+    return lab_copy_text(&out, r->calls->secret) ? out : NULL; /* (the layer wipes and frees it) */
+}
+
 static const char *on_getenv(void *user, const char *name) {
     running *r = user;
     if (r->login->config && !strcmp(name, "NEUROMZ_CLIENT_CONFIG")) return r->login->config;
@@ -105,7 +120,7 @@ static int on_connect(void *user, const char *host, int port) {
 struct lab_reader {
     nmzc_ctx *ctx;
     int has_config;
-    char config[1100];
+    char *config; /* (whole: it was cut at 1099 bytes) */
 };
 
 static const char *reader_getenv(void *user, const char *name) {
@@ -136,7 +151,10 @@ lab_reader *lab_reader_open(const char *config) {
     if (!r) return NULL;
     if (config) {
         r->has_config = 1;
-        snprintf(r->config, sizeof r->config, "%s", config);
+        if (!lab_copy_text(&r->config, config)) {
+            free(r);
+            return NULL;
+        }
     }
     if (lab_guard) lab_guard(r->has_config ? r->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL, 0);
     memset(&cb, 0, sizeof cb);
@@ -152,6 +170,7 @@ lab_reader *lab_reader_open(const char *config) {
     o.reply_timeout_ms = LAB_TIMEOUT_S * 1000; /* (Lab's default; client.conf's reply_timeout_ms, as for the program) */
     r->ctx = nmzc_create(&cb, &o);
     if (r->ctx) return r;
+    free(r->config);
     free(r);
     return NULL;
 }
@@ -161,6 +180,7 @@ nmzc_ctx *lab_reader_ctx(const lab_reader *r) { return r->ctx; }
 void lab_reader_close(lab_reader *r) {
     if (!r) return;
     nmzc_destroy(r->ctx);
+    free(r->config);
     free(r);
 }
 
@@ -172,18 +192,12 @@ static void first_error(const lab_text *err, lab_text *out) {
     lab_text_add(out, line, strcspn(line, "\n"));
 }
 
-/* No server was reached: Lab says so as its own connection does ("cannot connect to HOST: why"), without the
- * program's "server HOST:PORT (profile P):" before it, nor the port (the user sets those in the settings). */
+/* No server was reached: Lab says so as its own connection does ("cannot connect to HOST:PORT: why"), without the
+ * program's "server HOST:PORT (profile P):" before it (round 5c left the port out, too). */
 static void unreached_words(lab_text *error) {
     static const char lead[] = "cannot connect to ";
-    char *at = error->s ? strstr(error->s, lead) : NULL, *host, *colon;
-    size_t digits;
+    char *at = error->s ? strstr(error->s, lead) : NULL;
     if (!at) return;
-    host = at + strlen(lead);
-    colon = host + strcspn(host, ": ");
-    if (*host == '[') colon = host + strcspn(host, "]") + (host[strcspn(host, "]")] == ']');
-    digits = *colon == ':' ? strspn(colon + 1, "0123456789") : 0;
-    if (digits) memmove(colon, colon + 1 + digits, strlen(colon + 1 + digits) + 1);
     memmove(error->s, at, strlen(at) + 1);
     error->n = strlen(error->s);
 }
@@ -195,9 +209,10 @@ static void take_failure(nmzc_ctx *ctx, lab_layer_ran *out) {
     out->code = f.code;
     out->retry_after_s = f.retry_after_s;
     out->error.n = 0;
-    if (f.reached && f.server_message[0]) lab_text_say(&out->error, "%s", f.server_message); /* (whole) */
-    else if (f.message[0]) lab_text_say(&out->error, "%s", f.message);
+    if (f.reached && lab_or_none(f.server_message)[0]) lab_text_say(&out->error, "%s", f.server_message); /* (whole) */
+    else if (lab_or_none(f.message)[0]) lab_text_say(&out->error, "%s", f.message);
     else first_error(&out->err, &out->error);
+    nmzc_failure_free(&f); /* (the caller's since round 5d) */
     if (!out->error.n) lab_text_say(&out->error, "The command failed (exit code %d)", out->rc);
     if (!f.reached) unreached_words(&out->error);
     /* (a refusal is as the server or the protocol wrote it, whole: that of a size that a server cannot read,
@@ -231,6 +246,7 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
     cb.stop = on_stop;
     cb.read_line = on_line;
     cb.read_secret = on_secret;
+    cb.read_password = on_password;
     cb.getenv = on_getenv;
     cb.connect = on_connect;
     memset(&o, 0, sizeof o);
@@ -280,7 +296,11 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
         SDL_SetAtomicInt(&w.done, 1);
         SDL_WaitThread(looking, NULL);
     }
-    if (nmzc_result(ctx)[0]) out->step = json_read_repeats(nmzc_result(ctx));
+    {
+        char *result = nmzc_result(ctx); /* (the caller's since round 5d; NULL: no memory) */
+        if (result && result[0]) out->step = json_read_repeats(result);
+        free(result);
+    }
     if (out->rc) take_failure(ctx, out);
     nmzc_finish(ctx, out->rc);
     nmzc_destroy(ctx);
@@ -334,6 +354,8 @@ void lab_layer_ran_free(lab_layer_ran *r) {
     lab_text_free(&r->out);
     lab_text_free(&r->err);
     lab_text_free(&r->error);
+    lab_text_free(&r->where);
+    lab_text_free(&r->sending);
     json_free(r->step);
     memset(r, 0, sizeof *r);
 }

@@ -8,8 +8,8 @@
 
 /* what the last check read of a text's characters: a long one is not read for each */
 typedef struct lab_known_text {
-    const char *path;           /* the file: kept (lab_lasting), whole; NULL is "" */
-    char rules[80];             /* the options that say how it is read */
+    const char *path;           /* the file, whole, held (lab_hold); NULL is "" */
+    const char *rules;          /* the options that say how it is read, all of them: the same (NULL is "") */
     long long size, changed;    /* what the file was then */
     int64_t vocabulary;         /* how many characters it has; 0: nothing is known */
     int has_newline, is_items;  /* a line break is one of them; and each line is a text of its own */
@@ -33,6 +33,9 @@ typedef struct lab_checked {
 
 /* Its texts and settings: free them. */
 void lab_checked_free(lab_checked *c);
+
+/* what it holds, let go (it is all 0 then) */
+void lab_known_text_free(lab_known_text *k);
 
 /* It takes milliseconds, or up to some seconds for a model of a hundred million parameters. *known may be all 0. */
 void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out); /* (*out is made new) */

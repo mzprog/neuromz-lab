@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -304,10 +305,14 @@ lab_outcome *lab_results_begin(lab_results *r, const char *title, const char *co
 
 /* "writing" with a capital */
 static void show_phase(lab_outcome *o, const char *phase) {
-    char text[120];
-    snprintf(text, sizeof text, "%s", phase);
+    char *text = NULL; /* (whole: round 5c had 120 bytes, which cut the layer's words) */
+    if (lab_say(&text, "%s", phase) || !*text) {
+        free(text);
+        return;
+    }
     if (*text >= 'a' && *text <= 'z') *text = (char)(*text - 'a' + 'A');
-    if (*text) lab_str(o->busy, "text", text);
+    lab_str(o->busy, "text", text);
+    free(text);
 }
 
 void lab_outcome_go_on(lab_outcome *o, const char *phase, const char *more) {
@@ -394,7 +399,7 @@ static void add_confusion(lab_outcome *o, const lab_result *x) {
     int r, c, width = CELL;
     for (c = 0; c < x->classes; c++) { /* (every name whole: the columns are as wide as the longest) */
         size_t n = strlen(class_of(x, c, number));
-        if (n > (size_t)width && n < 100000) width = (int)n;
+        if (n > (size_t)width && n < (size_t)INT_MAX) width = (int)n; /* (printf's width is an int: it was 100000) */
     }
     lab_muted(o->card.body, "How often a class (rows) was taken for a class (columns)", t);
     lab_text_say(&table, "%*s", width, "");

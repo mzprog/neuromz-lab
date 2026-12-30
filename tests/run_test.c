@@ -668,9 +668,13 @@ static int is_queued(void) {
 }
 static void at_let_go(void) {
     const char *shown = texts(last()->card.panel);
-    char *job = load_job(2);
+    char *job = load_job(2), want[200];
     printf("%s\n", shown);
     CHECK(strstr(shown, "j2") && has(last()->card.head, "Open job") && !strcmp(last()->job, "j2"));
+    /* (A3: the server, as the layer names it: round 5c said "goes on, on the server") */
+    snprintf(want, sizeof want, "Job j2 goes on on server " HOST ":%d: its page has the rows when it is done", gpu.port);
+    CHECK(strstr(texts(last()->card.panel), want) != NULL); /* (texts' own: has() used it meanwhile) */
+    if (!strstr(texts(last()->card.panel), want)) fprintf(stderr, "  expected: %s\n", want);
     CHECK(job && !strstr(job, "cancel")); /* (it goes on) */
     SDL_free(job);
     activate(nodis_node_next_sibling(last()->time), SDLK_RETURN);
@@ -701,7 +705,7 @@ DEEDS(one_file, {TYPE, "How many", "2"}, {TYPE, "Save to", "text.txt"});
 DEEDS(no_out, {TYPE, "Then run a command", "cat {out}"});
 DEEDS(no_noun, {GIVEN, "", "red"});
 DEEDS(bad_steps, {TYPE, "Save to", "a.png"}, {TYPE, "Steps", "0"});
-DEEDS(bad_guidance, {TYPE, "Save to", "a.png"}, {TYPE, "Guidance by the text", "101"});
+DEEDS(bad_guidance, {TYPE, "Save to", "a.png"}, {TYPE, "Guidance by the text", "-1"}); /* (round 5c: 101) */
 DEEDS(no_image, {TYPE, "Save to", "a.png"});
 DEEDS(lost_image, {TYPE, "Image that it reads", "nowhere.png"}, {TYPE, "Save to", "a.png"});
 DEEDS(no_numbers, {WAY, "", "Predict from numbers"});
@@ -717,7 +721,7 @@ DEEDS(bad_batch, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "R
 DEEDS(bad_limit, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Only so many rows", "0"});
 DEEDS(no_window, {WAY, "", "Test it on data"}, {DATA, "", "day1.csv"}, {TYPE, "Rows between windows", "2"});
 DEEDS(no_noise, {WAY, "", "Test it on data"}, {DATA, "", "images.csv"}, {TICK, "Resize the images", ""});
-DEEDS(bad_noise, {WAY, "", "Test it on data"}, {DATA, "", "images.csv"}, {TYPE, "Noise: sigma, 0 to 255", "300"});
+DEEDS(bad_noise, {WAY, "", "Test it on data"}, {DATA, "", "images.csv"}, {TYPE, "Noise: sigma, 0 to 255", "0"});
 
 static const mistake mistakes[] = {
     {"lab.short", no_length, "Length", "This model keeps no length", 0},
@@ -725,7 +729,7 @@ static const mistake mistakes[] = {
     {"lab.w", bad_temperature, "Temperature", "It needs a number above 0, not '0'", 0},
     {"lab.w", bad_top_k, "Only the k likeliest", "It needs a whole number, 0 or more, not 'x'", 0},
     {"lab.w", bad_top_p, "Only up to probability", "It needs a number from 0 to 1", 0},
-    {"lab.w", bad_penalty, "Repetition penalty", "It needs a number from 1 to 100", 0},
+    {"lab.w", bad_penalty, "Repetition penalty", "It needs a number, 1 or more (1: off)", 0},
     {"lab.w", bad_seed, "Seed", "It needs a whole number, 0 or more", 0},
     {"lab.w", bad_count, "How many", "It needs a whole number, 1 or more, not '0'", 0},
     {"lab.w", bad_context, "Sees so much at once", "It needs a whole number, 1 or more, not '0'", 0},
@@ -736,7 +740,7 @@ static const mistake mistakes[] = {
     {"lab.w", no_out, "Then run a command", "{out} is the file that a result is written to", 0},
     {"lab.d", no_noun, "Save to", "Name the file that the image is written to", 0},
     {"lab.d", bad_steps, "Steps", "It needs a whole number, 1 or more, not '0'", 0},
-    {"lab.d", bad_guidance, "Guidance by the text", "It needs a number from 0 to 100", 0},
+    {"lab.d", bad_guidance, "Guidance by the text", "It needs a number, 0 or more", 0},
     {"lab.i", no_image, "Image that it reads", "Choose the image that the model reads", 0},
     {"lab.i", lost_image, "Image that it reads", "There is no file ", 0},
     {"lab.i", no_noise, "Noise: sigma, 0 to 255", "", 0},
@@ -778,7 +782,7 @@ static int are_all_wrong(void) {
     switch (phase) {
     case 0:
         clear_form();
-        if (!strcmp(page()->subject.chosen, m->model)) break;
+        if (!strcmp(lab_or_none(page()->subject.chosen), m->model)) break;
         choose_in(page()->subject.model.control, m->model);
         break;
     case 1:
@@ -1083,7 +1087,7 @@ static void check_too_large(const char *size) {
     printf("%s\n", shown);
     snprintf(said, sizeof said, "%s is past 2^31-1 (2147483647), which the server at 127.0.0.1:%d (", size, gpu.port);
     CHECK(strstr(shown, said) != NULL);
-    CHECK(strstr(shown, "cannot read: it needs a newer NeuroMZ server (2.3 or later)") != NULL);
+    CHECK(strstr(shown, "cannot read: the server does not have the capability wide-sizes") != NULL);
     CHECK(has(page()->outcome, "It failed: the reason is under Results"));
 }
 static void at_past_32_run(void) {
@@ -1118,6 +1122,73 @@ static void at_length_command(void) {
 static int is_length_over(void) { return is_wide || is_run(); }
 static void at_length_end(void) {
     if (!is_wide) check_too_large("--length of 5000000000");
+    close_window();
+}
+
+/* ---------------------------------------------- a model's name past 255 bytes */
+
+/* Round 5d: a name of 300 bytes is asked for whole, on the server and on this computer, and the refusal is shown as
+ * the program says it for the same name. Lab cut it at 255 bytes before (lab_training's and lab_subject's
+ * char[LAB_NAME_SIZE]), and then asked for another model: on this computer, a file of those 255 bytes is there, and
+ * Lab took it for the one named. */
+#define LONG_NAME 300
+static char long_name[LONG_NAME + 1], long_path[1024 + LONG_NAME];
+static void name_long(void) {
+    memset(long_name, 'a', LONG_NAME); /* (a to z: a name) */
+    long_name[LONG_NAME] = '\0';
+}
+static void with_long_name(void) {
+    with_music();
+    make_model("lab.a", small);
+    name_long();
+}
+static void with_long_file(void) {
+    char head[LAB_NAME_SIZE], made[1024];
+    with_local_model(small);
+    name_long();
+    snprintf(head, sizeof head, "%.255s", long_name); /* (its first 255 bytes: a file of this computer) */
+    make_file("head.nmz", small); /* (the program writes NAME.tmp first: then it is named so) */
+    in_dir(made, sizeof made, "head.nmz");
+    in_dir(long_path, sizeof long_path, head);
+    CHECK(SDL_RenamePath(made, long_path) && SDL_GetPathInfo(long_path, NULL)); /* (it is there) */
+    in_dir(long_path, sizeof long_path, long_name);
+}
+static void open_long(void) { lab_app_open_run(app, long_name); }
+static void type_long_file(void) { write_in(page()->subject.file.control, long_path); }
+static int is_long_refused(void) {
+    return app->pages.current == LAB_PAGE_RUN && page()->subject.refusal && is_checked() && page()->checked.error;
+}
+/* what the program says when it runs it, and what Lab shows: byte for byte */
+static void check_refused(const char *const *args, const char *name) {
+    const char *refusal = page()->subject.refusal;
+    const lab_model *m = app->status->model;
+    char *said;
+    int code = 0;
+    printf("%s\n", refusal);
+    CHECK(m && m->name && !strcmp(m->name, name)); /* (the whole name was asked for) */
+    CHECK(!page()->subject.knows_model && !may_run()); /* (and not the model of its first 255 bytes) */
+    CHECK(!strcmp(page()->checked.error, refusal) && has(page()->outcome, refusal));
+    said = run_program(args, NULL, &code);
+    CHECK(code != 0 && said && strstr(said, refusal));
+    if (said && !strstr(said, refusal)) fprintf(stderr, "  the program says: %.400s\n", said);
+    SDL_free(said);
+}
+static void at_long_refused(void) {
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "-m", long_name, "predict", "0.5",
+                                "1", NULL};
+    if (server_has(&gpu, "no-fixed-limits")) { /* (NeuroMZ 2.3 on: it counts what it was sent) */
+        check_refused(args, long_name);
+        CHECK(strstr(page()->subject.refusal, "300 characters") != NULL);
+    } else { /* (an older one: Lab sends it whole, and the server refuses it; the program keeps to 64 itself) */
+        const lab_model *m = app->status->model;
+        CHECK(m && m->name && !strcmp(m->name, long_name) && !page()->subject.knows_model && !may_run());
+    }
+    close_window();
+}
+static void at_long_file(void) {
+    const char *const args[] = {cli_program, "-m", long_path, "predict", "0.5", "1", NULL};
+    check_refused(args, long_name);
+    CHECK(strstr(page()->subject.refusal, long_path) != NULL); /* (the whole path) */
     close_window();
 }
 
@@ -1167,6 +1238,9 @@ int main(int argc, char **argv) {
          {{connected, open_file}, {is_model, open_page}, {is_page, type_chat}, {is_done, at_talk_form},
           {are_all_said, at_talk}, {is_text_copied, end_talk}, {is_over, copy_result}, {is_text_copied, at_talk_end},
           {is_copied, at_talk_json}}},
+        {"long-name", with_long_name, LONG_MS, LONG_MS, {{connected, open_long}, {is_long_refused, at_long_refused}}},
+        {"local-long-name", with_long_file, LONG_MS, LONG_MS,
+         {{connected, show_run}, {is_page, type_long_file}, {is_long_refused, at_long_file}}},
         {"local-stop", with_local_writer, LONG_MS, LONG_MS,
          {{connected, open_file}, {is_model, open_page}, {is_page, type_long}, {is_done, start_run},
           {is_writing, scroll_up}, {is_scrolled, select_line}, {is_text_copied, keep_line},

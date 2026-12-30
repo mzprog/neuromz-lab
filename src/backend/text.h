@@ -28,12 +28,23 @@ __attribute__((format(printf, 2, 3)))
 #endif
 int lab_say(char **out, const char *format, ...);
 int lab_vsay(char **out, const char *format, va_list args);
+/* a copy of an array; NULL when there is no memory */
+void *lab_copy_of(const void *p, size_t bytes);
+/* the same of a text, into *out (what it had is not freed); 0 = no memory for it (one that is NULL is copied well) */
+int lab_copy_text(char **out, const char *text);
 /* a text that may be NULL, as one: "" */
 const char *lab_or_none(const char *s);
 
-/* The text, kept until the program ends, and never changed: the same text gives the same one, so that what has it can
- * be copied and compared as it is (a job's tags in a lab_job). Any thread may ask. "" for "", and when there is no
- * memory for it. */
-const char *lab_lasting(const char *s);
+/* The text, kept while something holds it, and never changed: while it is held, the same text gives the same one, so
+ * that what has it can be copied and compared as it is (a job's tags in a lab_job). Each lab_hold is ended by one
+ * lab_let_go (a copy of what holds one holds it again); the last one frees it. Any thread may ask. "" for "" and NULL,
+ * and when there is no memory for it; lab_let_go takes that too, and any text that is not held (a fixed word), which
+ * it leaves as it is. */
+const char *lab_hold(const char *s);
+void lab_let_go(const char *s);
+/* *slot holds s now, and no longer what it held (NULL: nothing) */
+void lab_held_set(const char **slot, const char *s);
+/* how many texts are held (the tests': that what is not needed is freed) */
+size_t lab_held_count(void);
 
 #endif /* LAB_TEXT_H */

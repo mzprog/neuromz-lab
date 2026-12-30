@@ -21,7 +21,8 @@ typedef struct lab_reader lab_reader;
 typedef struct lab_server {
     lab_reader *reader; /* the command layer's context on the profile: its connection is this one */
     int keep_structure; /* a model's structure that is read stays with it (lab_model's) */
-    char project[LAB_NAME_SIZE];  /* the profile's ("": the user's default) */
+    char *project;     /* the profile's, whole, never NULL while it is open ("": the user's default; round 5c:
+                        * project[LAB_NAME_SIZE], cut there: a longer name asked in another project) */
     int answered;      /* the last request that failed: the server was there, and said no or was refused itself */
     int needs_login;   /* ... and no login was sent: the server takes none that the profile has */
     lab_live live;     /* the user's job that ran at the last look (id "": none), */
@@ -162,15 +163,9 @@ int lab_take_text(const nmzp_val *map, const char *key, char **out);
 long long lab_get_int(const nmzp_val *map, const char *key, long long none);
 /* the number at key; NAN: there is none */
 double lab_get_number(const nmzp_val *map, const char *key);
-/* What went wrong, in words: a server's message, exactly as it wrote it. */
-void lab_error_text(const nmzp_error *e, char *out, size_t n);
 /* *e: this text, or: out of memory; they return -1 */
 int lab_refuse(nmzp_error *e, const char *text);
 int lab_no_memory(nmzp_error *e);
-/* a copy of an array; NULL when there is no memory */
-void *lab_copy_of(const void *p, size_t bytes);
-/* the same of a text; 0 = no memory for it (one that is NULL is copied well) */
-int lab_copy_text(char **out, const char *text);
 /* What went wrong, whole, into *out (what it had is freed); -1 = no memory for it. */
 int lab_error_copy(const nmzp_error *e, char **out);
 

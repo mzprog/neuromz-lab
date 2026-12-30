@@ -2,6 +2,7 @@
  * with it, and nothing of the old one is left. One scenario of those at the end, as connect_test.
  *
  *   switch_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#include "backend/text.h"
 #include "shown.h"
 
 #include "ui.h"
@@ -73,7 +74,7 @@ static int came_connecting; /* and how many times it was connecting */
 
 /* At each pass: once something of the chosen profile shows, there is nothing of another one, now and later. */
 static int here(void) {
-    const char *profile = app->status ? app->status->profile : "", *tooltip = "";
+    const char *profile = app->status ? lab_or_none(app->status->profile) : "", *tooltip = "";
     size_t i;
     if (strcmp(profile, chosen)) {
         CHECK(!has_come);
@@ -151,7 +152,7 @@ static int is_list_open(void) { return nodis_node_rect(nodis_node_first_child(ap
 static int here_as_cli(void) { return here_connected() && (app->status->local || same_uptime()); }
 
 static void check_as_cli(void) {
-    const look *l = look_of(app->status->profile);
+    const look *l = look_of(lab_or_none(app->status->profile));
     char text[100];
     snprintf(text, sizeof text, "Connected · %s", l->host);
     check_connection(theme->success_text, text);
@@ -310,7 +311,9 @@ static void at_down(void) {
     check_connection(theme->danger_text, "Not connected · localhost");
     check_account("?", "localhost", "studio");
     CHECK(nodis_node_first_child(app->home.page) == app->home.views[LAB_CONNECTION_NONE]);
-    CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(status_error(), "cannot connect"));
+    char want[100];
+    snprintf(want, sizeof want, "cannot connect to localhost:%d: ", studio.port); /* (A3: with its port) */
+    CHECK(has(app->home.problem, "|Can't reach localhost|") && strstr(status_error(), want));
     CHECK(has_tooltip(status_error()));
 }
 static void back_from_down(void) {

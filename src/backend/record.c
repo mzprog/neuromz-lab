@@ -16,7 +16,7 @@
 struct lab_record {
     SDL_AtomicInt uses;
     lab_way way;
-    char model[LAB_NAME_SIZE], version[LAB_NAME_SIZE]; /* "": none was chosen */
+    char *model, *version; /* whole (round 5d: char[LAB_NAME_SIZE] each); "": none was chosen; NULL: no memory */
     char *input;   /* these are values in JSON, */
     char *options; /* and this one more of its keys, at its depth */
     char *messages;
@@ -189,16 +189,14 @@ lab_record *lab_record_new(const lab_running *r, const char *line) {
     if (!k) return NULL;
     SDL_SetAtomicInt(&k->uses, 1);
     k->way = r->way;
-    snprintf(k->model, sizeof k->model, "%s", r->base.model);
-    label = r->base.is_local ? NULL : strchr(k->model, '@');
-    if (label) {
-        *label++ = '\0';
-        snprintf(k->version, sizeof k->version, "%s", label);
-    }
+    k->model = copy_of(lab_or_none(r->base.model));
+    label = k->model && !r->base.is_local ? strchr(k->model, '@') : NULL;
+    if (label) *label++ = '\0';
+    k->version = copy_of(label ? label : "");
     k->line = copy_of(line);
     k->input = read_input(r);
     k->options = read_options(r);
-    if (k->line && k->input && k->options) return k;
+    if (k->model && k->version && k->line && k->input && k->options) return k;
     lab_record_free(k);
     return NULL;
 }
@@ -215,6 +213,8 @@ void lab_record_free(lab_record *k) {
     free(k->options);
     free(k->messages);
     free(k->line);
+    free(k->model);
+    free(k->version);
     free(k->error);
     free(k);
 }

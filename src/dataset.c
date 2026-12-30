@@ -10,6 +10,7 @@
 #include <SDL3/SDL_filesystem.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define WIDTH 460
@@ -54,27 +55,28 @@ void lab_dataset_open(lab_app *app, const lab_stored *x) {
 
 enum { DERIVE_FILE = 0, DERIVE_NAME };
 
-static int check_derive(lab_form *f, char *why, size_t n) {
+static int check_derive(lab_form *f, char **why) {
     const lab_items *x = f->user;
     const char *path = lab_form_value(f, DERIVE_FILE), *name = lab_form_value(f, DERIVE_NAME);
     SDL_PathInfo info;
     if (*path && (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)) {
-        snprintf(why, n, "There is no such file");
+        lab_say(why, "There is no such file");
         return -1;
     }
     if (!strcmp(name, x->name)) {
-        snprintf(why, n, "The new one needs another name");
+        lab_say(why, "The new one needs another name");
         return -1;
     }
-    return !*path || !*name || lab_name_problem(name, why, n) ? -1 : 0;
+    return !*path || !*name || lab_name_problem(name, why) ? -1 : 0;
 }
 
 static void on_derived(const char *error, void *user) {
     lab_form *f = user;
     const lab_items *x = f->user;
-    char text[300];
-    snprintf(text, sizeof text, "%s is made", lab_form_value(f, DERIVE_NAME));
-    if (!error) lab_changer_end(x->changer, NULL, text);
+    char *text = NULL; /* (whole: round 5c had 300 bytes) */
+    lab_say(&text, "%s is made", lab_form_value(f, DERIVE_NAME));
+    if (!error) lab_changer_end(x->changer, NULL, text ? text : "Made");
+    free(text);
     lab_form_end(f, error);
 }
 
@@ -91,12 +93,12 @@ static void derive(lab_form *f) {
 void lab_dataset_derive(lab_items *x) {
     static const lab_form_kind kind = {"Derive a dataset", "Derive", "Deriving…", check_derive, derive, NULL};
     lab_form *f = &x->changer->app->form;
-    char text[600];
-    snprintf(text, sizeof text, "Makes a new dataset from %s. The file is a CSV with a line of names and as many rows: "
-                                "a column of it takes the place of the one of its name, or is added. %s stays as it "
-                                "is.", x->name, x->name);
+    char *text = NULL; /* (whole) */
+    lab_say(&text, "Makes a new dataset from %s. The file is a CSV with a line of names and as many rows: a column of it "
+                   "takes the place of the one of its name, or is added. %s stays as it is.", x->name, x->name);
     lab_form_begin(f, x->changer->app, &kind, x);
-    lab_form_say(f, text);
+    lab_form_say(f, lab_or_none(text));
+    free(text);
     lab_form_file(f, "File with the columns", "", 1);
     lab_form_input(f, "Name of the new dataset", "");
     lab_form_show(f);

@@ -6,7 +6,7 @@
 
 typedef struct lab_download {
     char name[LAB_NAME_SIZE];
-    const char *path;      /* kept (lab_lasting), whole */
+    const char *path;      /* whole (the backend's copy has it after itself) */
     int is_output;         /* the name is a job's: its rows, and not a model */
     int without_optimizer; /* without the state that a later training continues from */
 } lab_download;

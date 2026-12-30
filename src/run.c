@@ -17,7 +17,6 @@
 
 #define CHECK_MS 250      /* after the last change */
 #define GIVEN_ROWS 4
-#define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
 #define INPUT 0           /* the group of options that is not in a section */
 
@@ -110,20 +109,21 @@ static int has_relative(const lab_run_page *p) {
 }
 
 /* the program's command, to free */
-static char *command_line(const lab_run_page *p, char *title, size_t n) {
+static char *command_line(const lab_run_page *p, char **title) {
     lab_command c = {0};
     char *line;
     write_command(p, &c);
-    line = lab_subject_command(&p->subject, lab_way_command(p->way), &c, has_relative(p), title, n);
+    line = lab_subject_command(&p->subject, lab_way_command(p->way), &c, has_relative(p), title);
     lab_command_free(&c);
     lab_check(line ? NODIS_OK : NODIS_ERR_NOMEM);
     return line;
 }
 
 static void show_command(lab_run_page *p) {
-    char title[1200], *line = command_line(p, title, sizeof title);
+    char *title = NULL, *line = command_line(p, &title); /* (whole) */
     lab_command_box_show(&p->command, line && !p->subject.knows_model ? "" : line);
-    lab_str(p->command.title, "text", title);
+    lab_str(p->command.title, "text", lab_or_none(title));
+    free(title);
     free(line);
 }
 
@@ -183,13 +183,8 @@ static const char *part_name(const lab_run_page *p, int part) {
 
 static void say_problem(lab_run_page *p) {
     const char *where = part_name(p, p->checked.part), *error = lab_or_none(p->checked.error);
-    size_t all = strlen(error), end = all;
     char *text = NULL;
-    if (*where && all > SHORT_ERROR) { /* (the field shows it whole) */
-        end = SHORT_ERROR;
-        while (end && error[end] != ' ') end--;
-    }
-    lab_say(&text, "%s%s%.*s%s", where, *where ? ": " : "", (int)end, error, end < all ? " …" : "");
+    lab_say(&text, "%s%s%s", where, *where ? ": " : "", error); /* (whole: round 5c cut it at 200 bytes) */
     say(p, text ? text : "Out of memory", theme_of(p)->danger_text);
     free(text);
 }
@@ -324,10 +319,11 @@ static void show_defaults(const lab_model *m, void *user) {
     lab_run_page *p = user;
     size_t i;
     for (i = 0; m && i < LAB_RUN_COUNT; i++) {
-        char text[200];
+        char *text; /* (whole) */
         if (!lab_run_fits(i, p->way, p->subject.is_local, &m->traits)) continue;
-        lab_run_default(i, p->way, &m->traits, m, text, sizeof text);
-        lab_entry_set_default(&p->options[i], text);
+        text = lab_run_default(i, p->way, &m->traits, m);
+        lab_entry_set_default(&p->options[i], lab_or_none(text));
+        free(text);
     }
 }
 
@@ -434,11 +430,14 @@ static void on_way(nodis_event *ev, void *user) {
 /* ------------------------------------------------------------------ a run */
 
 /* "story@v1 · Write text" */
-static void write_title(const lab_run_page *p, char *out, size_t n) {
-    char model[LAB_NAME_SIZE];
-    const char *folder;
-    lab_subject_wants(&p->subject, model, sizeof model, &folder);
-    snprintf(out, n, "%s · %s", model, lab_way_name(p->way));
+static char *write_title(const lab_run_page *p) {
+    const char *model, *folder;
+    char *out = NULL; /* (whole: round 5d) */
+    lab_subject_wants(&p->subject, &model, &folder);
+    lab_let_go(folder);
+    lab_say(&out, "%s · %s", model, lab_way_name(p->way));
+    lab_let_go(model);
+    return out;
 }
 
 static void on_move(nodis_event *ev, void *user) {
@@ -490,14 +489,15 @@ static void on_ran(const char *error, int part, lab_result *r, void *user) {
 static void on_start(nodis_event *ev, void *user) {
     lab_run_page *p = user;
     lab_running r;
-    char title[400], *line;
+    char *title, *line;
     (void)ev;
     if (p->running || is_chat(p) || (nodis_node_state(p->start) & NODIS_STATE_DISABLED)) return;
-    line = command_line(p, title, sizeof title);
-    write_title(p, title, sizeof title);
+    line = command_line(p, NULL);
+    title = write_title(p);
     read_running(p, &r);
-    p->running = line ? lab_results_begin(&p->results, title, line, lab_record_new(&r, line)) : NULL;
+    p->running = line && title ? lab_results_begin(&p->results, title, line, lab_record_new(&r, line)) : NULL;
     free(line);
+    free(title);
     if (!p->running) {
         lab_check(NODIS_ERR_NOMEM);
         lab_running_free(&r);
@@ -532,19 +532,21 @@ static void finish_chat(lab_run_page *p, const char *error) {
     lab_result r = {0};
     lab_running of;
     lab_record *record;
-    char title[400], *line;
+    char *title, *line;
     const char *seed = lab_or_none(p->form.options[lab_run_find("--seed")].text);
     lab_outcome *o;
     if (!p->talk.is_open) return;
     lab_talkview_finish(&p->talk);
-    line = command_line(p, title, sizeof title);
-    write_title(p, title, sizeof title);
+    line = command_line(p, NULL);
+    title = write_title(p);
     read_running(p, &of);
     record = line ? lab_record_new(&of, line) : NULL;
     lab_running_free(&of);
     if (record) lab_record_hear(record, lab_text_of(&p->talk.lines.out), lab_text_of(&p->talk.messages.out));
-    o = line ? lab_results_begin(&p->results, title, line, record) : NULL;
+    if (line && title) o = lab_results_begin(&p->results, title, line, record); /* (it takes the record, or frees it) */
+    else o = NULL, lab_record_free(record);
     free(line);
+    free(title);
     take_text(&r.text, lab_text_of(&p->talk.all));
     r.seed = *seed ? strtoull(seed, NULL, 10) : 1;
     if (o) {

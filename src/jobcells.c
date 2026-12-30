@@ -1,6 +1,8 @@
 /* jobcells.c — what is said about a job, as the neuromz program's `jobs list` and `jobs wait` say it. */
 #include "jobcells.h"
 
+#include "backend/text.h"
+
 #include "backend/states.h"
 #include "format.h"
 #include "ui.h"
@@ -8,6 +10,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ------------------------------------------------------------- in a table */
@@ -171,12 +174,13 @@ static void add_duration(nodis_node *parent, const char *name, double seconds, c
 
 void lab_live_show(nodis_node *body, const lab_live *j, const nodis_theme *t) {
     nodis_node *n;
-    char text[256];
+    char text[256], *said = NULL; /* (the phase whole: round 5c had 256 bytes for it) */
+    const char *phase = lab_or_none(j->phase);
     if (j->stage)
-        snprintf(text, sizeof text, "plan of %lld stages · stage %lld/%lld%s%s", j->stages, j->stage, j->stages,
-                 j->phase[0] ? " · " : "", j->phase);
-    else snprintf(text, sizeof text, "%s", j->phase);
-    lab_paragraph(body, text, t->text_muted);
+        lab_say(&said, "plan of %lld stages · stage %lld/%lld%s%s", j->stages, j->stage, j->stages, phase[0] ? " · " : "",
+                phase);
+    lab_paragraph(body, j->stage ? said ? said : "Out of memory" : phase, t->text_muted);
+    free(said);
 
     n = lab_row(body, "line");
     lab_num(n, "gap", t->spacing[3]);

@@ -238,33 +238,35 @@ static const char *setting_of(const lab_model *m, const char *name) {
     return "";
 }
 
-void lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model *m, char *out, size_t n) {
+char *lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model *m) {
+    char *out = NULL;
     const lab_field *f = &all[i];
     const char *key = f->key, *own = !strcmp(key, "--length") || !strcmp(key, "--temperature") || !strcmp(key, "--end")
                                          ? setting_of(m, key + 2) : "";
     int is_chat = way == LAB_WAY_CHAT, names = t->writes_items;
-    snprintf(out, n, "%s", f->hint ? f->hint : "");
-    if (!strcmp(key, "--end")) snprintf(out, n, "Default: %.100s", *own ? own : "no text");
-    else if (*own) snprintf(out, n, "%.100s", own);
-    else if (!strcmp(key, "--length")) snprintf(out, n, "The model keeps none");
-    else if (!strcmp(key, "--top-k")) snprintf(out, n, is_chat ? "40" : "0: off");
-    else if (!strcmp(key, "--steps")) snprintf(out, n, "50");
-    else if (!strcmp(key, "--guidance")) snprintf(out, n, "3");
+    lab_say(&out, "%s", f->hint ? f->hint : "");
+    if (!strcmp(key, "--end")) lab_say(&out, "Default: %s", *own ? own : "no text"); /* (the model's setting whole: round */
+    else if (*own) lab_say(&out, "%s", own);                                 /* 5c cut it at 100 bytes) */
+    else if (!strcmp(key, "--length")) lab_say(&out, "The model keeps none");
+    else if (!strcmp(key, "--top-k")) lab_say(&out, "%s", is_chat ? "40" : "0: off");
+    else if (!strcmp(key, "--steps")) lab_say(&out, "50");
+    else if (!strcmp(key, "--guidance")) lab_say(&out, "3");
     else if (!strcmp(key, "--seed"))
-        snprintf(out, n, way == LAB_WAY_WRITE || way == LAB_WAY_DRAW ? "Another each time" : "1");
-    else if (!strcmp(key, "--count")) snprintf(out, n, way == LAB_WAY_WRITE && names ? "10" : "1");
-    else if (!strcmp(key, "--context") && t->context) snprintf(out, n, "%" PRId64, t->context);
-    else if (!strcmp(key, "--context")) snprintf(out, n, "All of the text");
-    else if (!strcmp(key, "--out") && (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE)) snprintf(out, n, "image.png");
-    else if (!strcmp(key, "--out")) snprintf(out, n, "None: it only shows here");
-    else if (!strcmp(key, "--sample") && lab_way_takes_sample(way)) snprintf(out, n, "None: the one above");
-    else if (!strcmp(key, "--target") && t->names_classes) snprintf(out, n, "A class; default: the row's");
-    else if (!strcmp(key, "--target")) snprintf(out, n, "Numbers; default: the row's");
+        lab_say(&out, "%s", way == LAB_WAY_WRITE || way == LAB_WAY_DRAW ? "Another each time" : "1");
+    else if (!strcmp(key, "--count")) lab_say(&out, "%s", way == LAB_WAY_WRITE && names ? "10" : "1");
+    else if (!strcmp(key, "--context") && t->context) lab_say(&out, "%" PRId64, t->context);
+    else if (!strcmp(key, "--context")) lab_say(&out, "All of the text");
+    else if (!strcmp(key, "--out") && (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE)) lab_say(&out, "image.png");
+    else if (!strcmp(key, "--out")) lab_say(&out, "None: it only shows here");
+    else if (!strcmp(key, "--sample") && lab_way_takes_sample(way)) lab_say(&out, "None: the one above");
+    else if (!strcmp(key, "--target") && t->names_classes) lab_say(&out, "A class; default: the row's");
+    else if (!strcmp(key, "--target")) lab_say(&out, "Numbers; default: the row's");
     else if (!strcmp(key, "--chars"))
-        snprintf(out, n, way == LAB_WAY_COMPARE ? "65" : way == LAB_WAY_GATES ? "20000" : "4000");
-    else if (!strcmp(key, "--head")) snprintf(out, n, way == LAB_WAY_ATTENTION ? "The first one" : "The strongest");
-    else if (!strcmp(key, "--unit")) snprintf(out, n, "The strongest");
-    else if (!strcmp(key, "--pos")) snprintf(out, n, "The last one");
+        lab_say(&out, "%s", way == LAB_WAY_COMPARE ? "65" : way == LAB_WAY_GATES ? "20000" : "4000");
+    else if (!strcmp(key, "--head")) lab_say(&out, "%s", way == LAB_WAY_ATTENTION ? "The first one" : "The strongest");
+    else if (!strcmp(key, "--unit")) lab_say(&out, "The strongest");
+    else if (!strcmp(key, "--pos")) lab_say(&out, "The last one");
+    return out;
 }
 
 /* ----------------------------------------------------------- the command */

@@ -9,14 +9,13 @@
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_error.h>
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define LEAST_PASSWORD 8
-#define MOST_PASSWORD 511 /* bytes, as the neuromz program */
-#define MOST_HOURS 876000 /* a hundred years, as the server */
 #define SECRET_WIDTH 520
 #define SECRET_HEIGHT 38
 
@@ -33,14 +32,13 @@ static void add_passwords(lab_form *f) {
 }
 
 /* the fields at `first` and after it; it is a mistake only once something is typed in both */
-static int check_passwords(const lab_form *f, size_t first, char *why, size_t n) {
+static int check_passwords(const lab_form *f, size_t first, char **why) {
     const char *password = lab_form_value(f, first), *again = lab_form_value(f, first + 1);
     if (*password && strlen(password) < LEAST_PASSWORD)
-        return snprintf(why, n, "The password needs at least %d characters", LEAST_PASSWORD), -1;
-    if (strlen(password) > MOST_PASSWORD)
-        return snprintf(why, n, "The password is too long: at most %d bytes", MOST_PASSWORD), -1;
+        return lab_say(why, "The password needs at least %d characters", LEAST_PASSWORD), -1;
+    /* (any length, as the program and the server take it: round 5c refused one past 511 bytes) */
     if (*password && *again && strncmp(password, again, strlen(again)))
-        return snprintf(why, n, "The two passwords are not the same"), -1;
+        return lab_say(why, "The two passwords are not the same"), -1;
     return !*password || strcmp(password, again) ? -1 : 0;
 }
 
@@ -48,13 +46,13 @@ static int check_passwords(const lab_form *f, size_t first, char *why, size_t n)
 
 enum { USER_NAME = 0, USER_PASSWORD, USER_AGAIN, USER_ADMIN, USER_TOKENS_ONLY };
 
-static int check_user(lab_form *f, char *why, size_t n) {
+static int check_user(lab_form *f, char **why) {
     int has_none = lab_form_is_checked(f, USER_TOKENS_ONLY), wrong;
     const char *name = lab_form_value(f, USER_NAME);
     lab_enable(f->fields[USER_PASSWORD], !has_none);
     lab_enable(f->fields[USER_AGAIN], !has_none);
-    if (*name && lab_name_problem(name, why, n)) return -1;
-    wrong = !has_none && check_passwords(f, USER_PASSWORD, why, n);
+    if (*name && lab_name_problem(name, why)) return -1;
+    wrong = !has_none && check_passwords(f, USER_PASSWORD, why);
     return wrong || !*name ? -1 : 0;
 }
 
@@ -96,7 +94,7 @@ void lab_new_user_open(lab_server_forms *x, lab_changer *changer) {
 
 enum { NEW_PASSWORD = 0, NEW_AGAIN, NEW_SAVED };
 
-static int check_password(lab_form *f, char *why, size_t n) { return check_passwords(f, NEW_PASSWORD, why, n); }
+static int check_password(lab_form *f, char **why) { return check_passwords(f, NEW_PASSWORD, why); }
 
 /* The server has the new one, whatever became of the file. */
 static void on_saved(const char *error, void *user) {
@@ -129,14 +127,14 @@ static void change_password(lab_form *f) {
 void lab_new_password_open(lab_server_forms *x, lab_changer *changer, const char *user) {
     static const lab_form_kind kind = {"New password", "Change", "Changing…", check_password, change_password, NULL};
     lab_form *f = &changer->app->form;
-    char text[500];
+    char *text = NULL; /* (whole: a user's name and a host did not fit in round 5c's 500 bytes) */
     x->changer = changer;
     snprintf(x->user, sizeof x->user, "%s", user);
     x->is_own = !strcmp(user, status_of(x)->user) && !strcmp(status_of(x)->signed_in, "password");
     lab_form_begin(f, changer->app, &kind, x);
-    snprintf(text, sizeof text, "The password that %s signs in with on %s. The tokens stay as they are.", user,
-             status_of(x)->host);
-    lab_form_say(f, text);
+    lab_say(&text, "The password that %s signs in with on %s. The tokens stay as they are.", user, status_of(x)->host);
+    lab_form_say(f, text ? text : "");
+    free(text);
     add_passwords(f);
     if (x->is_own) {
         lab_form_checkbox(f, "Save password");
@@ -149,22 +147,25 @@ void lab_new_password_open(lab_server_forms *x, lab_changer *changer, const char
 
 enum { TOKEN_NAME = 0, TOKEN_SCOPE, TOKEN_HOURS, TOKEN_USER };
 
-/* 0: it never expires; -1: it is no number that the server takes */
+/* 0: it never expires; -1: it is no whole number from 1 on (any number of them: the server says what it takes; round
+ * 5c took at most 876000, which a server before NeuroMZ 2.3 still says) */
 static int64_t read_hours(const char *text) {
     char *end;
-    long long hours = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
+    long long hours;
     if (!*text) return 0;
-    return *end || hours < 1 || hours > MOST_HOURS ? -1 : (int64_t)hours;
+    errno = 0;
+    hours = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
+    return *end || hours < 1 || errno == ERANGE ? -1 : (int64_t)hours;
 }
 
-static int check_token(lab_form *f, char *why, size_t n) {
+static int check_token(lab_form *f, char **why) {
     const lab_server_forms *x = f->user;
     const char *name = lab_form_value(f, TOKEN_NAME), *user;
-    if (*name && lab_name_problem(name, why, n)) return -1;
+    if (*name && lab_name_problem(name, why)) return -1;
     if (read_hours(lab_form_value(f, TOKEN_HOURS)) < 0)
-        return snprintf(why, n, "It expires after 1 to 876,000 hours, or never"), -1;
+        return lab_say(why, "It expires after a whole number of hours, 1 or more, or never"), -1;
     user = status_of(x)->is_admin ? lab_form_value(f, TOKEN_USER) : "";
-    return !*name || (*user && lab_name_problem(user, why, n)) ? -1 : 0;
+    return !*name || (*user && lab_name_problem(user, why)) ? -1 : 0;
 }
 
 static void close_secret(lab_server_forms *x) {

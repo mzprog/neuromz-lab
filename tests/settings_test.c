@@ -2,6 +2,7 @@
  * those at the end, as connect_test.
  *
  *   settings_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#include "backend/text.h"
 #include "shown.h"
 
 #include <SDL3/SDL_keycode.h>
@@ -146,13 +147,13 @@ static void at_token(void) {
     CHECK(says(form()->token.input, "value", TOKEN));
     choose("local");
 }
-static int is_local(void) { return !strcmp(form()->was.name, "local"); }
+static int is_local(void) { return !strcmp(lab_or_none(form()->was.name), "local"); }
 static void at_local(void) {
     CHECK(says(form()->mode, "value", "local") && !in_window(form()->server) && !in_window(form()->sign_in));
-    CHECK(file_is_as_before() && connected() && !strcmp(app->status->profile, "gpu"));
+    CHECK(file_is_as_before() && connected() && !strcmp(lab_or_none(app->status->profile), "gpu"));
     choose("gpu");
 }
-static int is_gpu(void) { return !strcmp(form()->was.name, "gpu") && in_window(form()->server); }
+static int is_gpu(void) { return !strcmp(lab_or_none(form()->was.name), "gpu") && in_window(form()->server); }
 
 /* Meanwhile somebody else changes the file: that stays. Then the same server by its other name. */
 static void change_host(void) {
@@ -175,7 +176,7 @@ static void at_reconnected(void) {
     retype(form()->name, "main");
     click(form()->save);
 }
-static int is_renamed(void) { return connected() && !strcmp(app->status->profile, "main"); }
+static int is_renamed(void) { return connected() && !strcmp(lab_or_none(app->status->profile), "main"); }
 static char kept_port[16]; /* (the profile's, while another is refused) */
 static void at_renamed(void) {
     const char *port = "";
@@ -198,24 +199,21 @@ static void at_refused(void) {
     lab_app_show(app, LAB_PAGE_JOBS);
     from_menu(0);
 }
-/* A profile's name has at most 63 bytes, as the command layer holds it: a longer one is refused, not cut. */
-#define NAME_63 "a-profile-name-of-sixty-three-bytes-which-the-layer-still-holds"
+/* A profile's name of any length is saved whole (round 5c: at most 63 bytes, as the command layer held it; a longer
+ * one was refused). This one has 320. */
+#define NAME_64 "a-profile-name-of-sixty-four-bytes-which-the-layer-once-cut-off."
+#define NAME_LONG NAME_64 NAME_64 NAME_64 NAME_64 NAME_64
 static void at_kept(void) {
-    CHECK(says(form()->port, "value", "0") && strlen(NAME_63) == 63);
+    CHECK(says(form()->port, "value", "0") && strlen(NAME_64) == 64 && strlen(NAME_LONG) == 320);
     retype(form()->port, kept_port);
-    retype(form()->name, NAME_63 "x");
+    retype(form()->name, NAME_LONG);
     click(form()->save);
 }
-static int is_too_long(void) { return shows_outcome("the name is longer than 63 characters"); }
-static void at_too_long(void) {
-    CHECK(file_is_as_before() && is_renamed());
-    retype(form()->name, NAME_63);
-    click(form()->save);
-}
-static int is_renamed_63(void) { return connected() && !strcmp(app->status->profile, NAME_63); }
-static void at_renamed_63(void) {
-    CHECK(file_has("default = " NAME_63 "\n[" NAME_63 "]\nhost = localhost\n"));
-    CHECK(has(form()->list, "|" NAME_63 "|localhost · current"));
+static int is_renamed_long(void) { return connected() && !strcmp(lab_or_none(app->status->profile), NAME_LONG); }
+static void at_renamed_long(void) {
+    CHECK(file_has("default = " NAME_LONG "\n[" NAME_LONG "]\nhost = localhost\n"));
+    CHECK(has(form()->list, "|" NAME_LONG "|localhost · current"));
+    CHECK(!strcmp(lab_or_none(form()->was.name), NAME_LONG));
     close_window();
 }
 
@@ -225,7 +223,7 @@ static void add_profile(void) {
     keep_file();
     from_menu(1);
 }
-static int is_new(void) { return is_open() && !form()->was.name[0]; }
+static int is_new(void) { return is_open() && !lab_or_none(form()->was.name)[0]; }
 static void type_new(void) {
     static char port[16]; /* (typed after this returns) */
     snprintf(port, sizeof port, "%d", studio.port);
@@ -247,7 +245,7 @@ static int is_unauthorized(void) { return shows_outcome("the token is not valid"
 static void at_unauthorized(void) {
     retype(form()->port, "1"); /* the one with the host counts */
     retype_address();
-    CHECK(connected() && !strcmp(app->status->profile, "gpu") && file_is_as_before());
+    CHECK(connected() && !strcmp(lab_or_none(app->status->profile), "gpu") && file_is_as_before());
     CHECK(!(nodis_node_state(form()->test) & NODIS_STATE_DISABLED));
     retype(form()->token.input, studio.token);
     click(form()->test);
@@ -259,12 +257,12 @@ static void at_works(void) {
 }
 static int is_listed(void) { return app->status->profile_count == 3; }
 static void at_listed(void) {
-    CHECK(connected() && !strcmp(app->status->profile, "gpu")); /* it goes on with this one */
+    CHECK(connected() && !strcmp(lab_or_none(app->status->profile), "gpu")); /* it goes on with this one */
     CHECK(shows_outcome("Saved") && has(app->topbar.profiles, "|studio|" HOST " · server"));
     CHECK(file_has(kept) && file_has("\n[studio]\nhost = " HOST "\nport = "));
     lab_app_switch(app, "studio");
 }
-static int is_studio(void) { return connected() && !strcmp(app->status->profile, "studio"); }
+static int is_studio(void) { return connected() && !strcmp(lab_or_none(app->status->profile), "studio"); }
 /* (the list is built anew for it) */
 static int is_studio_shown(void) { return is_studio() && nodis_node_rect(nodis_node_first_child(form()->list)).w > 0; }
 static void at_studio(void) {
@@ -337,7 +335,7 @@ static void rename_it(void) {
     retype(form()->name, "my gpu");
     click(form()->save);
 }
-static int is_my_gpu(void) { return is_boss() && !strcmp(app->status->profile, "my gpu"); }
+static int is_my_gpu(void) { return is_boss() && !strcmp(lab_or_none(app->status->profile), "my gpu"); }
 static void at_my_gpu(void) {
     CHECK(file_has("default = my gpu\n[my gpu]\n") && !file_has_password());
     retype(form()->host, "localhost"); /* this one is: it is asked for */
@@ -478,7 +476,7 @@ static void go_back(void) {
     click(app->form.cancel);
 }
 static void at_gone_back(void) {
-    CHECK(!strcmp(app->status->profile, "gpu") && says(form()->host, "value", "elsewhere") && file_is_as_before());
+    CHECK(!strcmp(lab_or_none(app->status->profile), "gpu") && says(form()->host, "value", "elsewhere") && file_is_as_before());
     lab_app_switch(app, "local");
 }
 static void discard_then_switch(void) { click(app->form.other); }
@@ -486,7 +484,7 @@ static void at_discarded_then_switched(void) {
     CHECK(is_switch_left() && file_is_as_before() && !lab_settings_is_changed(form()));
     lab_app_switch(app, "gpu"); /* (nothing is changed: no question) */
 }
-static int is_back_on_gpu(void) { return !app->form.dialog && connected() && !strcmp(app->status->profile, "gpu"); }
+static int is_back_on_gpu(void) { return !app->form.dialog && connected() && !strcmp(lab_or_none(app->status->profile), "gpu"); }
 static void edit_to_save(void) {
     if (!is_gpu()) choose("gpu");
     retype(form()->host, "localhost"); /* (the same server: what is saved still works) */
@@ -519,7 +517,7 @@ static void at_local_stays(void) {
     CHECK(nodis_node_state(form()->remove) & NODIS_STATE_DISABLED);
     choose("studio");
 }
-static int is_studio_form(void) { return !strcmp(form()->was.name, "studio"); }
+static int is_studio_form(void) { return !strcmp(lab_or_none(form()->was.name), "studio"); }
 static void click_delete(void) { click(form()->remove); }
 static void delete_after_all(void) {
     CHECK(file_is_as_before() && is_studio_form() && state_is("studio = chess\ngpu = music\n"));
@@ -528,7 +526,7 @@ static void delete_after_all(void) {
 /* another one than the one in use */
 static int is_deleted(void) { return shows_outcome("studio is deleted") && app->status->profile_count == 2; }
 static void at_deleted(void) {
-    CHECK(connected() && !strcmp(app->status->profile, "gpu") && !strcmp(form()->was.name, "gpu"));
+    CHECK(connected() && !strcmp(lab_or_none(app->status->profile), "gpu") && !strcmp(lab_or_none(form()->was.name), "gpu"));
     CHECK(!has(form()->list, "|studio|") && !has(app->topbar.profiles, "|studio|"));
     CHECK(file_has("\n\n# the office\n\n[local]\nmode = local\n") && !file_has_password());
     CHECK(file_has("# mine\ndefault = gpu\n\n[gpu]\n") && state_is("gpu = music\n"));
@@ -537,7 +535,7 @@ static void at_deleted(void) {
 /* the default one, in use: then the program uses this computer */
 static void at_default_deleted(void) {
     const char *const args[] = {cli_program, "show", "device", NULL};
-    CHECK(shows_outcome("gpu is deleted") && !strcmp(form()->was.name, "local") && state_is(""));
+    CHECK(shows_outcome("gpu is deleted") && !strcmp(lab_or_none(form()->was.name), "local") && state_is(""));
     CHECK(has(form()->list, "|local|this computer · current") && !has(form()->list, "|gpu|"));
     cli_run(args);
     CHECK(cli_says("Device: cpu, ready"));
@@ -557,7 +555,7 @@ static void at_missing(void) {
     char *said = run_program(args, NULL, &code);
     CHECK(code == 2 && said && strstr(said, "error: --profile studio: no [studio] in "));
     SDL_free(said);
-    CHECK(!strcmp(form()->was.name, "gpu") && !has(form()->list, "current") && file_has("default = gpu"));
+    CHECK(!strcmp(lab_or_none(form()->was.name), "gpu") && !has(form()->list, "current") && file_has("default = gpu"));
     lab_app_switch(app, "gpu");
 }
 
@@ -578,7 +576,7 @@ static void at_wrong_password(void) {
 }
 static int is_in_password(void) { return is_open() && has_focus(form()->password.input); }
 static void correct_password(void) {
-    CHECK(!strcmp(form()->was.name, "gpu") && says(form()->password.input, "value", "old-one"));
+    CHECK(!strcmp(lab_or_none(form()->was.name), "gpu") && says(form()->password.input, "value", "old-one"));
     CHECK(is_secret(&form()->password));
     retype(form()->password.input, PASSWORD);
     press(SDLK_RETURN);
@@ -635,7 +633,7 @@ static void after_first(void) {
     lab_app_switch(app, "local");
 }
 /* another profile and back: what is known shows, with the time it is from */
-static int is_gpu_again(void) { return is_wrong_now() && !strcmp(app->status->profile, "gpu"); }
+static int is_gpu_again(void) { return is_wrong_now() && !strcmp(lab_or_none(app->status->profile), "gpu"); }
 static void at_gpu_again(void) {
     check_wrong(1);
     CHECK(app->status->last_checked == refused_at);
@@ -657,7 +655,7 @@ static void rename_gpu(void) {
     press(SDLK_RETURN);
 }
 static int is_refused_now(void) { return not_connected() && app->status->failure == LAB_FAILURE_SAVED_PASSWORD; }
-static int is_big(void) { return is_refused_now() && !strcmp(app->status->profile, "big"); }
+static int is_big(void) { return is_refused_now() && !strcmp(lab_or_none(app->status->profile), "big"); }
 static void at_big(void) {
     check_wrong(2);
     retype(form()->password.input, PASSWORD);
@@ -767,7 +765,7 @@ static void after_token_retry(void) {
     check_token(2);
     open_settings();
 }
-static int is_big_token(void) { return is_token_refused() && !strcmp(app->status->profile, "big"); }
+static int is_big_token(void) { return is_token_refused() && !strcmp(lab_or_none(app->status->profile), "big"); }
 static void save_other_token(void) {
     check_token(2);
     retype(form()->token.input, "other");
@@ -865,7 +863,7 @@ static void at_still_wrong(void) {
 static void at_repaired(void) {
     CHECK(file_has("\n[gpu]\nhost = " HOST "\nport = "));
     CHECK(file_has("\ntoken = " TOKEN "\n[other]\nhost = far.example\n"));
-    CHECK(in_window(form()->form) && !in_window(form()->repair) && !strcmp(form()->was.name, "gpu"));
+    CHECK(in_window(form()->form) && !in_window(form()->repair) && !strcmp(lab_or_none(form()->was.name), "gpu"));
     CHECK(shows_outcome("Saved") && says(form()->token.input, "value", TOKEN));
     choose("other");
 }
@@ -883,10 +881,10 @@ static void at_port(void) {
     choose("gpu");
 }
 static void at_other_line(void) {
-    CHECK(shows_line("port = 7") && !strcmp(form()->was.name, "other"));
+    CHECK(shows_line("port = 7") && !strcmp(lab_or_none(form()->was.name), "other"));
     click(form()->save_line);
 }
-static int is_other(void) { return in_window(form()->form) && !strcmp(form()->was.name, "other"); }
+static int is_other(void) { return in_window(form()->form) && !strcmp(lab_or_none(form()->was.name), "other"); }
 static void at_other(void) {
     CHECK(says(form()->port, "value", "7") && shows_outcome("Saved"));
     close_window();
@@ -929,7 +927,7 @@ static void leave_while_saving(void) {
 }
 static int is_collapsed(void) { return app->sidemenu.collapsed; }
 static void at_collapsed(void) {
-    CHECK(form()->is_saving && file_is_as_before() && !strcmp(form()->was.name, "gpu"));
+    CHECK(form()->is_saving && file_is_as_before() && !strcmp(lab_or_none(form()->was.name), "gpu"));
 }
 /* (the list is built anew for it) */
 static int is_local_shown(void) {
@@ -946,7 +944,7 @@ static void rename_slowly(void) {
     click(form()->save);
 }
 static void type_while_saving(void) { retype(form()->port, "7"); }
-static int is_saved(void) { return !form()->is_saving && !strcmp(form()->was.name, "main"); }
+static int is_saved(void) { return !form()->is_saving && !strcmp(lab_or_none(form()->was.name), "main"); }
 static int is_saved_shown(void) {
     return is_saved() && nodis_node_rect(nodis_node_first_child(form()->list)).w > 0;
 }
@@ -956,7 +954,7 @@ static void at_typed(void) {
     choose("local"); /* what was typed meanwhile is not saved: it asks */
 }
 static void choose_main(void) { choose("main"); }
-static int is_main(void) { return !strcmp(form()->was.name, "main"); }
+static int is_main(void) { return !strcmp(lab_or_none(form()->was.name), "main"); }
 static int is_deleting(void) { return form()->is_saving && shows_outcome("Deleting…"); }
 static void at_deleting(void) {
     CHECK(file_has("[main]"));
@@ -964,7 +962,7 @@ static void at_deleting(void) {
 }
 static int is_main_gone(void) { return shows_outcome("main is deleted"); }
 static void at_main_gone(void) {
-    CHECK(longest_pass_ms() < DISK_MS / 2.0 && !strcmp(form()->was.name, "local") && state_is("other = x\n"));
+    CHECK(longest_pass_ms() < DISK_MS / 2.0 && !strcmp(lab_or_none(form()->was.name), "local") && state_is("other = x\n"));
     close_window();
 }
 
@@ -993,7 +991,7 @@ static const scenario scenarios[] = {
     {"edit", with_state, LONG_MS, LONG_MS,
      {{connected, open_settings}, {is_open, at_current}, {token_shows, at_token}, {is_local, at_local},
       {is_gpu, change_host}, {is_reconnected, at_reconnected}, {is_renamed, at_renamed}, {is_refused, at_refused},
-      {is_open, at_kept}, {is_too_long, at_too_long}, {is_renamed_63, at_renamed_63}}},
+      {is_open, at_kept}, {is_renamed_long, at_renamed_long}}},
     {"add", with_two, LONG_MS, LONG_MS,
      {{connected, add_profile}, {is_new, type_new}, {is_unauthorized, at_unauthorized}, {works, at_works},
       {is_listed, at_listed}, {is_studio_shown, at_studio}, {is_local, test_local}, {local_works, close_window}}},

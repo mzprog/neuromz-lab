@@ -37,10 +37,11 @@ static void on_done(const char *error, const lab_chored *out, void *user) {
     lab_form *f = user;
     lab_fileform *x = f->user;
     const char *text = out->text ? out->text : "Done";
-    char all[2400];
+    char *all = NULL; /* (the server's words and the program's, whole: round 5c had 2400 bytes) */
     if (error) {
-        snprintf(all, sizeof all, "%s%s%s", error, out->text ? "\n" : "", out->text ? out->text : "");
-        lab_form_end(f, all);
+        lab_say(&all, "%s%s%s", error, out->text ? "\n" : "", out->text ? out->text : "");
+        lab_form_end(f, all ? all : error);
+        free(all);
         return;
     }
     lab_form_end(f, NULL);
@@ -60,11 +61,11 @@ static void start(lab_form *f, lab_chore *c) {
 static void stop(lab_form *f) { lab_backend_stop_chore(f->app->backend); }
 
 /* the file of the first field is there */
-static int check_file(const lab_form *f, int may_be_folder, char *why, size_t n) {
+static int check_file(const lab_form *f, int may_be_folder, char **why) {
     const char *path = lab_form_value(f, 0);
     if (!*path) return -1;
     if (may_be_folder ? is_there(path) : is_file(path)) return 0;
-    snprintf(why, n, "There is no such file");
+    lab_say(why, "There is no such file");
     return -1;
 }
 
@@ -75,7 +76,7 @@ enum { DATA_FORMAT = 0, DATA_IMAGES };
 /* one that names a file, and no pattern or list */
 static int is_plain(const char *text) { return *text && *text != '@' && !strpbrk(text, "*?["); }
 
-static int check_datasets(lab_form *f, char *why, size_t n) {
+static int check_datasets(lab_form *f, char **why) {
     lab_command all = {0};
     size_t i;
     int wrong = 0, first = -1;
@@ -87,7 +88,7 @@ static int check_datasets(lab_form *f, char *why, size_t n) {
     lab_sourcelist_say(&f->sources, first, first < 0 ? "" : "There is no such file");
     wrong = wrong || first >= 0 || !all.count;
     lab_command_free(&all);
-    (void)why, (void)n;
+    (void)why;
     return wrong ? -1 : 0;
 }
 
@@ -114,12 +115,12 @@ static void fill_datasets(lab_form *f) {
 
 enum { MODEL_FILE = 0, MODEL_REPLACE };
 
-static int check_model(lab_form *f, char *why, size_t n) {
+static int check_model(lab_form *f, char **why) {
     char name[LAB_NAME_SIZE];
-    if (check_file(f, 0, why, n)) return -1;
+    if (check_file(f, 0, why)) return -1;
     lab_chore_model_name(lab_form_value(f, MODEL_FILE), 0, name, sizeof name);
-    if (*name) snprintf(f->hint, sizeof f->hint, "It becomes the model %s", name);
-    else snprintf(f->hint, sizeof f->hint, "Its name is none for a model: it gets one, as model-1a2b3c");
+    if (*name) lab_say(&f->hint, "It becomes the model %s", name);
+    else lab_say(&f->hint, "Its name is none for a model: it gets one, as model-1a2b3c");
     return 0;
 }
 
@@ -141,13 +142,13 @@ static void fill_model(lab_form *f) {
 
 enum { IMPORT_FROM = 0, IMPORT_NAME, IMPORT_REPLACE };
 
-static int check_import(lab_form *f, char *why, size_t n) {
+static int check_import(lab_form *f, char **why) {
     const char *name = lab_form_value(f, IMPORT_NAME);
     char own[LAB_NAME_SIZE];
-    if (*name && lab_name_problem(name, why, n)) return -1;
-    if (check_file(f, 1, why, n)) return -1;
+    if (*name && lab_name_problem(name, why)) return -1;
+    if (check_file(f, 1, why)) return -1;
     lab_chore_model_name(lab_form_value(f, IMPORT_FROM), 1, own, sizeof own);
-    if (!*name && *own) snprintf(f->hint, sizeof f->hint, "It becomes the model %s", own);
+    if (!*name && *own) lab_say(&f->hint, "It becomes the model %s", own);
     return 0;
 }
 
@@ -191,26 +192,26 @@ static char *target_of(const lab_form *f, const char *ending) {
     return out;
 }
 
-static int check_target(lab_form *f, const char *ending, size_t replace, char *why, size_t n) {
+static int check_target(lab_form *f, const char *ending, size_t replace, char **why) {
     char *path = target_of(f, ending);
     SDL_PathInfo info;
     if (!path) {
-        snprintf(why, n, "Out of memory");
+        lab_say(why, "Out of memory");
         return -1;
     }
     if (SDL_GetPathInfo(path, &info)) {
-        if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "%s is a folder", path);
-        else if (!lab_form_is_checked(f, replace)) snprintf(why, n, "%s is there already", path);
+        if (info.type != SDL_PATHTYPE_FILE) lab_say(why, "%s is a folder", path);
+        else if (!lab_form_is_checked(f, replace)) lab_say(why, "%s is there already", path);
     }
-    if (!*why) snprintf(f->hint, sizeof f->hint, "It is written to %s", path);
+    if (!lab_or_none(*why)[0]) lab_say(&f->hint, "It is written to %s", path);
     free(path);
-    return *why ? -1 : 0;
+    return lab_or_none(*why)[0] ? -1 : 0;
 }
 
 enum { HERE_FROM = 0, HERE_TO, HERE_REPLACE };
 
-static int check_import_here(lab_form *f, char *why, size_t n) {
-    return check_file(f, 1, why, n) || check_target(f, ".nmz", HERE_REPLACE, why, n) ? -1 : 0;
+static int check_import_here(lab_form *f, char **why) {
+    return check_file(f, 1, why) || check_target(f, ".nmz", HERE_REPLACE, why) ? -1 : 0;
 }
 
 static void import_here(lab_form *f) {
@@ -238,13 +239,13 @@ enum { PACK_FROM = 0, PACK_TO, PACK_HEADER, PACK_DELIMITER, PACK_WIDE, PACK_REPL
 #define HEADER_YES "First line: the names of the columns"
 #define HEADER_NO "First line: a row"
 
-static int check_pack(lab_form *f, char *why, size_t n) {
+static int check_pack(lab_form *f, char **why) {
     const char *delimiter = lab_form_value(f, PACK_DELIMITER);
     if (strlen(delimiter) > 1 && strcmp(delimiter, "\\t")) {
-        snprintf(why, n, "The delimiter is one character, or \\t");
+        lab_say(why, "The delimiter is one character, or \\t");
         return -1;
     }
-    return check_file(f, 0, why, n) || check_target(f, ".nmzd", PACK_REPLACE, why, n) ? -1 : 0;
+    return check_file(f, 0, why) || check_target(f, ".nmzd", PACK_REPLACE, why) ? -1 : 0;
 }
 
 static void pack(lab_form *f) {

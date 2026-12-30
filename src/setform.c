@@ -70,17 +70,17 @@ static const lab_set_choice *chosen(const lab_setform *f, const lab_form *form) 
 }
 
 /* Another one is chosen: its value shows. (Inherited, what is typed is not sent.) */
-static int check(lab_form *form, char *why, size_t n) {
+static int check(lab_form *form, char **why) {
     lab_setform *f = form->user;
     const lab_set_choice *x = chosen(f, form);
     int inherits = lab_form_is_checked(form, FIELD_INHERIT);
-    (void)why, (void)n;
+    (void)why;
     if (!x) return -1;
     if (strcmp(f->chosen, x->key)) {
         snprintf(f->chosen, sizeof f->chosen, "%s", x->key);
         lab_str(form->fields[FIELD_VALUE], "value", x->value);
     }
-    snprintf(form->hint, sizeof form->hint, "%s", x->hint);
+    lab_say(&form->hint, "%s", x->hint);
     return inherits || *lab_form_value(form, FIELD_VALUE) ? 0 : -1; /* (an empty value is no mistake yet) */
 }
 

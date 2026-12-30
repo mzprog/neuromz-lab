@@ -454,6 +454,19 @@ static int has_number(const char *text, int number) {
     return 0;
 }
 
+/* The number is there only as the port of an address, HOST:PORT: so a server is named as the neuromz program names it,
+ * and Lab shows it as it does (round 5d: "Imported ... on server HOST:PORT", "cannot connect to HOST:PORT"). */
+static int is_only_address(const char *text, int port) {
+    char digits[16];
+    const char *at;
+    snprintf(digits, sizeof digits, "%d", port);
+    for (at = text; (at = strstr(at, digits)) != NULL; at++) {
+        if (at != text && (at[-1] == '.' || SDL_isdigit((unsigned char)at[-1]))) continue; /* (not this number) */
+        if (at == text || at[-1] != ':' || SDL_isdigit((unsigned char)at[strlen(digits)])) return 0;
+    }
+    return 1;
+}
+
 static int is_inside(const nodis_node *n, const nodis_node *outer) {
     while (n && n != outer) n = nodis_node_parent((nodis_node *)n);
     return n != NULL;
@@ -480,12 +493,14 @@ static int is_protocol_words(const char *text, int port) {
     char cannot[64], takes[64]; /* (a size past 2^31 - 1, PROTOCOL.md §4.5; more than 1.2 took, §2) */
     snprintf(cannot, sizeof cannot, "which the server at 127.0.0.1:%d (", port);
     snprintf(takes, sizeof takes, "more than the server at 127.0.0.1:%d (", port);
-    return (strstr(text, cannot) && strstr(text, "cannot read: it needs a newer NeuroMZ server (2.3 or later)")) ||
-           (strstr(text, takes) && strstr(text, "): it needs a newer NeuroMZ server (2.3 or later)"));
+    return (strstr(text, cannot) &&
+            strstr(text, "cannot read: the server does not have the capability wide-sizes")) ||
+           (strstr(text, takes) && strstr(text, "): the server does not have the capability no-fixed-limits"));
 }
 
 /* A text of n or of what is in it has the number of a server's port, but for the fields where the user sets it, or
- * the protocol's words that name it, or the path of the client configuration, or what only its reader calls things. */
+ * the protocol's words that name it, or an address HOST:PORT, or the path of the client configuration, or what only
+ * its reader calls things. */
 static int shows_internals(const nodis_node *n) {
     static const char *const keys[] = {"text", "title", "tooltip", "value", "placeholder"};
     size_t i;
@@ -494,8 +509,9 @@ static int shows_internals(const nodis_node *n) {
     for (i = 0; i < COUNT(keys); i++) {
         const char *text;
         if (nodis_node_get_string(n, keys[i], &text) != NODIS_OK) continue;
-        if ((has_number(text, gpu.port) && !is_protocol_words(text, gpu.port)) || has_number(text, studio.port) ||
-            has_number(text, silent_port) ||
+        if ((has_number(text, gpu.port) && !is_protocol_words(text, gpu.port) && !is_only_address(text, gpu.port)) ||
+            (has_number(text, studio.port) && !is_only_address(text, studio.port)) ||
+            (has_number(text, silent_port) && !is_only_address(text, silent_port)) ||
             (strstr(text, dir) && !is_about_file(n)) || strstr(text, "client.conf:") || strstr(text, "KEY")) {
             fprintf(stderr, "  this shows: \"%s\"\n", text);
             return 1;

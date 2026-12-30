@@ -171,10 +171,10 @@ static void on_form_done(void *user, const char *text) {
 static void open_form(lab_model_view *v, lab_model_action a) {
     lab_model_target *x = &v->target;
     x->app = v->app;
-    snprintf(x->name, sizeof x->name, "%s", v->name);
+    lab_held_set(&x->name, v->name);
     x->may_change = may_change(v);
     x->is_file = is_file(v);
-    snprintf(x->project, sizeof x->project, "%s", x->is_file ? v->app->models.folder : "");
+    lab_held_set(&x->project, x->is_file ? lab_or_none(v->app->models.folder) : "");
     x->goes_when_loaded = known(v)->about.goes_when_loaded;
     x->done = on_form_done;
     x->user = v;
@@ -184,7 +184,8 @@ static void open_form(lab_model_view *v, lab_model_action a) {
 /* Go to the page that runs or trains it. */
 static void use(const lab_model_view *v, lab_model_action a) {
     char *path = NULL; /* (whole: a path has any length) */
-    if (is_file(v) ? lab_say(&path, "%s/%s.nmz", v->app->models.folder, v->name) : lab_say(&path, "%s", v->name))
+    if (is_file(v) ? lab_say(&path, "%s/%s.nmz", lab_or_none(v->app->models.folder), v->name)
+                   : lab_say(&path, "%s", v->name))
         return;
     if (a == LAB_MODEL_RUN) lab_app_open_run(v->app, path);
     else lab_app_open_train(v->app, path);
@@ -255,8 +256,8 @@ static const char *hint_of(const char *name) {
     return "A number";
 }
 
-static int check_nothing(lab_form *f, char *why, size_t n) { /* (the server says what is wrong with a value) */
-    (void)f, (void)why, (void)n;
+static int check_nothing(lab_form *f, char **why) { /* (the server says what is wrong with a value) */
+    (void)f, (void)why;
     return 0;
 }
 
@@ -275,7 +276,7 @@ static void set(lab_form *f) {
     c.name = v->edited;
     c.other = v->setting;
     c.value = lab_form_value(f, 0);
-    if (is_file(v)) c.project = v->app->models.folder;
+    if (is_file(v)) c.project = lab_or_none(v->app->models.folder);
     lab_backend_change(f->app->backend, &c, on_set, f);
 }
 
@@ -549,6 +550,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
 void lab_model_view_free(lab_model_view *v) {
     int i;
     lab_model_target_free(&v->target);
+    lab_model_target_free(&v->target); /* (its texts too, and the last download's path) */
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->layers);

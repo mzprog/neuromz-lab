@@ -22,6 +22,8 @@ void lab_job_details_free(lab_job_details *d) {
     free(d->samples);
     free(d->output);
     free(d->epochs);
+    lab_job_let_go(&d->job);
+    lab_live_let_go(&d->live);
     free(d);
 }
 
@@ -29,6 +31,8 @@ lab_job_details *lab_job_details_copy(const lab_job_details *d) {
     lab_job_details *c = lab_copy_of(d, sizeof *d);
     int texts;
     if (!c) return NULL;
+    lab_job_hold(&c->job);
+    lab_live_hold(&c->live);
     c->facts = lab_facts_copy(d->facts, d->fact_count);
     c->notes = lab_facts_copy(d->notes, d->note_count);
     c->ranks = lab_ranks_copy(d->ranks, d->rank_count);
@@ -379,9 +383,13 @@ static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_det
         if (lab_error_copy(&failure, &d->failure)) d->is_broken = 1;
     }
     nmzp_error_clear(&failure);
-    if (before) d->live = before->live;
-    if (lab_job_works(d->job.state)) lab_read_live(item, NULL, &d->live);
-    else memset(&d->live, 0, sizeof d->live);
+    if (before) lab_live_set(&d->live, &before->live);
+    if (lab_job_works(d->job.state)) {
+        lab_read_live(item, NULL, &d->live);
+    } else {
+        lab_live_let_go(&d->live);
+        memset(&d->live, 0, sizeof d->live);
+    }
     add_facts(d, item);
     if (d->is_broken) return -1;
     is_ranking = !strcmp(d->job.type, "importance");

@@ -236,7 +236,11 @@ static void at_menu(void) {
     press(SDLK_ESCAPE);
     click(app->home.retry); /* the server is still stopped */
 }
-static int gone(void) { return not_connected() && strstr(status_error(), "cannot connect to " HOST) != NULL; }
+static int gone(void) { /* (A3: with its port, as the program says it) */
+    char want[100];
+    snprintf(want, sizeof want, "cannot connect to " HOST ":%d: ", gpu.port);
+    return not_connected() && strstr(status_error(), want) != NULL;
+}
 static void at_gone(void) {
     char want[300];
     snprintf(want, sizeof want, "|%.60s", status_error());
@@ -276,7 +280,9 @@ static void at_refused(void) {
 
 /* the server wants a login, and the profile has none */
 static void at_no_login(void) {
-    CHECK(has(app->home.problem, "|Can't sign in to " HOST "|" HOST " needs a token or a user"));
+    char want[200];
+    snprintf(want, sizeof want, "|Can't sign in to " HOST "|" HOST ":%d needs a token or a user", gpu.port); /* (A3) */
+    CHECK(has(app->home.problem, want));
     CHECK(in_window(app->home.correct) && app->status->retry_ms == 0); /* (another check would end the same) */
     close_window();
 }

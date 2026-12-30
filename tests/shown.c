@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL_keycode.h>
 
+#include "backend/text.h"
 #include "format.h"
 
 #include <neuromz.h>
@@ -583,7 +584,7 @@ const char *cli_run(const char *const *args) {
 }
 
 const char *cli(const char *a, const char *b, const char *c, const char *d) {
-    const char *const args[] = {cli_program, "--profile", app->status->profile, a, b, c, d, NULL};
+    const char *const args[] = {cli_program, "--profile", lab_or_none(app->status->profile), a, b, c, d, NULL};
     return cli_run(args);
 }
 

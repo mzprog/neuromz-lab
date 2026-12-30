@@ -7,8 +7,6 @@
 
 #include <stdint.h>
 
-#define LAB_MOST_STOPS 16
-#define LAB_MOST_MODELS 6
 
 /* All texts stay for as long as it does. */
 typedef struct lab_ask {
@@ -19,9 +17,7 @@ typedef struct lab_ask {
 
     const char *text; /* NULL: none was given */
     const char *text_file, *image, *out, *run, *rows;
-    const char *end; /* NULL: the model's; "": none */
-    const char *stops[LAB_MOST_STOPS];
-    int stop_count;
+    const char *end; /* NULL: the model's; "": none (and any number of --stop texts: the library ends at each) */
     int64_t length, count, top_k, context, steps, batch, sample; /* 0: not given; */
     int has_top_k;
     double temperature, top_p, repetition_penalty, guidance; /* 0 as well, but: */
@@ -33,8 +29,6 @@ typedef struct lab_ask {
     /* what the commands that look inside a model have besides: */
     char *const *targets;  /* the values of --target, */
     int target_count;
-    const char *models[LAB_MOST_MODELS]; /* of compare, the first one is the run's */
-    int model_parts[LAB_MOST_MODELS], model_count; /* of the form */
     const char *groups, *at;
     int64_t layer, head, unit, from, chars, repeats, drawn; /* 0: not given; `drawn`: importance's --sample */
     int64_t pos;                                            /* -1: not given */
@@ -45,6 +39,6 @@ typedef struct lab_ask {
 int lab_ask_read(lab_ask *a, const lab_running *r, lab_startable *out);
 void lab_ask_free(lab_ask *a);
 /* Read rows of numbers, a sample in each line, into *x, to free, and their number into *rows. 0 = ok; -1 = why. */
-int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, char *why, size_t n);
+int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, char **why);
 
 #endif /* LAB_ASKING_H */

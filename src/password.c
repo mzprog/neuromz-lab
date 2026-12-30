@@ -3,9 +3,11 @@
 #include "password.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #define WIDTH 380
 
@@ -48,11 +50,12 @@ static void on_close(nodis_event *ev, void *user) {
 static void open_dialog(lab_password *p, const lab_status *s) {
     const nodis_theme *t = nodis_window_theme(p->app->win);
     nodis_node *buttons;
-    char text[450 + LAB_NAME_SIZE];
+    char *text = NULL; /* (whole: a profile's name has any length) */
     p->dialog = lab_dialog("Password", WIDTH, t);
     lab_check(nodis_node_add_handler(p->dialog, NODIS_EVENT_TYPE_CLOSE, on_close, p));
-    snprintf(text, sizeof text, "The password of %s on %s, profile %s", s->user, s->host, s->profile);
-    lab_paragraph(p->dialog, text, t->text_muted);
+    lab_say(&text, "The password of %s on %s, profile %s", s->user, s->host, lab_or_none(s->profile));
+    lab_paragraph(p->dialog, lab_or_none(text), t->text_muted);
+    free(text);
     p->input = lab_node(p->dialog, "input");
     lab_check(nodis_node_set_bool(p->input, "password", 1));
     lab_check(nodis_node_add_handler(p->input, NODIS_EVENT_TYPE_SUBMIT, on_connect, p));
@@ -74,15 +77,16 @@ static void open_dialog(lab_password *p, const lab_status *s) {
 
 static void on_saved(const char *error, void *user) {
     lab_password *p = user;
-    char text[1300];
+    char *text = NULL; /* (the layer's words whole: round 5c had 1300 bytes) */
     p->is_saving = 0;
     set_waiting(p, 0);
     if (!error) {
         close_dialog(p);
         return;
     }
-    snprintf(text, sizeof text, "It connected, but the password is not saved: %s", error);
-    lab_str(p->error, "text", text);
+    lab_say(&text, "It connected, but the password is not saved: %s", error);
+    lab_str(p->error, "text", text ? text : error);
+    free(text);
 }
 
 /* the server took it */

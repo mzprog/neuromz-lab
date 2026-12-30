@@ -40,8 +40,10 @@ static const lab_plan *known(const lab_plan_view *v) {
     return !s->plan->error ? s->plan : NULL;
 }
 
-/* (the view's own: it has only its stages) */
+/* (the view's own: it has only its stages, and their jobs hold their tags) */
 static void free_early(lab_plan_view *v) {
+    size_t i;
+    for (i = 0; v->early && i < v->early->count; i++) lab_job_let_go(&v->early->stages[i].job);
     if (v->early) free(v->early->stages);
     free(v->early);
     v->early = NULL;
@@ -79,6 +81,7 @@ static lab_plan *early_plan(const lab_status *s, const lab_jobs_wanted *w, const
         x = &p->stages[p->count++];
         memset(x, 0, sizeof *x);
         x->job = *j;
+        lab_job_hold(&x->job);
         x->k = j->stage;
         p->total = j->stages;
     }
@@ -107,7 +110,7 @@ static lab_plan *early_from_live(const lab_status *s, const lab_jobs_wanted *w, 
     snprintf(p->project, sizeof p->project, "%s", w->project[0] ? w->project : s->role_project);
     snprintf(p->batch, sizeof p->batch, "%s", l->batch);
     p->total = l->stages;
-    p->live = *l;
+    lab_live_set(&p->live, l); /* (it holds its phase: lab_plan_free lets go of it) */
     p->count = 1;
     p->stages[0].k = l->stage;
     j = &p->stages[0].job;

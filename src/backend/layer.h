@@ -62,9 +62,10 @@ typedef struct lab_layer_ran {
     int reached;       /* a server answered, and refused or failed the request */
     int code;          /* then its error's code (NMZP_E_*) */
     int64_t retry_after_s; /* a login that was locked out: when to try again */
-    char sending[1024]; /* the last file that it sent to the server ("": none) */
+    lab_text sending;   /* the last file that it sent to the server, whole (round 5c: char[1024]) ("": none) */
     char followed[32];  /* the last job of the server that it followed ("": none) */
-    int detached;       /* it was stopped while it followed that job, which goes on there */
+    int detached;       /* it was stopped while it followed that job, which goes on there: */
+    lab_text where;     /* where that is, as the layer says it: "server HOST:PORT" ("": it did not say) */
 } lab_layer_ran;
 
 /* Run `neuromz [--profile P] [--project X] [-m MODEL] WORD ARGS...`: project and model may be "" (or NULL). The

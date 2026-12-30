@@ -42,7 +42,8 @@
 typedef struct checker {
     const lab_wish *wish;
     lab_command command; /* what the library is asked about */
-    char stands_in[1100]; /* the text for the vocabulary; "": none yet, */
+    char *stands_in;      /* the text for the vocabulary, whole; NULL: none yet, */
+    int is_written;       /* (it is a temporary file of this check's, to remove) */
     int asked;            /* and the library wanted it: all before that is right */
     lab_known_text text;  /* what is known of the text for which it stands in */
     int is_guess;         /* nobody here knows how many characters that has */
@@ -61,9 +62,12 @@ static int on_text(const char *name, char *path, size_t n, char *err, size_t err
     checker *k = user;
     (void)name;
     k->asked = 1;
-    snprintf(path, n, "%s", k->stands_in);
-    if (!k->stands_in[0]) snprintf(err, errn, "the text is asked for");
-    return !k->stands_in[0];
+    if (k->stands_in && strlen(k->stands_in) < n) { /* (the library's ABI holds n bytes: a longer one is not cut) */
+        snprintf(path, n, "%s", k->stands_in);
+        return 0;
+    }
+    snprintf(err, errn, "%s", k->stands_in ? "the path of the text is longer than the library takes" : "the text is asked for");
+    return 1;
 }
 
 static void on_need(int device, size_t need, size_t available, void *user) {
@@ -287,9 +291,11 @@ static int write_text(checker *k, int count) {
         else used += put_character(c, text + used);
         c = c == LAST_CHARACTER ? NEXT_CHARACTER : c + 1;
     }
-    failed = !text || lab_platform_temporary_file(text, used, k->stands_in, sizeof k->stands_in);
+    free(k->stands_in);
+    k->stands_in = text ? lab_platform_temporary_file(text, used) : NULL;
+    k->is_written = k->stands_in != NULL;
+    failed = !k->stands_in;
     if (failed) {
-        k->stands_in[0] = '\0';
         lab_say(&k->out->error, "%s",
                 text ? "A temporary file is needed to check the model, and cannot be written" : "Out of memory");
     }
@@ -316,9 +322,12 @@ static nmz_status read_text(checker *k, const char *const *model, const char *pa
     lab_command_add(&c, "--vocab", LAB_PART_NONE);
     lab_command_add(&c, path, LAB_PART_NONE);
     lab_command_copy(&c, &k->command, keep_rules, NULL);
-    snprintf(k->stands_in, sizeof k->stands_in, "%s", path);
-    if (!c.is_broken) s = make(k, &c, 0, net);
-    k->stands_in[0] = '\0';
+    if (k->is_written) SDL_RemovePath(k->stands_in); /* (as before: this one stands in now) */
+    free(k->stands_in);
+    k->is_written = 0;
+    if (lab_copy_text(&k->stands_in, path) && !c.is_broken) s = make(k, &c, 0, net); /* (whole) */
+    free(k->stands_in);
+    k->stands_in = NULL;
     lab_command_free(&c);
     return s;
 }
@@ -346,19 +355,32 @@ static void read_characters(checker *k, const char *path, lab_known_text *out) {
 /* the same, if it is not known from before */
 static int64_t characters_of(checker *k, const char *path, const SDL_PathInfo *info, lab_known_text *known) {
     lab_known_text now = {0};
+    lab_text rules = {0};
     size_t i;
-    now.path = lab_lasting(path); /* (a file that is checked: few) */
-    for (i = 0; i < k->command.count; i++)
-        if (keep_rules(&k->command, i, NULL)) SDL_strlcat(now.rules, k->command.args[i], sizeof now.rules);
+    now.path = lab_hold(path);
+    for (i = 0; i < k->command.count; i++) /* (whole: round 5c kept 79 bytes of them) */
+        if (keep_rules(&k->command, i, NULL)) lab_text_say(&rules, "%s ", k->command.args[i]);
+    now.rules = lab_hold(lab_text_of(&rules));
     now.size = (long long)info->size;
     now.changed = (long long)info->modify_time;
-    if (known->vocabulary && !strcmp(now.path, lab_or_none(known->path)) && !strcmp(now.rules, known->rules) &&
+    if (rules.is_broken || (rules.n && !now.rules[0]) || (*path && !now.path[0])) { /* (no memory: none is known) */
+        lab_text_free(&rules);
+        lab_known_text_free(&now);
+        lab_known_text_free(known);
+        read_characters(k, path, &now);
+        k->text = now; /* (the checker's alone: it holds nothing) */
+        return now.vocabulary;
+    }
+    lab_text_free(&rules);
+    if (known->vocabulary && !strcmp(now.path, lab_or_none(known->path)) && !strcmp(now.rules, lab_or_none(known->rules)) &&
         now.size == known->size && now.changed == known->changed) {
+        lab_known_text_free(&now);
         k->text = *known;
         return known->vocabulary;
     }
     read_characters(k, path, &now);
-    *known = k->text = now;
+    lab_known_text_free(known);
+    *known = k->text = now; /* (known holds them, and the checker has them while it is there) */
     return now.vocabulary;
 }
 
@@ -368,13 +390,13 @@ static int64_t vocabulary_of(checker *k, lab_known_text *known) {
     const lab_command *c = &k->command;
     size_t bpe = lab_command_find(c, "--bpe"), at = lab_command_find(c, "--vocab") + 1;
     const char *name = at < c->count ? c->args[at] : "";
-    char *path = lab_platform_resolve(name, k->wish->folder), ignored[200];
+    char *path = lab_platform_resolve(name, k->wish->folder);
     SDL_PathInfo info;
     int is_here;
     int64_t count;
     is_here = path && SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_FILE;
     if (!is_here) free(path);
-    if (!is_here && !k->wish->is_local && !lab_name_problem(name, ignored, sizeof ignored))
+    if (!is_here && !k->wish->is_local && !lab_name_problem(name, NULL))
         return bpe + 1 < c->count ? number_of(c->args[bpe + 1]) : -1; /* (a dataset of the server) */
     if (!is_here) {
         lab_say(&k->out->error, "There is no file %s", name);
@@ -611,10 +633,17 @@ void lab_check_run(const lab_wish *w, lab_known_text *known, lab_checked *out) {
         snprintf(out->uncounted, sizeof out->uncounted, "%s",
                  "Only the server knows how large the vocabulary is, and so the model");
     }
-    if (k->stands_in[0]) SDL_RemovePath(k->stands_in);
+    if (k->is_written) SDL_RemovePath(k->stands_in);
+    free(k->stands_in);
     lab_command_free(&k->command);
     free(k->error);
     free(k);
+}
+
+void lab_known_text_free(lab_known_text *k) {
+    lab_let_go(k->path);
+    lab_let_go(k->rules);
+    memset(k, 0, sizeof *k);
 }
 
 void lab_checked_free(lab_checked *c) {

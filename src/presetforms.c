@@ -4,6 +4,7 @@
 
 #include "app.h"
 #include "backend/name.h"
+#include "backend/server.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -25,23 +26,30 @@ static int is_preset(const char *name) {
     size_t i, count = lab_presets_list(&all);
     for (i = 0; i < count && strcmp(all[i].name, name); i++) {
     }
-    free(all);
+    lab_presets_free(all, count);
     return i < count;
 }
 
-static int check_save(lab_form *f, char *why, size_t n) {
+static int check_save(lab_form *f, char **why) {
     const char *name = lab_form_value(f, 0);
-    if (!*name || lab_name_problem(name, why, n)) return -1;
-    if (is_preset(name)) snprintf(f->hint, sizeof f->hint, "It replaces the preset of that name");
+    if (!*name || lab_name_problem(name, why)) return -1;
+    if (is_preset(name)) lab_say(&f->hint, "It replaces the preset of that name");
     return 0;
 }
 
 static void save(lab_form *f) {
     lab_presetforms *x = f->user;
-    char name[65], why[1400] = "", text[120];
-    snprintf(name, sizeof name, "%s", lab_form_value(f, 0));
-    snprintf(text, sizeof text, "The preset %s is saved", name);
-    end(f, lab_presets_save(name, &x->command, why, sizeof why), why, name, text);
+    char *why = NULL, *text = NULL, *name = NULL; /* (a copy: the form's value goes when it ends; whole: round 5c cut
+                                                 * the name at 64 bytes, and the layer's words at 1400) */
+    if (!lab_copy_text(&name, lab_form_value(f, 0)) || lab_say(&text, "The preset %s is saved", name)) {
+        lab_form_end(f, "Out of memory");
+        free(name);
+        return;
+    }
+    end(f, lab_presets_save(name, &x->command, &why), why ? why : "Out of memory", name, text);
+    free(why);
+    free(text);
+    free(name);
 }
 
 void lab_preset_save_open(lab_presetforms *x, const lab_command *command, const char *name) {
@@ -58,20 +66,25 @@ void lab_preset_save_open(lab_presetforms *x, const lab_command *command, const 
 
 /* --------------------------------------------------------------- restore */
 
-static int check_nothing(lab_form *f, char *why, size_t n) {
-    (void)f, (void)why, (void)n;
+static int check_nothing(lab_form *f, char **why) {
+    (void)f, (void)why;
     return 0;
 }
 
 static void restore(lab_form *f) {
-    char name[65], why[1400] = "", text[120];
+    char *why = NULL, *text = NULL, *name = NULL; /* (whole, and a copy: the form's value goes when it ends) */
     int count = 0, failed;
-    snprintf(name, sizeof name, "%s", lab_form_value(f, 0));
-    if (!strcmp(name, EVERY_ONE)) name[0] = '\0';
-    failed = lab_presets_restore(name, &count, why, sizeof why);
-    if (name[0]) snprintf(text, sizeof text, "The preset %s is as it comes with NeuroMZ", name);
-    else snprintf(text, sizeof text, "%d presets are as they come with NeuroMZ", count);
-    end(f, failed, why, name, text);
+    if (!lab_copy_text(&name, strcmp(lab_form_value(f, 0), EVERY_ONE) ? lab_form_value(f, 0) : "")) {
+        lab_form_end(f, "Out of memory");
+        return;
+    }
+    failed = lab_presets_restore(name, &count, &why);
+    if (name[0]) lab_say(&text, "The preset %s is as it comes with NeuroMZ", name);
+    else lab_say(&text, "%d presets are as they come with NeuroMZ", count);
+    end(f, failed, why ? why : "Out of memory", name, text ? text : "Restored");
+    free(why);
+    free(text);
+    free(name);
 }
 
 void lab_preset_restore_open(lab_presetforms *x) {
@@ -96,24 +109,35 @@ void lab_preset_restore_open(lab_presetforms *x) {
 
 static void on_answer(nodis_window *win, nodis_dialog_result result, void *user) {
     lab_presetforms *x = user;
-    char why[1400] = "", text[120];
+    char *why = NULL, *text = NULL; /* (whole) */
     (void)win;
     if (result != NODIS_DIALOG_RESULT_OK) return;
-    snprintf(text, sizeof text, "The preset %s is deleted", x->name);
-    x->done(x->user, "", lab_presets_delete(x->name, why, sizeof why) ? why : text);
+    lab_say(&text, "The preset %s is deleted", lab_or_none(x->name));
+    x->done(x->user, "", lab_presets_delete(lab_or_none(x->name), &why) ? why ? why : "Out of memory" : text ? text : "Deleted");
+    free(why);
+    free(text);
 }
 
 void lab_preset_ask_delete(lab_presetforms *x, const char *name) {
-    char title[120];
+    char *title = NULL, *copy = NULL;
     size_t i = 0;
-    snprintf(x->name, sizeof x->name, "%s", name);
+    if (lab_say(&title, "Delete the preset %s?", name) || !lab_copy_text(&copy, name)) { /* (whole) */
+        free(title);
+        return; /* (no memory: nothing is asked) */
+    }
+    free(x->name);
+    x->name = copy;
     while (lab_presets_shipped(i) && strcmp(lab_presets_shipped(i), name)) i++;
-    snprintf(title, sizeof title, "Delete the preset %s?", x->name);
     lab_check(nodis_window_confirm(x->app->win, title,
                                    lab_presets_shipped(i) ? "It comes with NeuroMZ: \"Restore presets…\" writes it again. Models "
                                                "that were made from it stay."
                                              : "Models that were made from it stay. This cannot be undone.",
                                    "Delete", NULL, NODIS_CONFIRM_DANGER, on_answer, x));
+    free(title);
 }
 
-void lab_presetforms_free(lab_presetforms *x) { lab_command_free(&x->command); }
+void lab_presetforms_free(lab_presetforms *x) {
+    lab_command_free(&x->command);
+    free(x->name);
+    x->name = NULL;
+}

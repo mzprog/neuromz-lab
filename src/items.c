@@ -180,7 +180,7 @@ static void batch_cell(void *user, size_t i, int what, char *out, size_t n) {
     char some[32], all[32];
     switch (what) {
     case BATCH_ID: snprintf(out, n, "%s", b->id); break;
-    case BATCH_LABEL: snprintf(out, n, "%s", b->label); break;
+    case BATCH_LABEL: snprintf(out, n, "%s", lab_or_none(b->label)); break; /* (one that fills it is asked again) */
     case BATCH_STATE: snprintf(out, n, "%s", b->state); break;
     case BATCH_JOBS: lab_batch_jobs(b, out, n); break;
     case BATCH_DONE:
@@ -336,17 +336,19 @@ static void open_model(void *user, size_t i) {
     lab_items *x = user;
     lab_app *app = x->changer->app;
     const char *current = app->status->role_project;
-    char title[120 + LAB_NAME_SIZE], text[500 + LAB_NAME_SIZE];
+    char *title = NULL, *text = NULL; /* (whole) */
     remember(x, i);
     if (!strcmp(x->project, current)) {
         lab_app_open_model(app, x->name);
         return;
     }
     if (x->changer->waiting) return;
-    snprintf(title, sizeof title, "Use the project %s?", x->project);
-    snprintf(text, sizeof text, "The Models page shows the models of the current project, which is %s. To open %s "
-                                "there, %s becomes the current project.", current, x->name, x->project);
-    lab_changer_ask(x->changer, title, text, "Use it and open", NULL, 0, use_and_open, x);
+    if (!lab_say(&title, "Use the project %s?", x->project) &&
+        !lab_say(&text, "The Models page shows the models of the current project, which is %s. To open %s there, %s "
+                        "becomes the current project.", current, x->name, x->project))
+        lab_changer_ask(x->changer, title, text, "Use it and open", NULL, 0, use_and_open, x);
+    free(title);
+    free(text);
 }
 
 static void open_dataset(void *user, size_t i) {
@@ -563,6 +565,7 @@ void lab_items_build(lab_items *x, lab_item_kind kind, lab_changer *changer, nod
 void lab_items_free(lab_items *x) {
     int k;
     lab_model_target_free(&x->model);
+    lab_model_target_free(&x->model); /* (its texts too, and the last download's path) */
     for (k = 0; k < LAB_ITEM_ACTIONS; k++) nodis_node_free(x->bulk[k]);
     if (!nodis_node_parent(x->busy)) nodis_node_free(x->busy);
     lab_table_free(&x->table);

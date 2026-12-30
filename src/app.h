@@ -52,7 +52,8 @@ typedef struct lab_app {
     lab_backend *backend;     /* NULL before lab_app_connect */
     const lab_status *status; /* the backend's last one; NULL: none yet */
     uint64_t seconds;         /* the timer that counts in the connection's tooltip; 0: the mouse is not there */
-    char switching[64];       /* the profile that lab_app_switch goes to, once what Settings has is saved or not */
+    char *switching;          /* the profile that lab_app_switch goes to, once what Settings has is saved or not: whole
+                               * (round 5c: char[64], which went to another profile than a longer name) */
 } lab_app;
 
 /* Make the window with everything in it, on the Home page, not connected. On failure *out is NULL. */

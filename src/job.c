@@ -444,6 +444,7 @@ void lab_job_view_free(lab_job_view *v) {
     struct lab_app *app = v->app;
     int i;
     if (!v->view) return;
+    lab_held_set(&v->saving.path, NULL); /* (the last output's) */
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_ITEM_ACTIONS; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->ranks);

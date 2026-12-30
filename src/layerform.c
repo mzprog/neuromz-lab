@@ -12,7 +12,6 @@
 
 #define INDENT 24
 #define TIMES_WIDTH 64
-#define MOST_TIMES 1000
 
 static const nodis_theme *theme_of(const lab_layerform *f) { return nodis_window_theme(f->win); }
 static lab_spec_layers *layers_of(const lab_layerlist *l) { return lab_spec_layers_at(l->form->spec, l->at); }
@@ -87,11 +86,11 @@ static void on_entry(void *user) {
     lab_spec_layer *x = chosen_layer(f);
     lab_text line = {0};
     int i;
-    x->number = lab_lasting(f->entry_count ? lab_entry_text(&f->entries[0]) : ""); /* (whole: kept) */
+    lab_held_set(&x->number, f->entry_count ? lab_entry_text(&f->entries[0]) : ""); /* (whole; what it was is let go) */
     for (i = 1; i < f->entry_count; i++) {
         lab_value *v = &x->values[i - 1];
-        v->text = lab_lasting(lab_entry_text(&f->entries[i]));
-        v->more = lab_lasting(lab_entry_more(&f->entries[i]));
+        lab_held_set(&v->text, lab_entry_text(&f->entries[i]));
+        lab_held_set(&v->more, lab_entry_more(&f->entries[i]));
     }
     write_row(x, f->chosen, &line);
     lab_str(nodis_node_first_child(child_at(chosen_list(f)->rows, f->chosen)), "text", lab_text_of(&line));
@@ -120,7 +119,9 @@ static void on_repeat(nodis_event *ev, void *user) {
     double times = 0;
     (void)ev;
     nodis_node_get_number(f->times, "value", &times);
-    if (lab_layers_repeat(layers_of(chosen_list(f)), f->chosen, (int)times)) lab_check(NODIS_ERR_NOMEM);
+    if (!(times >= 0) || times >= (double)(SIZE_MAX / 2) || /* (more than any memory has) */
+        lab_layers_repeat(layers_of(chosen_list(f)), f->chosen, (size_t)times))
+        lab_check(NODIS_ERR_NOMEM);
     end_change(f);
     lab_focus(nodis_node_first_child(child_at(chosen_list(f)->rows, f->chosen)));
 }
@@ -173,7 +174,7 @@ static void on_kind(nodis_event *ev, void *user) {
     if (kind == LAB_LAYER_OUT) {
         char number[24]; /* (a 64-bit number) */
         snprintf(number, sizeof number, "%" PRId64, *known_vocabulary(f));
-        all->all[i].number = lab_lasting(number);
+        lab_held_set(&all->all[i].number, number);
     }
     choose(f, l->at, i, 1);
     end_change(f);
@@ -227,7 +228,6 @@ static void build_buttons(lab_layerform *f, nodis_node *parent, int is_group) {
     f->times = lab_node(repeat, "number");
     lab_num(f->times, "width", TIMES_WIDTH + 2 * (double)t->spacing[5]);
     lab_num(f->times, "min", 1);
-    lab_num(f->times, "max", MOST_TIMES);
     lab_check(nodis_node_set_int(f->times, "decimals", 0));
     lab_num(f->times, "value", 2);
     lab_label(repeat, "times");
@@ -265,7 +265,7 @@ static void build_form(lab_layerform *f, nodis_node *row) {
 
 /* what is wrong with the layer, under its button */
 static void add_problem(const lab_layerform *f, nodis_node *row) {
-    nodis_node *n = lab_paragraph(row, f->why, theme_of(f)->danger_text);
+    nodis_node *n = lab_paragraph(row, lab_or_none(f->why), theme_of(f)->danger_text);
     lab_num(n, "padding", theme_of(f)->spacing[1]);
     lab_detach(n);
     lab_place(row, n, nodis_node_next_sibling(nodis_node_first_child(row)), 1);
@@ -328,6 +328,8 @@ void lab_layerform_build(lab_layerform *f, nodis_node *parent, nodis_window *win
 
 void lab_layerform_free(lab_layerform *f) {
     int i;
+    free(f->why);
+    f->why = NULL;
     free_entries(f);
     for (i = 0; i < LAB_LAYERS_AT_COUNT; i++)
         if (!nodis_node_parent(f->lists[i].card.panel)) nodis_node_free(f->lists[i].card.panel);
@@ -374,9 +376,14 @@ void lab_layerform_name(const lab_layerform *f, int layer, char *out, size_t n) 
 
 void lab_layerform_say(lab_layerform *f, int layer, const char *why) {
     nodis_node *row = find_row(f, f->faulty);
-    if (layer == f->faulty && (layer < 0 || !strcmp(why, f->why))) return;
+    if (layer == f->faulty && (layer < 0 || !strcmp(why, lab_or_none(f->why)))) return;
     if (row) nodis_node_free(nodis_node_next_sibling(nodis_node_first_child(row)));
-    snprintf(f->why, sizeof f->why, "%s", why);
+    {
+        char *copy = NULL; /* (whole; a copy first: why may be f->why) */
+        if (!lab_copy_text(&copy, why)) copy = NULL;
+        free(f->why);
+        f->why = copy;
+    }
     f->faulty = layer;
     row = find_row(f, layer);
     if (row) add_problem(f, row);
@@ -398,7 +405,7 @@ int lab_layerform_follow(lab_layerform *f, int64_t outputs) {
     if (!x || !outputs || outputs == *known || strtoll(lab_or_none(x->number), NULL, 10) != *known) return 0;
     *known = outputs;
     snprintf(number, sizeof number, "%" PRId64, outputs);
-    x->number = lab_lasting(number);
+    lab_held_set(&x->number, number);
     f->faulty = -1;
     show_list(&f->lists[LAB_LAYERS_MAIN]);
     return 1;

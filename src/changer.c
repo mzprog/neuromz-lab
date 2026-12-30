@@ -2,6 +2,7 @@
 #include "changer.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -18,7 +19,10 @@ void lab_changer_build(lab_changer *c, nodis_node *head, double min_width, const
     lab_num(c->outcome, "min_width", min_width);
 }
 
-void lab_changer_free(lab_changer *c) { nodis_node_free(c->busy); }
+void lab_changer_free(lab_changer *c) {
+    nodis_node_free(c->busy);
+    lab_held_set(&c->changed, NULL);
+}
 
 static void set_waiting(lab_changer *c, int waiting) {
     if (c->waiting && !waiting) lab_statusbar_work_ended(&c->app->statusbar);
@@ -52,7 +56,7 @@ void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, 
                        void *user) {
     if (!c->waiting) lab_statusbar_work(&c->app->statusbar, what); /* (seen wherever the page is scrolled to) */
     set_waiting(c, 1);
-    snprintf(c->changed, sizeof c->changed, "%s", c->about);
+    lab_held_set(&c->changed, c->about ? c->about : "");
     lab_changer_allow(c);
     lab_changer_say(c, what, nodis_window_theme(c->app->win)->text_muted);
     lab_backend_change_all(c->app->backend, all, count, fn, user);
@@ -60,7 +64,7 @@ void lab_changer_start(lab_changer *c, const char *what, const lab_change *all, 
 
 int lab_changer_end(lab_changer *c, const char *error, const char *what) {
     const nodis_theme *t = nodis_window_theme(c->app->win);
-    int is_there = !c->waiting || !strcmp(c->changed, c->about);
+    int is_there = !c->waiting || !strcmp(c->changed ? c->changed : "", c->about ? c->about : "");
     set_waiting(c, 0);
     lab_changer_allow(c);
     if (is_there) lab_changer_say(c, error ? error : what, error ? t->danger_text : t->success_text);

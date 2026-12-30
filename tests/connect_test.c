@@ -136,8 +136,10 @@ static int gone(void) {
     return not_connected() && strstr(status_error(), "cannot connect") != NULL;
 }
 static void at_gone(void) {
+    char want[100];
     check_connection(theme->danger_text, "Not connected · " HOST);
-    check_error("cannot connect to " HOST);
+    snprintf(want, sizeof want, "cannot connect to " HOST ":%d: ", gpu.port); /* (A3: with its port, as the program) */
+    check_error(want);
     CHECK(app->status->failure == LAB_FAILURE_UNREACHED);
     start_server(&gpu);
 }

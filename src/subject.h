@@ -24,9 +24,11 @@ typedef struct lab_subject {
     void (*defaults)(const lab_model *m, void *user);
     void *user;
 
-    char chosen[LAB_NAME_SIZE];    /* NAME or NAME@LABEL; "": the loaded one */
+    char *chosen;         /* NAME or NAME@LABEL, whole (round 5d: char[LAB_NAME_SIZE], which cut a longer one); NULL or "":
+                           * the loaded one */
     char *current;        /* that one, or the path of the file: what is known is about it */
-    char profile[LAB_MOST_PROFILE_NAME + 1], project[LAB_NAME_SIZE];
+    const char *profile; /* held (lab_hold; round 5c: 63 bytes) */
+    char project[LAB_NAME_SIZE];
     int is_local;
     lab_command datasets;    /* those of the project, */
     int knows_datasets;      /* if they are known */
@@ -44,17 +46,17 @@ int lab_subject_is_connected(const lab_subject *x);
 /* the one that it is: NAME or NAME@LABEL, or the path of a file, whole, to free; "": none is chosen; NULL: there is no
  * memory for it */
 char *lab_subject_name(const lab_subject *x);
-/* the model that it needs to know, and the folder of its file (kept: lab_lasting) */
-void lab_subject_wants(const lab_subject *x, char *model, size_t n, const char **folder);
+/* the model that it needs to know, whole, and the folder of its file (both held: lab_hold; the caller lets go of them) */
+void lab_subject_wants(const lab_subject *x, const char **model, const char **folder);
 /* the project's model of this name, as the server lists it; NULL: there is none, or it is not known */
 const lab_stored *lab_subject_find(const lab_subject *x, const char *name);
 /* What the backend checks a command with: all but the command. */
 void lab_subject_read(const lab_subject *x, lab_training *t);
 /* a path that depends on the folder where the program runs */
 int lab_subject_is_relative(const lab_subject *x, const char *text);
-/* The program's whole command, to free, and what to write over it: `is_relative` adds the folder it holds in. */
-char *lab_subject_command(const lab_subject *x, const char *word, const lab_command *c, int is_relative, char *title,
-                          size_t n);
+/* The program's whole command, to free, and what to write over it into *title (whole, to free; what it had is freed;
+ * title NULL: not wanted): `is_relative` adds the folder it holds in. */
+char *lab_subject_command(const lab_subject *x, const char *word, const lab_command *c, int is_relative, char **title);
 
 /* Another profile or project is used than before, with other models. */
 int lab_subject_is_other(const lab_subject *x, const lab_status *s);

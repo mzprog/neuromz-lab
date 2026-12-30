@@ -5,6 +5,7 @@
 #include "server.h"
 
 #include "layer.h"
+#include "text.h"
 
 #include <neuromz_client.h>
 
@@ -44,7 +45,7 @@ static void read_devices(const lab_config *c, nmzc_devices *out) {
         memset(out, 0, sizeof *out);
         return;
     }
-    if (!c->profile[0] || start(r, c, 1)) { /* (one that is not in the file: c's own values) */
+    if (!lab_or_none(c->profile)[0] || start(r, c, 1)) { /* (one that is not in the file: c's own values) */
         lab_reader_close(r);
         r = lab_reader_open(NULL);
         if (r) (void)start(r, c, 0); /* (lab_config_read checked them; else the defaults) */
@@ -57,19 +58,21 @@ static void read_devices(const lab_config *c, nmzc_devices *out) {
 void lab_devices_describe(const lab_config *c, void (*say)(void *user, const char *name, const char *value),
                           void *user) {
     nmzc_devices d;
-    char text[600];
+    char *text = NULL; /* (whole: the library's reason has any length; round 5c cut the line at 599 bytes) */
     read_devices(c, &d);
-    snprintf(text, sizeof text, "%s (%s, %d thread%s)", d.fast_kernels ? "fast" : "reference",
-             d.fast_kernels ? d.cpu_isa : "the reference loops, bit for bit", d.threads, d.threads == 1 ? "" : "s");
-    say(user, "CPU kernels", text);
-    if (!d.has_gpu) return;
-    if (d.cudnn[0]) snprintf(text, sizeof text, "%s (cuDNN %s)", d.cudnn_driver ? "cudnn" : "native", d.cudnn);
-    else snprintf(text, sizeof text, "%s (cuDNN: %s)", d.cudnn_driver ? "cudnn, but it is not available" : "native",
-                  d.cudnn_reason);
-    say(user, "GPU driver", text);
-    snprintf(text, sizeof text, "%.1f MiB now, %.1f MiB at most; it may hold %.0f MiB", d.used_mb, d.peak_mb,
-             d.limit_mb);
-    say(user, "GPU memory held by Lab", text);
+    lab_say(&text, "%s (%s, %d thread%s)", d.fast_kernels ? "fast" : "reference",
+            d.fast_kernels ? lab_or_none(d.cpu_isa) : "the reference loops, bit for bit", d.threads,
+            d.threads == 1 ? "" : "s");
+    say(user, "CPU kernels", lab_or_none(text));
+    if (d.has_gpu) {
+        if (lab_or_none(d.cudnn)[0]) lab_say(&text, "%s (cuDNN %s)", d.cudnn_driver ? "cudnn" : "native", d.cudnn);
+        else lab_say(&text, "%s (cuDNN: %s)", d.cudnn_driver ? "cudnn, but it is not available" : "native",
+                     lab_or_none(d.cudnn_reason));
+        say(user, "GPU driver", lab_or_none(text));
+        lab_say(&text, "%.1f MiB now, %.1f MiB at most; it may hold %.0f MiB", d.used_mb, d.peak_mb, d.limit_mb);
+        say(user, "GPU memory held by Lab", lab_or_none(text));
+    }
+    free(text);
 }
 
 void lab_devices_read(const lab_config *c, lab_status *s) {
@@ -81,10 +84,10 @@ void lab_devices_read(const lab_config *c, lab_status *s) {
     for (i = 0; i < d.count; i++) {
         const nmzc_device *x = &d.all[i];
         lab_device *out = &all[i];
-        snprintf(out->name, sizeof out->name, "%s", x->name);
+        snprintf(out->name, sizeof out->name, "%s", lab_or_none(x->name)); /* ("cpu", "cuda") */
         out->ready = x->ready;
-        if (!lab_copy_text(&out->description, x->ready ? x->device : "") ||
-            !lab_copy_text(&out->reason, x->ready ? "" : x->note)) {
+        if (!lab_copy_text(&out->description, x->ready ? lab_or_none(x->device) : "") ||
+            !lab_copy_text(&out->reason, x->ready ? "" : lab_or_none(x->note))) {
             lab_devices_free(all, i + 1);
             return;
         }
@@ -98,5 +101,5 @@ void lab_devices_read(const lab_config *c, lab_status *s) {
     lab_devices_free(s->devices, s->device_count);
     s->devices = all;
     s->device_count = d.count;
-    snprintf(s->default_device, sizeof s->default_device, "%s", d.chosen);
+    snprintf(s->default_device, sizeof s->default_device, "%s", lab_or_none(d.chosen)); /* (a backend's name) */
 }

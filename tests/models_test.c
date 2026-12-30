@@ -896,7 +896,7 @@ static void at_unloaded(void) {
     cli_in_music("models", "delete", "xor", NULL);
     lab_backend_refresh(app->backend);
 }
-static int is_gone(void) { return strstr(texts(one()->changer.outcome), "has no model named xor@second") != NULL; }
+static int is_gone(void) { return strstr(texts(one()->changer.outcome), "no model named 'xor@second'") != NULL; }
 static void at_gone(void) {
     CHECK(!in_window(one()->known) && !in_window(action(LAB_MODEL_LOAD)));
     click(one()->back);
@@ -1124,7 +1124,7 @@ static int is_lost(void) { return not_connected() && is_laid_out(page()->message
 static void come_back(void) {
     lab_status connecting = {0}; /* what Lab knows then; the window may show it, or be too late for it */
     connecting.connection = LAB_CONNECTION_CONNECTING;
-    snprintf(connecting.profile, sizeof connecting.profile, "gpu");
+    connecting.profile = "gpu"; /* (a fixed word: not held, and let go of as none) */
     lab_models_page_show(page(), &connecting);
     lab_models_page_show(page(), app->status);
     CHECK(!strcmp(one()->name, "xor"));

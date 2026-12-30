@@ -30,7 +30,7 @@ typedef struct lab_layerform {
     int entry_count;
     nodis_node *up, *down, *times, *repeat, *inside, *remove; /* its buttons */
     int faulty;          /* the layer that something is wrong with, counted over all lists; -1: none */
-    char why[1000];
+    char *why;           /* why, whole (round 5c: char[1000]); NULL: nothing */
     int64_t vocabulary[LAB_MODEL_KIND_COUNT]; /* the outputs that the last model of the kind needed, for a new one */
     lab_entry_fn changed;
     void *user;

@@ -29,8 +29,9 @@ int lab_run_fits(size_t i, lab_way way, int is_local, const lab_traits *t);
 /* It names data: the names that a model shall not write again, what is predicted or tested, or a text or a row that
  * goes through the model; not the given one. */
 int lab_run_takes_data(lab_way way, const lab_traits *t);
-/* What holds while it is empty, as the program does it: the model's own setting, or a number of the program. */
-void lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model *m, char *out, size_t n);
+/* What holds while it is empty, as the program does it: the model's own setting, or a number of the program. Whole, to
+ * free; NULL: no memory. */
+char *lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_model *m);
 /* "Write text": what the user does */
 const char *lab_way_name(lab_way way);
 

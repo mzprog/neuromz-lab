@@ -83,8 +83,42 @@ void lab_read_job(const nmzp_val *item, lab_job *j) {
         const char *tag = nmzp_str(tags->items[i]);
         if (tag && *tag) lab_text_say(&joined, "%s%s", joined.n ? "," : "", tag);
     }
-    j->tags = joined.is_broken ? "" : lab_lasting(lab_text_of(&joined));
+    j->tags = joined.is_broken ? "" : lab_hold(lab_text_of(&joined));
     lab_text_free(&joined);
+}
+
+void lab_job_hold(lab_job *j) { j->tags = lab_hold(j->tags); }
+
+void lab_job_let_go(lab_job *j) {
+    lab_let_go(j->tags);
+    j->tags = NULL;
+}
+
+void lab_live_hold(lab_live *l) { l->phase = lab_hold(l->phase); }
+
+void lab_live_let_go(lab_live *l) {
+    lab_let_go(l->phase);
+    l->phase = NULL;
+}
+
+void lab_live_set(lab_live *to, const lab_live *from) {
+    const char *was = to->phase;
+    *to = *from;
+    lab_live_hold(to);
+    lab_let_go(was);
+}
+
+lab_job *lab_jobs_copy_all(const lab_job *all, size_t count) {
+    lab_job *c = lab_copy_of(all, count * sizeof *all);
+    size_t i;
+    for (i = 0; c && i < count; i++) lab_job_hold(&c[i]);
+    return c;
+}
+
+void lab_jobs_free_all(lab_job *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) lab_job_let_go(&all[i]);
+    free(all);
 }
 
 static void begin_list(lab_request *r, const char *project) {
@@ -143,14 +177,33 @@ int lab_server_list_jobs(lab_server *v, const char *project, lab_job **out, size
     for (i = 0; i < page_count; i++) nmzp_val_free(pages[i]);
     free(pages);
     free(queue);
+    if (failed) { /* (none of them, with what they hold) */
+        lab_jobs_free_all(*out, *count);
+        *out = NULL;
+        *count = 0;
+    }
     return failed;
+}
+
+/* (a batch holds its label: each copy holds it again) */
+static void batches_free_all(lab_batch *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) lab_let_go(all[i].label);
+    free(all);
+}
+
+static lab_batch *batches_copy_all(const lab_batch *all, size_t count) {
+    lab_batch *c = lab_copy_of(all, count * sizeof *all);
+    size_t i;
+    for (i = 0; c && i < count; i++) c[i].label = lab_hold(all[i].label);
+    return c;
 }
 
 void lab_jobs_free(lab_jobs *j) {
     if (!j) return;
     free(j->error);
-    free(j->all);
-    free(j->batches);
+    lab_jobs_free_all(j->all, j->count);
+    batches_free_all(j->batches, j->batch_count);
     free(j);
 }
 
@@ -158,8 +211,10 @@ lab_jobs *lab_jobs_copy(const lab_jobs *j) {
     lab_jobs *c = lab_copy_of(j, sizeof *j);
     if (!c) return NULL;
     c->error = NULL;
-    c->all = lab_copy_of(j->all, j->count * sizeof *j->all);
-    c->batches = lab_copy_of(j->batches, j->batch_count * sizeof *j->batches);
+    c->all = lab_jobs_copy_all(j->all, j->count);
+    if (!c->all) c->count = 0;
+    c->batches = batches_copy_all(j->batches, j->batch_count);
+    if (!c->batches) c->batch_count = 0;
     if (c->all && c->batches && lab_copy_text(&c->error, j->error)) return c;
     lab_jobs_free(c);
     return NULL;
@@ -170,7 +225,7 @@ static void read_batch(const nmzp_val *item, lab_batch *b) {
     lab_get_text(item, "id", b->id, sizeof b->id);
     lab_get_text(item, "state", b->state, sizeof b->state);
     lab_get_text(item, "owner", b->owner, sizeof b->owner);
-    lab_get_text(item, "label", b->label, sizeof b->label);
+    b->label = lab_hold(nmzp_get_str(item, "label")); /* (whole) */
     b->created = int_or_0(item, "created");
     b->jobs = int_or_0(item, "jobs");
     b->finished = int_or_0(item, "jobs_finished");
@@ -197,7 +252,7 @@ static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
         nmzp_mw_kint(&r.w, "limit", PAGE);
         if (cursor) nmzp_mw_kstr(&r.w, "cursor", cursor);
         if (lab_request_send(v, &r, &a, e)) {
-            free(all);
+            batches_free_all(all, count);
             free(cursor);
             return -1;
         }
@@ -209,13 +264,13 @@ static int list_batches(lab_server *v, lab_jobs *j, nmzp_error *e) {
         if (lab_take_text(a, "next", &cursor)) more = NULL;
         nmzp_val_free(a);
         if (!more) {
-            free(all);
+            batches_free_all(all, count);
             free(cursor);
             return lab_no_memory(e);
         }
     } while (cursor && *cursor);
     free(cursor);
-    free(j->batches);
+    batches_free_all(j->batches, j->batch_count);
     j->batches = all;
     j->batch_count = count;
     return 0;
@@ -241,6 +296,10 @@ int lab_server_jobs(lab_server *v, const char *project, int is_everywhere, lab_j
     j->is_everywhere = is_everywhere;
     if (lab_server_list_jobs(v, is_everywhere ? NULL : project, &j->all, &j->count, e) || list_batches(v, j, e) ||
         (is_everywhere && read_roles(v, j, e))) {
+        lab_jobs_free_all(j->all, j->count); /* (with what they hold) */
+        batches_free_all(j->batches, j->batch_count);
+        j->all = NULL;
+        j->batches = NULL;
         j->count = j->batch_count = 0;
         if (lab_note_refusal(v, e, &j->error)) {
             lab_jobs_free(j);
@@ -274,8 +333,10 @@ static void move_to(lab_live *j, long long epoch, double part) {
 
 /* "training 45%", or without a total only what it does */
 static void set_phase(lab_live *j, const char *what, long long done, long long total) {
-    if (total > 0) snprintf(j->phase, sizeof j->phase, "%s %d%%", what, (int)(100 * done / total));
-    else snprintf(j->phase, sizeof j->phase, "%s", what);
+    char *phase = NULL; /* (whole: the server's word) */
+    if (total > 0) lab_say(&phase, "%s %d%%", what, (int)(100 * done / total));
+    lab_held_set(&j->phase, total > 0 ? lab_or_none(phase) : what);
+    free(phase);
 }
 
 static void read_training(lab_live *j, const nmzp_val *progress) {
@@ -321,6 +382,7 @@ static void read_time_left(lab_live *j, double elapsed, const lab_pace *pace) {
 /* It is about this job, of which nothing is known yet. */
 static void begin(lab_live *j, const nmzp_val *job) {
     const nmzp_val *stage = nmzp_get(job, "stage");
+    lab_live_let_go(j);
     memset(j, 0, sizeof *j);
     lab_get_text(job, "id", j->id, sizeof j->id);
     lab_get_text(job, "model", j->model, sizeof j->model);
@@ -336,7 +398,7 @@ void lab_read_live(const nmzp_val *job, const lab_pace *pace, lab_live *live) {
     const nmzp_val *progress = nmzp_get(job, "progress");
     double elapsed = lab_get_number(progress, "elapsed_s");
     if (!text_is(job, "id", live->id) || int_or_0(job, "attempt") != live->attempt) begin(live, job);
-    if (nmzp_is_nil(progress)) snprintf(live->phase, sizeof live->phase, "preparing");
+    if (nmzp_is_nil(progress)) lab_held_set(&live->phase, "preparing");
     else if (nmzp_get_str(job, "type") && !text_is(job, "type", "train")) read_counting(live, job);
     else read_training(live, progress);
     read_time_left(live, isnan(elapsed) ? 0 : elapsed, pace);
@@ -360,7 +422,7 @@ static int read_stages(lab_server *v, const char *batch, nmzp_error *e) {
         v->pace.s += j->elapsed_s;
         v->pace.stages++;
     }
-    free(all);
+    lab_jobs_free_all(all, count);
     return failed;
 }
 
@@ -403,11 +465,11 @@ static int find_running(lab_server *v, lab_status *s, lab_live *first, char *bat
 
 static int look(lab_server *v, lab_status *s, nmzp_error *e) {
     nmzp_val *a;
-    lab_live first;
+    lab_live first = {0};
     char batch[64] = "";
     if (find_running(v, s, &first, batch, sizeof batch, e)) return -1;
     if (strcmp(first.id, v->live.id)) { /* another than at the last look */
-        v->live = first;
+        lab_live_set(&v->live, &first); /* (first holds no phase: begin() gave it none) */
         memset(&v->pace, 0, sizeof v->pace);
         if (first.stage && read_stages(v, batch, e)) return -1;
     }
@@ -425,7 +487,7 @@ int lab_server_check_jobs(lab_server *v, lab_status *s, nmzp_error *e) {
         s->running = 0;
         failed = 0;
     }
-    s->live = v->live;
+    lab_live_set(&s->live, &v->live);
     return failed;
 }
 
@@ -442,6 +504,7 @@ static lab_job *find_job(const lab_jobs *all, const char *id) {
 static void read_again(const nmzp_val *item, lab_job *j) {
     char role[sizeof j->role];
     memcpy(role, j->role, sizeof role);
+    lab_job_let_go(j); /* (what it held before) */
     lab_read_job(item, j);
     memcpy(j->role, role, sizeof role);
 }

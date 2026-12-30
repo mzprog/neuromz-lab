@@ -21,7 +21,7 @@ typedef struct lab_projects {
     lab_items items;     /* the table, as `project list` */
     lab_changer changer; /* of the list: how the last change went shows in the head */
     lab_details known;   /* what that knows: the status's projects */
-    char profile[64]; /* the one that the page is about */
+    const char *profile; /* the one that the page is about: held (lab_hold; round 5c: profile[64]) */
 } lab_projects;
 
 void lab_projects_build(lab_projects *p, struct lab_app *app, nodis_node *page, const nodis_theme *t);

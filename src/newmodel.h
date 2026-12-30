@@ -38,13 +38,13 @@ typedef struct lab_newmodel {
     nodis_node *busy, *outcome; /* what the checks say, */
     nodis_node *create;         /* and the button, while the user may make a model */
 
-    char profile[64];
+    const char *profile; /* held (lab_hold; round 5c: profile[64]) */
     int is_local;
     int is_known;               /* it is known whether the model can be made: */
     lab_checked checked;        /* so (its settings are not kept) */
     uint64_t timer;             /* until the next check; 0: none waits */
     int is_creating;
-    char created_in[1024];      /* the folder that it is made in */
+    char *created_in;           /* the folder that it is made in, whole (round 5c: char[1024]); NULL: "" */
     int is_changed;             /* the form is another one since then */
 } lab_newmodel;
 

@@ -2,10 +2,13 @@
  * the last character, and that the neuromz program takes the new values.
  *
  *   profile_test NEUROMZ DIR     the program that reads the files too; a folder for them */
+#include "backend/presets.h"
 #include "backend/profile.h"
+#include "backend/text.h"
 #include "testing.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if !defined(_WIN32)
@@ -15,6 +18,14 @@
 
 static const char *program;
 static char conf[1024], state[1024];
+static char *err_text; /* what the last call said, whole (round 5c: char err[1200]) */
+/* for the next call: what the last one said is gone */
+static char **fresh_err(void) {
+    free(err_text);
+    err_text = NULL;
+    return &err_text;
+}
+static const char *said_err(void) { return err_text ? err_text : ""; }
 
 /* what the user changes in the form; NULL: nothing there */
 typedef struct sample {
@@ -173,15 +184,22 @@ static void edit(char *out, size_t n, const char *text) {
     if (text) snprintf(out, n, "%s", text);
 }
 
+/* the same of a text of any length */
+static void edit_whole(char **out, const char *text) {
+    if (text) CHECK(lab_config_set(out, text) == 0);
+}
+
 static void change(const sample *s, lab_profile_values *v) {
-    edit(v->name, sizeof v->name, s->name);
+    edit_whole(&v->name, s->name);
     edit(v->host, sizeof v->host, s->host);
     edit(v->port, sizeof v->port, s->port);
-    edit(v->token, sizeof v->token, s->token);
-    edit(v->user, sizeof v->user, s->user);
-    edit(v->password, sizeof v->password, s->password);
+    edit_whole(&v->token, s->token);
+    edit_whole(&v->user, s->user);
+    edit_whole(&v->password, s->password);
     if (s->mode) v->local = !strcmp(s->mode, "local");
 }
+
+static const char *text_of(const char *s) { return s ? s : ""; }
 
 /* a file is this now */
 static void check_text(const char *path, const char *want) {
@@ -200,85 +218,96 @@ static void write_files(const char *text, const char *remembered) {
 
 /* The form gets what was saved, and the file does not change when it is saved again. */
 static void check_again(const lab_profile_values *now) {
-    lab_profile_values v;
-    char err[1200] = "", *text = SDL_LoadFile(conf, NULL);
-    CHECK(lab_profile_read(now->name, &v, err, sizeof err) == 0);
-    CHECK(same_text(v.name, now->name) && v.local == now->local && same_text(v.host, now->host));
-    CHECK(same_text(v.port, now->port) && same_text(v.token, now->token));
-    CHECK(same_text(v.user, now->user) && same_text(v.password, now->password));
-    CHECK(lab_profile_save(&v, &v, err, sizeof err) == 0);
+    lab_profile_values v = {0};
+    char *text = SDL_LoadFile(conf, NULL);
+    CHECK(lab_profile_read(text_of(now->name), &v, fresh_err()) == 0);
+    CHECK(same_text(text_of(v.name), text_of(now->name)) && v.local == now->local && same_text(v.host, now->host));
+    CHECK(same_text(v.port, now->port) && same_text(text_of(v.token), text_of(now->token)));
+    CHECK(same_text(text_of(v.user), text_of(now->user)) && same_text(text_of(v.password), text_of(now->password)));
+    CHECK(lab_profile_save(&v, &v, fresh_err()) == 0);
     check_file(text);
     SDL_free(text);
+    lab_profile_values_free(&v);
 }
 
 /* the program reads this address and project for the profile, by the layer's reader that it reads with */
 static void check_program(const char *profile, const char *address, const char *project) {
-    char said[400], ignored[200];
-    lab_message m = {ignored, sizeof ignored, NULL};
-    lab_config c;
+    char said[400];
+    lab_message m = {NULL, NULL};
+    lab_config c = {0};
     int failed = lab_config_read(conf, profile, &c, &m);
     snprintf(said, sizeof said, "%s:%d", c.host, c.port);
-    CHECK(!failed && same_text(said, address) && same_text(c.project, project ? project : ""));
-    if (failed || strcmp(said, address)) fprintf(stderr, "  the program reads: %s (%s)\n  expected: %s\n", said, ignored, address);
+    CHECK(!failed && same_text(said, address) && same_text(text_of(c.project), project ? project : ""));
+    if (failed || strcmp(said, address))
+        fprintf(stderr, "  the program reads: %s (%s)\n  expected: %s\n", said, text_of(m.text), address);
+    lab_message_give(&m, NULL, 0);
+    lab_config_free(&c);
 }
 
 static void check_sample(const sample *s) {
-    lab_profile_values was, now;
-    lab_config c;
-    char err[1200] = "";
+    lab_profile_values was = {0}, now = {0};
+    lab_config c = {0};
     write_files(s->text, s->state);
-    if (lab_profile_read(s->profile, &was, err, sizeof err)) memset(&was, 0, sizeof was); /* (it is broken) */
-    now = was;
+    if (lab_profile_read(s->profile, &was, fresh_err())) lab_profile_values_free(&was); /* (it is broken) */
+    CHECK(lab_profile_values_copy(&now, &was) == 0);
     change(s, &now);
     if (s->error) {
-        CHECK(lab_profile_save(&was, &now, err, sizeof err) == -1 && strstr(err, s->error));
-        if (!strstr(err, s->error)) fprintf(stderr, "  the error is \"%s\"\n", err);
+        CHECK(lab_profile_save(&was, &now, fresh_err()) == -1 && strstr(said_err(), s->error));
+        if (!strstr(said_err(), s->error)) fprintf(stderr, "  the error is \"%s\"\n", said_err());
         check_file(s->text);
         check_text(state, s->state);
+        lab_profile_values_free(&was);
+        lab_profile_values_free(&now);
         return;
     }
-    if (lab_profile_config(&was, &now, &c, err, sizeof err)) CHECK(strstr(s->text, "colour")); /* the one mistake */
-    else CHECK(same_text(c.profile, now.name) && same_text(c.token, now.token) && same_text(c.password, now.password));
+    if (lab_profile_config(&was, &now, &c, fresh_err())) CHECK(strstr(s->text, "colour")); /* the one mistake */
+    else CHECK(same_text(text_of(c.profile), text_of(now.name)) && same_text(text_of(c.token), text_of(now.token)) &&
+               same_text(text_of(c.password), text_of(now.password)));
+    lab_config_free(&c);
     check_file(s->text); /* (it only says how it would be) */
     check_text(state, s->state);
-    err[0] = '\0';
-    CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0 && same_text(err, ""));
+    fresh_err();
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0 && same_text(said_err(), ""));
     check_file(s->want);
     check_text(state, s->want_state);
-    if (lab_profile_read(now.name, &was, err, sizeof err) == 0 && s->host) { /* (a port has its own field) */
+    if (lab_profile_read(text_of(now.name), &was, fresh_err()) == 0 && s->host) { /* (a port has its own field) */
         memcpy(now.host, was.host, sizeof now.host);
         memcpy(now.port, was.port, sizeof now.port);
     }
     if (s->port) edit(now.port, sizeof now.port, was.port); /* (as the program understands it) */
     check_again(&now);
-    if (s->says) check_program(now.name, s->says, s->project);
+    if (s->says) check_program(text_of(now.name), s->says, s->project);
+    lab_profile_values_free(&was);
+    lab_profile_values_free(&now);
 }
 
 /* Lab's --profile NAME ("": none) and the program's say the same: this computer, or that there is no such profile. */
 static void check_missing(const char *profile) {
     const char *const args[] = {program, "show", "device", *profile ? "--profile" : NULL, profile, NULL};
-    char err[1200] = "", want[1400];
-    lab_config c;
+    char *want = NULL;
+    lab_config c = {0};
     int code = 0, failed;
-    lab_message m = {err, sizeof err, NULL};
+    lab_message m = {NULL, NULL};
     char *said = run_program(args, NULL, &code);
     failed = lab_config_read(conf, profile, &c, &m);
     if (*profile) {
-        snprintf(want, sizeof want, "error: %s\n", err); /* (the layer's words: the program's) */
-        CHECK(failed && code == 2 && said && same_text(said, want));
+        lab_say(&want, "error: %s\n", text_of(m.text)); /* (the layer's words: the program's, whole) */
+        CHECK(failed && code == 2 && said && want && same_text(said, want));
     } else {
         CHECK(!failed && c.local && same_text(c.profile, "local"));
         CHECK(code == 0 && said && strstr(said, "Device: cpu, ready"));
     }
     SDL_free(said);
+    free(want);
+    lab_message_give(&m, NULL, 0);
+    lab_config_free(&c);
 }
 
 static void check_removal(const removal *r) {
-    char err[1200] = "";
     int refused;
     write_files(r->text, r->state);
-    refused = lab_profile_delete(r->profile, err, sizeof err) != 0;
-    CHECK(refused == (r->error != NULL) && strstr(err, r->error ? r->error : ""));
+    refused = lab_profile_delete(r->profile, fresh_err()) != 0;
+    CHECK(refused == (r->error != NULL) && strstr(said_err(), r->error ? r->error : ""));
     check_file(r->error ? r->text : r->want);
     check_text(state, r->want_state);
     if (refused) return;
@@ -309,49 +338,130 @@ static const correction corrections[] = {
 };
 
 static void check_correction(const correction *r) {
-    char err[1200] = "";
-    lab_fault fault;
+    lab_fault fault = {0};
     int refused;
     write_files(r->text, NULL);
-    CHECK(lab_profile_fault(r->profile, &fault) && fault.line && strstr(fault.why, r->why));
-    if (!strstr(fault.why, r->why)) fprintf(stderr, "  it says: %s\n", fault.why);
-    refused = lab_profile_correct(r->profile, &fault, r->line, err, sizeof err) != 0;
-    CHECK(refused == (r->error != NULL) && strstr(err, r->error ? r->error : ""));
-    if (refused != (r->error != NULL)) fprintf(stderr, "  the error is \"%s\"\n", err);
+    CHECK(lab_profile_fault(r->profile, &fault) && fault.line && strstr(text_of(fault.why), r->why));
+    if (!strstr(text_of(fault.why), r->why)) fprintf(stderr, "  it says: %s\n", text_of(fault.why));
+    refused = lab_profile_correct(r->profile, &fault, r->line, fresh_err()) != 0;
+    CHECK(refused == (r->error != NULL) && strstr(said_err(), r->error ? r->error : ""));
+    if (refused != (r->error != NULL)) fprintf(stderr, "  the error is \"%s\"\n", said_err());
     check_file(r->error ? r->text : r->want);
+    lab_fault_free(&fault);
 }
 
 /* what is wrong, but not in a line; and nothing wrong */
 static void check_faults(void) {
-    char err[1200] = "";
-    lab_fault fault;
+    lab_fault fault = {0};
     write_files("[a]\nmode = remote\ntoken = x\n[b]\nhost = h\n[c]\nport = none\n", NULL);
     CHECK(lab_profile_fault("a", &fault) && !fault.line && same_text(fault.why, "The profile a has no host"));
     CHECK(lab_profile_fault("d", &fault) && !fault.line && same_text(fault.why, "There is no profile d"));
-    CHECK(!lab_profile_fault("b", &fault) && !fault.why[0]);
-    CHECK(!lab_profile_fault("", &fault) && !fault.why[0]); /* (c can be read) */
+    CHECK(!lab_profile_fault("b", &fault) && !fault.why);
+    CHECK(!lab_profile_fault("", &fault) && !fault.why); /* (c can be read) */
     CHECK(lab_profile_fault("c", &fault) && fault.line == 7);
     CHECK(write_private(conf, "# new\n[c]\nport = none\n") == 0); /* the line is elsewhere now */
-    CHECK(lab_profile_correct("c", &fault, "port = 1", err, sizeof err) == -1 && strstr(err, "has changed meanwhile"));
+    CHECK(lab_profile_correct("c", &fault, "port = 1", fresh_err()) == -1 && strstr(said_err(), "has changed meanwhile"));
     check_file("# new\n[c]\nport = none\n");
     write_files(NULL, NULL);
     CHECK(!lab_profile_fault("", &fault));
+    lab_fault_free(&fault);
 }
 
 /* The file is another one by the time it is saved: what others did stays, in the profile too. */
 static void check_meanwhile(void) {
-    lab_profile_values was, now;
-    char err[1200] = "";
+    lab_profile_values was = {0}, now = {0};
     CHECK(write_private(conf, "[a]\nhost = h\nport = 1\ntoken = x\n") == 0);
-    CHECK(lab_profile_read("a", &was, err, sizeof err) == 0);
-    now = was;
+    CHECK(lab_profile_read("a", &was, fresh_err()) == 0);
+    CHECK(lab_profile_values_copy(&now, &was) == 0);
     edit(now.port, sizeof now.port, "2");
     CHECK(write_private(conf, "default = b\n[b]\nhost = i\n# moved\n[a]\nhost = j\ntoken = y\nport = 1\n") == 0);
-    CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0);
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0);
     check_file("default = b\n[b]\nhost = i\n# moved\n[a]\nhost = j\ntoken = y\nport = 2\n");
     CHECK(write_private(conf, "[b]\nhost = i\n") == 0); /* it was removed: it comes back whole */
-    CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0);
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0);
     check_file("[b]\nhost = i\n\n[a]\nhost = h\nport = 2\ntoken = x\n");
+    lab_profile_values_free(&was);
+    lab_profile_values_free(&now);
+}
+
+/* n bytes of letters, from `first` on (to free) */
+static char *letters(size_t n, char first) {
+    char *t = malloc(n + 1);
+    size_t i;
+    if (!t) return NULL;
+    for (i = 0; i < n; i++) t[i] = (char)(first + (char)(i % 26));
+    t[n] = '\0';
+    return t;
+}
+
+/* Round 5d: a message of the command layer of about 5 KB is had whole, byte for byte, as the program writes it: the
+ * layer echoes a preset's name of 5,000 bytes (presets.c had the caller's buffer for it, of 1,000 bytes or so). */
+static void check_long_message(void) {
+    char *name = malloc(5001), *want = NULL, *said;
+    const char *const args[] = {program, "preset", "delete", name, NULL};
+    int code = 0;
+    CHECK(name != NULL);
+    if (!name) return;
+    memset(name, 'p', 5000);
+    name[5000] = '\0';
+    CHECK(lab_say(&want, "no preset named '%s' (`preset list`)", name) == 0 && strlen(want) > 5000);
+    CHECK(lab_presets_delete(name, fresh_err()) == -1 && want && !strcmp(said_err(), want));
+    if (want && strcmp(said_err(), want))
+        fprintf(stderr, "  Lab has %zu bytes of it, the layer wrote %zu\n", strlen(said_err()), strlen(want));
+    said = run_program(args, NULL, &code);
+    CHECK(code != 0 && said && want && strstr(said, want)); /* (the program says the same words) */
+    SDL_free(said);
+    free(want);
+    free(name);
+}
+
+/* A profile's name, token, user and password of any length are kept whole, and so is a faulty line that is corrected
+ * (round 5c: name[64], token[512], user[65], password[512], a line of 1023 bytes, an inserted line of 1199; the token
+ * and the password are never shown here). */
+static void check_long(void) {
+    lab_profile_values was = {0}, now = {0}, again = {0};
+    lab_fault fault = {0};
+    lab_config c = {0};
+    char *name = letters(300, 'a'), *token = letters(5000, 'a'), *user = letters(300, 'a'),
+         *password = letters(3000, 'A'), *line = NULL, *text;
+    CHECK(name && token && user && password);
+    if (!name || !token || !user || !password) return;
+    write_files("", NULL);
+    CHECK(lab_config_set(&now.name, name) == 0 && lab_config_set(&now.user, user) == 0 &&
+          lab_config_set(&now.password, password) == 0);
+    snprintf(now.host, sizeof now.host, "127.0.0.1");
+    snprintf(now.port, sizeof now.port, "1");
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0 && same_text(said_err(), ""));
+    CHECK(lab_profile_read(name, &again, fresh_err()) == 0 && same_text(text_of(again.name), name));
+    CHECK(same_text(text_of(again.user), user) && again.password && !strcmp(again.password, password));
+    CHECK(lab_profile_values_same(&again, &now));
+    CHECK(lab_profile_config(&again, &again, &c, fresh_err()) == 0 && same_text(text_of(c.profile), name));
+    lab_config_free(&c);
+    lab_profile_values_free(&was);
+    CHECK(lab_profile_values_copy(&was, &again) == 0);
+    CHECK(lab_config_set(&now.user, "") == 0 && lab_config_set(&now.password, "") == 0 &&
+          lab_config_set(&now.token, token) == 0); /* another login: a token */
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0);
+    lab_profile_values_free(&again);
+    CHECK(lab_profile_read(name, &again, fresh_err()) == 0 && again.token && !strcmp(again.token, token));
+    text = SDL_LoadFile(conf, NULL);
+    CHECK(text && strstr(text, token) && strlen(text) > 5000);
+    SDL_free(text);
+    CHECK(lab_say(&line, "[%s]\nhost = 127.0.0.1\nport = %s\n", name, password) == 0); /* a faulty line of 3007 bytes */
+    CHECK(line && write_private(conf, line) == 0);
+    CHECK(lab_profile_fault(name, &fault) && fault.line == 3 && fault.text && strlen(fault.text) == 3007);
+    CHECK(lab_profile_correct(name, &fault, "port = 2", fresh_err()) == 0 && same_text(said_err(), ""));
+    check_program(name, "127.0.0.1:2", NULL);
+    lab_fault_free(&fault);
+    lab_profile_values_free(&was);
+    lab_profile_values_free(&now);
+    lab_profile_values_free(&again);
+    write_files(NULL, NULL);
+    free(line);
+    free(name);
+    free(token);
+    free(user);
+    free(password);
 }
 
 #if !defined(_WIN32)
@@ -362,49 +472,50 @@ static void check_mode(const char *path, unsigned want) {
 
 /* Both files change, or neither. The one with the projects gets private, as when the program writes it. */
 static void check_both(void) {
-    lab_profile_values was, now;
-    char err[1200] = "";
+    lab_profile_values was = {0}, now = {0};
     write_files("[a]\nhost = h\n", "a = music\n");
-    CHECK(lab_profile_read("a", &was, err, sizeof err) == 0);
-    now = was;
-    edit(now.name, sizeof now.name, "b");
+    CHECK(lab_profile_read("a", &was, fresh_err()) == 0);
+    CHECK(lab_profile_values_copy(&now, &was) == 0);
+    edit_whole(&now.name, "b");
     CHECK(chmod(state, 0400) == 0);
     if (geteuid()) {
-        CHECK(lab_profile_save(&was, &now, err, sizeof err) == -1 && strstr(err, "client.state cannot be written"));
-        CHECK(lab_profile_delete("a", err, sizeof err) == -1);
+        CHECK(lab_profile_save(&was, &now, fresh_err()) == -1 && strstr(said_err(), "client.state cannot be written"));
+        CHECK(lab_profile_delete("a", fresh_err()) == -1);
         check_file("[a]\nhost = h\n");
         check_text(state, "a = music\n");
     }
     CHECK(chmod(state, 0644) == 0 && chmod(conf, 0400) == 0);
-    if (geteuid()) CHECK(lab_profile_delete("a", err, sizeof err) == -1 && strstr(err, "client.conf cannot be"));
+    if (geteuid()) CHECK(lab_profile_delete("a", fresh_err()) == -1 && strstr(said_err(), "client.conf cannot be"));
     check_text(state, "a = music\n");
-    CHECK(chmod(conf, 0640) == 0 && lab_profile_save(&was, &now, err, sizeof err) == 0);
+    CHECK(chmod(conf, 0640) == 0 && lab_profile_save(&was, &now, fresh_err()) == 0);
     check_text(state, "b = music\n");
     check_mode(state, 0600);
     check_mode(conf, 0640);
     write_files(NULL, NULL);
+    lab_profile_values_free(&was);
+    lab_profile_values_free(&now);
 }
 
 /* Who may read the file stays; a link stays a link; a file that is read-only is not written. */
 static void check_permissions(const char *dir) {
-    lab_profile_values was, now;
-    char err[1200] = "", folder[1100], file[1200];
+    lab_profile_values was = {0}, now = {0};
+    char folder[1100], file[1200];
     struct stat st;
     int count = 0;
     char **all;
     CHECK(write_private(conf, "[a]\nhost = h\n") == 0 && chmod(conf, 0640) == 0);
-    CHECK(lab_profile_read("a", &was, err, sizeof err) == 0);
-    now = was;
+    CHECK(lab_profile_read("a", &was, fresh_err()) == 0);
+    CHECK(lab_profile_values_copy(&now, &was) == 0);
     edit(now.host, sizeof now.host, "i");
-    CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0);
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0);
     check_mode(conf, 0640);
     CHECK(chmod(conf, 0400) == 0);
-    if (geteuid()) CHECK(lab_profile_save(&now, &was, err, sizeof err) == -1 && strstr(err, "cannot be written"));
+    if (geteuid()) CHECK(lab_profile_save(&now, &was, fresh_err()) == -1 && strstr(said_err(), "cannot be written"));
     check_file("[a]\nhost = i\n");
 
     snprintf(file, sizeof file, "%s/real.conf", dir);
     CHECK(rename(conf, file) == 0 && chmod(file, 0600) == 0 && symlink("real.conf", conf) == 0);
-    CHECK(lab_profile_save(&now, &was, err, sizeof err) == 0);
+    CHECK(lab_profile_save(&now, &was, fresh_err()) == 0);
     check_file("[a]\nhost = h\n");
     CHECK(lstat(conf, &st) == 0 && S_ISLNK(st.st_mode));
     check_mode(file, 0600);
@@ -412,12 +523,13 @@ static void check_permissions(const char *dir) {
     snprintf(folder, sizeof folder, "%s/new", dir); /* neither the file nor its folder is there */
     snprintf(file, sizeof file, "%s/client.conf", folder);
     set_variable("NEUROMZ_CLIENT_CONFIG", file);
-    memset(&was, 0, sizeof was);
-    CHECK(lab_profile_save(&was, &now, err, sizeof err) == 0);
+    lab_profile_values_free(&was);
+    CHECK(lab_profile_save(&was, &now, fresh_err()) == 0);
     check_mode(file, 0600);
     all = SDL_GlobDirectory(folder, NULL, 0, &count);
     CHECK(count == 1); /* nothing else is left there */
     SDL_free(all);
+    lab_profile_values_free(&now);
 }
 #endif
 
@@ -451,9 +563,12 @@ int main(int argc, char **argv) {
     check_faults();
     write_files(NULL, NULL);
     check_meanwhile();
+    check_long();
+    check_long_message();
 #if !defined(_WIN32)
     check_both();
     check_permissions(argv[2]);
 #endif
+    fresh_err(); /* (nothing left for LSan) */
     return checks_done("profile");
 }

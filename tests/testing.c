@@ -151,12 +151,12 @@ static void check_program_server(const char *const *args, const char *config) {
     }
     { /* the profile, read by the layer's reader, as the program reads it: one that it refuses connects nowhere */
         lab_reader *r = lab_reader_open(config);
-        nmzc_profile p;
-        char ignored[1200];
-        int line, failed = !r || nmzc_profile_read(lab_reader_ctx(r), profile, &p, ignored, sizeof ignored, &line);
+        nmzc_profile p = {0};
+        int64_t line = 0;
+        int failed = !r || nmzc_profile_read(lab_reader_ctx(r), profile, &p, NULL, &line);
         lab_reader_close(r);
         if (!failed && !p.local) check_connect(p.host, p.port);
-        memset(&p, 0, sizeof p);
+        nmzc_profile_free(&p); /* (a password: wiped) */
     }
 }
 

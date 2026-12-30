@@ -10,6 +10,7 @@
 #include "jobs.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "backend/memory.h"
 #include "backend/rights.h"
 #include "format.h"
@@ -98,7 +99,7 @@ static void pick(lab_jobs_page *p, const lab_jobs *all) {
     const char *tag = chosen(&p->tags, ALL_TAGS), *batch = chosen(&p->batches, ALL_BATCHES);
     lab_job *more;
     size_t i;
-    p->picked_count = 0;
+    while (p->picked_count) lab_job_let_go(&p->picked[--p->picked_count]);
     p->is_picking = tag || batch;
     if (!p->is_picking) return;
     more = realloc(p->picked, (all->count + 1) * sizeof *more);
@@ -108,8 +109,10 @@ static void pick(lab_jobs_page *p, const lab_jobs *all) {
     }
     p->picked = more;
     for (i = 0; i < all->count; i++)
-        if ((!tag || has_tag(&all->all[i], tag)) && (!batch || is_batch(all->all[i].batch, batch)))
-            p->picked[p->picked_count++] = all->all[i];
+        if ((!tag || has_tag(&all->all[i], tag)) && (!batch || is_batch(all->all[i].batch, batch))) {
+            p->picked[p->picked_count] = all->all[i];
+            lab_job_hold(&p->picked[p->picked_count++]);
+        }
 }
 
 static int offers(const lab_command *names, const char *name) { return lab_command_find(names, name) < names->count; }
@@ -124,9 +127,11 @@ static void offer(lab_jobs_page *p, lab_chooser *c, lab_command *names, const ch
 }
 
 static void add_batch(lab_command *names, const char *id, const char *label) {
-    char name[180];
-    snprintf(name, sizeof name, "%s%s%s", id, label[0] ? "  " : "", label);
-    if (!offers(names, name)) lab_command_add(names, name, LAB_PART_NONE);
+    char *name = NULL; /* (whole: a label has any length) */
+    label = lab_or_none(label);
+    if (lab_say(&name, "%s%s%s", id, label[0] ? "  " : "", label)) names->is_broken = 1;
+    else if (!offers(names, name)) lab_command_add(names, name, LAB_PART_NONE);
+    free(name);
 }
 
 static void offer_filters(lab_jobs_page *p, const lab_jobs *j) {
@@ -274,7 +279,7 @@ void lab_jobs_page_free(lab_jobs_page *p) {
     nodis_node_free(p->batches.dropdown);
     lab_chooser_free(&p->tags);
     lab_chooser_free(&p->batches);
-    free(p->picked);
+    lab_jobs_free_all(p->picked, p->picked_count);
     lab_prune_free(&p->pruning);
     nodis_node_free(p->prune);
     nodis_node_free(p->new_batch);
@@ -294,17 +299,18 @@ void lab_jobs_page_free(lab_jobs_page *p) {
 static void free_all(lab_jobs_page *p) {
     struct lab_app *app = p->app;
     nodis_node *page = p->page;
-    char profile[sizeof p->profile], project[sizeof p->project];
+    const char *profile = p->profile; /* (held: it goes on holding it) */
+    char project[sizeof p->project];
     size_t sorts[2] = {p->items.table.sort, p->batch_items.table.sort};
     int descending[2] = {p->items.table.is_descending, p->batch_items.table.is_descending};
-    memcpy(profile, p->profile, sizeof profile);
+    p->profile = NULL;
     memcpy(project, p->project, sizeof project);
     lab_jobs_page_free(p);
     lab_clear(page);
     memset(p, 0, sizeof *p);
     p->app = app;
     p->page = page;
-    memcpy(p->profile, profile, sizeof profile);
+    p->profile = profile;
     memcpy(p->project, project, sizeof project);
     p->items.table.sort = sorts[0]; /* (only these two stay: the tables are sorted so when it is built again) */
     p->items.table.is_descending = descending[0];
@@ -335,35 +341,38 @@ void lab_jobs_page_enter(lab_jobs_page *p) {
 /* ---------------------------------------------------------------- showing */
 
 /* "The jobs of the project music", and of the batch that is chosen what `batch show` says */
-static void describe(const lab_jobs_page *p, const lab_jobs *j, char *out, size_t n) {
+/* (whole, into out) */
+static void describe(const lab_jobs_page *p, const lab_jobs *j, lab_text *out) {
     const char *batch = chosen(&p->batches, ALL_BATCHES);
     char jobs[160], done[32], total[32];
     size_t i = 0;
     while (batch && i < j->batch_count && !is_batch(j->batches[i].id, batch)) i++;
     if (batch && i < j->batch_count) {
         const lab_batch *b = &j->batches[i];
+        const char *label = lab_or_none(b->label);
         lab_batch_jobs(b, jobs, sizeof jobs);
         lab_format_count(b->done, done, sizeof done);
         lab_format_count(b->total, total, sizeof total);
-        snprintf(out, n, "The batch %s%s%s: %s · jobs %s · %s of %s%s mini-batches · owner %s", b->id,
-                 b->label[0] ? " " : "", b->label, b->state, jobs, done, total, b->is_open ? "+" : "", b->owner);
+        lab_text_say(out, "The batch %s%s%s: %s · jobs %s · %s of %s%s mini-batches · owner %s", b->id,
+                     label[0] ? " " : "", label, b->state, jobs, done, total, b->is_open ? "+" : "", b->owner);
     } else if (j->is_everywhere) {
-        snprintf(out, n, "The jobs of all projects that you see");
+        lab_text_say(out, "The jobs of all projects that you see");
     } else {
-        snprintf(out, n, "The jobs of the project %s", j->project);
+        lab_text_say(out, "The jobs of the project %s", j->project);
     }
 }
 
 /* the tab that is in front, and what it is about; the other is shown when it is chosen */
 static void show_tabs(lab_jobs_page *p, const lab_jobs *j) {
     int64_t selected = 0;
-    char text[600 + 2 * LAB_NAME_SIZE];
+    lab_text text = {0};
     lab_table_title(p->tab[TAB_JOBS], "Jobs", j->count);
     lab_table_title(p->tab[TAB_BATCHES], "Batches", j->batch_count);
     nodis_node_get_int(nodis_node_parent(p->tab[0]), "selected", &selected);
-    if (selected == TAB_BATCHES) snprintf(text, sizeof text, "The batches of the project %s", j->project);
-    else describe(p, j, text, sizeof text);
-    lab_str(p->about, "text", text);
+    if (selected == TAB_BATCHES) lab_text_say(&text, "The batches of the project %s", j->project);
+    else describe(p, j, &text);
+    lab_str(p->about, "text", text.is_broken ? "" : lab_text_of(&text));
+    lab_text_free(&text);
     lab_items_show(selected == TAB_BATCHES ? &p->batch_items : &p->items);
 }
 
@@ -470,7 +479,7 @@ static void start_anew(lab_jobs_page *p) {
 
 /* s is about another project. (Which one is not known without a connection: when that comes back, all is as before.) */
 static int is_other(const lab_jobs_page *p, const lab_status *s) {
-    return strcmp(p->profile, s->profile) ||
+    return strcmp(lab_or_none(p->profile), lab_or_none(s->profile)) ||
            (s->connection == LAB_CONNECTION_CONNECTED && strcmp(p->project, s->role_project));
 }
 
@@ -494,7 +503,7 @@ void lab_jobs_page_show(lab_jobs_page *p, const lab_status *s) {
     lab_table_hold(&p->batch_items.table);
     lab_changer_show(&p->changer, s);
     if (is_other(p, s)) {
-        snprintf(p->profile, sizeof p->profile, "%s", s->profile);
+        lab_held_set(&p->profile, lab_or_none(s->profile));
         snprintf(p->project, sizeof p->project, "%s", s->role_project);
         start_anew(p);
     }

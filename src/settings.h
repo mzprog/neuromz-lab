@@ -35,7 +35,7 @@ typedef struct lab_settings {
     lab_fault fault;        /* the line; its number is 0 when the form shows */
     lab_profile_values was; /* the form as it was filled; its name "": a new profile */
     int was_with_password;  /* the login that was chosen then */
-    char wanted[64];        /* the profile to show next, if the user agrees; "": a new one */
+    char *wanted;           /* the profile to show next, if the user agrees, whole; "" or NULL: a new one */
     int is_saving;          /* the file is written: a busy disk may take seconds */
     int goes_on;            /* then `wanted` is to show */
     lab_profile_values saved; /* what is written into it */

@@ -131,6 +131,13 @@ DEEDS(vocab, {WAY, "", "Vocabulary"});
 DEEDS(vocab_all, {WAY, "", "Vocabulary"}, {TICK, "All of it", ""}, {TICK, "Only plain characters", ""});
 DEEDS(both, {WAY, "", "Compare what models remember"}, {GIVEN, "", "The rain in Spain"},
       {TYPE, "Models to compare it with, one in each line", "lab.l"}, {TICK, "With explanations", ""});
+/* (B1: 7 models, past the 6 that Lab compared; and 30, past Z: the program letters them A..Z, AA..AD) */
+DEEDS(seven, {WAY, "", "Compare what models remember"}, {GIVEN, "", "The rain"},
+      {TYPE, "Models to compare it with, one in each line", "lab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l"});
+DEEDS(thirty, {WAY, "", "Compare what models remember"}, {GIVEN, "", "The rain"},
+      {TYPE, "Models to compare it with, one in each line",
+       "lab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l\nlab.l"});
+#define L_6 "lab.l lab.l lab.l lab.l lab.l lab.l"
 static const look recurrent_looks[] = {
     {"g", gates_own, "-m @g show gates", "null", BOTH, NULL},
     {"g", gates_text, "-m @g show gates --text 'The \"rain\"\\nin Spain \\\\ fell' --full --explain",
@@ -145,6 +152,9 @@ static const look recurrent_looks[] = {
     {"g", vocab, "-m @g show vocab", "null", BOTH, NULL},
     {"g", vocab_all, "-m @g show vocab --full --ascii", "null", BOTH, NULL},
     {"g", both, "compare @g lab.l --text 'The rain in Spain' --explain", "\"The rain in Spain\"", THERE, NULL},
+    {"g", seven, "compare @g " L_6 " --text 'The rain'", "\"The rain\"", THERE, NULL},
+    {"g", thirty, "compare @g " L_6 " " L_6 " " L_6 " " L_6 " lab.l lab.l lab.l lab.l lab.l --text 'The rain'",
+     "\"The rain\"", THERE, NULL},
 };
 
 /* ----------------------------------------------------------- attention */
@@ -385,7 +395,7 @@ static void choose_model(const char *name) {
     char file[40];
     snprintf(file, sizeof file, is_there ? "lab.%s" : "lab.%s.nmz", name);
     in_dir(path, sizeof path, file);
-    if (is_there && strcmp(page()->subject.chosen, file)) choose_in(page()->subject.model.control, file);
+    if (is_there && strcmp(lab_or_none(page()->subject.chosen), file)) choose_in(page()->subject.model.control, file);
     if (!is_there) write_in(page()->subject.file.control, path);
 }
 static int is_chosen(const char *name) {
@@ -539,8 +549,6 @@ DEEDS(bad_unit, {WAY, "", "Trace a sample"}, {GIVEN, "", "The rain"}, {TYPE, "Nu
 DEEDS(two_long, {WAY, "", "Gates"}, {GIVEN, "", "The rain"}, {DATA, "", "rain.txt"});
 DEEDS(few_chars, {WAY, "", "Gates"}, {DATA, "", "rain.txt"}, {TYPE, "Only so many characters", "1"});
 DEEDS(no_compared, {WAY, "", "Compare what models remember"});
-DEEDS(seven, {WAY, "", "Compare what models remember"}, {GIVEN, "", "The rain"},
-      {TYPE, "Models to compare it with, one in each line", "a\nb\nc\nd\ne\nf"});
 static const mistake mistakes[] = {
     {"a", no_target, "What it shall answer", "Say what the model shall answer", 0},
     {"a", no_sample, "given", "Write the 2 numbers that the model reads, or choose a row of data", 0},
@@ -561,7 +569,6 @@ static const mistake mistakes[] = {
     {"g", two_long, "data", "The text is given above already", 1}, /* (the program takes the text) */
     {"g", few_chars, "Only so many characters", "It needs a whole number of characters, 2 or more", 0},
     {"g", no_compared, "given", "Write a text that all of them read", 0},
-    {"g", seven, "Models to compare it with, one in each line", "At most 6 models are compared", 0},
 };
 static size_t at_mistake;
 

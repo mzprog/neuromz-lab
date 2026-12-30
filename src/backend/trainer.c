@@ -41,7 +41,7 @@ char *lab_trainer_find(const char *folder, const char *model) {
         free(exact);
         return NULL;
     }
-    if (!is_file(out) && is_file(exact)) {
+    if (!is_file(out)) { /* (and when neither is there: the one named, which the program names then, round 5d) */
         free(out);
         return exact;
     }
@@ -78,7 +78,7 @@ static void on_progress(const nmzc_progress *p, void *user) {
     lab_live *l = &x->run->live;
     long long stage = 0, stages = 0;
     if (p->what == NMZC_PROGRESS_TEXT) {
-        snprintf(l->phase, sizeof l->phase, "%s", p->text);
+        lab_held_set(&l->phase, lab_or_none(p->text)); /* (the layer's line, whole) */
         tell(x, 1);
         return;
     }
@@ -87,7 +87,7 @@ static void on_progress(const nmzc_progress *p, void *user) {
     l->epoch = p->epoch;
     l->epochs = p->max_epochs;
     l->done = p->fraction;
-    snprintf(l->phase, sizeof l->phase, "%s", p->phase ? p->phase : "");
+    lab_held_set(&l->phase, p->phase ? p->phase : "");
     l->loss = p->loss;
     l->val = p->val;
     l->left_s = p->left;
@@ -157,11 +157,13 @@ void lab_local_run_free(lab_local_run *run) {
     free(run->log);
     free(run->outcome);
     run->log = run->outcome = NULL;
+    lab_live_let_go(&run->live);
 }
 
 int lab_local_run_copy(lab_local_run *out, const lab_local_run *in) {
     lab_local_run copy = *in;
     copy.log = copy.outcome = NULL;
+    lab_live_hold(&copy.live);
     if (!lab_copy_text(&copy.log, in->log) || !lab_copy_text(&copy.outcome, in->outcome)) {
         lab_local_run_free(&copy);
         return -1;
@@ -204,12 +206,13 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
     const char **words;
     size_t at = lab_command_find(&t->command, "-o");
     int count = 0, failed;
+    lab_live_let_go(&result->live);
     memset(result, 0, sizeof *result);
     result->live.loss = result->live.val = result->live.last_val = NAN;
     result->live.left_s = result->live.plan_left_s = -1;
-    snprintf(result->live.model, sizeof result->live.model, "%s", t->model);
+    snprintf(result->live.model, sizeof result->live.model, "%s", lab_or_none(t->model)); /* (shown while it trains: the file is there then, so its name has 255 bytes at most) */
     *part = LAB_PART_NONE;
-    path = lab_trainer_find(lab_or_none(t->folder), t->model);
+    path = lab_trainer_find(lab_or_none(t->folder), lab_or_none(t->model));
     output = path ? lab_platform_resolve(at + 1 < t->command.count ? t->command.args[at + 1] : path, t->folder) : NULL;
     words = output ? words_of(t, output, &count) : NULL;
     if (!words) {
@@ -226,7 +229,7 @@ int lab_trainer_run(const lab_config *c, const lab_training *t, lab_trainer_fn f
     calls.progress = on_progress;
     calls.text = on_text;
     calls.stop = on_stop;
-    snprintf(result->live.phase, sizeof result->live.phase, "reading the model");
+    lab_held_set(&result->live.phase, "reading the model");
     tell(&x, 1);
     lab_library_lock();
     failed = lab_layer_run_words(&l, "", path, count, words, &calls, &ran);

@@ -2,6 +2,7 @@
  * the connection, shows all that is on it. One scenario of those at the end, as connect_test.
  *
  *   size_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
+#include "backend/text.h"
 #include "shown.h"
 
 #include "ui.h"
@@ -178,7 +179,8 @@ static int check_box(double width) {
     return (int)lround(text.h / row);
 }
 static void at_least_box(void) {
-    CHECK(check_box(least_w - 201 - 48) == 2 && least_w < 700);
+    /* (two rows or more: "cannot connect to HOST:PORT: why" has the port since round 5d, A3) */
+    CHECK(check_box(least_w - 201 - 48) >= 2 && least_w < 700);
     resize_window(1280, 800);
 }
 static int is_wide(void) { return nodis_node_rect(nodis_window_root(app->win)).w == 1280; }
@@ -351,7 +353,7 @@ static void next_dialog(void) {
     check_inside(nodis_window_root(app->win));
     target.app = app;
     target.may_change = 1;
-    snprintf(target.name, sizeof target.name, "%s", LONG_MODEL);
+    lab_held_set(&target.name, LONG_MODEL);
     lab_model_form_open(&target, all[asked++]);
 }
 static int is_form(void) { return app->form.dialog && nodis_node_rect(app->form.dialog).w > 0; }

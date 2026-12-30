@@ -146,10 +146,10 @@ static void on_member_set(const char *error, void *user) { end(user, error, "The
 /* the dialog that gives a user a role: `grant USER ROLE` */
 static const char *const roles[] = {"reader", "trainer", "owner", NULL};
 
-static int check_member(lab_form *f, char *why, size_t n) {
+static int check_member(lab_form *f, char **why) {
     const char *user = lab_form_value(f, 0);
     if (!*user) return -1; /* (no mistake yet) */
-    return lab_name_problem(user, why, n) ? -1 : 0; /* (the names of users have the rule of those of projects) */
+    return lab_name_problem(user, why) ? -1 : 0; /* (the names of users have the rule of those of projects) */
 }
 
 static void on_granted(const char *error, void *user) {

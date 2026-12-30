@@ -26,23 +26,23 @@ typedef enum lab_model_action {
 typedef struct lab_model_target {
     struct lab_app *app;
     int is_file;          /* it is one of this computer, and */
-    char project[1024];   /* this is its folder; else its project, "": the one in use */
-    char name[LAB_NAME_SIZE];
+    const char *project;  /* this is its folder; else its project, "": the one in use */
+    const char *name;     /* (both held, lab_hold, and whole: round 5c had project[1024], name[256]) */
     int may_change;       /* the user may: then it can grow in place */
     int goes_when_loaded; /* the server deletes it once it was downloaded */
     void (*done)(void *user, const char *text); /* it went well, and `text` says so; the dialog closes then */
     void *user;
 
     lab_model_action action; /* what is done */
-    char other[1024];        /* the name that this gives, or the path of the new file */
-    const char *path;        /* the file of a download: kept (lab_lasting), whole */
+    const char *other;       /* the name that this gives, or the path of the new file: held, whole (other[1024]) */
+    const char *path;        /* the file of the last download: held (lab_hold), whole */
     int is_measured;         /* what follows is known, from the model's structure: */
     long long params;        /* its parameters now, */
     long long grow_params;   /* and what one more block adds; 0: it has none */
     struct lab_model *measured; /* the model read for that (its structure: the library grows it); NULL */
 } lab_model_target;
 
-/* Free what the last dialog kept. */
+/* Free what the last dialog kept, and let go of its texts. */
 void lab_model_target_free(lab_model_target *x);
 
 /* Open the dialog of an action that asks for something: copy, grow, rename, reinit, download. */

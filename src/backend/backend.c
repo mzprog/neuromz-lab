@@ -57,12 +57,30 @@ typedef enum wake {
 typedef struct wanted {
     char project[LAB_NAME_SIZE]; /* all about this one; "": about none */
     int models;       /* the models of the project in use, */
-    char model[LAB_NAME_SIZE];  /* and all about this one of them; "": about none, */
-    const char *folder; /* which is on this computer a file in here: kept (lab_lasting), whole; NULL is "" */
+    const char *model;  /* and all about this one of them, held (lab_hold), whole, by each copy; NULL or "": about none
+                         * (round 5d: char[LAB_NAME_SIZE], which asked for another than a longer one), */
+    const char *folder; /* which is on this computer a file in here: held (lab_hold) by each copy, whole; NULL is "" */
     lab_jobs_wanted jobs;
     int site;         /* the server itself, */
     char user[LAB_NAME_SIZE];    /* with what this user of it stores and may; "": oneself */
 } wanted;
+
+/* *to is a copy of *from, which holds its folder and its model, and no longer what it had */
+static void open_copy(wanted *to, const wanted *from) {
+    const char *was = to->folder, *had = to->model;
+    *to = *from;
+    to->folder = lab_hold(from->folder);
+    to->model = lab_hold(from->model);
+    lab_let_go(was);
+    lab_let_go(had);
+}
+
+/* what it holds: it is let go of */
+static void open_let_go(wanted *w) {
+    lab_let_go(w->folder);
+    lab_let_go(w->model);
+    w->folder = w->model = NULL;
+}
 
 /* something to change, that the UI asked for, and how it ended */
 typedef struct pending {
@@ -88,10 +106,10 @@ typedef enum writing_kind {
 typedef struct writing {
     struct writing *next;
     writing_kind kind;
-    lab_profile_values was, now; /* (of the others: the name in `was`, and the password in `now`) */
+    lab_profile_values was, now; /* (of the others: the name in `was`, and the password in `now`); each whole */
     lab_fault fault;             /* the line that is corrected, */
-    char line[1024];             /* and what it shall be */
-    char first[64];              /* the default profile, before one is deleted */
+    char *line;                  /* and what it shall be, whole (round 5c: line[1024]) */
+    char *first;                 /* the default profile, before one is deleted (whole; round 5c: first[64]) */
     lab_done_fn fn;              /* the UI's */
     void *user;
 } writing;
@@ -147,7 +165,7 @@ typedef struct trip {
     lab_startable checked; /* what came of it: one of these */
     lab_result *result;
     /* the session's mutex guards: */
-    char phase[100];
+    char *phase;         /* what it is at, whole (the layer's words: round 5c cut them at 100 bytes); NULL: nothing */
     lab_text more;       /* what was written since the UI was told */
     talk_event *said;    /* the lines that are not answered yet, */
     talk_event *happened; /* and what the UI was not told yet, in this order */
@@ -191,7 +209,7 @@ typedef struct session {
     lab_backend *backend; /* for deliver(): the thread does not look into it */
     nodis_window *win;
     int check_ms, job_ms;
-    char profile[64]; /* "": the default one */
+    char *profile;    /* "": the default one (whole; round 5c: profile[64]) */
     errand errand;    /* (its login also: the profile the thread connects with, its password too; NULL: not yet) */
     lab_refusals *refusals;
     SDL_Thread *thread;
@@ -203,7 +221,7 @@ typedef struct session {
     int ended, alone;        /* the thread is at its end; it shall free the session itself */
     wake asked;              /* to check now: WAKE_ASKED or WAKE_RETRY */
     int list;                /* to read again which profiles there are */
-    char password[512];      /* what the user gave; "": nothing */
+    char *password;          /* what the user gave, whole (NULL: nothing; round 5c: password[512], cut at 511) */
     int follow, look;        /* the jobs that run: look every job_ms, and now */
     wanted open;             /* what to read, too */
     int opened;              /* that was not read yet */
@@ -231,7 +249,7 @@ typedef struct session {
 /* a password that the user gave for a profile, for this run */
 typedef struct kept_password {
     struct kept_password *next;
-    char profile[64], password[512];
+    char *profile, *password; /* whole (round 5c: profile[64], password[512], cut at 511) */
 } kept_password;
 
 /* all of it is the UI's */
@@ -311,7 +329,10 @@ static void status_free(lab_status *s) {
     free(s->error);
     lab_devices_free(s->devices, s->device_count);
     free(s->projects);
-    free(s->profiles);
+    lab_profiles_free(s->profiles, s->profile_count);
+    lab_let_go(s->profile);
+    lab_let_go(s->default_profile);
+    lab_live_let_go(&s->live);
     lab_details_free(s->details);
     lab_models_free(s->models);
     lab_model_free(s->model);
@@ -331,7 +352,11 @@ static lab_status *status_copy(const lab_status *s) {
     c->devices = lab_devices_copy(s->devices, s->device_count);
     if (!c->devices) c->device_count = 0;
     c->projects = lab_copy_of(s->projects, s->project_count * sizeof *s->projects);
-    c->profiles = lab_copy_of(s->profiles, s->profile_count * sizeof *s->profiles);
+    c->profiles = lab_profiles_copy(s->profiles, s->profile_count);
+    if (!c->profiles) c->profile_count = 0;
+    c->profile = lab_hold(s->profile);
+    c->default_profile = lab_hold(s->default_profile);
+    lab_live_hold(&c->live);
     c->details = s->details ? lab_details_copy(s->details) : NULL;
     c->models = s->models ? lab_models_copy(s->models) : NULL;
     c->model = s->model ? lab_model_copy(s->model) : NULL;
@@ -353,42 +378,51 @@ static lab_status *status_copy(const lab_status *s) {
 static const char *password_for(const lab_backend *b, const char *profile) {
     const kept_password *k;
     for (k = b->passwords; k; k = k->next)
-        if (!strcmp(k->profile, profile)) return k->password;
+        if (!strcmp(k->profile, lab_or_none(profile))) return k->password;
     return "";
 }
 
 static void forget_password(lab_backend *b, const char *profile) {
     kept_password **at = &b->passwords, *k;
-    while ((k = *at) != NULL && strcmp(k->profile, profile)) at = &k->next;
+    while ((k = *at) != NULL && strcmp(k->profile, lab_or_none(profile))) at = &k->next;
     if (!k) return;
     *at = k->next;
+    free(k->profile);
+    lab_wipe_free(k->password);
     free(k);
 }
 
-/* (without memory for it, it is asked for again) */
+/* (whole; without memory for it, it is asked for again) */
 static void keep_password(lab_backend *b, const char *profile, const char *password) {
     kept_password *k = calloc(1, sizeof *k);
+    if (k && lab_copy_text(&k->profile, lab_or_none(profile)) && lab_copy_text(&k->password, lab_or_none(password))) {
+        forget_password(b, k->profile); /* (profile may be the name in the one that is forgotten) */
+        k->next = b->passwords;
+        b->passwords = k;
+        return;
+    }
     forget_password(b, profile);
-    if (!k) return;
-    snprintf(k->profile, sizeof k->profile, "%s", profile);
-    snprintf(k->password, sizeof k->password, "%.511s", password);
-    k->next = b->passwords;
-    b->passwords = k;
+    if (k) {
+        free(k->profile);
+        lab_wipe_free(k->password);
+    }
+    free(k);
 }
 
 /* the login is the same, on the same server */
 static int same_login(const lab_profile_values *a, const lab_profile_values *b) {
-    return !strcmp(a->host, b->host) && !strcmp(a->port, b->port) && !strcmp(a->user, b->user) &&
-           !strcmp(a->password, b->password);
+    return !strcmp(a->host, b->host) && !strcmp(a->port, b->port) && !strcmp(lab_or_none(a->user), lab_or_none(b->user)) &&
+           !strcmp(lab_or_none(a->password), lab_or_none(b->password));
 }
 
 /* A profile was saved: the password given for it stays only with the login it was for, also under another name. */
 static void move_password(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now) {
-    char password[sizeof b->passwords->password];
-    snprintf(password, sizeof password, "%s", password_for(b, was->name));
+    char *password = NULL;
+    int kept = lab_copy_text(&password, password_for(b, was->name));
     forget_password(b, was->name);
     forget_password(b, now->name);
-    if (password[0] && same_login(was, now)) keep_password(b, now->name, password);
+    if (kept && password[0] && same_login(was, now)) keep_password(b, now->name, password);
+    lab_wipe_free(password);
 }
 
 /* ------------------------------------------------------------- to the UI */
@@ -468,6 +502,31 @@ static void deliver(void *user) {
         free(x);
     }
     if (b->shown) memset(b->shown->secret, 0, sizeof b->shown->secret); /* (who asked for it has it) */
+}
+
+/* a copy of a login (NULL: none, or no memory), and one freed */
+static lab_config *config_copy(const lab_config *c) {
+    lab_config *x = c ? malloc(sizeof *x) : NULL;
+    if (x && lab_config_copy(x, c)) {
+        free(x);
+        x = NULL;
+    }
+    return x;
+}
+
+static void config_free(lab_config *c) {
+    if (c) lab_config_free(c);
+    free(c);
+}
+
+static void writing_free(writing *w) {
+    if (!w) return;
+    lab_profile_values_free(&w->was);
+    lab_profile_values_free(&w->now);
+    lab_fault_free(&w->fault);
+    lab_wipe_free(w->line); /* (it may have a token in it) */
+    free(w->first);
+    free(w);
 }
 
 /* The plan of a status that is not delivered yet takes in a newer one's change; 0: it is the newer's now, -1: no memory */
@@ -560,11 +619,13 @@ static wake wait_for_anything(session *n, unsigned long long check, const lab_st
 }
 
 static void list_profiles(lab_status *s) {
-    char path[1024];
-    lab_config_path(path, sizeof path);
-    free(s->profiles);
-    s->profile_count = lab_config_profiles(path, &s->profiles);
-    lab_config_default(s->default_profile, sizeof s->default_profile);
+    char *path = lab_config_path(), *first = lab_config_default();
+    lab_profiles_free(s->profiles, s->profile_count);
+    s->profiles = NULL;
+    s->profile_count = path ? lab_config_profiles(path, &s->profiles) : 0;
+    lab_held_set(&s->default_profile, lab_or_none(first));
+    free(first);
+    free(path);
 }
 
 /* Wait until something is to do; at the time `check` it is a check. busy: the jobs are looked at before. */
@@ -645,16 +706,16 @@ static pending *next_change(session *n) {
 static void use_project(session *n, lab_server *v, pending *x) {
     n->used = 1;
     snprintf(n->project, sizeof n->project, "%s", x->change.name);
-    if (v) snprintf(v->project, sizeof v->project, "%s", x->change.name);
+    if (v) lab_config_set(&v->project, x->change.name); /* (whole; without memory, the one before stays) */
 }
 
 /* The user's own password is another one now: it is that for all connections of this run. */
 static void renew_password(session *n, lab_server *v, const lab_status *s, const lab_change *c) {
     if ((c->name[0] && strcmp(c->name, s->user)) || strcmp(s->signed_in, "password")) return;
     lab_server_renew(v, s->user, c->value);
-    SDL_LockMutex(n->mutex);
-    snprintf(n->password, sizeof n->password, "%.511s", c->value);
-    if (n->errand.login) snprintf(n->errand.login->password, sizeof n->errand.login->password, "%.511s", c->value);
+    SDL_LockMutex(n->mutex); /* (whole: round 5c cut it at 511 bytes; without memory, the user is asked again) */
+    lab_config_set(&n->password, c->value);
+    if (n->errand.login) lab_config_set(&n->errand.login->password, c->value);
     SDL_UnlockMutex(n->mutex);
 }
 
@@ -694,7 +755,7 @@ static void check_loaded(session *n, lab_status *s) {
 static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nmzp_error *e) {
     lab_changed done = {0};
     lab_login l;
-    char password[sizeof n->password] = "";
+    char *password = NULL;
     int is_file = !v && s->local && lab_change_is_of_file(x->change.kind);
     if (!is_file && !v && x->change.kind != LAB_CHANGE_UNLOAD) {
         x->worked = 0;
@@ -711,14 +772,14 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
         return;
     }
     SDL_LockMutex(n->mutex); /* (the login's password: from where the profile says, or what the user gave) */
-    if (n->errand.login) memcpy(password, n->errand.login->password, sizeof password);
+    if (n->errand.login) lab_copy_text(&password, n->errand.login->password); /* (without memory: none) */
     SDL_UnlockMutex(n->mutex);
-    l.profile = n->profile;
-    l.password = password;
+    l.profile = lab_or_none(n->profile);
+    l.password = lab_or_none(password);
     l.config = NULL;
     x->worked = x->change.kind == LAB_CHANGE_UNLOAD || !lab_change_run(&l, v ? v->project : "", is_file, &x->change,
                                                                          &done);
-    memset(password, 0, sizeof password);
+    lab_wipe_free(password);
     if (!x->worked) lab_say(&x->error, "%s", lab_or_none(done.error));
     free(done.error);
     if (is_file) {
@@ -831,22 +892,23 @@ static int models_of_details(const lab_details *d, const char *project, lab_mode
 
 /* Read what the UI shows besides: all about the project that is open, the models, all about one of them, the jobs. */
 static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
-    wanted open;
+    wanted open = {0};
     lab_details *details = NULL;
     lab_models *models = NULL;
     lab_model *model = NULL;
     lab_site *site = NULL;
     int failed;
     SDL_LockMutex(n->mutex);
-    open = n->open;
+    open_copy(&open, &n->open);
     n->opened = 0;
     SDL_UnlockMutex(n->mutex);
     failed = (open.project[0] && lab_server_details(v, open.project, &details, e)) ||
              (open.models && models_of_details(details, s->role_project, &models, e)) ||
              (open.models && !models && lab_server_models(v, s->role_project, &models, e)) ||
-             (open.models && open.model[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
+             (open.models && lab_or_none(open.model)[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
              (open.site && lab_server_site(v, s, open.user, &site, e)) ||
              read_jobs(v, &open.jobs, s, e);
+    open_let_go(&open);
     if (failed) {
         lab_details_free(details);
         lab_models_free(models);
@@ -867,18 +929,19 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
 
 /* The same on this computer, where that is a model at most. */
 static void read_here(session *n, const lab_config *c, lab_status *s) {
-    wanted open;
+    wanted open = {0};
     char *path;
     SDL_LockMutex(n->mutex);
-    open = n->open;
+    open_copy(&open, &n->open);
     n->opened = 0;
     SDL_UnlockMutex(n->mutex);
     lab_model_free(s->model);
     lab_site_free(s->site);
     s->site = open.site ? lab_site_here(c, s) : NULL;
-    path = open.models && open.model[0] ? lab_trainer_find(lab_or_none(open.folder), open.model) : NULL;
+    path = open.models && lab_or_none(open.model)[0] ? lab_trainer_find(lab_or_none(open.folder), open.model) : NULL;
     s->model = path ? lab_model_of_file(path, open.model) : NULL;
     free(path);
+    open_let_go(&open);
 }
 
 /* Look at the jobs that the UI shows. */
@@ -903,25 +966,30 @@ static int look(session *n, const lab_config *c, lab_server *v, lab_status *s, w
 }
 
 /* Get the password of c's user: from where the profile says, or else what the user gave. As lab_config_password. */
-static int find_password(session *n, lab_config *c, password_source *source, char *err, size_t errn) {
-    int is_renewed;
+static int find_password(session *n, lab_config *c, password_source *source, char **why) {
+    int is_renewed, failed = 0;
+    const char *user = lab_or_none(c->user), *token = lab_or_none(c->token);
+    free(*why);
+    *why = NULL;
     SDL_LockMutex(n->mutex);
-    is_renewed = !n->errand.test && c->user[0] && !c->token[0] && n->password[0]; /* (given, or changed, in this run) */
-    if (is_renewed) memcpy(c->password, n->password, sizeof c->password);
+    /* (given, or changed, in this run) */
+    is_renewed = !n->errand.test && user[0] && !token[0] && lab_or_none(n->password)[0];
+    if (is_renewed) failed = lab_config_set(&c->password, n->password);
     SDL_UnlockMutex(n->mutex);
     if (is_renewed) {
         *source = PASSWORD_GIVEN;
-        return 0;
+        return failed ? lab_say(why, "out of memory"), -1 : 0;
     }
     /* (with a token, that is the login: the client library takes it first) */
-    *source = c->user[0] && c->password[0] && !c->token[0] ? PASSWORD_SAVED : PASSWORD_ELSEWHERE;
-    return c->user[0] ? lab_config_password(c, err, errn) : 0;
+    *source = user[0] && lab_or_none(c->password)[0] && !token[0] ? PASSWORD_SAVED : PASSWORD_ELSEWHERE;
+    return user[0] ? lab_config_password(c, why) : 0;
 }
 
 /* The server refused what the user gave: it is not tried again. */
 static void drop_password(session *n, lab_status *s) {
     SDL_LockMutex(n->mutex);
-    n->password[0] = '\0';
+    lab_wipe_free(n->password);
+    n->password = NULL;
     SDL_UnlockMutex(n->mutex);
     s->ask_password = 1;
 }
@@ -990,9 +1058,10 @@ static wake run_nothing(session *n, lab_status *s, lab_failure failure, unsigned
 
 /* for a download, which connects by itself */
 static void keep_login(session *n, const lab_config *c) {
+    lab_config *copy = config_copy(c);
     SDL_LockMutex(n->mutex);
-    free(n->errand.login);
-    n->errand.login = lab_copy_of(c, sizeof *c);
+    config_free(n->errand.login);
+    n->errand.login = copy;
     SDL_UnlockMutex(n->mutex);
 }
 
@@ -1000,11 +1069,12 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
     lab_server *v;
     unsigned long long when;
     password_source source;
-    char error[1200] = ""; /* (the command layer's words, in its own room: nmzc_profile_password's) */
+    char *error = NULL; /* (the command layer's words, whole) */
     int missing;
     if (c->local) return run_checks(n, c, NULL, s, PASSWORD_ELSEWHERE);
-    missing = find_password(n, c, &source, error, sizeof error);
+    missing = find_password(n, c, &source, &error);
     say_error(s, error);
+    free(error);
     s->ask_password = missing > 0;
     if (missing) return run_nothing(n, s, LAB_FAILURE_NO_LOGIN, lab_clock());
     if (why != WAKE_RETRY && lab_refusals_find(n->refusals, c, &when, &s->error))
@@ -1030,16 +1100,18 @@ static wake run_profile(session *n, lab_config *c, lab_status *s, wake why) {
 static int try_once(session *n, lab_config *c, lab_server *v, lab_status *s, char **out) {
     nmzp_error e = {0};
     password_source source;
-    char why[1200] = ""; /* (the command layer's words, in its own room: nmzc_profile_password's) */
+    char *why = NULL; /* (the command layer's words, whole) */
     int failure;
     if (c->local) {
         lab_say(out, "This computer: there is no server to connect to");
         return 1;
     }
-    if (find_password(n, c, &source, why, sizeof why)) {
-        lab_say(out, "%s", why);
+    if (find_password(n, c, &source, &why)) {
+        lab_say(out, "%s", lab_or_none(why));
+        free(why);
         return 0;
     }
+    free(why);
     if (lab_server_init_unsaved(v, c)) {
         lab_say(out, "Out of memory");
         return 0;
@@ -1145,7 +1217,7 @@ static void run_making(session *n) {
     calls.progress = on_bytes;
     calls.stop = is_stopped;
     if (m->is_check) lab_check_run(&m->wish, &m->known, &m->checked);
-    else works = !lab_create_run(n->errand.login, n->errand.login->project, &m->wish, &calls, m->name, &m->part,
+    else works = !lab_create_run(n->errand.login, lab_or_none(n->errand.login->project), &m->wish, &calls, m->name, &m->part,
                                     &m->explained, &why);
     end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", m->is_check ? deliver_check : deliver_made);
     free(why);
@@ -1183,8 +1255,9 @@ static int report_running(const lab_local_run *run, void *user) {
     lab_local_run *now = &n->errand.attempt->run_now;
     int stop, is_other;
     SDL_LockMutex(n->mutex);
-    is_other = strcmp(run->live.phase, now->live.phase) || strcmp(lab_or_none(run->log), lab_or_none(now->log));
-    if (lab_local_run_copy(now, run)) now->live = run->live; /* (no memory for its log: the figures still go) */
+    is_other = strcmp(lab_or_none(run->live.phase), lab_or_none(now->live.phase)) ||
+               strcmp(lab_or_none(run->log), lab_or_none(now->log));
+    if (lab_local_run_copy(now, run)) lab_live_set(&now->live, &run->live); /* (no memory for its log: the figures go) */
     stop = n->stop;
     if (!stop && (is_other || lab_clock() >= n->reported + PROGRESS_MS)) {
         n->reported = lab_clock();
@@ -1227,8 +1300,8 @@ static int report_run(const char *phase, const char *piece, size_t n, void *user
     trip *x = s->errand.trip;
     int stop, is_other;
     SDL_LockMutex(s->mutex);
-    is_other = phase && strcmp(phase, x->phase);
-    if (is_other) snprintf(x->phase, sizeof x->phase, "%s", phase);
+    is_other = phase && strcmp(phase, lab_or_none(x->phase));
+    if (is_other) lab_say(&x->phase, "%s", phase);
     if (n) lab_text_add(&x->more, piece, n);
     stop = s->stop;
     if (!stop && (is_other || n) && !s->is_posted)
@@ -1313,32 +1386,39 @@ static void run_trip(session *n) {
     free(why);
 }
 
-/* 0 = ok; -1 = why says why not */
-static int save_password(const writing *w, char *why, size_t n) {
-    lab_profile_values was, now;
-    if (lab_profile_read(w->was.name, &was, why, n)) return -1;
-    now = was;
-    memcpy(now.password, w->now.password, sizeof now.password);
-    return lab_profile_save(&was, &now, why, n);
+/* 0 = ok; -1 = *why says why not (whole, to free; NULL: no memory to say it) */
+static int save_password(const writing *w, char **why) {
+    lab_profile_values was = {0}, now = {0};
+    int failed = lab_profile_read(lab_or_none(w->was.name), &was, why);
+    if (!failed && (lab_profile_values_copy(&now, &was) || lab_config_set(&now.password, w->now.password))) {
+        lab_say(why, "out of memory");
+        failed = -1;
+    }
+    if (!failed) failed = lab_profile_save(&was, &now, why);
+    lab_profile_values_free(&was);
+    lab_profile_values_free(&now);
+    return failed;
 }
 
-static int write_it(writing *w, char *why, size_t n) {
+static int write_it(writing *w, char **why) {
     switch (w->kind) {
-    case WRITE_PROFILE: return lab_profile_save(&w->was, &w->now, why, n);
-    case WRITE_PASSWORD: return save_password(w, why, n);
-    case WRITE_CORRECTION: return lab_profile_correct(w->was.name, &w->fault, w->line, why, n);
+    case WRITE_PROFILE: return lab_profile_save(&w->was, &w->now, why);
+    case WRITE_PASSWORD: return save_password(w, why);
+    case WRITE_CORRECTION: return lab_profile_correct(lab_or_none(w->was.name), &w->fault, lab_or_none(w->line), why);
     default:
-        lab_config_default(w->first, sizeof w->first);
-        return lab_profile_delete(w->was.name, why, n);
+        free(w->first);
+        w->first = lab_config_default();
+        return lab_profile_delete(lab_or_none(w->was.name), why);
     }
 }
 
 static void deliver_writing(void *user);
 
 static void run_writing(session *n) {
-    char why[1200] = ""; /* (Lab's own words about the file, and its path) */
-    int works = !write_it(n->errand.writing, why, sizeof why);
-    end_errand(n, works, why, deliver_writing);
+    char *why = NULL; /* (whole: round 5c had 1200 bytes, which could cut the layer's words) */
+    int works = !write_it(n->errand.writing, &why);
+    end_errand(n, works, works ? "" : why ? why : "Out of memory", deliver_writing);
+    free(why);
 }
 
 static void deliver_export(void *user);
@@ -1409,7 +1489,7 @@ static void run_reading(session *n) {
         if (v) {
             works = !lab_server_init(v, n->errand.login);
             if (works) v->keep_structure = 1;
-            works = works && !lab_server_connect(v, &e) && !lab_server_models(v, x->where[0] ? x->where : n->errand.login->project, &all, &e) &&
+            works = works && !lab_server_connect(v, &e) && !lab_server_models(v, x->where[0] ? x->where : lab_or_none(n->errand.login->project), &all, &e) &&
                     !lab_server_model(v, all, x->name, NULL, &x->model, &e);
             if (!works) lab_error_copy(&e, &why);
             nmzp_error_clear(&e);
@@ -1424,29 +1504,38 @@ static void run_reading(session *n) {
 
 /* from the configuration on, for the reason `why` */
 static wake run(session *n, lab_config *c, lab_status *s, wake why) {
-    char path[1024], ignored[64];
+    char *path = lab_config_path();
     lab_fault fault = {0};
-    lab_message m = {ignored, sizeof ignored, &fault};
+    lab_message m = {NULL, &fault}; /* (its fault says it to the user) */
     unsigned mode;
     int broken;
-    lab_config_path(path, sizeof path);
+    if (!path) {
+        say_error(s, "out of memory");
+        return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
+    }
     if (lab_platform_open_to_others(path, &mode))
         fprintf(stderr,
                 "neuromz-lab: warning: %s can be read by other users of this computer (mode %04o); it may hold "
                 "tokens or passwords: chmod 600 %s\n",
                 path, mode, path);
     list_profiles(s);
-    broken = lab_config_read(path, n->profile, c, &m);
-    snprintf(s->profile, sizeof s->profile, "%s", c->profile);
+    broken = lab_config_read(path, lab_or_none(n->profile), c, &m);
+    lab_message_give(&m, NULL, 0);
+    free(path);
+    lab_held_set(&s->profile, lab_or_none(c->profile));
     say_error(s, fault.why);
+    lab_fault_free(&fault);
     if (broken) return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
-    if (n->used) snprintf(c->project, sizeof c->project, "%s", n->project);
+    if (n->used && lab_config_set(&c->project, n->project)) {
+        say_error(s, "out of memory");
+        return run_nothing(n, s, LAB_FAILURE_SETTINGS, lab_clock());
+    }
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
     s->timeout_ms = c->reply_timeout_ms > 0 ? c->reply_timeout_ms : LAB_TIMEOUT_S * 1000LL;
     if (c->local) lab_platform_user(s->user, sizeof s->user);
-    else snprintf(s->user, sizeof s->user, "%s", c->user); /* (the server names a token's) */
+    else snprintf(s->user, sizeof s->user, "%s", lab_or_none(c->user)); /* (the server names a token's) */
     show(n, s);
     return run_profile(n, c, s, why);
 }
@@ -1464,6 +1553,7 @@ static void making_free(making *m) {
     lab_text_free(&m->explained);
     lab_wish_free(&m->wish);
     lab_checked_free(&m->checked);
+    lab_known_text_free(&m->known);
     free(m);
 }
 
@@ -1486,6 +1576,7 @@ static void trip_free(trip *x) {
     lab_startable_free(&x->checked);
     lab_result_free(x->result);
     lab_text_free(&x->more);
+    free(x->phase);
     while ((v = take_event(&x->said)) != NULL) event_free(v);
     while ((v = take_event(&x->happened)) != NULL) event_free(v);
     free(x);
@@ -1519,10 +1610,10 @@ static void errand_free(const errand *e) {
     trip_free(e->trip);
     making_free(e->making);
     attempt_free(e->attempt);
-    free(e->test);
+    config_free(e->test);
     free(e->download);
-    free(e->login);
-    free(e->writing);
+    config_free(e->login);
+    writing_free(e->writing);
 }
 
 static void destroy(session *n) {
@@ -1535,11 +1626,14 @@ static void destroy(session *n) {
     lab_refusals_free(n->refusals);
     SDL_DestroyCondition(n->changed);
     SDL_DestroyMutex(n->mutex);
+    open_let_go(&n->open);
+    free(n->profile);
+    lab_wipe_free(n->password);
     free(n);
 }
 
 static void run_to_the_end(session *n) {
-    lab_config *c = malloc(sizeof *c);
+    lab_config *c = calloc(1, sizeof *c); /* (all 0: each run reads it again) */
     lab_status *s;
     wake why = WAKE_ASKED;
     unsigned long long last_checked = 0; /* (the profile stays the same) */
@@ -1549,7 +1643,7 @@ static void run_to_the_end(session *n) {
         last_checked = s->last_checked;
         status_free(s);
     }
-    free(c);
+    config_free(c);
 }
 
 static int SDLCALL thread_main(void *user) {
@@ -1591,12 +1685,12 @@ static session *session_start(lab_backend *b, const char *profile, const errand 
     n->check_ms = b->check_ms;
     n->job_ms = b->job_ms;
     n->follow = b->follow;
-    n->open = b->open;
-    snprintf(n->profile, sizeof n->profile, "%s", profile);
-    snprintf(n->password, sizeof n->password, "%s", password_for(b, profile));
+    open_copy(&n->open, &b->open);
     n->mutex = SDL_CreateMutex();
     n->changed = SDL_CreateCondition();
-    if (n->mutex && n->changed) n->thread = SDL_CreateThread(thread_main, "backend", n);
+    if (lab_copy_text(&n->profile, lab_or_none(profile)) && lab_copy_text(&n->password, password_for(b, profile)) &&
+        n->mutex && n->changed)
+        n->thread = SDL_CreateThread(thread_main, "backend", n);
     if (n->thread) return n;
     destroy(n);
     return NULL;
@@ -1679,7 +1773,7 @@ lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_
 
 /* What was asked for is written, however long that takes: the user saved it. */
 static void finish_writing(lab_backend *b) {
-    char ignored[1200];
+    char *ignored = NULL;
     writing *w;
     if (b->writer) {
         session_stop(b->writer);
@@ -1688,9 +1782,10 @@ static void finish_writing(lab_backend *b) {
     }
     while ((w = b->writings) != NULL) {
         b->writings = w->next;
-        write_it(w, ignored, sizeof ignored);
-        free(w);
+        write_it(w, &ignored);
+        writing_free(w);
     }
+    free(ignored);
 }
 
 /* The same with the records of runs. */
@@ -1749,6 +1844,8 @@ void lab_backend_stop(lab_backend *b) {
     while (b->passwords) forget_password(b, b->passwords->profile);
     lab_refusals_free(b->refusals);
     status_free(b->shown);
+    open_let_go(&b->open);
+    lab_known_text_free(&b->known);
     free(b);
 }
 
@@ -1788,7 +1885,7 @@ void lab_backend_follow_jobs(lab_backend *b, int on) {
 static void read_soon(lab_backend *b) {
     session *n = b->now;
     SDL_LockMutex(n->mutex);
-    n->open = b->open;
+    open_copy(&n->open, &b->open);
     n->opened = 1;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
@@ -1801,10 +1898,11 @@ void lab_backend_open_project(lab_backend *b, const char *name) {
 }
 
 void lab_backend_open_models(lab_backend *b, int on, const char *model, const char *folder) {
-    if (b->open.models == on && !strcmp(b->open.model, model) && !strcmp(lab_or_none(b->open.folder), folder)) return;
+    if (b->open.models == on && !strcmp(lab_or_none(b->open.model), model) && !strcmp(lab_or_none(b->open.folder), folder))
+        return;
     b->open.models = on;
-    b->open.folder = lab_lasting(folder); /* (a folder of models: there are few) */
-    snprintf(b->open.model, sizeof b->open.model, "%s", model);
+    lab_held_set(&b->open.folder, folder);
+    lab_held_set(&b->open.model, model); /* (whole) */
     read_soon(b);
 }
 
@@ -1902,29 +2000,37 @@ static void deliver_download(void *user) {
 static lab_config *copy_login(lab_backend *b) {
     lab_config *login;
     SDL_LockMutex(b->now->mutex);
-    login = b->now->errand.login ? lab_copy_of(b->now->errand.login, sizeof *login) : NULL;
+    login = config_copy(b->now->errand.login);
     SDL_UnlockMutex(b->now->mutex);
-    if (login && b->shown) snprintf(login->project, sizeof login->project, "%s", b->shown->role_project);
+    if (login && b->shown && lab_config_set(&login->project, b->shown->role_project)) {
+        config_free(login);
+        login = NULL; /* (no memory) */
+    }
     return login;
 }
 
 /* Start the download of *what, in the place of one that runs. */
 static void start_download(lab_backend *b, const lab_download *what, lab_progress_fn progress, lab_done_fn fn,
                            void *user) {
-    lab_download *d = lab_copy_of(what, sizeof *what);
+    const size_t n = strlen(lab_or_none(what->path)) + 1;
+    lab_download *d = malloc(sizeof *d + n); /* (its path follows it, whole: it goes with it) */
     lab_config *login = copy_login(b);
     errand e = {0};
     lab_backend_stop_download(b);
     b->progress_fn = progress;
     b->download_fn = fn;
     b->download_user = user;
+    if (d) {
+        *d = *what;
+        d->path = memcpy(d + 1, lab_or_none(what->path), n);
+    }
     if (d && login) {
         e.download = d;
         e.login = login;
         b->download = session_start(b, "", &e);
     } else {
         free(d);
-        free(login);
+        config_free(login);
     }
     if (!b->download) fn("out of memory", user);
 }
@@ -1933,7 +2039,7 @@ void lab_backend_download(lab_backend *b, const char *model, const char *path, i
                           lab_progress_fn progress, lab_done_fn fn, void *user) {
     lab_download d = {0};
     snprintf(d.name, sizeof d.name, "%s", model);
-    d.path = lab_lasting(path); /* (a file that is downloaded to: few) */
+    d.path = path; /* (the copy has it) */
     d.without_optimizer = without_optimizer;
     start_download(b, &d, progress, fn, user);
 }
@@ -1942,7 +2048,7 @@ void lab_backend_save_output(lab_backend *b, const char *job, const char *path, 
                              lab_done_fn fn, void *user) {
     lab_download d = {0};
     snprintf(d.name, sizeof d.name, "%s", job);
-    d.path = lab_lasting(path); /* (a file that is downloaded to: few) */
+    d.path = path; /* (the copy has it) */
     d.is_output = 1;
     start_download(b, &d, progress, fn, user);
 }
@@ -1985,7 +2091,8 @@ static void check_next(lab_backend *b) {
     errand e = {0};
     e.making = b->check_next;
     b->check_next = NULL;
-    e.making->known = b->known;
+    e.making->known = b->known; /* (its own now) */
+    memset(&b->known, 0, sizeof b->known);
     b->check = session_start(b, "", &e);
     if (!b->check) refuse_check(b);
 }
@@ -2003,7 +2110,9 @@ static void deliver_check(void *user) {
     if (!over) return;
     m = take_making(n);
     leave(b, &b->check);
-    b->known = m->known;
+    lab_known_text_free(&b->known);
+    b->known = m->known; /* (the backend's again) */
+    memset(&m->known, 0, sizeof m->known);
     if (b->check_next) check_next(b);
     else b->checked_fn(&m->checked, b->checked_user);
     making_free(m);
@@ -2060,7 +2169,7 @@ void lab_backend_create(lab_backend *b, const lab_wish *w, lab_progress_fn progr
     e.login = login;
     e.making = new_making(w, 0);
     if (e.making) b->maker = session_start(b, "", &e);
-    else free(login);
+    else config_free(login);
     if (!b->maker) fn("out of memory", LAB_PART_NONE, "", "", user);
 }
 
@@ -2197,7 +2306,7 @@ static void deliver_trained(void *user) {
         return;
     }
     SDL_LockMutex(n->mutex);
-    if (lab_local_run_copy(&run, &n->errand.attempt->run_now)) run.live = n->errand.attempt->run_now.live;
+    if (lab_local_run_copy(&run, &n->errand.attempt->run_now)) lab_live_set(&run.live, &n->errand.attempt->run_now.live);
     SDL_UnlockMutex(n->mutex);
     b->running_fn(&run, b->trained_user);
     lab_local_run_free(&run);
@@ -2205,11 +2314,12 @@ static void deliver_trained(void *user) {
 
 /* the preferences of the profile in use, for this computer */
 static lab_config *copy_preferences(void) {
-    char path[1024], ignored[64];
-    lab_message m = {ignored, sizeof ignored, NULL};
+    char *path = lab_config_path();
+    lab_message m = {NULL, NULL};
     lab_config *c = calloc(1, sizeof *c);
-    lab_config_path(path, sizeof path);
-    if (c && lab_config_read(path, LAB_LOCAL_PROFILE, c, &m)) memset(c, 0, sizeof *c); /* (then the library's) */
+    if (c && (!path || lab_config_read(path, LAB_LOCAL_PROFILE, c, &m))) lab_config_free(c); /* (then the library's) */
+    lab_message_give(&m, NULL, 0);
+    free(path);
     return c;
 }
 
@@ -2313,7 +2423,7 @@ static void deliver_run(void *user) {
     session *n = b->runner;
     trip *x;
     lab_text more = {0};
-    char phase[sizeof x->phase];
+    char *phase = NULL; /* (a copy, whole) */
     if (!n) return; /* another profile is used now */
     x = take_trip(n);
     if (x) {
@@ -2327,12 +2437,13 @@ static void deliver_run(void *user) {
         return;
     }
     SDL_LockMutex(n->mutex);
-    memcpy(phase, n->errand.trip->phase, sizeof phase);
+    if (!lab_copy_text(&phase, lab_or_none(n->errand.trip->phase))) phase = NULL;
     more = n->errand.trip->more;
     memset(&n->errand.trip->more, 0, sizeof more);
     n->is_posted = 0;
     SDL_UnlockMutex(n->mutex);
-    b->phase_fn(phase, lab_text_of(&more), b->ran_user);
+    b->phase_fn(lab_or_none(phase), lab_text_of(&more), b->ran_user);
+    free(phase);
     lab_text_free(&more);
 }
 
@@ -2409,8 +2520,8 @@ void lab_backend_end_chat(lab_backend *b) { leave(b, &b->talker); }
 
 /* the name of the profile in use; "" until it is known */
 static const char *in_use(const lab_backend *b) {
-    if (b->now->profile[0]) return b->now->profile;
-    return b->shown ? b->shown->profile : "";
+    if (lab_or_none(b->now->profile)[0]) return b->now->profile;
+    return b->shown ? lab_or_none(b->shown->profile) : "";
 }
 
 static int is_in_use(const lab_backend *b, const char *profile) { return *profile && !strcmp(profile, in_use(b)); }
@@ -2419,7 +2530,7 @@ void lab_backend_give_password(lab_backend *b, const char *password) {
     session *n = b->now;
     keep_password(b, in_use(b), password);
     SDL_LockMutex(n->mutex);
-    snprintf(n->password, sizeof n->password, "%s", password);
+    lab_config_set(&n->password, password); /* (whole; without memory, it is asked for again) */
     n->asked = WAKE_RETRY;
     SDL_SignalCondition(n->changed);
     SDL_UnlockMutex(n->mutex);
@@ -2450,19 +2561,20 @@ static void deliver_test(void *user) {
 
 void lab_backend_test_profile(lab_backend *b, const lab_profile_values *was, const lab_profile_values *now,
                               lab_test_fn fn, void *user) {
-    lab_config *c = malloc(sizeof *c);
-    char err[1200] = "out of memory";
+    lab_config *c = calloc(1, sizeof *c);
+    char *err = NULL; /* (whole) */
     errand e = {0};
     lab_backend_cancel_test(b);
     b->test_fn = fn;
     b->test_user = user;
-    if (c && lab_profile_config(was, now, c, err, sizeof err)) {
-        free(c);
+    if (c && lab_profile_config(was, now, c, &err)) {
+        config_free(c);
         c = NULL;
     }
     e.test = c;
-    if (c) b->test = session_start(b, was->name, &e);
-    if (!b->test) fn(0, err, user);
+    if (c) b->test = session_start(b, lab_or_none(was->name), &e);
+    if (!b->test) fn(0, err ? err : "out of memory", user);
+    free(err);
 }
 
 void lab_backend_cancel_test(lab_backend *b) {
@@ -2472,12 +2584,13 @@ void lab_backend_cancel_test(lab_backend *b) {
 /* ----------------------------------------------------- the configuration */
 
 /* The file has changed: what is in use is read again as the profile `next`, or else (NULL) only the list changes. */
-static int after_change(lab_backend *b, const char *next, char *err, size_t errn) {
+static int after_change(lab_backend *b, const char *next, char **err) {
     session *n = b->now;
-    lab_message m = {err, errn, NULL};
-    if (next)
-        return lab_backend_switch(b, next) ? lab_fail(&m, "client.conf is changed, but there is no memory to connect")
-                                           : 0;
+    if (next && lab_backend_switch(b, next)) {
+        lab_say(err, "client.conf is changed, but there is no memory to connect");
+        return -1;
+    }
+    if (next) return 0;
     SDL_LockMutex(n->mutex);
     n->list = 1;
     SDL_SignalCondition(n->changed);
@@ -2486,31 +2599,35 @@ static int after_change(lab_backend *b, const char *next, char *err, size_t errn
 }
 
 static int is_other_login(const lab_profile_values *a, const lab_profile_values *b) {
-    return strcmp(a->token, b->token) || strcmp(a->user, b->user) || strcmp(a->password, b->password);
+    return strcmp(lab_or_none(a->token), lab_or_none(b->token)) || strcmp(lab_or_none(a->user), lab_or_none(b->user)) ||
+           strcmp(lab_or_none(a->password), lab_or_none(b->password));
 }
 
 /* The user saved another login in the profile: it is tried, also if it was refused once. */
 static void want_login(lab_backend *b, const char *profile) {
-    char path[1024], ignored[64];
-    lab_message m = {ignored, sizeof ignored, NULL};
-    lab_config c;
-    lab_config_path(path, sizeof path);
-    if (!lab_config_read(path, profile, &c, &m)) lab_refusals_remove(b->refusals, &c);
+    char *path = lab_config_path();
+    lab_message m = {NULL, NULL};
+    lab_config c = {0};
+    if (path && !lab_config_read(path, profile, &c, &m)) lab_refusals_remove(b->refusals, &c);
+    lab_message_give(&m, NULL, 0);
+    lab_config_free(&c);
+    free(path);
 }
 
 /* What follows once it is written, on the window's loop. As after_change. */
-static int follow_writing(lab_backend *b, const writing *w, char *err, size_t errn) {
-    const char *name = w->was.name;
+static int follow_writing(lab_backend *b, const writing *w, char **err) {
+    const char *name = lab_or_none(w->was.name), *now = lab_or_none(w->now.name);
     int stuck = b->shown && b->shown->connection == LAB_CONNECTION_NONE && b->shown->failure == LAB_FAILURE_SETTINGS;
     switch (w->kind) {
     case WRITE_PROFILE:
         move_password(b, &w->was, &w->now);
-        if (is_other_login(&w->was, &w->now)) want_login(b, w->now.name);
-        return after_change(b, is_in_use(b, name) ? w->now.name : NULL, err, errn);
-    case WRITE_CORRECTION: return after_change(b, stuck || is_in_use(b, name) ? b->now->profile : NULL, err, errn);
+        if (is_other_login(&w->was, &w->now)) want_login(b, now);
+        return after_change(b, is_in_use(b, name) ? now : NULL, err);
+    case WRITE_CORRECTION:
+        return after_change(b, stuck || is_in_use(b, name) ? lab_or_none(b->now->profile) : NULL, err);
     case WRITE_DELETION:
         forget_password(b, name);
-        return after_change(b, !is_in_use(b, name) ? NULL : strcmp(name, w->first) ? name : "", err, errn);
+        return after_change(b, !is_in_use(b, name) ? NULL : strcmp(name, lab_or_none(w->first)) ? name : "", err);
     default: return 0;
     }
 }
@@ -2524,7 +2641,7 @@ static void write_next(lab_backend *b) {
         errand e = {0};
         b->writings = w->next;
         e.writing = w;
-        b->writer = session_start(b, "", &e);
+        b->writer = session_start(b, "", &e); /* (w is freed with it, or here when it cannot start) */
         if (!b->writer) fn("out of memory", user);
     }
 }
@@ -2533,19 +2650,20 @@ static void write_next(lab_backend *b) {
 static void deliver_writing(void *user) {
     lab_backend *b = user;
     session *n = b->writer;
-    char why[1200]; /* (Lab's own words about the file, and its path) */
+    char *why = NULL; /* (whole: round 5c had 1200 bytes) */
     writing *w;
     int works;
     SDL_LockMutex(n->mutex);
     works = n->works;
-    snprintf(why, sizeof why, "%s", lab_or_none(n->outcome));
+    if (!lab_copy_text(&why, lab_or_none(n->outcome))) why = NULL;
     w = n->errand.writing;
     n->errand.writing = NULL;
     SDL_UnlockMutex(n->mutex);
     leave(b, &b->writer);
-    if (works) works = !follow_writing(b, w, why, sizeof why);
-    w->fn(works ? NULL : why, w->user);
-    free(w);
+    if (works) works = !follow_writing(b, w, &why);
+    w->fn(works ? NULL : why ? why : "Out of memory", w->user);
+    free(why);
+    writing_free(w);
     write_next(b);
 }
 
@@ -2557,7 +2675,11 @@ static writing *new_writing(writing_kind kind, const char *profile, lab_done_fn 
         return NULL;
     }
     w->kind = kind;
-    snprintf(w->was.name, sizeof w->was.name, "%s", profile);
+    if (!lab_copy_text(&w->was.name, lab_or_none(profile))) {
+        free(w);
+        fn("out of memory", user);
+        return NULL;
+    }
     w->fn = fn;
     w->user = user;
     return w;
@@ -2574,8 +2696,12 @@ void lab_backend_save_profile(lab_backend *b, const lab_profile_values *was, con
                               lab_done_fn fn, void *user) {
     writing *w = new_writing(WRITE_PROFILE, was->name, fn, user);
     if (!w) return;
-    w->was = *was;
-    w->now = *now;
+    lab_profile_values_free(&w->was);
+    if (lab_profile_values_copy(&w->was, was) || lab_profile_values_copy(&w->now, now)) {
+        writing_free(w);
+        fn("out of memory", user);
+        return;
+    }
     write_soon(b, w);
 }
 
@@ -2588,15 +2714,22 @@ void lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fau
                                  lab_done_fn fn, void *user) {
     writing *w = new_writing(WRITE_CORRECTION, name, fn, user);
     if (!w) return;
-    w->fault = *fault;
-    snprintf(w->line, sizeof w->line, "%s", line);
+    if (lab_fault_copy(&w->fault, fault) || !lab_copy_text(&w->line, lab_or_none(line))) { /* (whole) */
+        writing_free(w);
+        fn("out of memory", user);
+        return;
+    }
     write_soon(b, w);
 }
 
 void lab_backend_save_password(lab_backend *b, lab_done_fn fn, void *user) {
     writing *w = new_writing(WRITE_PASSWORD, in_use(b), fn, user);
     if (!w) return;
-    snprintf(w->now.password, sizeof w->now.password, "%s", password_for(b, in_use(b)));
+    if (!lab_copy_text(&w->now.password, password_for(b, in_use(b)))) { /* (whole) */
+        writing_free(w);
+        fn("out of memory", user);
+        return;
+    }
     write_soon(b, w);
 }
 
@@ -2646,7 +2779,11 @@ void lab_backend_do_chore(lab_backend *b, const lab_chore *x, lab_sending_fn pro
         fn(is_for_server(x) ? "There is no connection to a server" : "Out of memory", &nothing, user);
         return;
     }
-    if (x->project[0]) snprintf(e.login->project, sizeof e.login->project, "%s", x->project);
+    if (x->project[0] && lab_config_set(&e.login->project, x->project)) { /* (whole) */
+        config_free(e.login);
+        fn("Out of memory", &nothing, user);
+        return;
+    }
     e.chore = calloc(1, sizeof *e.chore);
     if (e.chore) e.chore->wish = lab_chore_copy(x);
     if (e.chore && e.chore->wish) b->worker = session_start(b, "", &e);

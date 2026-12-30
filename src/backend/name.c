@@ -3,6 +3,8 @@
  * server before 2.3 takes 64 characters, which the command layer says before it sends one. */
 #include "name.h"
 
+#include "text.h"
+
 #include <nmzp.h>
 
 #include <stdio.h>
@@ -17,15 +19,16 @@ static int bytes_of(const char *s) {
     return n;
 }
 
-int lab_name_problem(const char *name, char *why, size_t n) {
+int lab_name_problem(const char *name, char **why) {
     size_t length = strlen(name);
     const char *wrong = name + strspn(name, LETTERS_DIGITS "._-");
     if (nmzp_name_valid(name)) return 0;
-    if (!length) snprintf(why, n, "The name is empty");
-    else if (*wrong == ' ') snprintf(why, n, "A name cannot have a space in it");
-    else if (*wrong) snprintf(why, n, "A name cannot have %.*s in it", bytes_of(wrong), wrong);
-    else if (!strchr(LETTERS_DIGITS, name[0])) snprintf(why, n, "A name begins with a letter or a digit");
-    else if (name[length - 1] == '.') snprintf(why, n, "A name cannot end with a dot");
-    else snprintf(why, n, "Windows keeps this name for a device, so no server takes it");
+    if (!why) return 1;
+    if (!length) lab_say(why, "The name is empty");
+    else if (*wrong == ' ') lab_say(why, "A name cannot have a space in it");
+    else if (*wrong) lab_say(why, "A name cannot have %.*s in it", bytes_of(wrong), wrong);
+    else if (!strchr(LETTERS_DIGITS, name[0])) lab_say(why, "A name begins with a letter or a digit");
+    else if (name[length - 1] == '.') lab_say(why, "A name cannot end with a dot");
+    else lab_say(why, "Windows keeps this name for a device, so no server takes it");
     return 1;
 }

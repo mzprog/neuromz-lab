@@ -29,10 +29,6 @@ static const char *env_or(const char *name, const char *otherwise) {
 
 #if defined(_WIN32)
 
-void lab_platform_config_path(char *out, size_t n) {
-    snprintf(out, n, "%s\\NeuroMZ\\client.conf", env_or("APPDATA", "."));
-}
-
 void lab_platform_user(char *out, size_t n) { snprintf(out, n, "%s", env_or("USERNAME", "")); }
 
 int lab_platform_open_to_others(const char *path, unsigned *mode) {
@@ -49,36 +45,21 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
     return -1;
 }
 
-int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) { /* (the folder is the user's) */
-    snprintf(path, n, "%s\\neuromz-lab-%08x%08x.tmp", env_or("TEMP", "."), (unsigned)SDL_rand_bits(),
-             (unsigned)SDL_GetTicksNS());
+char *lab_platform_temporary_file(const void *data, size_t size) { /* (the folder is the user's) */
+    char *path = NULL;
+    if (lab_say(&path, "%s\\neuromz-lab-%08x%08x.tmp", env_or("TEMP", "."), (unsigned)SDL_rand_bits(),
+                (unsigned)SDL_GetTicksNS())) {
+        SDL_SetError("out of memory");
+        return NULL;
+    }
     lab_platform_clear_why();
-    if (SDL_SaveFile(path, data, size)) return 0;
+    if (SDL_SaveFile(path, data, size)) return path;
     SDL_SetError("%s", lab_platform_why());
-    return -1;
+    free(path);
+    return NULL;
 }
-
-static FILE *open_command(const char *command) {
-    /* cmd.exe drops the first and the last quote of a line with more than two: one more pair around it */
-    size_t size = strlen(command) + 3;
-    char *quoted = malloc(size);
-    FILE *p;
-    if (!quoted) return NULL;
-    snprintf(quoted, size, "\"%s\"", command);
-    p = _popen(quoted, "r");
-    free(quoted);
-    return p;
-}
-
-#define close_command _pclose
 
 #else
-
-void lab_platform_config_path(char *out, size_t n) {
-    const char *xdg = env_or("XDG_CONFIG_HOME", NULL);
-    if (xdg) snprintf(out, n, "%s/neuromz/client.conf", xdg);
-    else snprintf(out, n, "%s/.config/neuromz/client.conf", env_or("HOME", "."));
-}
 
 void lab_platform_user(char *out, size_t n) { snprintf(out, n, "%s", env_or("USER", env_or("LOGNAME", ""))); }
 
@@ -143,21 +124,23 @@ int lab_platform_replace_file(const char *path, const char *text, int is_private
     return failed;
 }
 
-int lab_platform_temporary_file(const void *data, size_t size, char *path, size_t n) {
+char *lab_platform_temporary_file(const void *data, size_t size) {
+    char *path = NULL;
     int fd, failed;
-    snprintf(path, n, "%s/neuromz-lab-XXXXXX", env_or("TMPDIR", "/tmp"));
+    if (lab_say(&path, "%s/neuromz-lab-XXXXXX", env_or("TMPDIR", "/tmp"))) { /* (whole: it was cut at 1099 bytes) */
+        SDL_SetError("out of memory");
+        return NULL;
+    }
     errno = 0;
     fd = mkstemp(path);
     failed = fd < 0 || write_all(fd, data, size);
     if (failed) SDL_SetError("%s", lab_platform_why());
     if (fd >= 0) close(fd);
     if (failed && fd >= 0) unlink(path);
-    return failed ? -1 : 0;
+    if (!failed) return path;
+    free(path);
+    return NULL;
 }
-
-static FILE *open_command(const char *command) { return popen(command, "r"); }
-
-#define close_command pclose
 
 #endif
 
@@ -246,13 +229,4 @@ char *lab_platform_resolve(const char *path, const char *folder) {
     return failed ? NULL : out;
 }
 
-int lab_platform_command_line(const char *command, char *out, size_t n) {
-    FILE *p = open_command(command);
-    out[0] = '\0';
-    if (!p) return -1;
-    if (!fgets(out, (int)n, p)) out[0] = '\0';
-    while (fgetc(p) != EOF) { /* the rest is not wanted, but the command must finish */
-    }
-    out[strcspn(out, "\r\n")] = '\0';
-    return close_command(p) == 0 ? 0 : -1;
-}
+

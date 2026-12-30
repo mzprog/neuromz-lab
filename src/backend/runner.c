@@ -44,8 +44,8 @@ const char **lab_run_words(const lab_running *r, int *count) {
 
 char *lab_run_model(const lab_running *r) {
     char *out = NULL;
-    if (r->base.is_local) return lab_trainer_find(lab_or_none(r->base.folder), r->base.model);
-    return lab_say(&out, "%s", r->base.model) ? NULL : out;
+    if (r->base.is_local) return lab_trainer_find(lab_or_none(r->base.folder), lab_or_none(r->base.model));
+    return lab_say(&out, "%s", lab_or_none(r->base.model)) ? NULL : out;
 }
 
 int lab_run_option_part(const lab_running *r, const char *option) {
@@ -62,7 +62,7 @@ typedef struct running {
     lab_run_fn fn;
     void *user;
     int stopped;
-    char phase[160];
+    char *phase; /* what it is at, whole (the layer's words, as it wrote them: round 5c cut them at 160 bytes) */
 } running;
 
 static void on_text(void *user, int stream, const char *text, size_t n) {
@@ -73,17 +73,17 @@ static void on_text(void *user, int stream, const char *text, size_t n) {
 static void on_progress(const nmzc_progress *p, void *user) {
     running *x = user;
     lab_sent s;
-    if (p->what == NMZC_PROGRESS_TEXT) snprintf(x->phase, sizeof x->phase, "%s", p->text);
+    if (p->what == NMZC_PROGRESS_TEXT) lab_say(&x->phase, "%s", lab_or_none(p->text));
     else if (p->what == NMZC_PROGRESS_LINE && p->phase && !strncmp(p->phase, "pass ", 5)) { /* a ranking's passes */
         char left[40];
         lab_format_duration(p->left > 0 ? p->left : 0, left, sizeof left);
-        snprintf(x->phase, sizeof x->phase, "computing, %s, time left %s", p->phase, left);
-    } else if (p->what == NMZC_PROGRESS_LINE) snprintf(x->phase, sizeof x->phase, "%s", p->phase ? p->phase : "");
-    else if (lab_layer_sent(p, &s))
-        snprintf(x->phase, sizeof x->phase, "%s %.100s %.0f%%", s.state == LAB_SENT_READING ? "reading" : "sending",
-                 s.file, s.size > 0 ? 100.0 * (double)s.done / (double)s.size : 0.0);
+        lab_say(&x->phase, "computing, %s, time left %s", p->phase, left);
+    } else if (p->what == NMZC_PROGRESS_LINE) lab_say(&x->phase, "%s", p->phase ? p->phase : "");
+    else if (lab_layer_sent(p, &s)) /* (the file's name whole: round 5c cut it at 100 bytes) */
+        lab_say(&x->phase, "%s %s %.0f%%", s.state == LAB_SENT_READING ? "reading" : "sending", s.file,
+                s.size > 0 ? 100.0 * (double)s.done / (double)s.size : 0.0);
     else return;
-    if (!x->stopped) x->stopped = x->fn(x->phase, NULL, 0, x->user) != 0;
+    if (!x->stopped && x->phase) x->stopped = x->fn(x->phase, NULL, 0, x->user) != 0;
 }
 
 /* its job waits: Lab says so in its own words (and what it does then, the progress tells) */
@@ -91,8 +91,8 @@ static void on_job(const char *job, const char *state, const char *waiting, void
     running *x = user;
     (void)waiting;
     if (!lab_job_waits(state)) return;
-    snprintf(x->phase, sizeof x->phase, "Job %.40s waits for its turn", job);
-    if (!x->stopped) x->stopped = x->fn(x->phase, NULL, 0, x->user) != 0;
+    lab_say(&x->phase, "Job %s waits for its turn", job); /* (whole: round 5c cut it at 40 bytes) */
+    if (!x->stopped && x->phase) x->stopped = x->fn(x->phase, NULL, 0, x->user) != 0;
 }
 
 static int on_stop(void *user) {
@@ -462,8 +462,10 @@ static void take_result(const lab_running *r, const lab_ask *a, const lab_layer_
     snprintf(out->job, sizeof out->job, "%s", lab_layer_job(ran)[0] ? lab_layer_job(ran) : ran->followed);
     if (ran->detached && out->job[0]) { /* stopped while it waited for the job: that goes on */
         lab_text goes = {0};
-        lab_text_say(&goes, "%sJob %s goes on, on the server: its page has the %s when it is done\n",
-                     out->notes ? out->notes : "", out->job, r->way == LAB_WAY_IMPORTANCE ? "ranking" : "rows");
+        /* (with the server as the layer names it, "server HOST:PORT": round 5c said "on the server") */
+        lab_text_say(&goes, "%sJob %s goes on on %s: its page has the %s when it is done\n",
+                     out->notes ? out->notes : "", out->job, ran->where.n ? lab_text_of(&ran->where) : "the server",
+                     r->way == LAB_WAY_IMPORTANCE ? "ranking" : "rows");
         if (!goes.is_broken && goes.s) {
             free(out->notes);
             out->notes = copy_text(goes.s);
@@ -558,6 +560,7 @@ int lab_runner_run(const lab_config *c, const lab_running *r, const volatile sig
         }
         lab_layer_ran_free(&ran);
     }
+    free(x.phase);
     free(words);
     free(model);
     if (a) lab_ask_free(a);

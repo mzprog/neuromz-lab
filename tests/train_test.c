@@ -605,7 +605,7 @@ DEEDS(lone_rows, {DATA, "", "day1.csv"}, {TYPE, "Input columns", "a"}, {TYPE, "T
 DEEDS(lone_length, {DATA, "", "day1.csv"}, {TYPE, "By so many characters", "20"});
 DEEDS(no_writer, {DATA, "", "day1.csv"}, {TYPE, "Continue this text", "The"});
 DEEDS(no_noise, {DATA, "", "day1.csv"}, {TYPE, "Noise: sigma, 0 to 255", "20"});
-DEEDS(bad_noise, {DATA, "", "day1.csv"}, {TYPE, "Noise: sigma, 0 to 255", "300"});
+DEEDS(bad_noise, {DATA, "", "day1.csv"}, {TYPE, "Noise: sigma, 0 to 255", "0"});
 DEEDS(no_images, {DATA, "", "day1.csv"}, {TICK, "Resize the images", ""});
 DEEDS(no_fit, {DATA, "", "day1.csv"}, {TYPE, "Fit the normalization on", "day2.csv"});
 DEEDS(bad_checkpoint, {DATA, "", "day1.csv"}, {TYPE, "Checkpoint every", "often"});
@@ -638,7 +638,7 @@ static const mistake mistakes[] = {
     {lone_length, "By so many characters", "It goes with a text to continue, and there is none", 0},
     {no_writer, "Continue this text", "Only a model that writes text can continue one", 0},
     {no_noise, "Noise: sigma, 0 to 255", "It is for a model that makes an image", 0},
-    {bad_noise, "Noise: sigma, 0 to 255", "It needs the noise's sigma on the scale of 0 to 255", 0},
+    {bad_noise, "Noise: sigma, 0 to 255", "It needs the noise's sigma, above 0", 0},
     {no_images, "Resize the images", "It is for a model that reads images", 0},
     {no_fit, "Fit the normalization on", "This model does not normalize its inputs", 0},
     {bad_checkpoint, "Checkpoint every", "A number of epochs (0: none), or a time: 30m, 2h (0m: none)", 0},
@@ -876,7 +876,7 @@ static void at_past_32_started(void) {
         CHECK(has(page()->outcome, "Job j1 ") && count_jobs() == 1);
     } else {
         CHECK(has(page()->outcome, why) && strstr(said_beside("Rows of each file"), why));
-        CHECK(has(page()->outcome, "cannot read: it needs a newer NeuroMZ server (2.3 or later)"));
+        CHECK(has(page()->outcome, "cannot read: the server does not have the capability wide-sizes"));
         CHECK(count_jobs() == 0);
     }
     start_deeds(fitting_deeds);
@@ -928,7 +928,7 @@ static void at_past_bounds(void) {
         char server[64];
         snprintf(server, sizeof server, ", more than the server at 127.0.0.1:%d (neuromz-server ", gpu.port);
         CHECK(has(page()->outcome, server) &&
-              has(page()->outcome, "): it needs a newer NeuroMZ server (2.3 or later)"));
+              has(page()->outcome, "): the server does not have the capability no-fixed-limits"));
         CHECK(count_jobs() == 0);
     }
     SDL_free(job);

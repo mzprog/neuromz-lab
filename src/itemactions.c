@@ -227,7 +227,10 @@ int lab_item_fits(const lab_items *x, const lab_item_action *a, size_t i) {
 
 void lab_item_forget(lab_items *x) {
     size_t i;
-    for (i = 0; i < x->task_count; i++) free(x->tasks[i].error);
+    for (i = 0; i < x->task_count; i++) {
+        free(x->tasks[i].error);
+        free(x->tasks[i].more);
+    }
     free(x->tasks);
     x->tasks = NULL;
     x->task_count = x->ended = x->failed = 0;
@@ -271,20 +274,22 @@ static void say_failures(lab_items *x, const char *title) {
 static void finish(lab_items *x) {
     size_t done = x->task_count - x->failed, i;
     int is_one = x->task_count == 1;
-    char text[400], some[32], all[32];
+    char *text = NULL, some[32], all[32]; /* (whole) */
     lab_format_count((long long)done, some, sizeof some);
     lab_format_count((long long)x->task_count, all, sizeof all);
-    if (is_one) snprintf(text, sizeof text, "%s is %s", x->tasks[0].name, x->doing->done);
-    else if (!x->failed) snprintf(text, sizeof text, "%s %s are %s", all, word_for(x, done), x->doing->done);
-    else snprintf(text, sizeof text, "%s of %s %s are %s", some, all, word_for(x, 2), x->doing->done);
+    if (is_one) lab_say(&text, "%s is %s", x->tasks[0].name, x->doing->done);
+    else if (!x->failed) lab_say(&text, "%s %s are %s", all, word_for(x, done), x->doing->done);
+    else lab_say(&text, "%s of %s %s are %s", some, all, word_for(x, 2), x->doing->done);
+    if (!text && lab_say(&text, "%s", "")) text = NULL;
     lab_detach(x->busy);
-    if (lab_changer_end(x->changer, is_one ? x->tasks[0].error : x->failed ? text : NULL, text)) {
+    if (lab_changer_end(x->changer, is_one ? x->tasks[0].error : x->failed ? lab_or_none(text) : NULL, lab_or_none(text))) {
         for (i = 0; i < x->task_count; i++)
             if (!x->tasks[i].error) lab_names_set(&x->table.selected, x->tasks[i].name, 0);
         lab_items_show(x);
-        if (x->gone && !x->failed && x->doing->change == LAB_CHANGE_DELETE_JOB) x->gone(x->changer->page, text);
+        if (x->gone && !x->failed && x->doing->change == LAB_CHANGE_DELETE_JOB) x->gone(x->changer->page, lab_or_none(text));
     }
-    if (x->failed && !is_one) say_failures(x, text);
+    if (x->failed && !is_one) say_failures(x, lab_or_none(text));
+    free(text);
 }
 
 static void on_done(const char *error, void *user) {
@@ -302,7 +307,7 @@ static void on_done(const char *error, void *user) {
 static void run(void *user) {
     lab_items *x = user;
     lab_change *all = calloc(x->task_count, sizeof *all);
-    char text[LAB_ITEM_NAME + 40], count[32];
+    char *text = NULL, count[32]; /* (whole) */
     size_t i;
     if (!all) return;
     for (i = 0; i < x->task_count; i++) {
@@ -312,12 +317,13 @@ static void run(void *user) {
         all[i].flag = x->doing->change == LAB_CHANGE_DELETE_LATEST;
     }
     lab_format_count((long long)x->task_count, count, sizeof count);
-    if (x->task_count == 1) snprintf(text, sizeof text, "Working on %s…", x->tasks[0].name);
-    else snprintf(text, sizeof text, "Working on %s %s…", count, word_for(x, x->task_count));
-    lab_str(x->busy, "text", text);
+    if (x->task_count == 1) lab_say(&text, "Working on %s…", x->tasks[0].name);
+    else lab_say(&text, "Working on %s %s…", count, word_for(x, x->task_count));
+    lab_str(x->busy, "text", lab_or_none(text));
     if (x->with_selected && nodis_node_parent(x->table.tools)) lab_attach(x->table.tools, x->busy); /* (where it was asked) */
-    lab_changer_start(x->changer, text, all, x->task_count, on_done, x);
+    lab_changer_start(x->changer, lab_or_none(text), all, x->task_count, on_done, x);
     free(all);
+    free(text);
 }
 
 /* -------------------------------------------------- with what, and is it meant */
@@ -330,15 +336,17 @@ static int goes_with_its_model(const lab_items *x, const lab_details *d, const l
 }
 
 /* what the question says of the i-th item, after its name */
-static void describe(const lab_details *d, lab_item_kind kind, lab_change_kind change, size_t i, char *out, size_t n) {
+/* (whole, to free; NULL: nothing, or no memory) */
+static char *describe(const lab_details *d, lab_item_kind kind, lab_change_kind change, size_t i) {
     size_t versions = change == LAB_CHANGE_DELETE_MODEL ? d->models[i].versions : 0;
-    *out = '\0';
-    if (lab_item_is_job(kind))
-        snprintf(out, n, "  (%s, %s, %s)", d->jobs[i].type, d->jobs[i].model, d->jobs[i].state);
-    if (kind == LAB_ITEMS_BATCHES)
-        snprintf(out, n, "  (%s%s%lld job%s, %s)", d->batches[i].label, d->batches[i].label[0] ? ", " : "",
-                 d->batches[i].jobs, d->batches[i].jobs == 1 ? "" : "s", d->batches[i].state);
-    if (versions) snprintf(out, n, "  (with %zu saved version%s)", versions, versions == 1 ? "" : "s");
+    char *out = NULL;
+    if (versions) lab_say(&out, "  (with %zu saved version%s)", versions, versions == 1 ? "" : "s");
+    else if (lab_item_is_job(kind)) lab_say(&out, "  (%s, %s, %s)", d->jobs[i].type, d->jobs[i].model, d->jobs[i].state);
+    else if (kind == LAB_ITEMS_BATCHES)
+        lab_say(&out, "  (%s%s%lld job%s, %s)", lab_or_none(d->batches[i].label),
+                lab_or_none(d->batches[i].label)[0] ? ", " : "", d->batches[i].jobs, d->batches[i].jobs == 1 ? "" : "s",
+                d->batches[i].state);
+    return out;
 }
 
 /* What it is done with: the oldest job or batch first, and the others as in the project's list. */
@@ -355,7 +363,7 @@ static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
         if (with_selected ? !lab_names_has(selected, name) : strcmp(name, x->name) != 0) continue;
         if (with_selected && goes_with_its_model(x, d, a, i)) continue;
         snprintf(x->tasks[x->task_count].name, LAB_ITEM_NAME, "%s", name);
-        describe(d, x->kind, a->change, i, x->tasks[x->task_count].more, sizeof x->tasks->more);
+        x->tasks[x->task_count].more = describe(d, x->kind, a->change, i);
         x->task_count++;
     }
 }
@@ -363,24 +371,29 @@ static void choose(lab_items *x, const lab_item_action *a, int with_selected) {
 /* One question for all of them, with the name of each. */
 static void ask(lab_items *x) {
     long_text list = {0};
-    char what[LAB_ITEM_NAME + 40], title[300], count[32];
+    char *what = NULL, *title = NULL, count[32]; /* (whole) */
     size_t i;
     lab_format_count((long long)x->task_count, count, sizeof count);
     if (x->task_count == 1)
-        snprintf(what, sizeof what, "the %s %s", strchr(x->tasks[0].name, '@') ? "saved version" : word_for(x, 1),
-                 x->tasks[0].name);
-    else snprintf(what, sizeof what, "%s %s", count, word_for(x, x->task_count));
-    snprintf(title, sizeof title, "%.*s%s%s", (int)strcspn(x->doing->question, "%"), x->doing->question, what,
-             strchr(x->doing->question, '%') + 2);
+        lab_say(&what, "the %s %s", strchr(x->tasks[0].name, '@') ? "saved version" : word_for(x, 1), x->tasks[0].name);
+    else lab_say(&what, "%s %s", count, word_for(x, x->task_count));
+    if (what) lab_say(&title, "%.*s%s%s", (int)strcspn(x->doing->question, "%"), x->doing->question, what,
+                      strchr(x->doing->question, '%') + 2);
+    free(what);
+    if (!title) return;
     add_line(&list, x->doing->note, "\n", "");
-    for (i = 0; i < x->task_count; i++) add_line(&list, x->tasks[i].name, x->tasks[i].more, "");
-    if (!list.text) return;
+    for (i = 0; i < x->task_count; i++) add_line(&list, x->tasks[i].name, lab_or_none(x->tasks[i].more), "");
+    if (!list.text) {
+        free(title);
+        return;
+    }
     list.text[list.length - 1] = '\0';
     lab_changer_ask(x->changer, title, list.text, x->doing->yes,
                     x->doing->change == LAB_CHANGE_CANCEL || x->doing->change == LAB_CHANGE_CANCEL_BATCH ? "No" : NULL,
                     lab_item_deletes(x->doing) ? NODIS_CONFIRM_DANGER : 0,
                     run, x);
     free(list.text);
+    free(title);
 }
 
 static void open_password(lab_items *x, size_t i) {
@@ -389,19 +402,20 @@ static void open_password(lab_items *x, size_t i) {
 
 /* ----------------------------------------------- a job's place in the queue */
 
-static int check_move(lab_form *f, char *why, size_t n) {
+static int check_move(lab_form *f, char **why) {
     const lab_items *x = f->user;
     const char *before = lab_form_value(f, 0);
-    if (!strcmp(before, x->name)) snprintf(why, n, "It cannot start before itself");
+    if (!strcmp(before, x->name)) lab_say(why, "It cannot start before itself");
     return !*before || !strcmp(before, x->name) ? -1 : 0;
 }
 
 static void on_moved(const char *error, void *user) {
     lab_form *f = user;
     lab_items *x = f->user;
-    char text[300];
-    snprintf(text, sizeof text, "%s starts before %s", x->name, lab_form_value(f, 0));
-    if (!error) lab_changer_end(x->changer, NULL, text);
+    char *text = NULL; /* (whole) */
+    lab_say(&text, "%s starts before %s", x->name, lab_form_value(f, 0));
+    if (!error) lab_changer_end(x->changer, NULL, lab_or_none(text));
+    free(text);
     lab_form_end(f, error);
 }
 
@@ -416,11 +430,12 @@ static void move(lab_form *f) {
 static void open_move(lab_items *x, size_t i) {
     static const lab_form_kind kind = {"Start before another job", "Move", "Moving…", check_move, move, NULL};
     lab_form *f = &x->changer->app->form;
-    char text[LAB_ITEM_NAME + 80];
+    char *text = NULL; /* (whole) */
     (void)i;
-    snprintf(text, sizeof text, "%s takes its place in the queue before this one, which waits too:", x->name);
+    lab_say(&text, "%s takes its place in the queue before this one, which waits too:", x->name);
     lab_form_begin(f, x->changer->app, &kind, x);
-    lab_form_say(f, text);
+    lab_form_say(f, lab_or_none(text));
+    free(text);
     lab_form_input(f, "Job, as j12", "");
     lab_form_show(f);
 }
@@ -434,8 +449,8 @@ static void open_form(lab_items *x, size_t i, lab_model_action a) {
     const lab_stored *model = &d->models[i];
     lab_model_target *m = &x->model;
     m->app = x->changer->app;
-    snprintf(m->project, sizeof m->project, "%s", x->project);
-    snprintf(m->name, sizeof m->name, "%s", x->name);
+    lab_held_set(&m->project, x->project);
+    lab_held_set(&m->name, x->name);
     m->may_change = !strchr(x->name, '@') && lab_may_change(m->app->status, d->role, model->owner);
     m->goes_when_loaded = model->goes_when_loaded;
     m->done = on_form_done;

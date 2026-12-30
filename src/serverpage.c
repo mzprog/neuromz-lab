@@ -7,11 +7,13 @@
 
 #include "app.h"
 #include "backend/rights.h"
+#include "backend/text.h"
 #include "card.h"
 #include "format.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define LIMITS_WIDTH 560
@@ -282,18 +284,20 @@ const char *lab_server_page_title(const lab_status *s) {
 
 /* what it is, and who one is there; as Home says it */
 static void show_hero(lab_server_page *p, const lab_status *s) {
-    char text[600], up[48];
+    char *text = NULL, up[48]; /* (whole: a profile's name has any length) */
+    const char *profile = lab_or_none(s->profile);
     lab_str(p->hero.title, "text", s->local ? lab_server_page_title(s) : s->host);
     lab_clear(p->hero.marks);
     if (!s->local && s->is_admin) lab_mark(p->hero.marks, "admin", theme_of(p));
-    if (s->local) snprintf(text, sizeof text, "Profile %s · local", s->profile);
-    else if (!s->server[0]) snprintf(text, sizeof text, "Profile %s", s->profile); /* (not connected yet) */
+    if (s->local) lab_say(&text, "Profile %s · local", profile);
+    else if (!s->server[0]) lab_say(&text, "Profile %s", profile); /* (not connected yet) */
     else {
         lab_format_duration((double)s->uptime_s, up, sizeof up);
-        snprintf(text, sizeof text, "Profile %s · %s %s · up %s · signed in as %s with %s", s->profile, s->server,
-                 s->version, up, s->user, !strcmp(s->signed_in, "none") ? "no password or token" : s->signed_in);
+        lab_say(&text, "Profile %s · %s %s · up %s · signed in as %s with %s", profile, s->server, s->version, up,
+                s->user, !strcmp(s->signed_in, "none") ? "no password or token" : s->signed_in);
     }
-    lab_str(p->hero.facts, "text", text);
+    lab_str(p->hero.facts, "text", lab_or_none(text));
+    free(text);
 }
 
 static void show(lab_server_page *p) {
@@ -320,7 +324,8 @@ static void on_tab(nodis_event *ev, void *user) {
 
 /* It is about another server now. */
 static void start_anew(lab_server_page *p, const lab_status *s) {
-    snprintf(p->profile, sizeof p->profile, "%s", s->profile);
+    lab_held_set(&p->profile, lab_or_none(s->profile));
+    p->changer.about = lab_or_none(p->profile); /* (held for as long as p has it) */
     p->wanted[0] = p->limit_of[0] = '\0';
     lab_str(p->users.dropdown, "value", YOURSELF);
     lab_table_reset(&p->kept.table);
@@ -347,7 +352,7 @@ void lab_server_page_show(lab_server_page *p, const lab_status *s) {
     lab_table_hold(&p->people.table);
     lab_table_hold(&p->tokens.table);
     lab_changer_show(&p->changer, s);
-    if (strcmp(p->profile, s->profile)) start_anew(p, s);
+    if (strcmp(lab_or_none(p->profile), lab_or_none(s->profile))) start_anew(p, s);
     lab_str(p->title, "text", lab_server_page_title(s));
     if (is_needed) lab_blank_show(&p->message, s);
     lab_place(p->page, p->message.view, NULL, is_needed);
@@ -450,7 +455,7 @@ void lab_server_page_build(lab_server_page *p, struct lab_app *app, nodis_node *
     p->page = page;
     p->changer.app = app;
     p->changer.page = p;
-    p->changer.about = p->profile;
+    p->changer.about = ""; /* (the profile's, from start_anew on: its text moves) */
     p->changer.known = known;
     p->changer.allow = allow_changes;
     lab_clear(page); /* the title it had before */

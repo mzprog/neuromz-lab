@@ -5,6 +5,7 @@
  *   server_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "format.h"
 #include "backend/jsonread.h"
+#include "backend/text.h"
 #include "shown.h"
 #include "ui.h"
 
@@ -18,6 +19,11 @@
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
 #define ANN_TOKEN "ann-" TOKEN
 #define NEW_PASSWORD "another \"one\" ثمانية"
+/* a password past the 511 bytes that Lab's form took (round 5c), and the program's prompt: 641 bytes */
+#define PASSWORD_64 "a password of sixty-four bytes, which Lab's form once refused..."
+#define LONG_PASSWORD_HEAD PASSWORD_64 PASSWORD_64 PASSWORD_64 PASSWORD_64 PASSWORD_64 PASSWORD_64 PASSWORD_64 \
+    PASSWORD_64 PASSWORD_64 PASSWORD_64
+#define LONG_PASSWORD LONG_PASSWORD_HEAD "!"
 
 static lab_server_page *page(void) { return &app->server; }
 static lab_table *people(void) { return &app->server.people.table; }
@@ -284,15 +290,18 @@ static void set_theirs(void) {
     pick("Set password…");
 }
 static void type_theirs(void) {
-    CHECK(app->form.count == 2); /* (theirs is not saved in one's own profile) */
-    lab_str(app->form.fields[0], "value", NEW_PASSWORD);
+    CHECK(app->form.count == 2 && strlen(PASSWORD_64) == 64); /* (theirs is not saved in one's own profile) */
+    lab_str(app->form.fields[0], "value", LONG_PASSWORD);
+    lab_str(app->form.fields[1], "value", LONG_PASSWORD_HEAD);
     lab_focus(app->form.fields[1]);
-    type_text(NEW_PASSWORD);
+    press(SDLK_END);
+    type_text("!");
     press(SDLK_RETURN);
 }
-static void at_theirs(void) {
+static void at_theirs(void) { /* (whole, through the layer's prompt for it) */
     CHECK(has(page()->changer.outcome, "|The password of zoe is changed"));
-    CHECK(signs_in_with("zoe", NEW_PASSWORD) && !signs_in_with("zoe", "shorter than that"));
+    CHECK(signs_in_with("zoe", LONG_PASSWORD) && !signs_in_with("zoe", "shorter than that"));
+    CHECK(!signs_in_with("zoe", LONG_PASSWORD_HEAD)); /* (not cut) */
     forget_outcome();
     show_tab(LAB_SERVER_TOKENS);
 }
@@ -466,6 +475,8 @@ static void at_reader_tokens(void) {
 static void make_reader_token(void) {
     CHECK(app->form.count == 3 && says(app->form.fields[1], "value", "read"));
     CHECK(nodis_node_child_count(app->form.fields[1]) == 1);
+    if (server_has(&gpu, "no-fixed-limits")) /* (past the 876,000 hours that Lab took, round 5c) */
+        lab_str(app->form.fields[2], "value", "900000");
     lab_focus(app->form.fields[0]);
     type_text("mine");
     press(SDLK_RETURN);
@@ -524,7 +535,7 @@ static void at_here(void) {
     const char *text;
     CHECK(says(page()->title, "text", "This computer") && says(app->topbar.server, "text", "This computer"));
     CHECK(!in_window(page()->release) && !in_window(page()->own_password) && nodis_node_child_count(page()->tabs) == 1);
-    snprintf(want, sizeof want, "Profile %s · local", app->status->profile);
+    snprintf(want, sizeof want, "Profile %s · local", lab_or_none(app->status->profile));
     CHECK(says(page()->hero.title, "text", "This computer") && says(page()->hero.facts, "text", want));
     text = cli("version", "--full", NULL, NULL);
     value_in(page()->cards, "Library", want, sizeof want);

@@ -14,7 +14,7 @@
 
 /* ---------------------------------------------------------------- the list */
 
-static int append(lab_sources *s, const char *path, int part, char *why, size_t n) {
+static int append(lab_sources *s, const char *path, int part, char **why) {
     if (s->count == s->room) {
         size_t room = s->room ? 2 * s->room : 16;
         char **all = realloc(s->all, room * sizeof *all);
@@ -27,7 +27,7 @@ static int append(lab_sources *s, const char *path, int part, char *why, size_t 
         s->parts[s->count++] = part;
         return 0;
     }
-    snprintf(why, n, "Out of memory");
+    lab_say(why, "Out of memory");
     return -1;
 }
 
@@ -97,8 +97,7 @@ typedef struct search {
     const char *piece; /* what a name in this folder must be like, */
     size_t length;
     const char *rest;  /* and the rest of the pattern, for what is in it; "": nothing */
-    char *why;
-    size_t n;
+    char **why; /* (whole) */
     int failed;
 } search;
 
@@ -106,7 +105,7 @@ static void look_in(search *s, const char *folder, const char *pattern);
 
 /* (s->why says it) */
 static int no_memory(search *s) {
-    snprintf(s->why, s->n, "Out of memory");
+    lab_say(s->why, "Out of memory");
     s->failed = -1;
     return -1;
 }
@@ -125,7 +124,7 @@ static SDL_EnumerationResult SDLCALL on_name(void *user, const char *folder, con
         search inside = *s;
         if (is_folder(path)) look_in(&inside, path, s->rest);
         s->failed = inside.failed;
-    } else if (lab_source_is_file(path)) s->failed = append(s->to, path, s->part, s->why, s->n);
+    } else if (lab_source_is_file(path)) s->failed = append(s->to, path, s->part, s->why);
     free(path);
     return s->failed ? SDL_ENUM_FAILURE : SDL_ENUM_CONTINUE;
 }
@@ -155,30 +154,29 @@ static void look_in(search *s, const char *folder, const char *pattern) {
 
 static int by_bytes(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-static int add_like(lab_sources *to, const char *folder, const char *pattern, int part, char *why, size_t n) {
+static int add_like(lab_sources *to, const char *folder, const char *pattern, int part, char **why) {
     search s = {0};
     size_t from = to->count;
     s.to = to;
     s.part = part;
     s.why = why;
-    s.n = n;
     look_in(&s, folder, pattern);
     if (to->count > from) qsort(to->all + from, to->count - from, sizeof *to->all, by_bytes); /* (of one part) */
     if (s.failed || to->count > from) return s.failed;
-    if (*folder) snprintf(why, n, "The folder %s has no files", folder);
-    else snprintf(why, n, "No file matches %s", pattern);
+    if (*folder) lab_say(why, "The folder %s has no files", folder);
+    else lab_say(why, "No file matches %s", pattern);
     return -1;
 }
 
 /* ------------------------------------------------------------------ a list */
 
-static int add_spec(lab_sources *s, const char *spec, int part, int is_in_list, char *why, size_t n);
+static int add_spec(lab_sources *s, const char *spec, int part, int is_in_list, char **why);
 
-static int add_list(lab_sources *s, const char *path, int part, char *why, size_t n) {
+static int add_list(lab_sources *s, const char *path, int part, char **why) {
     char *text = SDL_LoadFile(path, NULL), *line, *next, *end;
     int failed = 0;
     if (!text) {
-        snprintf(why, n, "The list %s cannot be read", path);
+        lab_say(why, "The list %s cannot be read", path);
         return -1;
     }
     for (line = text; line && !failed; line = next) {
@@ -187,47 +185,47 @@ static int add_list(lab_sources *s, const char *path, int part, char *why, size_
         line += strspn(line, " \t");
         end = line + strlen(line);
         while (end > line && strchr(" \t\r", end[-1])) *--end = '\0';
-        if (*line && *line != '#') failed = add_spec(s, line, part, 1, why, n);
+        if (*line && *line != '#') failed = add_spec(s, line, part, 1, why);
     }
     SDL_free(text);
     return failed;
 }
 
-static int add_spec(lab_sources *s, const char *spec, int part, int is_in_list, char *why, size_t n) {
+static int add_spec(lab_sources *s, const char *spec, int part, int is_in_list, char **why) {
     char *path = lab_platform_resolve(spec, ""), *list;
     int failed;
-    if (!path) return snprintf(why, n, "Out of memory"), -1;
+    if (!path) return lab_say(why, "Out of memory"), -1;
     if (path[0] == '@' && path[1]) {
         if (is_in_list) {
-            snprintf(why, n, "A list cannot name another list: %s", spec);
+            lab_say(why, "A list cannot name another list: %s", spec);
             free(path);
             return -1;
         }
         list = lab_platform_resolve(path + 1, "");
-        failed = list ? add_list(s, list, part, why, n) : (snprintf(why, n, "Out of memory"), -1);
+        failed = list ? add_list(s, list, part, why) : (lab_say(why, "Out of memory"), -1);
         free(list);
     } else if (is_folder(path)) {
-        failed = add_like(s, path, "*", part, why, n);
+        failed = add_like(s, path, "*", part, why);
     } else if (is_pattern(path) && !lab_source_is_file(path)) {
-        failed = add_like(s, "", path, part, why, n);
+        failed = add_like(s, "", path, part, why);
     } else {
-        failed = append(s, path, part, why, n);
+        failed = append(s, path, part, why);
     }
     free(path);
     return failed;
 }
 
-int lab_sources_add(lab_sources *s, const char *spec, int part, char *why, size_t n) {
+int lab_sources_add(lab_sources *s, const char *spec, int part, char **why) {
     size_t from = s->count;
-    if (add_spec(s, spec, part, 0, why, n)) return -1;
+    if (add_spec(s, spec, part, 0, why)) return -1;
     if (s->count > from) return 0;
-    snprintf(why, n, "The list %s names no files", spec + 1);
+    lab_say(why, "The list %s names no files", spec + 1);
     return -1;
 }
 
-int lab_sources_name(lab_sources *s, const char *spec, int part, char *why, size_t n) {
+int lab_sources_name(lab_sources *s, const char *spec, int part, char **why) {
     char *path = lab_platform_resolve(spec, "");
-    int failed = path ? append(s, path, part, why, n) : (snprintf(why, n, "Out of memory"), -1);
+    int failed = path ? append(s, path, part, why) : (lab_say(why, "Out of memory"), -1);
     free(path);
     return failed;
 }
@@ -267,7 +265,7 @@ static const char *data_folder(void) {
     return folder && *folder ? folder : "data";
 }
 
-int lab_source_idx(const char *spec, int validates, char **images, char *why, size_t n) {
+int lab_source_idx(const char *spec, int validates, char **images, char **why) {
     static const char pictures[] = "images-idx3-ubyte", names[] = "labels-idx1-ubyte"; /* (as long) */
     char *labels = NULL, *at;
     int failed;
@@ -279,15 +277,15 @@ int lab_source_idx(const char *spec, int validates, char **images, char *why, si
     if (failed || lab_say(&labels, "%s", *images)) {
         free(*images);
         *images = NULL;
-        snprintf(why, n, "Out of memory");
+        lab_say(why, "Out of memory");
         return -1;
     }
     at = strstr(labels, pictures);
-    if (!at) snprintf(why, n, "The file of the labels of %s is not known: a name as train-images-idx3-ubyte says it",
+    if (!at) lab_say(why, "The file of the labels of %s is not known: a name as train-images-idx3-ubyte says it",
                       spec);
     else memcpy(at, names, sizeof names - 1);
     failed = !at || !lab_source_is_file(*images) || !lab_source_is_file(labels);
-    if (at && failed) snprintf(why, n, "There is no file %s", lab_source_is_file(*images) ? labels : *images);
+    if (at && failed) lab_say(why, "There is no file %s", lab_source_is_file(*images) ? labels : *images);
     free(labels);
     if (!failed) return 0;
     free(*images);
@@ -295,18 +293,18 @@ int lab_source_idx(const char *spec, int validates, char **images, char *why, si
     return -1;
 }
 
-int lab_source_cifar(const char *spec, int validates, char *why, size_t n) {
+int lab_source_cifar(const char *spec, int validates, char **why) {
     int is_test = ends_with(spec, ":test") || (!strcmp(spec, "cifar10") && validates), count = is_test ? 1 : 5, i;
     for (i = 0; i < count; i++) {
         char *path = NULL;
         int is_there;
         if (is_test ? lab_say(&path, "%s/cifar-10-batches-bin/test_batch.bin", data_folder())
                     : lab_say(&path, "%s/cifar-10-batches-bin/data_batch_%d.bin", data_folder(), i + 1)) {
-            snprintf(why, n, "Out of memory");
+            lab_say(why, "Out of memory");
             return 0;
         }
         is_there = lab_source_is_file(path);
-        if (!is_there) snprintf(why, n, "There is no file %s", path);
+        if (!is_there) lab_say(why, "There is no file %s", path);
         free(path);
         if (!is_there) return 0;
     }

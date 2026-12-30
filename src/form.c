@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define WIDTH 380
@@ -26,13 +27,13 @@ int lab_form_is_checked(const lab_form *f, size_t i) {
     return checked;
 }
 
-int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n) {
+int lab_form_check_path(const lab_form *f, size_t replace, char **why) {
     const char *path = lab_form_value(f, 0);
     SDL_PathInfo info;
     if (!*path) return -1;
     if (!SDL_GetPathInfo(path, &info)) return 0;
-    if (info.type != SDL_PATHTYPE_FILE) snprintf(why, n, "This is a folder: add the name of a file");
-    else if (!lab_form_is_checked(f, replace)) snprintf(why, n, "This file is there already");
+    if (info.type != SDL_PATHTYPE_FILE) lab_say(why, "This is a folder: add the name of a file");
+    else if (!lab_form_is_checked(f, replace)) lab_say(why, "This file is there already");
     else return 0;
     return -1;
 }
@@ -61,11 +62,13 @@ static void set_waiting(lab_form *f, int waiting) {
 }
 
 void lab_form_check(lab_form *f) {
-    char why[300] = "";
-    f->hint[0] = '\0';
-    f->is_right = !f->kind->check(f, why, sizeof why);
-    if (*why) note(f, why, nodis_window_theme(f->app->win)->danger_text);
-    else note(f, f->hint, nodis_window_theme(f->app->win)->text_muted);
+    char *why = NULL; /* (whole: round 5c had 300 bytes, which cut a path or a name in it) */
+    free(f->hint);
+    f->hint = NULL;
+    f->is_right = !f->kind->check(f, &why);
+    if (why && *why) note(f, why, nodis_window_theme(f->app->win)->danger_text);
+    else note(f, f->hint ? f->hint : "", nodis_window_theme(f->app->win)->text_muted);
+    free(why);
     set_waiting(f, f->is_waiting);
 }
 
@@ -82,6 +85,8 @@ static void forget(lab_form *f) {
 
 void lab_form_free(lab_form *f) {
     if (f->dialog) forget(f);
+    free(f->hint);
+    f->hint = NULL;
 }
 
 static void close_dialog(lab_form *f) {
@@ -203,7 +208,8 @@ void lab_form_begin(lab_form *f, struct lab_app *app, const lab_form_kind *kind,
     memset(f->browse, 0, sizeof f->browse);
     memset(f->folders, 0, sizeof f->folders);
     f->has_sources = 0;
-    f->hint[0] = '\0';
+    free(f->hint);
+    f->hint = NULL;
     f->is_waiting = 0;
     f->cancel_text = "Cancel";
     f->other = NULL;

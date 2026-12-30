@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL_filesystem.h>
 
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,10 +39,10 @@ static long long read_age(const char *text) {
     return -1;
 }
 
-static int check_prune(lab_form *f, char *why, size_t n) {
+static int check_prune(lab_form *f, char **why) {
     const char *age = lab_form_value(f, PRUNE_AGE);
     if (!*age || read_age(age) >= 0) return 0;
-    snprintf(why, n, "The time is a number with its unit: 90m, 72h, 3d");
+    lab_say(why, "The time is a number with its unit: 90m, 72h, 3d");
     return -1;
 }
 
@@ -155,22 +156,21 @@ void lab_prune_open(lab_prune *x, lab_changer *changer, const char *tag, int is_
 
 enum { BATCH_LABEL = 0, BATCH_JOBS };
 
-#define MOST_LABEL 128 /* bytes, as the server */
-#define MOST_JOBS 100000
-
-/* 0: none is said; -1: it is no number that a batch can have */
+/* 0: none is said; -1: it is no number that a batch can have (a label of any length, and any number of jobs: the
+ * server says what it does not take, and the command layer what a server before 2.3 does not; round 5c refused a label
+ * over 128 bytes and more than 100,000 jobs itself) */
 static int64_t read_jobs(const char *text) {
     char *end;
-    long long count = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
+    long long count;
     if (!*text) return 0;
-    return *end || count < 1 || count > MOST_JOBS ? -1 : (int64_t)count;
+    errno = 0;
+    count = strtoll(text, &end, 10); /* (64 bits: a long is 32 on Windows) */
+    return *end || errno == ERANGE || count < 1 ? -1 : (int64_t)count;
 }
 
-static int check_batch(lab_form *f, char *why, size_t n) {
-    if (strlen(lab_form_value(f, BATCH_LABEL)) > MOST_LABEL)
-        return snprintf(why, n, "The label is too long: at most %d bytes", MOST_LABEL), -1;
+static int check_batch(lab_form *f, char **why) {
     if (read_jobs(lab_form_value(f, BATCH_JOBS)) >= 0) return 0;
-    snprintf(why, n, "The number of jobs that the batch will have is from 1 to 100,000");
+    lab_say(why, "The number of jobs that the batch will have is a whole number, 1 or more");
     return -1;
 }
 
@@ -209,7 +209,7 @@ void lab_new_batch_open(lab_new_batch *x, lab_changer *changer) {
 
 #define OUTPUT_REPLACE 1 /* the field after the path */
 
-static int check_output(lab_form *f, char *why, size_t n) { return lab_form_check_path(f, OUTPUT_REPLACE, why, n); }
+static int check_output(lab_form *f, char **why) { return lab_form_check_path(f, OUTPUT_REPLACE, why); }
 
 static void on_saved(const char *error, void *user) {
     lab_form *f = user;
@@ -223,7 +223,7 @@ static void on_saved(const char *error, void *user) {
 
 static void save_output(lab_form *f) {
     lab_output_target *x = f->user;
-    x->path = lab_lasting(lab_form_value(f, 0));
+    lab_held_set(&x->path, lab_form_value(f, 0)); /* (the one before is let go) */
     lab_form_download(0, 0, f);
     lab_backend_save_output(f->app->backend, x->id, x->path, lab_form_download, on_saved, f);
 }
@@ -234,13 +234,14 @@ void lab_output_open(lab_output_target *x, lab_changer *changer, const char *id)
     static const lab_form_kind kind = {"Save the output", "Save", "Saving…", check_output, save_output, stop_saving};
     lab_form *f = &changer->app->form;
     const char *folder = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
-    char path[1024];
+    char *path = NULL; /* (whole: round 5c had 1024 bytes) */
     x->changer = changer;
     snprintf(x->id, sizeof x->id, "%s", id);
-    snprintf(path, sizeof path, "%s%s.csv", folder ? folder : "", id); /* (it ends with a separator) */
+    lab_say(&path, "%s%s.csv", folder ? folder : "", id); /* (it ends with a separator) */
     lab_form_begin(f, changer->app, &kind, x);
     lab_form_say(f, "All the rows that the job predicted, as CSV.");
-    lab_form_file(f, "File", path, 0);
+    lab_form_file(f, "File", lab_or_none(path), 0);
+    free(path);
     lab_form_checkbox(f, "Replace the file if it is there");
     lab_form_show(f);
 }

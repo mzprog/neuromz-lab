@@ -20,7 +20,8 @@ typedef struct lab_changer {
     void (*allow)(void *page, int allowed); /* let its buttons work, or not */
 
     int waiting;           /* for the server's answer to a change */
-    char changed[LAB_NAME_SIZE];     /* what that is made in: `about` then */
+    const char *changed;             /* what that is made in: `about` then; held (lab_hold), whole (a profile's name
+                                      * has any length: round 5c, changed[256]) */
     void (*agreed)(void *user); /* what the open question is about; NULL: none is open */
     void *user;
 } lab_changer;

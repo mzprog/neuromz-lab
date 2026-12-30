@@ -9,7 +9,6 @@
 
 #include <SDL3/SDL.h>
 
-#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +56,7 @@ static int is_folder(const char *path) {
 
 void lab_chore_model_name(const char *path, int is_import, char *out, size_t n) {
     static const char kept[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.";
-    char *base = NULL, ignored[200], *end, *dot;
+    char *base = NULL, *end, *dot;
     const char *from;
     size_t i;
     *out = '\0';
@@ -73,7 +72,7 @@ void lab_chore_model_name(const char *path, int is_import, char *out, size_t n) 
     while (i && out[i - 1] == '.') i--;
     out[i] = '\0';
     free(base);
-    if (lab_name_problem(out, ignored, sizeof ignored)) *out = '\0';
+    if (lab_name_problem(out, NULL)) *out = '\0';
 }
 
 /* ----------------------------------------------------------- what to tell */
@@ -100,44 +99,26 @@ static void tell(lab_chored *out, const char *format, ...) {
     free(line);
 }
 
-/* the line without " on server HOST:PORT", which Lab tells in its own words */
-static void drop_server(char *line) {
-    char *at = line;
-    while ((at = strstr(at, " on server ")) != NULL) {
-        char *word = at + 11, *colon;
-        size_t k = strcspn(word, " ,;)");
-        while (k && word[k - 1] == ':') k--; /* ("on server HOST:PORT: ...") */
-        colon = memchr(word, ':', k);
-        if (!colon || colon + 1 >= word + k || !isdigit((unsigned char)colon[1])) {
-            at = word;
-            continue;
-        }
-        memmove(at, word + k, strlen(word + k) + 1);
-    }
-}
-
-/* what the command wrote, without the line that names the server, nor where it is */
+/* what the command wrote, as it wrote it: with the server it names, and where that is ("Imported ... on server
+ * HOST:PORT: ..."; round 5c left " on server HOST:PORT" out), without a "=> " line (Lab runs it --quiet) */
 static void tell_output(lab_chored *out, const lab_layer_ran *r) {
     char *text = lab_copy_of(lab_text_of(&r->out), r->out.n + 1), *line, *next;
     for (line = text; line && *line; line = next) {
         next = line + strcspn(line, "\n");
         if (*next) *next++ = '\0';
-        drop_server(line);
         if (strncmp(line, "=> ", 3)) tell(out, "%s", line);
     }
     free(text);
 }
 
-/* the reason of the k-th file that was refused: the program's k-th "error: " line, without the server it names */
+/* the reason of the k-th file that was refused: the program's k-th "error: " line, as it says it after "error: ",
+ * with the server it names ("server HOST:PORT: ..."; round 5c left that out) */
 static void refusal(const lab_layer_ran *r, size_t k, lab_text *out) {
     const char *at = lab_text_of(&r->err), *line;
     for (line = at; *line; line += strcspn(line, "\n"), line += *line == '\n') {
-        const char *why = line + 7, *server;
+        const char *why = line + 7;
         size_t len = strcspn(line, "\n");
         if (strncmp(line, "error: ", 7) || k--) continue;
-        server = strstr(why, "server ");
-        if (server && server < line + len && (server = strstr(server, ": ")) != NULL && server < line + len)
-            why = server + 2; /* ("error: server HOST:PORT: ...") */
         lab_text_add(out, why, (size_t)(line + len - why)); /* (whole, as the server wrote it) */
         return;
     }

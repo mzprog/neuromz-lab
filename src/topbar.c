@@ -2,11 +2,13 @@
 #include "topbar.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "ui.h"
 
 #include <SDL3/SDL.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BAR_HEIGHT 56
@@ -84,11 +86,11 @@ static void fill_profiles(lab_topbar *b, struct lab_app *app, const lab_status *
     for (i = 0; i < s->profile_count; i++) {
         const lab_profile *p = &s->profiles[i];
         nodis_node *n;
-        int current = !strcmp(p->name, s->profile);
-        char text[320];
+        int current = !strcmp(lab_or_none(p->name), lab_or_none(s->profile));
+        char text[320]; /* (a host, 253 bytes at most, and words) */
         n = lab_node(b->profiles, "menuitem");
         lab_num(n, "gap", t->spacing[0]);
-        lab_label(n, p->name);
+        lab_label(n, lab_or_none(p->name));
         lab_check(nodis_node_set_bool(n, "checked", current));
         lab_on_click(n, on_profile, app);
         snprintf(text, sizeof text, "%s%s%s%s", p->host, p->host[0] && !p->local ? " · " : "",
@@ -184,20 +186,20 @@ static void first_letter(const char *name, char *out, size_t n) {
     out[0] = (char)SDL_toupper((unsigned char)out[0]);
 }
 
-/* "first<between>second", or the one there is, or `none` */
-static void join(char *out, size_t n, const char *first, const char *between, const char *second, const char *none) {
-    snprintf(out, n, "%s%s%s", first, first[0] && second[0] ? between : "", second);
-    if (!out[0]) snprintf(out, n, "%s", none);
+/* "first<between>second", or the one there is, or `none`: n's text, whole */
+static void join(nodis_node *n, const char *first, const char *between, const char *second, const char *none) {
+    char *text = NULL;
+    lab_say(&text, "%s%s%s", first, first[0] && second[0] ? between : "", second);
+    lab_str(n, "text", text && text[0] ? text : none);
+    free(text);
 }
 
 void lab_topbar_set_account(lab_topbar *b, struct lab_app *app, const lab_status *s) {
     char text[512];
     first_letter(s->user, text, sizeof text);
     lab_str(b->avatar, "text", text);
-    join(text, sizeof text, s->host[0] && !s->local ? s->user : "", "@", s->host, NO_ACCOUNT);
-    lab_str(b->account, "text", text);
-    join(text, sizeof text, s->local ? "local" : s->role, " · ", s->profile, NO_PROFILE);
-    lab_str(b->role, "text", text);
+    join(b->account, s->host[0] && !s->local ? s->user : "", "@", s->host, NO_ACCOUNT);
+    join(b->role, s->local ? "local" : s->role, " · ", lab_or_none(s->profile), NO_PROFILE);
     lab_str(b->server, "text", lab_server_page_title(s));
     fill_profiles(b, app, s);
 }

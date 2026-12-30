@@ -13,9 +13,9 @@ typedef struct lab_sources {
 
 /* Add what one of them names: a file, a pattern ("day*.csv"), "@LIST" for the lines of a file, a folder for its files,
  * or a name as it is. 0 = ok; -1 = why says why not. */
-int lab_sources_add(lab_sources *s, const char *spec, int part, char *why, size_t n);
+int lab_sources_add(lab_sources *s, const char *spec, int part, char **why);
 /* Add one file, or a name as it is; of a pattern and a folder nothing is read. */
-int lab_sources_name(lab_sources *s, const char *spec, int part, char *why, size_t n);
+int lab_sources_name(lab_sources *s, const char *spec, int part, char **why);
 void lab_sources_free(lab_sources *s);
 
 /* the last part of a path */
@@ -34,8 +34,8 @@ typedef enum lab_source_kind {
 lab_source_kind lab_source_kind_of(const char *spec);
 /* The two files of the first of these: *images, the file of the images, whole, to free. `validates`: "mnist" is its
  * test set then. 0 = both are there; -1 = why says which is not (*images is NULL). */
-int lab_source_idx(const char *spec, int validates, char **images, char *why, size_t n);
+int lab_source_idx(const char *spec, int validates, char **images, char **why);
 /* how many files the second has (up to 5); 0 = why says which is not there */
-int lab_source_cifar(const char *spec, int validates, char *why, size_t n);
+int lab_source_cifar(const char *spec, int validates, char **why);
 
 #endif /* LAB_SOURCES_H */

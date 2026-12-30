@@ -426,13 +426,55 @@ static void at_trainer(void) {
     CHECK(!part_in(batch_list(), "b3", LAB_TABLE_MENU) && refuses("delete", "b3"));
     activate(page()->new_batch, SDLK_RETURN);
 }
+/* B1: a label past the 128 bytes and jobs past the 100,000 that Lab took itself (round 5c): the server says what it does
+ * not take, as it wrote it (2.3: no room for so many in the queue; before: the label, or the command layer's word that
+ * it has not the capability) */
+#define LABEL_40 "a label of forty bytes, past Lab's own.."
+#define LONG_LABEL LABEL_40 LABEL_40 LABEL_40 LABEL_40 LABEL_40
+static void make_too_many(void) {
+    CHECK(strlen(LONG_LABEL) == 200);
+    lab_str(app->form.fields[0], "value", LONG_LABEL);
+    lab_str(app->form.fields[1], "value", "10000");
+    lab_focus(app->form.fields[1]);
+    press(SDLK_END);
+    type_text("1"); /* 100001 */
+    press(SDLK_RETURN);
+}
+static int is_refused_by_server(void) {
+    return is_form() && !app->form.is_waiting && strstr(texts(app->form.dialog), "|The number of jobs ") == NULL &&
+           strlen(texts(app->form.note)) > 1;
+}
 static void make_own(void) {
+    const char *note = texts(app->form.note);
+    const char *const args[] = {"batch", "create", LONG_LABEL, "--jobs", "100001", NULL};
+    const char *all[16] = {cli_program, "--profile", "gpu", "--project", "music"};
+    int code = 0;
+    char *said;
+    memcpy(all + 5, args, sizeof args);
+    said = run_program(all, NULL, &code); /* the program is refused the same, in the same words */
+    CHECK(code != 0 && said);
+    CHECK(strstr(note, server_has(&gpu, "no-fixed-limits") ? "a batch of 100001 jobs does not fit" : "128") ||
+          strstr(note, "no-fixed-limits"));
+    if (said && strchr(note + 1, '|') == NULL) { /* (the words after the program's naming of the server) */
+        const char *words = strstr(said, ": a ") ? strstr(said, ": a ") + 2 : said;
+        CHECK(!strncmp(note + 1, words, strcspn(words, "\n")) || strstr(note, "no-fixed-limits"));
+        if (strncmp(note + 1, words, strcspn(words, "\n"))) fprintf(stderr, "  Lab: %s\n  the program: %s", note, said);
+    }
+    SDL_free(said);
+    lab_str(app->form.fields[0], "value", server_has(&gpu, "no-fixed-limits") ? LONG_LABEL : ""); /* (2.3: whole) */
+    lab_str(app->form.fields[1], "value", ""); /* (none said) */
+    lab_form_check(&app->form);
     lab_focus(app->form.fields[0]);
     press(SDLK_RETURN);
 }
 static void at_own(void) {
     CHECK(has(page()->changer.outcome, "|b4 is created: "));
     check_batches();
+    if (server_has(&gpu, "no-fixed-limits")) { /* (whole, in the list and as the program lists it) */
+        const char *listed = cli_in_music("batch", "list", NULL, NULL);
+        CHECK(has(row_in(batch_list(), "b4"), "|" LONG_LABEL "|") && listed && strstr(listed, LONG_LABEL));
+        if (!listed || !strstr(listed, LONG_LABEL)) fprintf(stderr, "  the program lists: %s\n", listed ? listed : "");
+    }
     forget_outcome();
     open_menu(batches(), "b4");
 }
@@ -530,7 +572,8 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {are_five, show_batches}, {is_batch_list, at_reader}, {is_menu, cancel_own},
       {is_asked, agree}, {is_done, at_own_cancelled}}},
     {"trainer", with_trainer, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {are_four, show_batches}, {is_batch_list, at_trainer}, {is_form, make_own},
+     {{connected, go_to_page}, {are_four, show_batches}, {is_batch_list, at_trainer}, {is_form, make_too_many},
+      {is_refused_by_server, make_own},
       {is_done, at_own}, {is_menu, delete_own}, {is_asked, agree}, {is_done, at_own_deleted}}},
     {"epochs", with_epochs, LONG_MS, JOB_MS,
      {{connected, go_to_page}, {are_two, open_j1}, {is_j1, at_epochs}, {are_two, open_j2}, {has_some, look},

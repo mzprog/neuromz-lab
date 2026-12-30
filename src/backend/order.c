@@ -30,9 +30,12 @@ static int wrong(lab_startable *out, int part, const char *format, ...) {
     return -1;
 }
 
-/* What a check of the sources says, kept when it failed (failed: its -1; why: its words). Returns failed. */
-static int told(lab_startable *out, int failed, const char *why) {
-    if (failed) lab_say(&out->error, "%s", why);
+/* What a check of the sources says, kept when it failed (failed: its -1; *why: its words, whole, which go: *why is NULL
+ * after it). Returns failed. */
+static int told(lab_startable *out, int failed, char **why) {
+    if (failed) lab_say(&out->error, "%s", *why ? *why : "Out of memory");
+    free(*why);
+    *why = NULL;
     return failed;
 }
 
@@ -56,7 +59,8 @@ typedef struct reading {
     const char *window_option; /* the first that needs a window, */
     int window_part;
     int val_rows_part, length_part, as_part, label_part;
-    char why[2400]; /* what the sources say is wrong: Lab's own words, and up to two paths of theirs */
+    char *why; /* what the sources say is wrong: Lab's own words, and up to two paths of theirs; whole, and NULL again
+                * once told() has it (round 5c: char[2400]) */
 } reading;
 
 static int part_of(const reading *r) { return r->t->command.parts[r->i]; }
@@ -139,9 +143,13 @@ static int read_word(reading *r, const char *v, const char *const *words, const 
 static int read_scale(reading *r, const char *v) {
     nmz_window_opts *w = &r->o->window;
     const char *colon = strchr(v, ':');
-    char kind[16], *end;
-    snprintf(kind, sizeof kind, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v);
-    if (nmz_wscale_parse(kind, &w->scale) != NMZ_OK) return wrong_option(r->out, part_of(r), "--window-scale");
+    char *kind = NULL, *end; /* (what was typed before the colon, whole: the library's message may name it) */
+    int failed;
+    if (lab_say(&kind, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v))
+        return wrong(r->out, part_of(r), "Out of memory");
+    failed = nmz_wscale_parse(kind, &w->scale) != NMZ_OK;
+    free(kind);
+    if (failed) return wrong_option(r->out, part_of(r), "--window-scale");
     if (!colon) return 0;
     w->has_range = 1;
     w->range_lo = strtod(colon + 1, &end);
@@ -209,7 +217,8 @@ static int read_own(reading *r, const char *a) {
         {"--horizon", &o->window.horizon, 0, INT64_MAX, "It needs a whole number of rows, 0 or more"},
         {"--limit", &o->limit, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
         {"--sample-length", &o->sample_length, 1, INT64_MAX, "It needs a whole number of characters, 1 or more"},
-        {"--shuffle-files-from", &o->shuffle_files_from, 1, 1000000, "It needs an epoch, 1 or more"},
+        /* (an epoch is an int, as the program reads it: round 5c took at most 1000000) */
+        {"--shuffle-files-from", &o->shuffle_files_from, 1, INT_MAX, "It needs an epoch, 1 or more"},
     };
     const struct {
         const char *name, *const *words, **to;
@@ -244,8 +253,10 @@ static int read_own(reading *r, const char *a) {
         if (!strcmp(a, others[i].name)) return (v = value_of(r)) == NULL ? -1 : others[i].read(r, v);
     if (strcmp(a, "--noise")) return 1;
     if ((v = value_of(r)) == NULL) return -1;
-    if (!read_number(v, &o->noise) && o->noise > 0 && o->noise <= 255) return 0;
-    return wrong(r->out, part_of(r), "It needs the noise's sigma on the scale of 0 to 255, as 25, not '%s'", v);
+    /* (any sigma above 0: the library clips the noisy pixels; round 5c took 255 at most) */
+    if (!read_number(v, &o->noise) && o->noise > 0) return 0;
+    return wrong(r->out, part_of(r), "It needs the noise's sigma, above 0 on the pixels' scale of 0 to 255, as 25, "
+                                     "not '%s'", v);
 }
 
 static void note_window(reading *r, const char *a) {
@@ -299,7 +310,7 @@ static int read_option(reading *r, const char *a) {
         const char *v = value_of(r);
         if (!v) return -1;
         /* (a pattern or a folder is none here) */
-        return told(r->out, lab_sources_name(&o->validation, v, part_of(r), r->why, sizeof r->why), r->why);
+        return told(r->out, lab_sources_name(&o->validation, v, part_of(r), &r->why), &r->why);
     }
     done = read_training(r, a);
     if (done > 0) done = read_own(r, a);
@@ -312,7 +323,7 @@ static int read_option(reading *r, const char *a) {
  * characters, which the command layer says before it sends it). */
 static int check_labels(reading *r) {
     const char *p = r->o->label;
-    char *one, why[200];
+    char *one, *why = NULL; /* (whole) */
     if (!p) return 0;
     if (strchr(p, ',') && !r->o->stages)
         return wrong(r->out, r->label_part, "Several labels, one for each stage, need a stage for each file");
@@ -321,9 +332,13 @@ static int check_labels(reading *r) {
         int failed;
         if ((one = lab_copy_of(p, n + 1)) == NULL) return wrong(r->out, r->label_part, "Out of memory");
         one[n] = '\0';
-        failed = lab_name_problem(one, why, sizeof why);
+        failed = lab_name_problem(one, &why);
         free(one);
-        if (failed) return wrong(r->out, r->label_part, "%s", why);
+        if (failed) {
+            wrong(r->out, r->label_part, "%s", why ? why : "Out of memory");
+            free(why);
+            return -1;
+        }
         if (!p[n]) return 0;
         p += n + 1;
     }
@@ -331,12 +346,16 @@ static int check_labels(reading *r) {
 
 static int check_server(reading *r) {
     const lab_order *o = r->o;
-    char why[200];
-    if (!o->as && strchr(r->t->model, '@'))
+    char *why = NULL; /* (whole) */
+    if (!o->as && strchr(lab_or_none(r->t->model), '@'))
         return wrong(r->out, LAB_PART_MODEL,
                      "A saved version stays as it is: name the copy of it that is trained instead");
-    if (o->as && lab_name_problem(o->as, why, sizeof why)) return wrong(r->out, r->as_part, "%s", why);
-    if (o->as && !strcmp(o->as, r->t->model))
+    if (o->as && lab_name_problem(o->as, &why)) {
+        wrong(r->out, r->as_part, "%s", why ? why : "Out of memory");
+        free(why);
+        return -1;
+    }
+    if (o->as && !strcmp(o->as, lab_or_none(r->t->model)))
         return wrong(r->out, r->as_part, "The copy needs another name than the model that it is of");
     return check_labels(r);
 }
@@ -429,15 +448,15 @@ static int is_known_dataset(const lab_training *t, const char *name) {
 
 /* It is there: a file, or what a name stands for. */
 static int check_source(reading *r, const char *spec, int part, int validates) {
-    char *images, why[200];
+    char *images, *why = NULL;
     lab_startable *out = r->out;
     lab_source_kind kind = lab_source_kind_of(spec);
     SDL_PathInfo info;
     if (r->t->use) validates = 1;            /* ("mnist" is its test set) */
     else if (!r->t->is_local) validates = 0; /* (there it is the training set wherever it is named) */
     if (kind == LAB_SOURCE_CIFAR && r->t->is_local) {
-        if (!lab_source_cifar(spec, validates, r->why, sizeof r->why)) {
-            told(out, -1, r->why);
+        if (!lab_source_cifar(spec, validates, &r->why)) {
+            told(out, -1, &r->why);
             out->part = part;
             return -1;
         }
@@ -445,8 +464,8 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
         return check_file(r, spec, part);
     }
     if (kind == LAB_SOURCE_IDX) {
-        if (lab_source_idx(spec, validates, &images, r->why, sizeof r->why)) {
-            told(out, -1, r->why);
+        if (lab_source_idx(spec, validates, &images, &r->why)) {
+            told(out, -1, &r->why);
             out->part = part;
             return -1;
         }
@@ -461,7 +480,10 @@ static int check_source(reading *r, const char *spec, int part, int validates) {
         return check_file(r, spec, part);
     }
     out->datasets++;
-    if (r->t->is_local || lab_name_problem(spec, why, sizeof why)) return wrong(out, part, "There is no file %s", spec);
+    if (r->t->is_local || lab_name_problem(spec, &why)) {
+        free(why); /* (Lab's words about a name: the file's are said) */
+        return wrong(out, part, "There is no file %s", spec);
+    }
     if (is_known_dataset(r->t, spec)) return 0;
     return wrong(out, part, "There is no such file here, and no dataset of that name on the server: %s", spec);
 }
@@ -489,6 +511,7 @@ void lab_order_free(lab_order *o) {
     lab_sources_free(&o->data);
     lab_sources_free(&o->validation);
     lab_command_free(&o->options);
+    nmz_train_opts_free(&o->train); /* (the steps of --lr-steps, which the library read into it) */
 }
 
 int lab_order_read(lab_order *o, const lab_training *t, const nmz_train_opts *train, lab_startable *out) {
@@ -497,21 +520,22 @@ int lab_order_read(lab_order *o, const lab_training *t, const nmz_train_opts *tr
     memset(o, 0, sizeof *o);
     memset(out, 0, sizeof *out);
     out->part = LAB_PART_NONE;
-    if (train) o->train = *train;
+    if (train && nmz_train_opts_copy(&o->train, train) != NMZ_OK) /* (its own steps) */
+        return wrong(out, LAB_PART_NONE, "Out of memory");
     o->window = nmz_window_defaults();
     o->header = -1;
     o->checkpoint_epochs = o->checkpoint_minutes = -1;
     r.o = o;
     r.t = t;
     r.out = out;
-    if (!t->model[0]) return wrong(out, LAB_PART_MODEL, "Choose the model to %s", t->use ? "run" : "train");
+    if (!lab_or_none(t->model)[0]) return wrong(out, LAB_PART_MODEL, "Choose the model to %s", t->use ? "run" : "train");
     for (; r.i < (int)c->count; r.i++) {
         const char *a = c->args[r.i];
         int part = c->parts[r.i];
         int failed;
         if (part >= LAB_PART_VALIDATION) failed = read_option(&r, a);
-        else if (t->use) failed = told(out, lab_sources_name(&o->data, a, part, r.why, sizeof r.why), r.why);
-        else failed = told(out, lab_sources_add(&o->data, a, part, r.why, sizeof r.why), r.why);
+        else if (t->use) failed = told(out, lab_sources_name(&o->data, a, part, &r.why), &r.why);
+        else failed = told(out, lab_sources_add(&o->data, a, part, &r.why), &r.why);
         if (failed && out->part == LAB_PART_NONE) out->part = part;
         if (failed) return -1;
     }
@@ -551,12 +575,17 @@ int lab_startable_copy(lab_startable *out, const lab_startable *in) {
 void lab_training_free(lab_training *t) {
     lab_command_free(&t->command);
     lab_command_free(&t->datasets);
+    lab_let_go(t->folder);
+    lab_let_go(t->model);
+    t->folder = t->model = NULL;
 }
 
 lab_training *lab_training_copy(const lab_training *t) {
     lab_training *c = malloc(sizeof *c);
     if (!c) return NULL;
     *c = *t;
+    c->folder = lab_hold(t->folder);
+    c->model = lab_hold(t->model);
     memset(&c->command, 0, sizeof c->command);
     memset(&c->datasets, 0, sizeof c->datasets);
     lab_command_copy(&c->command, &t->command, NULL, NULL);

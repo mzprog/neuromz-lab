@@ -16,7 +16,7 @@ typedef struct lab_presetforms {
     void *user;
 
     lab_command command; /* what a new one keeps */
-    char name[65];       /* the one to delete */
+    char *name;          /* the one to delete, whole (round 5c: name[65]) */
 } lab_presetforms;
 
 /* Open the dialog that keeps the command (a copy of it) as a preset; `name` stands in it at first. */

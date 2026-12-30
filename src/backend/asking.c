@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,28 +198,33 @@ static int read_whole(reading *g, const char *key, const char *value, int part) 
     return 1;
 }
 
+/* a number that is finite (one past a double's range is not) */
 static int read_number(const char *text, double *to) {
     char *end;
     *to = strtod(text, &end);
-    return !*text || *end || !(*to > -1e300 && *to < 1e300) ? -1 : 0;
+    return !*text || *end || !isfinite(*to) ? -1 : 0;
 }
 
+/* (the library's ranges, round 5d: a temperature has no top, nor have a repetition penalty and the guidance, which
+ * were 1000, 100 and 100) */
 static int read_fraction(reading *g, const char *key, const char *value, int part) {
     lab_ask *a = g->a;
     const struct {
         const char *key;
         double *to, least, most;
+        int above; /* more than least, and not least */
         const char *rule;
     } all[] = {
-        {"--temperature", &a->temperature, 1e-30, 1e30, "It needs a number above 0"},
-        {"--top-p", &a->top_p, 0, 1, "It needs a number from 0 to 1 (0 or 1: off)"},
-        {"--repetition-penalty", &a->repetition_penalty, 1, 100, "It needs a number from 1 to 100 (1: off)"},
-        {"--guidance", &a->guidance, 0, 100, "It needs a number from 0 to 100 (1: none)"},
+        {"--temperature", &a->temperature, 0, HUGE_VAL, 1, "It needs a number above 0"},
+        {"--top-p", &a->top_p, 0, 1, 0, "It needs a number from 0 to 1 (0 or 1: off)"},
+        {"--repetition-penalty", &a->repetition_penalty, 1, HUGE_VAL, 0, "It needs a number, 1 or more (1: off)"},
+        {"--guidance", &a->guidance, 0, HUGE_VAL, 0, "It needs a number, 0 or more (1: none)"},
     };
     size_t i;
     for (i = 0; i < COUNT(all); i++) {
         if (strcmp(key, all[i].key)) continue;
-        if (read_number(value, all[i].to) || *all[i].to < all[i].least || *all[i].to > all[i].most)
+        if (read_number(value, all[i].to) || *all[i].to < all[i].least || *all[i].to > all[i].most ||
+            (all[i].above && *all[i].to == all[i].least))
             return wrong(g->out, part, "%s, not '%s'", all[i].rule, value);
         a->has_guidance |= all[i].to == &a->guidance;
         return 0;
@@ -232,25 +238,13 @@ static void take_data(reading *g, const char *value, int part) {
     lab_command_add(&g->a->rest.command, value, 0);
 }
 
-static int read_stop(reading *g, const char *value, int part) {
-    lab_ask *a = g->a;
-    if (a->stop_count == LAB_MOST_STOPS) return wrong(g->out, part, "At most 16 texts can end it");
-    a->stops[a->stop_count++] = value;
-    return 0;
-}
-
 /* The model of a comparison, or the values of a target, which are as many as come from its field. 1 = it is neither. */
 static int read_many(reading *g, size_t i, size_t *used) {
     lab_ask *a = g->a;
     const lab_command *c = &a->own;
     size_t end = i + 1;
-    if (g->r->way == LAB_WAY_COMPARE && strncmp(c->args[i], "--", 2)) {
-        if (a->model_count == LAB_MOST_MODELS)
-            return wrong(g->out, c->parts[i], "At most %d models are compared, this one among them", LAB_MOST_MODELS);
-        a->model_parts[a->model_count] = c->parts[i];
-        a->models[a->model_count++] = c->args[i];
-        return 0;
-    }
+    if (g->r->way == LAB_WAY_COMPARE && strncmp(c->args[i], "--", 2))
+        return 0; /* (any number of them: round 5c compared 6 at most) */
     if (strcmp(c->args[i], "--target")) return 1;
     while (end < c->count && c->parts[end] == c->parts[i]) end++;
     a->targets = c->args + i + 1;
@@ -277,7 +271,7 @@ static int read_option(reading *g, size_t i, size_t *used) {
         *used = 2;
     if (*used == 2) {
         if (!strcmp(key, "--data")) take_data(g, value, part);
-        else if (!strcmp(key, "--stop")) return read_stop(g, value, part);
+        else if (!strcmp(key, "--stop")) return 0; /* (any number of them, of any length: round 5c took 16) */
         else if (text) *text = value;
         else if (lab_way_takes_sample(g->r->way) && !strcmp(key, "--batch")) { /* (of the training that it steps) */
             lab_command_add(&a->rest.command, key, part);
@@ -400,14 +394,16 @@ static int check_rows(reading *g) {
     int part = part_of(g, "--rows"), failed;
     int64_t rows;
     SDL_PathInfo info;
-    char why[1200];
+    char *why = NULL; /* (whole: round 5c had 1200 bytes, with the path in it) */
     float *x;
     if (!path) return wrong(g->out, part, "Choose the file with the rows");
     if (check_there(g, "--rows", path)) return -1;
     if (!SDL_GetPathInfo(path, &info) || info.size > SMALL_FILE) return 0;
-    failed = lab_read_rows(path, g->r->base.traits.inputs, &x, &rows, why, sizeof why);
+    failed = lab_read_rows(path, g->r->base.traits.inputs, &x, &rows, &why);
     if (!failed) free(x);
-    return failed ? wrong(g->out, part, "%s", why) : 0;
+    if (failed) wrong(g->out, part, "%s", why ? why : "Out of memory");
+    free(why);
+    return failed ? -1 : 0;
 }
 
 /* The data is read as `test` or `predict` does. */
@@ -459,7 +455,7 @@ static int check_sample(reading *g) {
     int is_view = !a->out && (r->way == LAB_WAY_TRACE || (r->way == LAB_WAY_STEP && (a->verbose || a->full)));
     int has_given = t->is_sequence ? a->text && *a->text : g->text && g->text[strspn(g->text, SEPARATORS)];
     int is_there = !r->base.is_local, sample_part = part_of(g, "--sample");
-    if (r->way == LAB_WAY_STEP && is_there && strchr(r->base.model, '@'))
+    if (r->way == LAB_WAY_STEP && is_there && strchr(lab_or_none(r->base.model), '@'))
         return wrong(g->out, LAB_PART_MODEL, "A saved version stays as it is: choose the model itself");
     if (r->way == LAB_WAY_STEP && is_there && !r->may_upload)
         return wrong(g->out, LAB_PART_MODEL, "Your role in this project only reads, so the model cannot be changed");
@@ -598,10 +594,6 @@ int lab_ask_read(lab_ask *a, const lab_running *r, lab_startable *out) {
     memset(out, 0, sizeof *out);
     out->part = LAB_PART_NONE;
     a->pos = -1;
-    if (r->way == LAB_WAY_COMPARE) { /* (the others are in the command) */
-        a->model_parts[0] = LAB_PART_MODEL;
-        a->models[a->model_count++] = r->base.model;
-    }
     g.a = a;
     g.r = r;
     g.out = out;
@@ -651,13 +643,13 @@ void lab_running_check(const lab_running *r, lab_startable *out) {
 /* ------------------------------------------------------- rows of numbers */
 
 /* the numbers of a line into x; 0 = ok */
-static int read_row(char *line, int64_t inputs, float *x, const char *where, char *why, size_t n) {
+static int read_row(char *line, int64_t inputs, float *x, const char *where, char **why) {
     char *p = line, *end;
     int64_t k = 0;
     while (*(p += strspn(p, " \t\r,;"))) {
         double value = strtod(p, &end);
         if (end == p || k == inputs) {
-            snprintf(why, n, "%s: the model reads %" PRId64 " number%s, and this line has %s", where, inputs,
+            lab_say(why, "%s: the model reads %" PRId64 " number%s, and this line has %s", where, inputs,
                      inputs == 1 ? "" : "s", end == p ? "something else in it" : "more");
             return -1;
         }
@@ -665,12 +657,12 @@ static int read_row(char *line, int64_t inputs, float *x, const char *where, cha
         p = end;
     }
     if (k == inputs) return 0;
-    snprintf(why, n, "%s: the model reads %" PRId64 " number%s, and this line has %" PRId64, where, inputs,
+    lab_say(why, "%s: the model reads %" PRId64 " number%s, and this line has %" PRId64, where, inputs,
              inputs == 1 ? "" : "s", k);
     return -1;
 }
 
-int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, char *why, size_t n) {
+int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, char **why) {
     char *text, *line, *next;
     size_t room = 0;
     int64_t number = 0;
@@ -680,11 +672,11 @@ int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, ch
     lab_platform_clear_why();
     text = SDL_LoadFile(path, NULL);
     if (!text) {
-        snprintf(why, n, "%s cannot be read: %s", path, lab_platform_why());
+        lab_say(why, "%s cannot be read: %s", path, lab_platform_why());
         return -1;
     }
     for (line = text; line && !failed; line = next) {
-        char where[1100];
+        char *where = NULL; /* (whole) */
         size_t length = strcspn(line, "\n");
         next = line[length] ? line + length + 1 : NULL;
         line[length] = '\0';
@@ -697,19 +689,21 @@ int lab_read_rows(const char *path, int64_t inputs, float **x, int64_t *rows, ch
                        ? realloc(*x, room * (size_t)(inputs > 0 ? inputs : 1) * sizeof **x)
                        : NULL;
             if (!more) {
-                snprintf(why, n, "Out of memory");
+                lab_say(why, "Out of memory");
                 failed = -1;
                 break;
             }
             *x = more;
         }
-        snprintf(where, sizeof where, "%s, line %" PRId64, lab_source_file_name(path), number);
-        failed = read_row(line, inputs, *x + (size_t)*rows * (size_t)inputs, where, why, n);
+        failed = lab_say(&where, "%s, line %" PRId64, lab_source_file_name(path), number)
+                     ? (lab_say(why, "Out of memory"), -1)
+                     : read_row(line, inputs, *x + (size_t)*rows * (size_t)inputs, where, why);
+        free(where);
         if (!failed) ++*rows;
     }
     SDL_free(text);
     if (!failed && !*rows) {
-        snprintf(why, n, "There are no rows in %s", lab_source_file_name(path));
+        lab_say(why, "There are no rows in %s", lab_source_file_name(path));
         failed = -1;
     }
     if (failed) free(*x);

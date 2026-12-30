@@ -48,8 +48,9 @@ static int find_part(const lab_training *t, const lab_order *o, const lab_layer_
     int part;
     if (!e->reached || e->code <= 0) return LAB_PART_NONE;
     if (e->code == NMZP_E_CONFLICT && at < c->count) return c->parts[at];
-    for (i = 0; e->sending[0] && strstr(lab_text_of(&e->error), "upload") && source_at(o, i, &part); i++) /* (of the file sent) */
-        if (is_that_file(e->sending, source_at(o, i, &part))) return part;
+    for (i = 0; *lab_text_of(&e->sending) && strstr(lab_text_of(&e->error), "upload") && source_at(o, i, &part);
+         i++) /* (of the file sent) */
+        if (is_that_file(lab_text_of(&e->sending), source_at(o, i, &part))) return part;
     for (i = 0; i < c->count; i++)
         if (!strncmp(c->args[i], "--", 2) && strstr(lab_text_of(&e->error), c->args[i])) return c->parts[i];
     for (i = 0; source_at(o, i, &part); i++)
@@ -68,7 +69,7 @@ static int find_part(const lab_training *t, const lab_order *o, const lab_layer_
 static void read_started(const lab_training *t, const lab_order *o, const lab_layer_ran *r, lab_started *out) {
     const char *text = lab_text_of(&r->out), *line;
     const json *jobs = json_get(r->step, "jobs"), *job = json_get(r->step, "job");
-    snprintf(out->model, sizeof out->model, "%s", o->as ? o->as : t->model);
+    snprintf(out->model, sizeof out->model, "%s", o->as ? o->as : lab_or_none(t->model)); /* (one that the server took) */
     out->jobs = 1;
     if (jobs && jobs->kind == '[' && jobs->count > 1) {
         out->jobs = (int)jobs->count;
@@ -93,7 +94,7 @@ static void read_started(const lab_training *t, const lab_order *o, const lab_la
     }
     snprintf(out->first, sizeof out->first, "%s", lab_layer_job(r));
     snprintf(out->last, sizeof out->last, "%s", out->first);
-    if (o->as) lab_say(&out->plan, "Model %s: a copy of %s, trained by job %s", o->as, t->model, out->first);
+    if (o->as) lab_say(&out->plan, "Model %s: a copy of %s, trained by job %s", o->as, lab_or_none(t->model), out->first);
     else lab_say(&out->plan, "Job %s trains %s", out->first, out->model);
 }
 
@@ -120,7 +121,7 @@ int lab_submit_run(const lab_config *c, const lab_training *t, const lab_layer_c
         words[n++] = "train";
         for (i = 0; i < t->command.count; i++) words[n++] = t->command.args[i];
         words[n++] = "--detach";
-        failed = lab_layer_run_words(&l, c->project, t->model, n, words, calls, &r);
+        failed = lab_layer_run_words(&l, c->project, lab_or_none(t->model), n, words, calls, &r);
         if (failed && lab_layer_job(&r)[0] && !strcmp(lab_layer_text(&r, "state"), "failed"))
             failed = 0; /* the job was made and failed as it prepared: its page tells why, as for one that fails later */
         if (failed) {

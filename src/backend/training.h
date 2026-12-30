@@ -25,8 +25,10 @@ typedef enum lab_use {
 typedef struct lab_training {
     lab_use use;
     lab_command command; /* what follows it: the data, and the options, those of the whole program among them */
-    char model[LAB_NAME_SIZE]; /* NAME or NAME@LABEL; on this computer a file in this folder, its .nmz may be left out */
-    const char *folder; /* kept (lab_lasting), whole; NULL is "" */
+    const char *model;  /* NAME or NAME@LABEL; on this computer a file in this folder, its .nmz may be left out: held
+                         * (lab_hold), whole, by each copy; NULL is "" (round 5d: char[LAB_NAME_SIZE], which cut a
+                         * longer one, so that another model could be asked for) */
+    const char *folder; /* held (lab_hold), whole, by each copy; NULL is "" */
     int is_local;
     lab_traits traits;    /* the model's, */
     int knows_model;      /* if they are known; else it cannot be started */

@@ -18,35 +18,37 @@ static int start(lab_server *v, const lab_config *c, int unsaved) {
     char host[300], *argv[12];
     int argc = 0, shell = 0;
     memset(v, 0, sizeof *v);
-    snprintf(v->project, sizeof v->project, "%s", c->project);
+    if (!lab_copy_text(&v->project, lab_or_none(c->project))) return -1; /* (whole: the server says if it is too long) */
     v->reader = lab_reader_open(NULL);
-    if (!v->reader) return -1;
+    if (!v->reader) {
+        lab_server_close(v);
+        return -1;
+    }
     argv[argc++] = (char *)"neuromz";
     argv[argc++] = (char *)"--quiet";
     if (unsaved) {
         snprintf(host, sizeof host, strchr(c->host, ':') ? "[%s]:%d" : "%s:%d", c->host, c->port);
         argv[argc++] = (char *)"--host";
         argv[argc++] = host;
-        if (c->user[0]) {
+        if (lab_or_none(c->user)[0]) {
             argv[argc++] = (char *)"--user";
             argv[argc++] = (char *)c->user;
-        } else if (c->token[0]) {
+        } else if (lab_or_none(c->token)[0]) {
             argv[argc++] = (char *)"--token";
             argv[argc++] = (char *)c->token;
         }
     } else {
         argv[argc++] = (char *)"--profile";
-        argv[argc++] = (char *)c->profile;
+        argv[argc++] = (char *)lab_or_none(c->profile);
     }
-    if (c->project[0]) {
+    if (lab_or_none(c->project)[0]) {
         argv[argc++] = (char *)"--project";
         argv[argc++] = (char *)c->project;
     }
     argv[argc] = NULL;
-    if (c->password[0]) nmzc_set_password(lab_reader_ctx(v->reader), c->password);
+    if (lab_or_none(c->password)[0]) nmzc_set_password(lab_reader_ctx(v->reader), c->password);
     if (nmzc_start(lab_reader_ctx(v->reader), argc, argv, &shell)) { /* (the configuration was read before: it is right) */
-        lab_reader_close(v->reader);
-        v->reader = NULL;
+        lab_server_close(v);
         return -1;
     }
     return 0;
@@ -66,13 +68,19 @@ void lab_server_close(lab_server *v) {
     if (v->reader) nmzc_finish(lab_reader_ctx(v->reader), 0);
     lab_reader_close(v->reader);
     v->reader = NULL;
+    free(v->project);
+    v->project = NULL;
+    lab_live_let_go(&v->live);
 }
 
 int lab_server_is_connected(const lab_server *v) {
     nmzc_link l;
+    int connected;
     if (!v->reader) return 0;
     nmzc_link_get(lab_reader_ctx(v->reader), &l);
-    return l.connected;
+    connected = l.connected;
+    nmzc_link_free(&l); /* (its texts: the caller's since round 5d) */
+    return connected;
 }
 
 int lab_server_has(lab_server *v, const char *capability) {
@@ -89,31 +97,17 @@ void lab_request_begin(lab_request *r, const char *op, const char *project) {
     if (project[0]) nmzp_mw_kstr(&r->w, "project", project);
 }
 
-/* "server HOST:PORT (profile P): cannot connect to HOST:PORT: why" as Lab says it: without the program's naming of the
- * server before it, nor the port (the user sets those in the settings) */
-static void own_words(const lab_server *v, const char *said, nmzp_error *e) {
-    nmzc_session s;
-    char address[300], *at, *text, *out;
+/* "server HOST:PORT (profile P): cannot connect to HOST:PORT: why" as Lab says it: "cannot connect to HOST:PORT: why",
+ * without the program's naming of the server before it (round 5c left the port out, too) */
+static void own_words(const char *said, nmzp_error *e) {
     const char *from = said;
-    size_t k, host;
-    nmzc_session_get(lab_reader_ctx(v->reader), &s);
     if (!strncmp(said, "server ", 7)) { /* "server ADDRESS[ (profile P)][, user U][, project X]: " */
         const char *past = said + 7 + strcspn(said + 7, " :"), *end;
         if (*past == ':' && past[1] >= '0' && past[1] <= '9') past += 1 + strspn(past + 1, "0123456789"); /* (its port) */
         if (*past == ' ' && past[1] == '(' && strchr(past, ')')) past = strchr(past, ')') + 1;
         if ((end = strstr(past, ": ")) != NULL) from = end + 2;
     }
-    if (!(out = malloc(strlen(from) + 1))) {
-        nmzp_error_say(e, "Out of memory");
-        return;
-    }
-    memcpy(out, from, strlen(from) + 1);
-    k = (size_t)snprintf(address, sizeof address, "%s:%d", s.host ? s.host : "", s.port);
-    host = s.host ? strlen(s.host) : 0;
-    for (text = out; host && (at = strstr(text, address)) != NULL; text = at + host)
-        memmove(at + host, at + k, strlen(at + k) + 1);
-    nmzp_error_say(e, "%s", out);
-    free(out);
+    nmzp_error_say(e, "%s", from);
 }
 
 /* after a request (sent with a connection that was there, or not): why it failed, if it did */
@@ -125,15 +119,16 @@ static int ended(lab_server *v, int was_connected, int rc, nmzp_error *e) {
     nmzc_link_get(lab_reader_ctx(v->reader), &l);
     nmzp_error_clear(e);
     e->code = f.reached ? f.code : -1;
-    snprintf(e->name, sizeof e->name, "%.*s", (int)sizeof e->name - 1, f.name);
-    snprintf(e->job, sizeof e->job, "%.*s", (int)sizeof e->job - 1, f.job);
-    /* (the protocol's error keeps it in a long, 32 bits on Windows: past that, as long as it can) */
-    e->retry_after_s = f.retry_after_s > LONG_MAX ? LONG_MAX : (long)f.retry_after_s;
-    if (f.reached) nmzp_error_say(e, "%s", f.server_message); /* (as the server wrote it) */
-    else own_words(v, f.message, e);
+    snprintf(e->name, sizeof e->name, "%.*s", (int)sizeof e->name - 1, f.name); /* (a word of §11) */
+    if (lab_or_none(f.job)[0]) lab_copy_text(&e->job_id, f.job); /* (whole; without memory, none) */
+    e->retry_after_s = f.retry_after_s; /* (64 bits since round 5d) */
+    if (f.reached) nmzp_error_say(e, "%s", lab_or_none(f.server_message)); /* (as the server wrote it) */
+    else own_words(lab_or_none(f.message), e);
     l.greeted = l.greeted && !was_connected; /* (one that was there greeted before, and is gone now) */
     v->answered = f.reached || l.greeted;
-    v->needs_login = !f.reached && l.greeted && !l.auth[0];
+    v->needs_login = !f.reached && l.greeted && !lab_or_none(l.auth)[0];
+    nmzc_failure_free(&f); /* (the caller's since round 5d) */
+    nmzc_link_free(&l);
     return -1;
 }
 
@@ -153,7 +148,10 @@ int lab_request_send(lab_server *v, lab_request *r, nmzp_val **out, nmzp_error *
 int lab_server_plan_jobs(lab_server *v, const char *project, const char *model, const char *batch_in, char *batch,
                          size_t n, nmzp_val **jobs, nmzp_error *e) {
     int was = lab_server_is_connected(v);
-    int rc = v->reader ? nmzc_plan(lab_reader_ctx(v->reader), project, model, batch_in, batch, n, jobs) : -1;
+    char *found = NULL; /* (the layer's, whole: a batch's id, "b" and a number) */
+    int rc = v->reader ? nmzc_plan(lab_reader_ctx(v->reader), project, model, batch_in, &found, jobs) : -1;
+    if (!rc && n) snprintf(batch, n, "%s", lab_or_none(found));
+    free(found);
     if (!v->reader) return lab_no_memory(e);
     return ended(v, was, rc, e);
 }
@@ -189,10 +187,6 @@ const char *const lab_limit_names[LAB_LIMIT_COUNT] = {"quota_mb",   "max_concurr
 
 int lab_error_copy(const nmzp_error *e, char **out) {
     return lab_say(out, "%s", nmzp_error_message(e)[0] ? nmzp_error_message(e) : "the server does not say why");
-}
-
-void lab_error_text(const nmzp_error *e, char *out, size_t n) {
-    snprintf(out, n, "%s", nmzp_error_message(e)[0] ? nmzp_error_message(e) : "the server does not say why");
 }
 
 int lab_take_text(const nmzp_val *map, const char *key, char **out) {
@@ -338,16 +332,6 @@ int lab_server_can(lab_server *v, const char *capability, nmzp_error *e) {
                                                                        "newer neuromz-server");
 }
 
-void *lab_copy_of(const void *p, size_t bytes) {
-    void *copy = malloc(bytes ? bytes : 1);
-    if (copy && bytes) memcpy(copy, p, bytes);
-    return copy;
-}
-
-int lab_copy_text(char **out, const char *text) {
-    *out = text ? lab_copy_of(text, strlen(text) + 1) : NULL;
-    return !text || *out;
-}
 
 /* a list of texts has this one */
 static int lists(const nmzp_val *list, const char *want) {

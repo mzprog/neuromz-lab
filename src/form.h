@@ -19,9 +19,9 @@ struct lab_form;
 typedef struct lab_form_kind {
     const char *title;
     const char *send, *sending; /* its button: "Create", and while that is done "Creating…" */
-    /* 0 = what is typed is right; f->hint may say what it means. -1 = not: why says it, or stays "" when that is no
-     * mistake yet. */
-    int (*check)(struct lab_form *f, char *why, size_t n);
+    /* 0 = what is typed is right; f->hint may say what it means. -1 = not: *why says it (whole, by lab_say; it is NULL
+     * at first), or stays NULL or "" when that is no mistake yet. */
+    int (*check)(struct lab_form *f, char **why);
     /* Do it, and then call lab_form_end. */
     void (*submit)(struct lab_form *f);
     /* Stop that; lab_form_end is not called then. NULL: it cannot be stopped. */
@@ -43,7 +43,8 @@ typedef struct lab_form {
     int has_sources;
     nodis_node *bar;              /* how far it is, while files are sent */
     nodis_node *note;             /* what is wrong, or how far it is */
-    char hint[1200];               /* what else it says, while nothing is wrong */
+    char *hint;                    /* what else it says, while nothing is wrong: whole, to free (lab_say); NULL: nothing
+                                    * (round 5c: char[1200]) */
     nodis_node *cancel, *send;
     const char *cancel_text;      /* "Cancel", unless lab_form_buttons said another */
     nodis_node *other;            /* a third button, before Cancel, if lab_form_buttons asked for one, */
@@ -82,7 +83,7 @@ void lab_form_download(long long done, long long size, void *f);
 /* the same for files that are sent, with a bar: a lab_sending_fn; `asking` is said when all are there */
 void lab_form_sending(lab_form *f, const lab_sent *s, const char *asking);
 /* for `check`: a file can be saved at the path in the first field; the field `replace` says whether it may be there */
-int lab_form_check_path(const lab_form *f, size_t replace, char *why, size_t n);
+int lab_form_check_path(const lab_form *f, size_t replace, char **why);
 /* It is done: the dialog closes. Or (error not NULL) it could not be: the dialog says why. */
 void lab_form_end(lab_form *f, const char *error);
 /* Check it again, as after a change of a field: what it is about may be known better now. */

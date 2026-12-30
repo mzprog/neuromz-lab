@@ -273,6 +273,11 @@ static void agree_both(void) {
 }
 static int is_answered(void) { return !page()->changer.agreed; }
 static void at_answered(void) { /* it shows that it goes on, at once */
+    if (!page()->changer.waiting && outcome_of(&page()->changer, "2 projects are deleted")) {
+        /* (a 2.3 server deletes them before the step comes, a pass or two later: it said so meanwhile) */
+        CHECK(has(page()->items.busy, "|Working on 2 projects…"));
+        return;
+    }
     CHECK(page()->changer.waiting && has(app->statusbar.work, "|Working on 2 projects…"));
     CHECK(in_window(page()->items.busy));
 }
@@ -357,7 +362,9 @@ static void at_used(void) {
 }
 static int is_message(void) { return not_connected() && is_laid_out(page()->message.retry); }
 static void at_message(void) {
-    CHECK(has(page()->message.view, "|Can't reach " HOST "|cannot connect to " HOST));
+    char want[100];
+    snprintf(want, sizeof want, "|Can't reach " HOST "|cannot connect to " HOST ":%d: ", gpu.port); /* (A3: its port) */
+    CHECK(has(page()->message.view, want));
     CHECK(!in_window(one()->view) && !in_window(page()->list_view));
     start_server(&gpu);
     click(page()->message.retry);
@@ -505,6 +512,39 @@ static int is_unknown(void) {
 static void type_bob(void) {
     CHECK(!strstr(cli("project", "show", "music", NULL), "bob"));
     choose_in(app->form.fields[1], "trainer");
+}
+/* Round 5d: a message of the server of about 5 KB is shown whole, byte for byte, as the program has it: this round's
+ * server echoes a user's name of 5,000 bytes whole (Lab's forms had fixed buffers of 1,000 to 1,400 bytes for a
+ * message). A server without the capability no-fixed-limits (round 4a's) says something else (its own message is cut
+ * at 699 bytes there, or the command layer says what it lacks): then Lab shows those words, as the program says them. */
+static char long_user[5001], long_refusal[5100];
+static void type_long(void) {
+    memset(long_user, 'a', sizeof long_user - 1); /* (a to z: a name, for Lab's check too) */
+    long_user[sizeof long_user - 1] = '\0';
+    snprintf(long_refusal, sizeof long_refusal, "no user named '%s'", long_user);
+    write_in(app->form.fields[0], long_user);
+    press(SDLK_RETURN);
+}
+static const char *note_text(void) {
+    const char *text = "";
+    return nodis_node_get_string(app->form.note, "text", &text) == NODIS_OK && text ? text : "";
+}
+static int is_long_unknown(void) {
+    return app->form.dialog && !app->form.is_waiting && *note_text() && strcmp(note_text(), "no user named 'nobody'");
+}
+static void at_long_unknown(void) {
+    const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "grant", long_user, "reader", NULL};
+    const char *shown = note_text();
+    char *said;
+    int code = 0;
+    said = run_program(args, NULL, &code); /* (the program says the same words, whole) */
+    CHECK(code != 0 && said && strstr(said, shown));
+    if (server_has(&gpu, "no-fixed-limits")) /* (NeuroMZ 2.3 on: the server writes it whole) */
+        CHECK(strlen(long_refusal) > 5000 && !strcmp(shown, long_refusal) && said && strstr(said, long_refusal));
+    if (server_has(&gpu, "no-fixed-limits") && strcmp(shown, long_refusal))
+        fprintf(stderr, "  Lab shows %zu bytes, and %zu were asked for\n", strlen(shown), strlen(long_refusal));
+    SDL_free(said);
+    type_bob();
 }
 static int is_trainer(void) { return says(app->form.fields[1], "value", "trainer"); }
 static void type_bob_now(void) {
@@ -853,7 +893,7 @@ static const scenario scenarios[] = {
       {is_default_open, at_default_project}}},
     {"members", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, at_members}, {is_dialog, type_nobody},
-      {is_unknown, type_bob}, {is_trainer, type_bob_now}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
+      {is_unknown, type_long}, {is_long_unknown, at_long_unknown}, {is_trainer, type_bob_now}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
       {are_changed, at_revoked}}},
     {"hero", with_members, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, show_all}, {are_all_members, show_few},

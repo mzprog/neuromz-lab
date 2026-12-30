@@ -280,7 +280,8 @@ foreach(s numbers numbers-there images images-there recurrent recurrent-there at
   list(APPEND LAB_TESTS look-${s})
 endforeach()
 foreach(s write letters several names about chat draw image numbers wide classes rows sample file dataset test table digits
-          noise stop pieces follow wrong reader choose switch sizes local local-chat local-stop)
+          noise stop pieces follow wrong reader choose switch sizes local local-chat local-stop long-name
+          local-long-name)
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()

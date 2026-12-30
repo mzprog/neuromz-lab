@@ -14,6 +14,7 @@
 /* a copy of a stage into *to; 0 = no memory (then it has no failure) */
 static int copy_stage(lab_stage *to, const lab_stage *from) {
     *to = *from;
+    lab_job_hold(&to->job);
     to->failure = NULL;
     return lab_copy_text(&to->failure, from->failure);
 }
@@ -24,10 +25,14 @@ static size_t stage_count(const lab_plan *p) { return p->is_change ? p->changed_
 void lab_plan_free(lab_plan *p) {
     size_t i;
     if (!p) return;
-    for (i = 0; p->stages && i < stage_count(p); i++) free(p->stages[i].failure);
+    for (i = 0; p->stages && i < stage_count(p); i++) {
+        free(p->stages[i].failure);
+        lab_job_let_go(&p->stages[i].job);
+    }
     free(p->error);
     free(p->stages);
     free(p->changed);
+    lab_live_let_go(&p->live);
     free(p);
 }
 
@@ -36,6 +41,7 @@ lab_plan *lab_plan_copy(const lab_plan *p) {
     size_t i, n = stage_count(p);
     int texts = 1;
     if (!c) return NULL;
+    lab_live_hold(&c->live);
     c->error = NULL;
     c->stages = calloc(n + 1, sizeof *c->stages);
     c->changed = p->is_change ? lab_copy_of(p->changed, p->changed_count * sizeof *p->changed) : NULL;
@@ -51,6 +57,7 @@ lab_plan *lab_plan_change(lab_plan *p) {
     size_t i, n = 0;
     int texts = 1;
     if (!c) return NULL;
+    lab_live_hold(&c->live);
     for (i = 0; i < p->count; i++) n += p->stages[i].is_changed != 0;
     c->error = NULL;
     c->stages = calloc(n + 1, sizeof *c->stages);
@@ -87,14 +94,17 @@ int lab_plan_apply(lab_plan *base, lab_plan *change) {
         lab_stage *x = &change->stages[i];
         if (change->changed[i] < count) {
             free(stages[change->changed[i]].failure);
+            lab_job_let_go(&stages[change->changed[i]].job);
             stages[change->changed[i]] = *x;
         } else {
             free(x->failure);
+            lab_job_let_go(&x->job);
         }
     }
     free(change->stages);
     free(change->changed);
     free(base->error);
+    lab_live_let_go(&base->live); /* (base has the change's now) */
     *base = *change; /* (what is not a stage, as it is now) */
     base->stages = stages;
     base->count = count;
@@ -202,6 +212,7 @@ static int look_at(lab_server *v, lab_plan *p, size_t i, nmzp_error *e) {
     nmzp_val *item;
     size_t k;
     if (lab_server_ask_job(v, x->job.id, 0, &item, e)) return -1;
+    lab_job_let_go(&x->job); /* (what it held before) */
     lab_read_job(item, &x->job);
     if (read_failure(item, x)) {
         nmzp_val_free(item);
@@ -231,7 +242,7 @@ static int look_at(lab_server *v, lab_plan *p, size_t i, nmzp_error *e) {
 /* Those that failed, and the one that works. What was known of these at the last look stays. */
 static int look_at_all(lab_server *v, lab_plan *p, const lab_plan *before, nmzp_error *e) {
     size_t i, k, at = current(p);
-    if (before) p->live = before->live;
+    if (before) lab_live_set(&p->live, &before->live);
     for (i = 0; i < p->count; i++) {
         lab_stage *x = &p->stages[i];
         for (k = 0; before && k < before->count; k++)

@@ -25,7 +25,7 @@ typedef struct lab_train {
     lab_card here;       /* the training on this computer, from its start on: */
     nodis_node *live;    /* how far it is, */
     nodis_node *log, *result, *stop;
-    char logged[sizeof((lab_local_run *)0)->log]; /* what that has */
+    char *logged;        /* what that has, whole (round 5c: the size of a pointer, so it drew all of it each time) */
 
     lab_sourcelist data, validation;
     nodis_node *pack;      /* makes a .nmzd of a CSV, for the data */

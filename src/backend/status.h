@@ -32,15 +32,12 @@ typedef enum lab_failure {
  * one byte each); a model of this computer is a file too. Until round 5c Lab kept 64 of them, or 128, 129 or 199. */
 #define LAB_NAME_SIZE 256
 
-/* The longest name of a profile: what the command layer holds of one (nmzc_profile's name, nmzc_conf_line's section:
- * 64 bytes with the end). A longer one is refused when it is given, not cut. */
-#define LAB_MOST_PROFILE_NAME 63
-
 /* a profile of the client configuration */
 typedef struct lab_profile {
-    char name[LAB_MOST_PROFILE_NAME + 1], host[256]; /* the host is "" when the profile has a mistake (the layer's
-                                                        nmzc_profile has 256 bytes for it) */
-    int local;                /* it is this computer, not a server */
+    const char *name; /* whole, held (lab_hold): a profile's name has any length (round 5c: 63 bytes, the command
+                       * layer's room then; a longer one was refused) */
+    char host[256];   /* "" when the profile has a mistake (a DNS name is 253 bytes at most) */
+    int local;        /* it is this computer, not a server */
 } lab_profile;
 
 /* where models compute: a CPU or a GPU */
@@ -110,14 +107,23 @@ typedef struct lab_job {
     int is_gone;               /* the model it was on is deleted: it is not the one that has this name now */
     char project[LAB_NAME_SIZE];          /* where it is, */
     char role[16];             /* and the user's role there, in a list of all projects; "" in the others */
-    const char *tags; /* that it was asked for with, "a,b,c" (a tag is a name: it has no comma), kept (lab_lasting): any
+    const char *tags; /* that it was asked for with, "a,b,c" (a tag is a name: it has no comma), held (lab_hold): any
                        * number, of any length; NULL or "": none */
 } lab_job;
+
+/* A copy of a job holds its tags again (lab_job_hold), and each copy lets go of them when it goes (lab_job_let_go). */
+void lab_job_hold(lab_job *j);
+void lab_job_let_go(lab_job *j);
+/* a copy of count of them; NULL: no memory */
+lab_job *lab_jobs_copy_all(const lab_job *all, size_t count);
+/* they are freed, with what they hold */
+void lab_jobs_free_all(lab_job *all, size_t count);
 
 /* a batch of the queue: jobs that belong together */
 typedef struct lab_batch {
     char id[32], state[16], owner[LAB_NAME_SIZE];
-    char label[129];           /* what the user calls it; "" */
+    const char *label;         /* what the user calls it, whole (held: lab_hold, by each copy); NULL or "": none (round
+                                * 5c kept 128 bytes, as a server before 2.3 took) */
     long long created;         /* seconds since 1970 */
     long long jobs, finished;  /* how many are in it, and have ended */
     long long expected;        /* how many it was made for; 0: that was not said */
@@ -192,7 +198,7 @@ typedef struct lab_traits {
 
 /* all that a server tells about one model, or one version of it, in the project in use */
 typedef struct lab_model {
-    char name[LAB_NAME_SIZE];
+    char *name;  /* the one that was asked for, whole (round 5d: char[LAB_NAME_SIZE], which cut a typed one) */
     char *error; /* why the server does not show it, and then nothing else is known; NULL: it does */
     lab_stored about;
     lab_traits traits;
@@ -219,7 +225,8 @@ typedef struct lab_live {
     char id[32], model[LAB_NAME_SIZE];    /* id "": none works */
     char batch[32];             /* of its plan; "": it is in none */
     long long attempt;          /* a job that is retried begins anew */
-    char phase[64];             /* what it is at: "training 45%", "saving", "rows 30/100 30%"; "" between two */
+    const char *phase;          /* what it is at: "training 45%", "saving", "rows 30/100 30%", or the layer's line, whole,
+                                 * held (lab_live_hold); NULL or "": between two (round 5c: char[64], which cut it) */
     double done;                /* the part of it that is done, 0 to 1 */
     long long epoch, epochs;    /* the epoch that runs, from 1; 0 for a job that does not train */
     long long stage, stages;    /* its place in a plan, from 1; 0: it is in none */
@@ -227,6 +234,11 @@ typedef struct lab_live {
     double last_val;            /* the validation loss that the plan's stage before it ended with; NAN: not known */
     double left_s, plan_left_s; /* the time left for it, and for its plan; -1: not known */
 } lab_live;
+/* A copy of one holds its phase again (lab_live_hold), and lets go of it when it goes (lab_live_let_go: the phase is
+ * NULL then). lab_live_set makes *to a copy of *from, and lets go of what *to had. */
+void lab_live_hold(lab_live *l);
+void lab_live_let_go(lab_live *l);
+void lab_live_set(lab_live *to, const lab_live *from);
 
 /* what is done for a file on its way to a server */
 typedef enum lab_sent_state {
@@ -429,8 +441,8 @@ typedef struct lab_status {
 
     lab_profile *profiles; /* all of them, in the file's order; none when the file could not be read */
     size_t profile_count;
-    char profile[LAB_MOST_PROFILE_NAME + 1]; /* the one in use */
-    char default_profile[LAB_MOST_PROFILE_NAME + 1]; /* and the one that the neuromz program uses when none is named */
+    const char *profile;         /* the one in use, whole, held (lab_hold; NULL: "") */
+    const char *default_profile; /* and the one that the neuromz program uses when none is named (the same) */
     char host[256];   /* LAB_THIS_COMPUTER for a local profile; "" when the config could not be read */
     long long timeout_ms; /* how long an answer is waited for (the profile's) */
     int local;        /* the profile is this computer, not a server */

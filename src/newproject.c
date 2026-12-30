@@ -10,11 +10,11 @@ enum { NAME = 0, OWNER };
 
 static const char *owner_of(const lab_form *f) { return f->count > OWNER ? lab_form_value(f, OWNER) : ""; }
 
-static int check(lab_form *f, char *why, size_t n) {
+static int check(lab_form *f, char **why) {
     const char *name = lab_form_value(f, NAME), *owner = owner_of(f);
     if (!*name) return -1; /* (nothing is wrong before one is typed) */
-    if (lab_name_problem(name, why, n)) return -1;
-    return *owner && lab_name_problem(owner, why, n) ? -1 : 0; /* (users' names have the same rule) */
+    if (lab_name_problem(name, why)) return -1;
+    return *owner && lab_name_problem(owner, why) ? -1 : 0; /* (users' names have the same rule) */
 }
 
 static void on_done(const char *error, void *user) { lab_form_end(user, error); }

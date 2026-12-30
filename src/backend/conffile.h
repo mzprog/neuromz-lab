@@ -5,28 +5,40 @@
 
 #include <neuromz_client.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* where a function writes what went wrong */
-/* What is wrong with the file, for a user who never saw it: no path, no line numbers, none of the program's words. */
+/* What is wrong with the file, for a user who never saw it: no path, no line numbers, none of the program's words. Its
+ * texts are whole, in memory of their own (NULL is ""): lab_fault_free frees them. (Round 5c: text[1024], why[200],
+ * and a longer line could not be corrected.) */
 typedef struct lab_fault {
-    int line;        /* the line to correct, from 1; 0: it is not about a line */
-    char text[1024]; /* that line */
-    char why[200];   /* "": nothing is wrong */
+    int64_t line; /* the line to correct, from 1; 0: it is not about a line */
+    char *text;   /* that line */
+    char *why;    /* "": nothing is wrong */
 } lab_fault;
 
+/* its texts freed, and f all 0 */
+void lab_fault_free(lab_fault *f);
+/* *to: a copy of *from (what was in *to is not freed); 0 = ok; -1 = no memory (*to is all 0) */
+int lab_fault_copy(lab_fault *to, const lab_fault *from);
+
 typedef struct lab_message {
-    char *text; /* as the neuromz program says it */
-    size_t size;
+    char *text;       /* as the neuromz program says it, whole, to free (lab_message_give); NULL: nothing is said, or
+                       * there was no memory to say it (round 5c: a buffer of the caller's size, which cut it) */
     lab_fault *fault; /* NULL: not wanted */
 } lab_message;
 
-/* a file being read, line by line, by the layer's reader (nmzc_conf_line_next): a line longer than the buffer comes in
- * pieces, as with fgets */
+/* Returns failed. If it failed, *out has m's text (what was there is freed; NULL: no memory to say it); else, or with
+ * out NULL, the text is freed. m's text is NULL after it. */
+int lab_message_give(lab_message *m, char **out, int failed);
+
+/* a file being read, line by line, by the layer's reader (nmzc_conf_line_next), each line whole */
 typedef struct lab_conffile {
     const char *path, *text;
     size_t at, next;  /* in the text: the line read last begins at `at` and ends at `next` (with its "\n") */
-    int number;       /* of that line, from 1 */
-    char section[64]; /* it is in this one; "": above the profiles */
+    int64_t number;   /* of that line, from 1 */
+    const char *section; /* it is in this one, whole (the layer's, until the next line); "": above the profiles (round
+                          * 5c: section[64]) */
     char *key, *value; /* in the layer's line */
     char *line;        /* the line, whole, as the layer has it: key and value are in it */
     nmzc_conf_line read; /* (the layer's) */

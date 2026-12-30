@@ -25,7 +25,7 @@ typedef enum lab_item_kind {
 } lab_item_kind;
 
 #define LAB_ITEM_ACTIONS 9 /* the most that a kind has */
-#define LAB_ITEM_NAME 130  /* bytes */
+#define LAB_ITEM_NAME (2 * LAB_NAME_SIZE) /* bytes: NAME@LABEL, each a name of the server, '@' and the end */
 
 struct lab_items;
 
@@ -45,7 +45,7 @@ typedef struct lab_item_action {
 /* an item that something is done with */
 typedef struct lab_item_task {
     char name[LAB_ITEM_NAME];
-    char more[200 + LAB_NAME_SIZE]; /* what the question says about it besides */
+    char *more;     /* what the question says about it besides, whole; NULL: nothing (a batch's label has any length) */
     char *error;    /* why it was not done; NULL: it was, or is not yet */
 } lab_item_task;
 

@@ -252,11 +252,16 @@ static int is_gpt_named(void) { return is_hint("|It becomes the model tiny-gpt2"
 static int is_imported(void) { return said("Imported ") && is_row( "tiny-gpt2"); }
 static void at_imported(void) {
     const char *const again[] = {"import", path_of(1, "tiny-gpt2"), "--name", "cli-gpt2", NULL};
-    char shown[600];
+    char shown[2000], want[300], cli_want[300];
     snprintf(shown, sizeof shown, "%s", texts(page()->changer.outcome));
     run_in_music(again);
-    CHECK(strstr(shown, "tiny-gpt2 as tiny-gpt2: 3072 parameters, context 16 tokens") &&
-          cli_says("3072 parameters, context 16 tokens"));
+    /* (A3: the server's address, as the program says it: round 5c left out " on server HOST:PORT") */
+    snprintf(want, sizeof want, "tiny-gpt2 as tiny-gpt2 on server " HOST ":%d: 3072 parameters, context 16 tokens",
+             gpu.port);
+    snprintf(cli_want, sizeof cli_want, " as cli-gpt2 on server " HOST ":%d: 3072 parameters, context 16 tokens",
+             gpu.port);
+    CHECK(strstr(shown, want) && cli_says(cli_want));
+    if (!strstr(shown, want)) fprintf(stderr, "  Lab shows: %s\n  expected: %s\n", shown, want);
     CHECK(same_models("tiny-gpt2", "cli-gpt2"));
     click(page()->import);
 }

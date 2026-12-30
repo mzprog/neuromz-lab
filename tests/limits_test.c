@@ -2,7 +2,8 @@
  * held before (16 settings, 4 devices, a fixed number of facts, texts of a few hundred bytes), and all of it is
  * there, whole, also in the copy that the window gets. No server and no window: the readers get what a server could
  * send. Paths and tags too (round 5c): a path longer than the 1,100 or 1,200 bytes Lab held of one, and more tags than
- * 4, longer than 24 characters.
+ * 4, longer than 24 characters. What Lab holds goes when nothing has it (round 5d, A6), and the numbers, texts and
+ * models of a run past the bounds Lab had of its own (B1, B2).
  *
  *   limits_test DIR (a folder of its own, for the files of the paths) */
 #include "backend/asking.h"
@@ -153,7 +154,7 @@ static void check_texts(void) {
 static void check_paths(const char *dir) {
     lab_text deep = {0};
     lab_sources s = {0};
-    char *file = NULL, *spec = NULL, *model = NULL, *found, why[300] = "", name[LAB_NAME_SIZE];
+    char *file = NULL, *spec = NULL, *model = NULL, *found, *why = NULL, name[LAB_NAME_SIZE];
     int i;
     lab_text_say(&deep, "%s", dir);
     for (i = 0; i < 8; i++) {
@@ -170,11 +171,12 @@ static void check_paths(const char *dir) {
     CHECK(lab_say(&spec, "%s/day*.csv", lab_text_of(&deep)) == 0);
     CHECK(file && spec && model);
     if (!file || !spec || !model) return;
-    CHECK(lab_sources_add(&s, spec, 0, why, sizeof why) == 0 && s.count == 1 && same_text(s.all[0], file));
-    CHECK(lab_sources_add(&s, lab_text_of(&deep), 0, why, sizeof why) == 0 && s.count == 2 &&
+    CHECK(lab_sources_add(&s, spec, 0, &why) == 0 && s.count == 1 && same_text(s.all[0], file));
+    CHECK(lab_sources_add(&s, lab_text_of(&deep), 0, &why) == 0 && s.count == 2 &&
           same_text(s.all[1], file));
-    CHECK(lab_sources_name(&s, file, 0, why, sizeof why) == 0 && s.count == 3 && same_text(s.all[2], file));
-    if (*why) fprintf(stderr, "  %s\n", why);
+    CHECK(lab_sources_name(&s, file, 0, &why) == 0 && s.count == 3 && same_text(s.all[2], file));
+    if (why) fprintf(stderr, "  %s\n", why);
+    free(why);
     lab_sources_free(&s);
     CHECK(SDL_SaveFile(model, "NMZ", 3));
     found = lab_platform_resolve("day1.csv", lab_text_of(&deep));
@@ -240,7 +242,7 @@ static void check_layers(void) {
     static const char size[] = "1x8x8x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1";
     lab_spec *s = calloc(1, sizeof *s);
     lab_command c = {0}, back = {0};
-    char why[300] = "";
+    char *why = NULL;
     size_t i;
     int has_number = 0, has_kernel = 0, has_size = 0;
     CHECK(s && lab_spec_init(s) == 0);
@@ -249,7 +251,8 @@ static void check_layers(void) {
     lab_command_add(&c, kernel, 0);
     lab_command_add(&c, number, 0);
     lab_command_add(&c, "1", 0);
-    if (lab_spec_read(s, &c, why, sizeof why)) fprintf(stderr, "  the model's command: %s\n", why);
+    if (lab_spec_read(s, &c, &why)) fprintf(stderr, "  the model's command: %s\n", why ? why : "");
+    free(why);
     lab_spec_command(s, &back);
     for (i = 0; i < back.count; i++) {
         has_number |= !strcmp(back.args[i], number);
@@ -263,6 +266,76 @@ static void check_layers(void) {
     lab_command_free(&c);
     lab_spec_free(s);
     free(s);
+}
+
+/* A6: what Lab holds of the texts it reads goes when nothing has it any more. 5,000 jobs of tags of their own and as
+ * many models' commands of values of their own, each read and let go: as many texts are held after them as before
+ * (round 5c kept every one for as long as Lab ran). And 5,000 held at once are 5,000 more, until they are let go. */
+static void check_held(void) {
+    enum { MANY = 5000 };
+    size_t before = lab_held_count();
+    const char **all = calloc(MANY, sizeof *all);
+    char text[64];
+    int i;
+    CHECK(all != NULL);
+    if (!all) return;
+    for (i = 0; i < MANY; i++) {
+        nmzp_buf b;
+        nmzp_mw w;
+        nmzp_val *item;
+        lab_job j;
+        char err[200];
+        nmzp_buf_init(&b);
+        nmzp_mw_init(&w, &b);
+        nmzp_mw_map(&w);
+        snprintf(text, sizeof text, "j%d", i);
+        nmzp_mw_kstr(&w, "id", text);
+        nmzp_mw_key(&w, "tags");
+        nmzp_mw_arr(&w);
+        snprintf(text, sizeof text, "tag-%d", i);
+        nmzp_mw_str(&w, text);
+        nmzp_mw_end_arr(&w);
+        nmzp_mw_end_map(&w);
+        item = nmzp_decode(b.data, b.len, err, sizeof err);
+        CHECK(item != NULL);
+        if (item) {
+            lab_read_job(item, &j);
+            CHECK(lab_held_count() > before);
+            lab_job_let_go(&j);
+        }
+        nmzp_val_free(item);
+        nmzp_buf_free(&b);
+    }
+    CHECK(lab_held_count() == before);
+    for (i = 0; i < MANY; i++) {
+        lab_spec *s = calloc(1, sizeof *s);
+        lab_command c = {0}, back = {0};
+        char *why = NULL;
+        CHECK(s && lab_spec_init(s) == 0);
+        if (!s) break;
+        snprintf(text, sizeof text, "%d", 1000 + i); /* (a layer's value of its own) */
+        lab_command_add(&c, "4", 0);
+        lab_command_add(&c, text, 0);
+        lab_command_add(&c, "1", 0);
+        if (lab_spec_read(s, &c, &why) && i == 0) fprintf(stderr, "  the model's command: %s\n", why ? why : "");
+        free(why);
+        lab_spec_command(s, &back);
+        lab_command_free(&back);
+        lab_command_free(&c);
+        lab_spec_free(s);
+        free(s);
+    }
+    CHECK(lab_held_count() == before);
+    if (lab_held_count() != before) fprintf(stderr, "  %zu held, %zu before\n", lab_held_count(), before);
+    for (i = 0; i < MANY; i++) {
+        snprintf(text, sizeof text, "value %d", i);
+        all[i] = lab_hold(text);
+    }
+    CHECK(lab_held_count() == before + MANY && all[MANY - 1] == lab_hold("value 4999")); /* (one text: one copy) */
+    lab_let_go(all[MANY - 1]);
+    for (i = 0; i < MANY; i++) lab_let_go(all[i]);
+    CHECK(lab_held_count() == before);
+    free(all);
 }
 
 /* Each number of a run one past the bound that Lab had of its own (round 5c), read: the program, the library or the
@@ -283,6 +356,15 @@ static void check_asked(void) {
         {LAB_WAY_COMPARE, "--repeats", "1000001", offsetof(lab_ask, repeats)},
         {LAB_WAY_WRITE, "--count", "9223372036854775807", offsetof(lab_ask, count)},
     };
+    static const struct {
+        lab_way way;
+        const char *key, *value;
+        size_t at; /* of the number in lab_ask */
+    } fractions[] = {
+        {LAB_WAY_WRITE, "--temperature", "1e40", offsetof(lab_ask, temperature)},              /* (above 0 to 1e30) */
+        {LAB_WAY_WRITE, "--repetition-penalty", "101", offsetof(lab_ask, repetition_penalty)}, /* (1 to 100) */
+        {LAB_WAY_IMAGE, "--guidance", "101", offsetof(lab_ask, guidance)},                     /* (0 to 100) */
+    };
     size_t i;
     for (i = 0; i < sizeof all / sizeof *all; i++) {
         lab_running r = {0};
@@ -290,7 +372,7 @@ static void check_asked(void) {
         lab_startable out;
         int64_t read;
         r.way = all[i].way;
-        snprintf(r.base.model, sizeof r.base.model, "m");
+        r.base.model = "m"; /* (a fixed word: lab_let_go leaves it) */
         lab_command_add(&r.base.command, all[i].key, LAB_PART_NONE);
         lab_command_add(&r.base.command, all[i].value, LAB_PART_NONE);
         lab_ask_read(&a, &r, &out); /* (it may want more: the data, a text; not this number) */
@@ -298,6 +380,67 @@ static void check_asked(void) {
         CHECK(read == strtoll(all[i].value, NULL, 10));
         if (read != strtoll(all[i].value, NULL, 10))
             fprintf(stderr, "  %s %s: %s\n", all[i].key, all[i].value, out.error ? out.error : "");
+        free(out.error);
+        lab_ask_free(&a);
+        lab_command_free(&r.base.command);
+    }
+    for (i = 0; i < sizeof fractions / sizeof *fractions; i++) {
+        lab_running r = {0};
+        lab_ask a;
+        lab_startable out;
+        double read;
+        r.way = fractions[i].way;
+        r.base.model = "m"; /* (a fixed word: lab_let_go leaves it) */
+        lab_command_add(&r.base.command, fractions[i].key, LAB_PART_NONE);
+        lab_command_add(&r.base.command, fractions[i].value, LAB_PART_NONE);
+        lab_ask_read(&a, &r, &out);
+        memcpy(&read, (const char *)&a + fractions[i].at, sizeof read);
+        CHECK(read == strtod(fractions[i].value, NULL));
+        if (read != strtod(fractions[i].value, NULL))
+            fprintf(stderr, "  %s %s: %s\n", fractions[i].key, fractions[i].value, out.error ? out.error : "");
+        free(out.error);
+        lab_ask_free(&a);
+        lab_command_free(&r.base.command);
+    }
+}
+
+/* B1: 17 texts that end a text (round 5c: "At most 16 texts can end it"), and a comparison of 7 models and of 30,
+ * past Z (round 5c: "At most 6 models are compared"): Lab says nothing of them; the program letters them. */
+static void check_many(void) {
+    int i, models;
+    {
+        lab_running r = {0};
+        lab_ask a;
+        lab_startable out;
+        r.way = LAB_WAY_WRITE;
+        r.base.model = "m"; /* (a fixed word: lab_let_go leaves it) */
+        for (i = 0; i < 17; i++) {
+            char stop[16];
+            snprintf(stop, sizeof stop, "end %d", i);
+            lab_command_add(&r.base.command, "--stop", LAB_PART_NONE);
+            lab_command_add(&r.base.command, stop, LAB_PART_NONE);
+        }
+        lab_ask_read(&a, &r, &out);
+        CHECK(!out.error || !strstr(out.error, "texts can end it"));
+        if (out.error && strstr(out.error, "texts can end it")) fprintf(stderr, "  %s\n", out.error);
+        free(out.error);
+        lab_ask_free(&a);
+        lab_command_free(&r.base.command);
+    }
+    for (models = 7; models <= 30; models += 23) {
+        lab_running r = {0};
+        lab_ask a;
+        lab_startable out;
+        r.way = LAB_WAY_COMPARE;
+        r.base.model = "m"; /* (a fixed word: lab_let_go leaves it) */
+        for (i = 1; i < models; i++) {
+            char model[16];
+            snprintf(model, sizeof model, "m%d", i);
+            lab_command_add(&r.base.command, model, LAB_PART_NONE);
+        }
+        lab_ask_read(&a, &r, &out);
+        CHECK(!out.error || !strstr(out.error, "models are compared"));
+        if (out.error && strstr(out.error, "models are compared")) fprintf(stderr, "  %s\n", out.error);
         free(out.error);
         lab_ask_free(&a);
         lab_command_free(&r.base.command);
@@ -317,8 +460,8 @@ static void check_validations(const char *dir) {
     t.is_local = 1;
     t.knows_model = 1;
     t.traits.inputs = t.traits.outputs = 1;
-    t.folder = lab_lasting(dir);
-    snprintf(t.model, sizeof t.model, "m");
+    t.folder = lab_hold(dir);
+    t.model = lab_hold("m");
     for (i = 0; i <= FILES; i++) {
         CHECK(lab_say(&file, "%s/v%d.csv", dir, i) == 0 && SDL_SaveFile(file, "x,y\n1,2\n", 8));
         if (i) lab_command_add(&t.command, "--val-file", LAB_PART_VALIDATION + i);
@@ -331,7 +474,39 @@ static void check_validations(const char *dir) {
     if (failed) fprintf(stderr, "  %s\n", out.error ? out.error : "(no words)");
     free(out.error);
     lab_order_free(&o);
-    lab_command_free(&t.command);
+    lab_training_free(&t);
+}
+
+/* --shuffle-files-from past the 1000000 that Lab took (round 5c): an epoch is an int, as the program reads it */
+static void check_curriculum(const char *dir) {
+    lab_training t = {0};
+    lab_order o;
+    lab_startable out;
+    char *file = NULL;
+    int failed;
+    t.use = LAB_USE_TRAIN;
+    t.is_local = 1;
+    t.knows_model = 1;
+    t.traits.inputs = t.traits.outputs = 1;
+    t.folder = lab_hold(dir);
+    t.model = lab_hold("m");
+    CHECK(lab_say(&file, "%s/c.csv", dir) == 0 && SDL_SaveFile(file, "x,y\n1,2\n", 8));
+    lab_command_add(&t.command, file, LAB_PART_DATA);
+    lab_command_add(&t.command, "--shuffle-files-from", LAB_PART_OPTION);
+    lab_command_add(&t.command, "1000001", LAB_PART_OPTION);
+    failed = lab_order_read(&o, &t, NULL, &out);
+    CHECK(!failed && o.shuffle_files_from == 1000001);
+    if (failed) fprintf(stderr, "  %s\n", out.error ? out.error : "(no words)");
+    free(out.error);
+    lab_order_free(&o);
+    lab_command_add(&t.command, "--shuffle-files-from", LAB_PART_OPTION + 1); /* (the last one counts) */
+    lab_command_add(&t.command, "2147483648", LAB_PART_OPTION + 1);             /* (past an int: the program's words) */
+    failed = lab_order_read(&o, &t, NULL, &out);
+    CHECK(failed && out.error && strstr(out.error, "It needs an epoch, 1 or more"));
+    free(out.error);
+    lab_order_free(&o);
+    lab_training_free(&t);
+    free(file);
 }
 
 int main(int argc, char **argv) {
@@ -347,6 +522,9 @@ int main(int argc, char **argv) {
     check_tags();
     check_layers();
     check_asked();
+    check_many();
+    check_held();
     check_validations(argv[1]);
+    check_curriculum(argv[1]);
     return checks_done("limits");
 }

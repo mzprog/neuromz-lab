@@ -1,6 +1,7 @@
 /* sourcelist.c — a list of data in a form. */
 #include "sourcelist.h"
 
+#include "backend/text.h"
 #include "ui.h"
 
 #include <stdio.h>
@@ -118,12 +119,15 @@ static void on_add_name(nodis_event *ev, void *user) {
 static void on_dataset(nodis_event *ev, void *user) {
     lab_sourcelist *l = user;
     const char *name = "";
-    char text[200];
+    char *text = NULL; /* (a copy, whole: round 5c had 200 bytes, and a dataset's name has up to 255) */
     nodis_node_get_string(ev->current, "value", &name);
-    snprintf(text, sizeof text, "%s", name);
-    if (!*text) return;
+    if (!lab_copy_text(&text, name) || !*text) {
+        free(text);
+        return;
+    }
     lab_str(ev->current, "value", NONE);
     add_row(l, text);
+    free(text);
     l->changed(l->user);
 }
 

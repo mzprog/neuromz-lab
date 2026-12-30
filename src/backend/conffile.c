@@ -2,20 +2,36 @@
  * src/remote_config.c), down to its messages. */
 #include "conffile.h"
 
+#include "server.h"
+#include "text.h"
+
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int lab_fail(lab_message *m, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(m->text, m->size, fmt, ap);
+    lab_vsay(&m->text, fmt, ap); /* (whole: without memory, nothing is said) */
     va_end(ap);
     return -1;
 }
 
+int lab_message_give(lab_message *m, char **out, int failed) {
+    if (out && failed) {
+        free(*out);
+        *out = m->text;
+    } else {
+        free(m->text);
+    }
+    m->text = NULL;
+    return failed;
+}
+
 int lab_fail_at(lab_message *m, const lab_conffile *f, const char *what) {
-    return lab_fail(m, "%s:%d: %s", f->path, f->number, what);
+    return lab_fail(m, "%s:%" PRId64 ": %s", f->path, f->number, what);
 }
 
 size_t lab_conf_length(const lab_conffile *f) {
@@ -26,13 +42,32 @@ size_t lab_conf_length(const lab_conffile *f) {
 
 int lab_blame(lab_message *m, const lab_conffile *f, const char *fmt, ...) {
     lab_fault *fault = m->fault;
+    size_t n = f ? lab_conf_length(f) : 0;
     va_list ap;
     if (!fault) return -1;
+    lab_fault_free(fault);
     fault->line = f ? f->number : 0;
-    snprintf(fault->text, sizeof fault->text, "%.*s", f ? (int)lab_conf_length(f) : 0, f ? f->text + f->at : "");
+    if ((fault->text = malloc(n + 1)) != NULL) { /* (whole; without memory, the line is not said) */
+        memcpy(fault->text, f ? f->text + f->at : "", n);
+        fault->text[n] = '\0';
+    }
     va_start(ap, fmt);
-    vsnprintf(fault->why, sizeof fault->why, fmt, ap);
+    lab_vsay(&fault->why, fmt, ap);
     va_end(ap);
+    return -1;
+}
+
+void lab_fault_free(lab_fault *f) {
+    free(f->text);
+    free(f->why);
+    memset(f, 0, sizeof *f);
+}
+
+int lab_fault_copy(lab_fault *to, const lab_fault *from) {
+    memset(to, 0, sizeof *to);
+    to->line = from->line;
+    if (lab_copy_text(&to->text, from->text) && lab_copy_text(&to->why, from->why)) return 0;
+    lab_fault_free(to);
     return -1;
 }
 
@@ -50,8 +85,8 @@ static int next(lab_conffile *f) {
     f->at = f->read.at;
     f->next = f->read.next;
     f->number = f->read.number;
-    memcpy(f->section, f->read.section, sizeof f->section);
-    f->line = f->read.whole && f->next - f->at >= sizeof f->read.line ? f->read.whole : f->read.line; /* (the layer's) */
+    f->section = f->read.profile ? f->read.profile : "";
+    f->line = f->read.whole; /* (the layer's) */
     f->key = f->read.key;
     f->value = f->read.value;
     return f->kind;

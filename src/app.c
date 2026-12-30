@@ -71,29 +71,32 @@ static void on_leave_connection(nodis_event *ev, void *user) {
  * name of one that is there, and one of them is trained on the project's datasets.) */
 void lab_app_follow(lab_app *app) {
     lab_jobs_wanted w = {0};
-    char model[LAB_NAME_SIZE];
-    const char *folder;
+    const char *model, *folder; /* (whole: round 5d, it was cut at LAB_NAME_SIZE, and another model was asked for) */
     if (!app->backend) return;
     if (app->pages.current == LAB_PAGE_JOBS) lab_jobs_page_wants(&app->jobs, &w);
     lab_backend_open_jobs(app->backend, &w);
     lab_backend_open_site(app->backend, app->pages.current == LAB_PAGE_SERVER, app->server.wanted);
     lab_backend_follow_jobs(app->backend, app->pages.current == LAB_PAGE_HOME);
     if (app->pages.current == LAB_PAGE_TRAIN) {
-        lab_subject_wants(&app->train.subject, model, sizeof model, &folder);
+        lab_subject_wants(&app->train.subject, &model, &folder);
         lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
         lab_backend_open_models(app->backend, 1, model, folder);
+        lab_let_go(folder);
+        lab_let_go(model);
         return;
     }
     if (app->pages.current == LAB_PAGE_RUN) {
-        lab_subject_wants(&app->run.subject, model, sizeof model, &folder);
+        lab_subject_wants(&app->run.subject, &model, &folder);
         lab_backend_open_project(app->backend, app->status ? app->status->role_project : "");
         lab_backend_open_models(app->backend, 1, model, folder);
+        lab_let_go(folder);
+        lab_let_go(model);
         return;
     }
     lab_backend_open_project(app->backend, app->pages.current == LAB_PAGE_PROJECTS ? app->projects.one.name : "");
     if (app->pages.current == LAB_PAGE_NEW_MODEL) lab_backend_open_models(app->backend, 1, "", "");
     else lab_backend_open_models(app->backend, app->pages.current == LAB_PAGE_MODELS, app->models.one.name,
-                                 app->models.folder);
+                                 lab_or_none(app->models.folder));
 }
 
 nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interval_ms) {
@@ -103,11 +106,11 @@ nodis_status lab_app_connect(lab_app *app, int check_interval_ms, int job_interv
 }
 
 static void switch_now(lab_app *app) {
-    lab_check(lab_backend_switch(app->backend, app->switching) ? NODIS_ERR_NOMEM : NODIS_OK);
+    lab_check(!app->switching || lab_backend_switch(app->backend, app->switching) ? NODIS_ERR_NOMEM : NODIS_OK);
 }
 
-static int check_switch(lab_form *f, char *why, size_t n) {
-    (void)f, (void)why, (void)n;
+static int check_switch(lab_form *f, char **why) {
+    (void)f, (void)why;
     return 0;
 }
 
@@ -127,16 +130,19 @@ static void discard_then_switch(lab_form *f) {
 void lab_app_switch(lab_app *app, const char *profile) {
     static const lab_form_kind kind = {"Save the changes in Settings?", "Save", "Saving…", check_switch,
                                        save_then_switch, NULL};
-    char text[300];
-    snprintf(app->switching, sizeof app->switching, "%s", profile);
+    char *text = NULL, *to = NULL; /* (whole) */
+    if (!lab_copy_text(&to, profile)) to = NULL; /* (a copy first: profile may be the one that it had) */
+    free(app->switching);
+    app->switching = to;
     if (!lab_settings_is_changed(&app->settings)) {
         switch_now(app);
         return;
     }
-    snprintf(text, sizeof text, "The Settings form has changes that are not saved. Save them or discard them before "
-                                "switching to %s.", profile);
+    lab_say(&text, "The Settings form has changes that are not saved. Save them or discard them before switching to %s.",
+            profile);
     lab_form_begin(&app->form, app, &kind, NULL);
-    lab_form_say(&app->form, text);
+    lab_form_say(&app->form, text ? text : "Out of memory");
+    free(text);
     lab_form_buttons(&app->form, "Go back", "Discard", discard_then_switch);
     lab_form_show(&app->form);
 }
@@ -241,6 +247,8 @@ nodis_status lab_app_run(lab_app *app) {
 
 void lab_app_free(lab_app *app) {
     if (!app) return;
+    free(app->switching);
+    app->switching = NULL;
     lab_backend_stop(app->backend);
     lab_home_free(&app->home);
     lab_projects_free(&app->projects);
@@ -292,7 +300,7 @@ void lab_app_open_model(lab_app *app, const char *name) {
 }
 
 void lab_app_open_file(lab_app *app, const char *folder, const char *name) {
-    snprintf(app->models.folder, sizeof app->models.folder, "%s", folder);
+    lab_held_set(&app->models.folder, folder);
     lab_app_open_model(app, name);
 }
 

@@ -21,9 +21,7 @@
 
 #define CHECK_MS 250      /* after the last change */
 #define LOG_HEIGHT 130
-#define SHORT_ERROR 200   /* what is said beside a field is not said in full again under the form */
 #define SPINNER_SIZE 16
-#define MOST_DATA 1000    /* lines; each may be a folder or a pattern */
 
 static const nodis_theme *theme_of(const lab_train *p) { return nodis_window_theme(p->app->win); }
 
@@ -81,12 +79,13 @@ static int has_relative(const lab_train *p) {
 }
 
 static void show_command(lab_train *p) {
-    char title[1200], *line;
+    char *title = NULL, *line; /* (whole: round 5c had 1200 bytes, with a folder in it) */
     lab_command c = {0};
     lab_trainform_command(&p->form, p->subject.is_local, &c);
-    line = lab_subject_command(&p->subject, "train", &c, has_relative(p), title, sizeof title);
+    line = lab_subject_command(&p->subject, "train", &c, has_relative(p), &title);
     lab_command_box_show(&p->command, line);
-    lab_str(p->command.title, "text", title);
+    lab_str(p->command.title, "text", lab_or_none(title));
+    free(title);
     free(line);
     lab_command_free(&c);
 }
@@ -147,7 +146,7 @@ static const char *part_name(const lab_train *p, int part) {
 }
 
 /* What the lists of the server say against it, which the rules of the command do not know. 0 = nothing. */
-static int find_conflict(const lab_train *p, int *part, char *why, size_t n) {
+static int find_conflict(const lab_train *p, int *part, char **why) {
     const lab_status *s = p->app->status;
     const char *copy = text_of(p, "--as");
     char *name;
@@ -158,12 +157,12 @@ static int find_conflict(const lab_train *p, int *part, char *why, size_t n) {
     free(name);
     if (*copy && lab_subject_find(&p->subject, copy)) {
         *part = LAB_PART_OPTION + (int)lab_train_find("--as");
-        snprintf(why, n, "There is a model of that name: choose another");
+        lab_say(why, "There is a model of that name: choose another");
         return 1;
     }
     if (*copy || !m || !may_train(p) || lab_may_change(s, s->role, m->owner)) return 0;
     *part = LAB_PART_MODEL;
-    snprintf(why, n, "This model belongs to %s: train a copy of it, with a name of its own", m->owner);
+    lab_say(why, "This model belongs to %s: train a copy of it, with a name of its own", m->owner);
     return 1;
 }
 
@@ -201,13 +200,8 @@ static void describe(const lab_train *p, char *out, size_t n) {
 
 static void say_problem(lab_train *p) {
     const char *where = part_name(p, p->checked.part), *error = lab_or_none(p->checked.error);
-    size_t all = strlen(error), end = all;
     char *text = NULL;
-    if (p->checked.part != LAB_PART_NONE && all > SHORT_ERROR) { /* (the field shows it whole) */
-        end = SHORT_ERROR;
-        while (end && error[end] != ' ') end--;
-    }
-    lab_say(&text, "%s%s%.*s%s", where, *where ? ": " : "", (int)end, error, end < all ? " …" : "");
+    lab_say(&text, "%s%s%s", where, *where ? ": " : "", error); /* (whole: round 5c cut it at 200 bytes) */
     say(p, text ? text : "Out of memory", theme_of(p)->danger_text);
     free(text);
 }
@@ -245,7 +239,7 @@ static void show_outcome(lab_train *p) {
 
 static void on_checked(const lab_startable *c, void *user) {
     lab_train *p = user;
-    char why[300 + LAB_NAME_SIZE];
+    char *why = NULL; /* (whole: round 5c had 300 bytes and a name's) */
     int part;
     if (p->timer) return; /* it is another training again */
     p->is_checked = 1;
@@ -256,8 +250,9 @@ static void on_checked(const lab_startable *c, void *user) {
         lab_say(&p->checked.error, "Out of memory");
     }
     if (!c->is_valid) refuse(p, c->part, lab_or_none(p->checked.error));
-    else if (find_conflict(p, &part, why, sizeof why)) refuse(p, part, why);
+    else if (find_conflict(p, &part, &why)) refuse(p, part, why ? why : "Out of memory");
     else if (!p->is_told) show_problem(p, LAB_PART_NONE, "");
+    free(why);
     show_outcome(p);
 }
 
@@ -336,15 +331,16 @@ static void show_defaults(const lab_model *m, void *user) {
     for (i = 0; i < LAB_TRAIN_COUNT; i++) {
         const lab_field *f = lab_train_field(i);
         const char *name = lab_train_setting(i), *value = "";
-        char text[200];
+        char *text = NULL; /* (whole: round 5c cut the value at 150 bytes) */
         if (!name) continue;
         for (k = 0; m && k < m->setting_count; k++)
             if (!strcmp(m->settings[k].name, name)) value = m->settings[k].value;
         if (!strcmp(name, "epochs")) p->epochs = atoll(value);
         if (!*value || (f->type == LAB_FIELD_TEXT && !strcmp(value, "none")))
-            snprintf(text, sizeof text, "%s", f->hint ? f->hint : "");
-        else snprintf(text, sizeof text, "%s%.150s", f->type == LAB_FIELD_CHOICE ? "Default: " : "", value);
-        lab_entry_set_default(&p->options[i], text);
+            lab_say(&text, "%s", f->hint ? f->hint : "");
+        else lab_say(&text, "%s%s", f->type == LAB_FIELD_CHOICE ? "Default: " : "", value);
+        lab_entry_set_default(&p->options[i], lab_or_none(text));
+        free(text);
     }
 }
 
@@ -353,15 +349,17 @@ static void show_defaults(const lab_model *m, void *user) {
 /* What is new in it goes under the rest, which stays with what is selected in it, until the oldest lines go. */
 static void show_log(lab_train *p, const char *log) {
     static const nodis_color its_own = {0};
-    size_t n = strlen(p->logged);
-    if (!strcmp(log, p->logged)) return;
-    if (!n || strncmp(log, p->logged, n) || log[n] != '\n') {
+    const char *was = lab_or_none(p->logged);
+    size_t n = strlen(was);
+    if (!strcmp(log, was)) return;
+    if (!n || strncmp(log, was, n) || log[n] != '\n') {
         lab_check(nodis_textview_clear(p->log));
         n = 0;
     }
     lab_check(nodis_textview_append(p->log, log + n + (n > 0), its_own));
     lab_check(nodis_textview_append(p->log, "\n", its_own)); /* (the last line has no end of its own) */
-    snprintf(p->logged, sizeof p->logged, "%s", log);
+    free(p->logged);
+    if (!lab_copy_text(&p->logged, log)) p->logged = NULL; /* (no memory: it is drawn again next time) */
 }
 
 static void show_run(lab_train *p, const lab_local_run *run) {
@@ -400,12 +398,13 @@ static void on_stop(nodis_event *ev, void *user) {
 
 static void train_here(lab_train *p, const lab_training *t) {
     lab_local_run nothing = {0};
-    char title[200 + LAB_NAME_SIZE];
+    char *title = NULL; /* (the model's name whole: round 5d) */
     nothing.live.loss = nothing.live.val = nothing.live.last_val = NAN;
     nothing.live.left_s = nothing.live.plan_left_s = -1;
     p->is_training = 1;
-    snprintf(title, sizeof title, "Training on this computer: %s", t->model);
-    lab_str(p->here.title, "text", title);
+    lab_say(&title, "Training on this computer: %s", lab_or_none(t->model));
+    lab_str(p->here.title, "text", title ? title : "Training on this computer");
+    free(title);
     lab_color(p->here.title, "color", lab_state_color("running", theme_of(p)));
     show_run(p, &nothing);
     show_result(p, "", theme_of(p)->text);
@@ -454,9 +453,10 @@ static void on_started(const char *error, int part, const lab_started *s, void *
         lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
         c.name = s->model;
         {
-            char text[200];
-            snprintf(text, sizeof text, "Loading %.150s…", s->model);
-            lab_statusbar_work(&p->app->statusbar, text);
+            char *text = NULL; /* (the name whole: round 5c cut it at 150 bytes) */
+            lab_say(&text, "Loading %s…", s->model);
+            lab_statusbar_work(&p->app->statusbar, text ? text : "Loading…");
+            free(text);
         }
         lab_backend_change(p->app->backend, &c, on_loaded, p);
         lab_entry_set(entry_of(p, "--as"), "", ""); /* (the name is taken now) */
@@ -540,7 +540,7 @@ static void build_data(lab_train *p, const nodis_theme *t) {
     lab_card card;
     add_card(p->content, &card, "Data that it trains on", t);
     lab_sourcelist_build(&p->data, card.body, p->app->win, "No data yet", "day1.csv, day*.csv, a folder, @LIST, mnist",
-                         MOST_DATA, on_form, p);
+                         SIZE_MAX, on_form, p); /* (any number: round 5c took 1000 lines) */
     lab_spacer(card.head);
     p->pack = lab_quiet_button(card.head, "Convert a CSV…");
     lab_str(p->pack, "tooltip", "Make a .nmzd of it, which is read faster, and add that");
@@ -673,6 +673,8 @@ void lab_train_free(lab_train *p) {
     free_unless_placed(p->start);
     lab_command_free(&p->form.data);
     lab_command_free(&p->form.validation);
+    free(p->logged);
+    p->logged = NULL;
 }
 
 /* ---------------------------------------------------------------- showing */

@@ -10,11 +10,13 @@
 
 #include "app.h"
 #include "backend/rights.h"
+#include "backend/text.h"
 #include "format.h"
 #include "jobcells.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ALERT_WIDTH 640     /* at most; the page may have less */
@@ -184,18 +186,19 @@ static void choose_cards(lab_home *h, int local) {
 }
 
 static void show_connected(lab_home *h, const lab_status *s) {
-    char text[512], up[48];
+    char *text = NULL, up[48]; /* (whole: a profile's name has any length) */
     int i;
     if (s->local) {
-        snprintf(text, sizeof text, "Profile %s · local", s->profile);
+        lab_say(&text, "Profile %s · local", lab_or_none(s->profile));
         lab_str(h->title, "text", s->host);
     } else {
-        snprintf(text, sizeof text, "%s@%s", s->user, s->host);
-        lab_str(h->title, "text", text);
+        lab_say(&text, "%s@%s", s->user, s->host);
+        lab_str(h->title, "text", lab_or_none(text));
         lab_format_duration((double)s->uptime_s, up, sizeof up);
-        snprintf(text, sizeof text, "Profile %s · %s %s · up %s", s->profile, s->server, s->version, up);
+        lab_say(&text, "Profile %s · %s %s · up %s", lab_or_none(s->profile), s->server, s->version, up);
     }
-    lab_str(h->subtitle, "text", text);
+    lab_str(h->subtitle, "text", lab_or_none(text));
+    free(text);
     lab_place(h->header, h->refresh, NULL, !s->local); /* (it asks a server) */
     lab_clear(h->running.body);
     if (s->running) fill_running(h, s);
@@ -233,8 +236,12 @@ static void show_connecting(lab_home *h, const lab_status *s) {
     lab_clear(h->connecting);
     snprintf(text, sizeof text, "Connecting to %s", s->host);
     lab_wrap(lab_heading(h->connecting, text, t->font_title));
-    snprintf(text, sizeof text, "Profile %s · asking the server for its status, your projects and storage", s->profile);
-    lab_paragraph(h->connecting, text, t->text_muted);
+    {
+        char *whole = NULL; /* (a profile's name has any length) */
+        lab_say(&whole, "Profile %s · asking the server for its status, your projects and storage", lab_or_none(s->profile));
+        lab_paragraph(h->connecting, lab_or_none(whole), t->text_muted);
+        free(whole);
+    }
     if (s->timeout_ms % 1000) snprintf(text, sizeof text, "Times out after %lld ms", s->timeout_ms);
     else snprintf(text, sizeof text, "Times out after %lld s", s->timeout_ms / 1000);
     lab_muted(h->connecting, text, t);

@@ -36,7 +36,8 @@ typedef struct lab_jobs_page {
     int is_picking;
     lab_prune pruning;     /* what the dialogs ask for */
     lab_new_batch making;
-    char profile[64], project[LAB_NAME_SIZE]; /* whose jobs it shows */
+    const char *profile; /* whose jobs it shows: held (lab_hold; round 5c: profile[64]) */
+    char project[LAB_NAME_SIZE];
     int is_built;          /* all the above is made: while the page is in front, or a change it began goes on */
     int is_freed;          /* it was, and is made again: its tables' sort stays */
 } lab_jobs_page;

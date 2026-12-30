@@ -87,6 +87,7 @@ int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp
 
 void lab_model_free(lab_model *m) {
     if (!m) return;
+    free(m->name);
     free(m->error);
     free(m->told);
     free(m->structure_path);
@@ -95,7 +96,7 @@ void lab_model_free(lab_model *m) {
     lab_layers_free(m->layers, m->layer_count);
     lab_facts_free(m->settings, m->setting_count);
     free(m->versions);
-    free(m->jobs);
+    lab_jobs_free_all(m->jobs, m->job_count);
     free(m);
 }
 
@@ -110,9 +111,11 @@ lab_model *lab_model_copy(const lab_model *m) {
     if (!c->layers) c->layer_count = 0;
     if (!c->settings) c->setting_count = 0;
     c->versions = lab_copy_of(m->versions, m->version_count * sizeof *m->versions);
-    c->jobs = lab_copy_of(m->jobs, m->job_count * sizeof *m->jobs);
+    c->jobs = lab_jobs_copy_all(m->jobs, m->job_count);
+    if (!c->jobs) c->job_count = 0;
     c->structure = m->structure ? lab_copy_of(m->structure, m->structure_size) : NULL;
-    texts = lab_copy_text(&c->error, m->error);
+    texts = lab_copy_text(&c->name, m->name);
+    texts = lab_copy_text(&c->error, m->error) && texts;
     texts = lab_copy_text(&c->told, m->told) && texts;
     texts = lab_copy_text(&c->structure_path, m->structure_path) && texts;
     if (texts && c->facts && c->layers && c->settings && c->versions && c->jobs && !c->structure == !m->structure)
@@ -230,6 +233,7 @@ static int find_loss(lab_server *v, lab_stored *x, const lab_model *before, nmzp
     if (lab_server_ask_job(v, x->made_by, 0, &item, e)) return lab_server_is_connected(v) ? 0 : -1;
     lab_read_job(item, &j);
     take_loss(x, &j);
+    lab_job_let_go(&j);
     nmzp_val_free(item);
     return 0;
 }
@@ -243,6 +247,7 @@ static int read_jobs(lab_server *v, lab_model *m, const lab_model *before, nmzp_
         take_loss(&m->about, j);
         for (k = 0; k < m->version_count; k++) take_loss(&m->versions[k], j);
         if (!j->is_gone && !strcmp(j->model, m->name)) m->jobs[m->job_count++] = *j;
+        else lab_job_let_go(&m->jobs[i]); /* (one that is not kept: what it holds) */
     }
     if (m->about.made_by[0] && isnan(m->about.loss) && find_loss(v, &m->about, NULL, e)) return -1;
     for (k = 0; k < m->version_count; k++)
@@ -257,12 +262,19 @@ int lab_server_model(lab_server *v, const lab_models *all, const char *name, con
     int failed;
     *out = NULL;
     if (!m) return lab_no_memory(e);
-    snprintf(m->name, sizeof m->name, "%s", name);
+    if (lab_say(&m->name, "%s", name)) { /* (whole: the server says what it does with a name that is too long) */
+        lab_model_free(m);
+        return lab_no_memory(e);
+    }
     if (!find_in_list(all, m)) {
-        if (all->error ? lab_say(&m->error, "%s", all->error)
-                       : lab_say(&m->error, "The project %s has no model named %s", all->project, name)) {
+        /* Not among them: the server is asked, and says why in its own words (round 5d: Lab said it in its own, and a
+         * name that it had cut could be another model's). It may have it now, after the list was read. */
+        if (all->error) failed = lab_say(&m->error, "%s", all->error) ? lab_no_memory(e) : 0;
+        else if (read_summary(v, m, e)) failed = lab_note_refusal(v, e, &m->error);
+        else failed = lab_say(&m->error, "The project %s has no model named %s", all->project, name) ? lab_no_memory(e) : 0;
+        if (failed) {
             lab_model_free(m);
-            return lab_no_memory(e);
+            return -1;
         }
         *out = m;
         return 0;
@@ -285,11 +297,14 @@ lab_model *lab_model_of_file(const char *path, const char *name) {
     SDL_PathInfo info;
     size_t i;
     if (!m) return NULL;
-    snprintf(m->name, sizeof m->name, "%s", name);
+    if (lab_say(&m->name, "%s", name)) { /* (whole) */
+        lab_model_free(m);
+        return NULL;
+    }
     snprintf(m->about.name, sizeof m->about.name, "%s", name);
     m->about.loss = m->about.val = NAN;
-    if (!SDL_GetPathInfo(path, &info)) {
-        if (!lab_say(&m->error, "There is no file %s", path)) return m;
+    if (!SDL_GetPathInfo(path, &info)) { /* (the library's words, whole, as the program says them: round 5d) */
+        if (!lab_structure_open_failure(path, &m->error)) return m;
         lab_model_free(m);
         return NULL;
     }

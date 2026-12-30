@@ -79,27 +79,107 @@ int lab_say(char **out, const char *format, ...) {
 
 const char *lab_or_none(const char *s) { return s ? s : ""; }
 
-/* (few: what the jobs of a session have) */
-typedef struct kept {
-    struct kept *next;
+/* The held texts, by their hash: each is there once, with how many hold it. */
+typedef struct held {
+    struct held *next; /* in its bucket */
+    size_t hash, holders;
     char s[]; /* (a flexible array member) */
-} kept;
-static kept *kept_texts; /* until the program ends */
-static SDL_SpinLock kept_lock;
+} held;
+static held **buckets; /* (as many as `bucket_count`, a power of 2) */
+static size_t bucket_count, held_count;
+static SDL_SpinLock held_lock;
 
-const char *lab_lasting(const char *s) {
-    kept *k;
-    size_t n;
+static size_t hash_of(const char *s) {
+    size_t h = (size_t)14695981039346656037ull; /* FNV-1a */
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * (size_t)1099511628211ull;
+    return h;
+}
+
+/* (twice as many buckets once there are as many texts: none when there is no memory, which only makes it slower) */
+static void grow_buckets(void) {
+    size_t count = bucket_count ? 2 * bucket_count : 64, i;
+    held **more = calloc(count, sizeof *more);
+    if (!more) return;
+    for (i = 0; i < bucket_count; i++) {
+        held *h = buckets[i], *next;
+        for (; h; h = next) {
+            next = h->next;
+            h->next = more[h->hash & (count - 1)];
+            more[h->hash & (count - 1)] = h;
+        }
+    }
+    free(buckets);
+    buckets = more;
+    bucket_count = count;
+}
+
+static held *find_held(const char *s, size_t hash) {
+    held *h = bucket_count ? buckets[hash & (bucket_count - 1)] : NULL;
+    while (h && (h->hash != hash || strcmp(h->s, s))) h = h->next;
+    return h;
+}
+
+const char *lab_hold(const char *s) {
+    size_t hash, n;
+    held *h;
     if (!s || !*s) return "";
-    SDL_LockSpinlock(&kept_lock);
-    for (k = kept_texts; k && strcmp(k->s, s); k = k->next) {
-    }
+    hash = hash_of(s);
+    SDL_LockSpinlock(&held_lock);
+    h = find_held(s, hash);
+    if (h) h->holders++;
+    else if (held_count >= bucket_count) grow_buckets();
     n = strlen(s);
-    if (!k && (k = malloc(sizeof *k + n + 1)) != NULL) {
-        memcpy(k->s, s, n + 1);
-        k->next = kept_texts;
-        kept_texts = k;
+    if (!h && bucket_count && (h = malloc(sizeof *h + n + 1)) != NULL) {
+        memcpy(h->s, s, n + 1);
+        h->hash = hash;
+        h->holders = 1;
+        h->next = buckets[hash & (bucket_count - 1)];
+        buckets[hash & (bucket_count - 1)] = h;
+        held_count++;
     }
-    SDL_UnlockSpinlock(&kept_lock);
-    return k ? k->s : "";
+    SDL_UnlockSpinlock(&held_lock);
+    return h ? h->s : "";
+}
+
+void lab_let_go(const char *s) {
+    held **at, *h;
+    size_t hash;
+    if (!s || !*s) return;
+    hash = hash_of(s);
+    SDL_LockSpinlock(&held_lock);
+    for (at = bucket_count ? &buckets[hash & (bucket_count - 1)] : NULL; at && *at && (*at)->s != s;)
+        at = &(*at)->next;
+    h = at ? *at : NULL; /* (none: a text that is not held, as "" or a fixed word, is not) */
+    if (h && !--h->holders) {
+        *at = h->next;
+        held_count--;
+        free(h);
+    }
+    SDL_UnlockSpinlock(&held_lock);
+}
+
+void lab_held_set(const char **slot, const char *s) {
+    const char *was = *slot;
+    *slot = lab_hold(s); /* (first: s may be what it has) */
+    lab_let_go(was);
+}
+
+size_t lab_held_count(void) {
+    size_t n;
+    SDL_LockSpinlock(&held_lock);
+    n = held_count;
+    SDL_UnlockSpinlock(&held_lock);
+    return n;
+}
+
+/* (here since round 5d: they were in server.c, which the readers of client.conf do not need) */
+void *lab_copy_of(const void *p, size_t bytes) {
+    void *copy = malloc(bytes ? bytes : 1);
+    if (copy && bytes) memcpy(copy, p, bytes);
+    return copy;
+}
+
+int lab_copy_text(char **out, const char *text) {
+    *out = text ? lab_copy_of(text, strlen(text) + 1) : NULL;
+    return !text || *out;
 }

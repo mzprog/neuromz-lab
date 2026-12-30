@@ -82,7 +82,7 @@ void lab_details_free(lab_details *d) {
     free(d->models);
     for (i = 0; d->datasets && i < d->dataset_count; i++) free(d->datasets[i].path);
     free(d->datasets);
-    free(d->jobs);
+    lab_jobs_free_all(d->jobs, d->job_count);
     free(d);
 }
 
@@ -96,7 +96,8 @@ lab_details *lab_details_copy(const lab_details *d) {
     c->members = lab_copy_of(d->members, d->member_count * sizeof *d->members);
     c->models = lab_copy_of(d->models, d->model_count * sizeof *d->models);
     c->datasets = lab_copy_of(d->datasets, d->dataset_count * sizeof *d->datasets);
-    c->jobs = lab_copy_of(d->jobs, d->job_count * sizeof *d->jobs);
+    c->jobs = lab_jobs_copy_all(d->jobs, d->job_count);
+    if (!c->jobs) c->job_count = 0;
     for (i = 0; c->datasets && i < d->dataset_count; i++) c->datasets[i].path = NULL;
     for (i = 0; c->datasets && i < d->dataset_count && texts; i++)
         texts = lab_copy_text(&c->datasets[i].path, d->datasets[i].path);

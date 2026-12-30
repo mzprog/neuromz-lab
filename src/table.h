@@ -10,6 +10,7 @@
 #ifndef LAB_TABLE_H
 #define LAB_TABLE_H
 
+#include "backend/status.h"
 #include "names.h"
 
 #include <nodis/nodis.h>
@@ -18,8 +19,8 @@
 
 #define LAB_TABLE_PAGE 50
 #define LAB_TABLE_MOST 100 /* the most rows that a page can have */
-#define LAB_TABLE_NAME 256 /* bytes of a name: what a row is about is a name of the server (at most 64 characters,
-                           * PROTOCOL.md), NAME@LABEL (and a label at most 128), USER/NAME or a number, all shorter */
+#define LAB_TABLE_NAME (2 * LAB_NAME_SIZE) /* bytes of a name: what a row is about is a name of the server, NAME@LABEL
+                                            * (each a name), USER/NAME, a batch's or a job's id, or a number */
 #define LAB_TABLE_COLUMNS 13
 
 /* the parts of a row beside its columns */

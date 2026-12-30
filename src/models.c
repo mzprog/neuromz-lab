@@ -9,10 +9,12 @@
 #include "models.h"
 
 #include "app.h"
+#include "backend/text.h"
 #include "backend/rights.h"
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void say(lab_models_page *p, const char *text) {
@@ -46,7 +48,7 @@ static void on_new_model(nodis_event *ev, void *user) {
 
 /* The file at this path is open, as the model that it is. */
 static void open_file(lab_models_page *p, const char *path) {
-    char folder[1024], name[LAB_NAME_SIZE];
+    char *folder = NULL, name[LAB_NAME_SIZE]; /* (the folder whole: round 5c had 1024 bytes for it) */
     const char *file = strrchr(path, '/');
     size_t end = strlen(path);
 #ifdef _WIN32
@@ -54,10 +56,11 @@ static void open_file(lab_models_page *p, const char *path) {
     if (!file || (other && other > file)) file = other;
 #endif
     if (end > 4 && !strcmp(path + end - 4, ".nmz")) end -= 4;
-    snprintf(folder, sizeof folder, "%.*s", file ? (int)(file - path) : 1, file ? path : ".");
+    lab_say(&folder, "%.*s", file ? (int)(file - path) : 1, file ? path : "."); /* (all of it before the name) */
     file = file ? file + 1 : path;
     snprintf(name, sizeof name, "%.*s", (int)(end - (size_t)(file - path)), file);
-    lab_app_open_file(p->app, folder, name);
+    lab_app_open_file(p->app, folder ? folder : ".", name);
+    free(folder);
 }
 
 /* A server's model is loaded once it is uploaded, as `load FILE` does it. */
@@ -77,9 +80,10 @@ static void on_files_done(void *user, const lab_chored *out, const char *text) {
     lab_changer_say(&p->changer, text, nodis_window_theme(p->app->win)->success_text);
     c.name = out->name;
     {
-        char loading[200];
-        snprintf(loading, sizeof loading, "Loading %.150s…", out->name);
-        lab_statusbar_work(&p->app->statusbar, loading);
+        char *loading = NULL; /* (the name whole: round 5c cut it at 150 bytes) */
+        lab_say(&loading, "Loading %s…", out->name);
+        lab_statusbar_work(&p->app->statusbar, loading ? loading : "Loading…");
+        free(loading);
     }
     lab_backend_change(p->app->backend, &c, on_loaded, p);
 }
@@ -191,6 +195,7 @@ void lab_models_page_free(lab_models_page *p) {
     nodis_node_free(p->list_view);
     lab_blank_free(&p->message);
     lab_model_view_free(&p->one);
+    lab_held_set(&p->folder, NULL);
 }
 
 /* ---------------------------------------------------------------- showing */
@@ -229,7 +234,7 @@ static void start_anew(lab_models_page *p) {
 
 /* s is about another project. (Which one is not known without a connection: when that comes back, all is as before.) */
 static int is_other(const lab_models_page *p, const lab_status *s) {
-    return strcmp(p->profile, s->profile) ||
+    return strcmp(lab_or_none(p->profile), lab_or_none(s->profile)) ||
            (s->connection == LAB_CONNECTION_CONNECTED && strcmp(p->project, s->role_project));
 }
 
@@ -238,7 +243,7 @@ void lab_models_page_show(lab_models_page *p, const lab_status *s) {
     lab_table_hold(&p->items.table);
     lab_changer_show(&p->changer, s);
     if (is_other(p, s)) {
-        snprintf(p->profile, sizeof p->profile, "%s", s->profile);
+        lab_held_set(&p->profile, lab_or_none(s->profile));
         snprintf(p->project, sizeof p->project, "%s", s->role_project);
         start_anew(p);
     }
