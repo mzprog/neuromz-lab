@@ -6,6 +6,7 @@
 #include "app.h"
 #include "backend/rights.h"
 #include "backend/states.h"
+#include "backend/text.h"
 #include "dataset.h"
 #include "format.h"
 #include "ui.h"
@@ -277,9 +278,9 @@ static void finish(lab_items *x) {
     char *text = NULL, some[32], all[32]; /* (whole) */
     lab_format_count((long long)done, some, sizeof some);
     lab_format_count((long long)x->task_count, all, sizeof all);
-    if (is_one) lab_say(&text, "%s is %s", x->tasks[0].name, x->doing->done);
-    else if (!x->failed) lab_say(&text, "%s %s are %s", all, word_for(x, done), x->doing->done);
-    else lab_say(&text, "%s of %s %s are %s", some, all, word_for(x, 2), x->doing->done);
+    if (is_one) lab_say(&text, "%s is %s%s", x->tasks[0].name, x->doing->done, x->freed);
+    else if (!x->failed) lab_say(&text, "%s %s are %s%s", all, word_for(x, done), x->doing->done, x->freed);
+    else lab_say(&text, "%s of %s %s are %s%s", some, all, word_for(x, 2), x->doing->done, x->freed);
     if (!text && lab_say(&text, "%s", "")) text = NULL;
     lab_detach(x->busy);
     if (lab_changer_end(x->changer, is_one ? x->tasks[0].error : x->failed ? lab_or_none(text) : NULL, lab_or_none(text))) {
@@ -304,6 +305,58 @@ static void on_done(const char *error, void *user) {
     if (x->ended == x->task_count) finish(x);
 }
 
+/* A delete has ended (round 5e: all names in one command, as the neuromz program takes them): those it took are done;
+ * when it failed, the others are not, for the reason it gave. */
+static void on_deleted(void *user, const char *error, const lab_deletion *d) {
+    lab_items *x = user;
+    size_t i;
+    lab_deleting_freed(d, x->freed, sizeof x->freed);
+    x->ended = x->task_count;
+    x->failed = 0;
+    for (i = 0; error && i < x->task_count; i++) {
+        if (lab_deleting_took(d, x->tasks[i].name)) continue;
+        lab_copy_text(&x->tasks[i].error, error); /* (without memory: it counts as not done all the same) */
+        x->failed++;
+    }
+    if (x->failed > 1 && x->failed == x->task_count) { /* nothing went: why, once */
+        lab_detach(x->busy);
+        if (lab_changer_end(x->changer, error, "")) lab_items_show(x);
+        return;
+    }
+    finish(x);
+}
+
+/* where it was asked for, too: what goes on (the same as the bar's) */
+static void show_busy(void *user) {
+    lab_items *x = user;
+    lab_str(x->busy, "text", lab_or_none(x->deleting.working));
+    if (x->with_selected && nodis_node_parent(x->table.tools)) lab_attach(x->table.tools, x->busy);
+}
+
+/* The server lists what goes and what that frees first; then Lab asks, with that list. */
+static void preview(lab_items *x) {
+    lab_text names = {0};
+    char *what = NULL, count[32]; /* (whole) */
+    size_t i;
+    int is_latest = x->doing->change == LAB_CHANGE_DELETE_LATEST;
+    for (i = 0; i < x->task_count; i++) lab_text_say(&names, "%s%s", i ? "\n" : "", x->tasks[i].name);
+    lab_format_count((long long)x->task_count, count, sizeof count);
+    if (x->task_count == 1)
+        lab_say(&what, "%sthe %s %s", is_latest ? "the latest state of " : "",
+                strchr(x->tasks[0].name, '@') ? "saved version" : word_for(x, 1), x->tasks[0].name);
+    else lab_say(&what, "%s%s %s", is_latest ? "the latest state of " : "", count, word_for(x, x->task_count));
+    x->freed[0] = '\0';
+    if (names.is_broken || !what) lab_changer_say(x->changer, "Out of memory", nodis_window_theme(x->changer->app->win)->danger_text);
+    else {
+        lab_deleting_start(&x->deleting, x->changer, x->doing->change, lab_text_of(&names), x->project, what, on_deleted, x);
+        x->deleting.starts = show_busy;
+        if (x->task_count == 1) lab_say(&x->deleting.working, "Working on %s…", x->tasks[0].name);
+        else lab_say(&x->deleting.working, "Working on %s %s…", count, word_for(x, x->task_count));
+    }
+    lab_text_free(&names);
+    free(what);
+}
+
 static void run(void *user) {
     lab_items *x = user;
     lab_change *all = calloc(x->task_count, sizeof *all);
@@ -314,7 +367,6 @@ static void run(void *user) {
         all[i].kind = x->doing->change;
         all[i].name = x->tasks[i].name;
         all[i].project = x->project;
-        all[i].flag = x->doing->change == LAB_CHANGE_DELETE_LATEST;
     }
     lab_format_count((long long)x->task_count, count, sizeof count);
     if (x->task_count == 1) lab_say(&text, "Working on %s…", x->tasks[0].name);
@@ -484,6 +536,8 @@ void lab_item_do(lab_items *x, const lab_item_action *a, int with_selected) {
     }
     choose(x, a, with_selected);
     if (!x->task_count) return;
-    if (a->asks || x->task_count > 1) ask(x);
+    x->freed[0] = '\0';
+    if (lab_change_deletes(a->change)) preview(x);
+    else if (a->asks || x->task_count > 1) ask(x);
     else run(x);
 }

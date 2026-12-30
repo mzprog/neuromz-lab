@@ -163,6 +163,16 @@ int question_has(const char *want) {
     return 0;
 }
 
+int has_preview(void) { return server_has(&gpu, "delete-preview"); }
+
+int delete_asked(const char *title) {
+    char want[300];
+    snprintf(want, sizeof want, "|%s|%s", title, server_has(&gpu, "delete-preview") ? "Frees " : "");
+    if (!question_has(want)) return 0;
+    return server_has(&gpu, "delete-preview") ||
+           question_has(" listed: the server cannot tell how much of it the delete really frees.");
+}
+
 /* ------------------------------------------------------ what a job is doing */
 
 static nodis_color prop_color(const nodis_node *n, const char *key) {

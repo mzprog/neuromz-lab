@@ -74,7 +74,7 @@ add_subdirectory("${_client}" _deps/neuromz-client) # (it uses the two above)
 # all of it but main(), for the program and its tests: the backend, which talks to NeuroMZ, and the UI, which only
 # sees backend.h and status.h
 add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/backend/changes.c src/backend/check.c
-                               src/backend/chore.c src/backend/command.c src/backend/conffile.c
+                               src/backend/chore.c src/backend/command.c src/backend/conffile.c src/backend/deletion.c
                                src/backend/config.c src/backend/create.c src/backend/devices.c
                                src/backend/download.c src/backend/job.c src/backend/jobs.c src/backend/json.c
                                src/backend/jsonread.c src/backend/layer.c src/backend/library.c src/backend/memory.c
@@ -90,7 +90,7 @@ target_compile_definitions(lab_backend PRIVATE LAB_VERSION="${PROJECT_VERSION}-d
 target_link_libraries(lab_backend PUBLIC nodis::nodis neuromz_client::neuromz_client PRIVATE neuromz::neuromz nmzp::nmzp
                                                          SDL3::SDL3 lab_flags)
 add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src/home.c src/projects.c src/project.c
-                           src/changer.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
+                           src/changer.c src/deleting.c src/items.c src/itemactions.c src/table.c src/names.c src/dataset.c
                            src/projectlist.c src/models.c src/model.c src/modelforms.c src/blank.c src/card.c
                            src/rows.c src/form.c src/fileforms.c src/setform.c src/settings.c src/newproject.c
                            src/password.c src/statusbar.c src/connection.c src/format.c src/assets.c src/ui.c src/jobs.c
@@ -255,11 +255,12 @@ foreach(s list keyboard pages several details use delete delete-current members 
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
 endforeach()
-foreach(s tabs table pages select header select-pages open models datasets jobs reader trainer smooth)
+foreach(s tabs table pages select header select-pages open models datasets datasets-delete datasets-blocked jobs reader
+          trainer smooth)
   add_test(NAME items-${s} COMMAND items_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/items-${s})
   list(APPEND LAB_TESTS items-${s})
 endforeach()
-foreach(s list table again actions many busy menu details commands grow download reader trainer no-dialog lost
+foreach(s list table again actions many busy menu details data commands grow download reader trainer no-dialog lost
           local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
@@ -285,7 +286,8 @@ foreach(s write letters several names about chat draw image numbers wide classes
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()
-foreach(s list actions prune running output output-setting plan plan-reads steps states many reader own trainer local)
+foreach(s list notes actions prune running output output-setting plan plan-reads steps states many reader own trainer
+          local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
 endforeach()

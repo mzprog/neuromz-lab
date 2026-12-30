@@ -78,6 +78,18 @@ static void with_music(void) {
     work_in_music("token = " TOKEN);
 }
 
+/* (round 5e) the same, and a plan of 3 stages (a table of more rows than the server's jobs.split_rows, 10000) that
+ * trains a copy of xor@first, which an older version is: with its weights only, then */
+static void with_notes(void) {
+    static const char *const copy[] = {"models", "copy", "xor@first", "fresh", NULL};
+    const char *const before[] = {"-m", "fresh", "train", NULL};
+    const char *const after[] = {"--inputs", "0-1", "--targets", "2", "--epochs", "1", "--device", "cpu", NULL};
+    with_music();
+    write_table("big.csv", 20001, 0);
+    run_in_music(copy);
+    submit(before, "big.csv", after);
+}
+
 /* a job that runs for long, j3, and five that wait for it */
 static void with_queue(void) {
     static const char *const slow[] = {"new", "2", "1600", "1600", "1", "--seed", "1", "--name", "slow", NULL};
@@ -504,6 +516,25 @@ static void at_over(void) {
 }
 /* the list knows it, too */
 static int is_listed_over(void) { return is_list() && state_is("j3", "succeeded"); }
+
+/* ------------------------------------------- steps: its notes, its part (round 5e) */
+
+static void open_plan_job(void) { lab_app_open_job(app, "j3"); }
+static int is_plan_job(void) {
+    return is_job() && !strcmp(one()->id, "j3") && job("j3") && !strcmp(job("j3")->state, "succeeded");
+}
+/* what the server notes of the job, and the part of the data that its stage read, as the program shows them */
+static void at_j3_notes(void) {
+    const char *said = cli_in_music("jobs", "show", "j3", NULL);
+    int is_noted = strstr(said, "note: the model's file holds its weights only") != NULL;
+    const char *part = strstr(said, "part big-csv-");
+    CHECK(is_noted == server_has(&gpu, "weights-only-versions"));
+    CHECK(has(one()->details.body, "|Note|the model's file holds its weights only") == is_noted);
+    CHECK((part != NULL) == server_has(&gpu, "split-on-demand"));
+    CHECK(has(one()->details.body, "|Part|big-csv-") == (part != NULL));
+    CHECK(!part || has(one()->details.body, ", not on disk (deleted when its stage ended)|"));
+    close_window();
+}
 
 /* ------------------------------------------------- steps: what a job wrote */
 
@@ -1045,6 +1076,7 @@ static const scenario scenarios[] = {
      {{connected, go_and_load}, {is_list, at_list}, {are_all_states, at_queue}, {is_and_9, at_and_9},
       {is_by_job, at_by_job}, {is_j5, at_j5}, {is_list, at_same_list}, {is_home, back_to_jobs},
       {is_all, at_all_again}}},
+    {"notes", with_notes, LONG_MS, LONG_MS, {{connected, go_to_page}, {is_list, open_plan_job}, {is_plan_job, at_j3_notes}}},
     {"actions", with_queue, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, pause_two}, {are_selected, press_pause}, {is_asked, agree},
       {is_done, at_paused}, {is_menu, resume_j4}, {is_done, at_resumed}, {is_menu, move_j8}, {is_done, at_moved},

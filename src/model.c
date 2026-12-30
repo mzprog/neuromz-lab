@@ -20,7 +20,6 @@
 #define TITLE_MIN_WIDTH 240
 #define DETAILS_WIDTH 560
 #define OUTCOME_MIN_WIDTH 200
-#define NAMED_VERSIONS 10 /* that the question before a deletion names */
 
 static const nodis_theme *theme_of(const lab_model_view *v) { return nodis_window_theme(v->app->win); }
 
@@ -75,6 +74,7 @@ static int may(const lab_model_view *v, lab_model_action a) {
     if (m && a == LAB_MODEL_TRAIN) return is_file(v) || lab_may_add(s->role); /* (a copy, if it is another user's) */
     if (m && is_file(v)) return a == LAB_MODEL_COPY || a == LAB_MODEL_GROW || a == LAB_MODEL_REINIT;
     if (!m) return 0;
+    if (m->is_partial && a == LAB_MODEL_GROW) return 0; /* (its dialog needs the structure: it comes next) */
     switch (a) {
     case LAB_MODEL_LOAD: return !is_loaded;
     case LAB_MODEL_UNLOAD: return is_loaded;
@@ -84,6 +84,9 @@ static int may(const lab_model_view *v, lab_model_action a) {
     case LAB_MODEL_REINIT: return may_change(v);
     case LAB_MODEL_DELETE_LATEST: return m->version_count && may_change(v);
     case LAB_MODEL_DELETE: return may_change_all(v, m);
+    case LAB_MODEL_DELETE_DATA: /* (the datasets that trained it, and those it was validated on: the server says which,
+                                 * and refuses one that is not the user's to delete) */
+        return !is_version(v) && s->can_delete_data && lab_may_add(s->role);
     default: return 1; /* (who sees a model may download it) */
     }
 }
@@ -104,61 +107,42 @@ static void on_changed(const char *error, void *user) {
     switch (v->doing) {
     case LAB_CHANGE_LOAD: snprintf(text, sizeof text, "%s is the loaded model now", v->name); break;
     case LAB_CHANGE_UNLOAD: snprintf(text, sizeof text, "No model is loaded now"); break;
-    case LAB_CHANGE_DELETE_LATEST:
-        snprintf(text, sizeof text, "The latest state of %s is deleted: it is what its newest version was", v->name);
-        break;
     default: snprintf(text, sizeof text, "%s is deleted", v->name); break;
     }
-    if (lab_changer_end(&v->changer, error, text) && !error && v->doing == LAB_CHANGE_DELETE_MODEL)
-        lab_models_page_close(&v->app->models, text);
+    lab_changer_end(&v->changer, error, text);
 }
 
 static void change(lab_model_view *v, lab_change_kind kind) {
     lab_change c = {LAB_CHANGE_LOAD, NULL, "", "", 0, 0, NULL};
-    const char *what = kind == LAB_CHANGE_LOAD ? "Loading…" : kind == LAB_CHANGE_UNLOAD ? "Unloading…" : "Deleting…";
+    const char *what = kind == LAB_CHANGE_LOAD ? "Loading…" : "Unloading…";
     c.kind = v->doing = kind;
     c.name = v->name;
-    c.flag = kind == LAB_CHANGE_DELETE_LATEST;
     lab_changer_start(&v->changer, what, &c, 1, on_changed, v);
 }
 
-static void delete_model(void *user) { change(user, LAB_CHANGE_DELETE_MODEL); }
-static void delete_latest(void *user) { change(user, LAB_CHANGE_DELETE_LATEST); }
-
-/* "its 12 saved versions are deleted too: @stage101, @stage102, ... and 2 more" */
-static void list_versions(const lab_model *m, char *out, size_t n) {
-    size_t i, used;
-    if (!m->version_count) {
-        snprintf(out, n, "It has no saved versions.");
-        return;
-    }
-    if (m->version_count == 1) used = (size_t)snprintf(out, n, "Its saved version is deleted too: ");
-    else used = (size_t)snprintf(out, n, "Its %zu saved versions are deleted too: ", m->version_count);
-    for (i = 0; i < m->version_count && i < NAMED_VERSIONS; i++)
-        used += (size_t)snprintf(out + used, n - used, "%s%s", i ? ", " : "",
-                                 m->versions[i].name + strcspn(m->versions[i].name, "@"));
-    if (i < m->version_count) snprintf(out + used, n - used, " and %zu more.", m->version_count - i);
-    else snprintf(out + used, n - used, ".");
+/* A delete has ended: the server's list was shown first, with what it really frees (round 5e). */
+static void on_deleted(void *user, const char *error, const lab_deletion *d) {
+    lab_model_view *v = user;
+    char *text = NULL, freed[64]; /* (whole) */
+    lab_deleting_freed(d, freed, sizeof freed);
+    if (v->doing == LAB_CHANGE_DELETE_LATEST)
+        lab_say(&text, "The latest state of %s is deleted: it is what its newest version was%s", v->name, freed);
+    else if (v->doing == LAB_CHANGE_DELETE_DATA)
+        lab_say(&text, "The data of %s is deleted%s", v->name, freed);
+    else lab_say(&text, "%s is deleted%s", v->name, freed);
+    if (lab_changer_end(&v->changer, error, lab_or_none(text)) && !error && v->doing == LAB_CHANGE_DELETE_MODEL)
+        lab_models_page_close(&v->app->models, lab_or_none(text));
+    free(text);
 }
 
 static void ask_to_delete(lab_model_view *v, lab_model_action a) {
-    const lab_model *m = known(v);
-    char title[200 + LAB_NAME_SIZE], text[1400 + 3 * LAB_NAME_SIZE], versions[1000];
-    if (a == LAB_MODEL_DELETE_LATEST) {
-        snprintf(title, sizeof title, "Delete the latest state of %s?", v->name);
-        snprintf(text, sizeof text, "%s as it is now is deleted. It goes on from its newest saved version, which "
-                                    "stays, as all the others. This cannot be undone.", v->name);
-    } else if (is_version(v)) {
-        snprintf(title, sizeof title, "Delete the version %s?", v->name);
-        snprintf(text, sizeof text, "This saved version is deleted. The model and its other versions stay. This cannot "
-                                    "be undone.");
-    } else {
-        list_versions(m, versions, sizeof versions);
-        snprintf(title, sizeof title, "Delete the model %s?", v->name);
-        snprintf(text, sizeof text, "%s This cannot be undone.", versions);
-    }
-    lab_changer_ask(&v->changer, title, text, "Delete", NULL, NODIS_CONFIRM_DANGER,
-                    a == LAB_MODEL_DELETE_LATEST ? delete_latest : delete_model, v);
+    char *what = NULL; /* (whole) */
+    if (a == LAB_MODEL_DELETE_LATEST) v->doing = LAB_CHANGE_DELETE_LATEST, lab_say(&what, "the latest state of %s", v->name);
+    else if (a == LAB_MODEL_DELETE_DATA) v->doing = LAB_CHANGE_DELETE_DATA, lab_say(&what, "the data of %s", v->name);
+    else if (is_version(v)) v->doing = LAB_CHANGE_DELETE_MODEL, lab_say(&what, "the version %s", v->name);
+    else v->doing = LAB_CHANGE_DELETE_MODEL, lab_say(&what, "the model %s", v->name);
+    lab_deleting_start(&v->deleting, &v->changer, v->doing, v->name, "", lab_or_none(what), on_deleted, v);
+    free(what);
 }
 
 /* A dialog has done what it is for. */
@@ -200,7 +184,7 @@ static void on_action(nodis_event *ev, void *user) {
     if (a == LAB_MODEL_LOAD) change(v, LAB_CHANGE_LOAD);
     else if (a == LAB_MODEL_UNLOAD) change(v, LAB_CHANGE_UNLOAD);
     else if (a == LAB_MODEL_RUN || a == LAB_MODEL_TRAIN) use(v, a);
-    else if (a == LAB_MODEL_DELETE || a == LAB_MODEL_DELETE_LATEST) ask_to_delete(v, a);
+    else if (a == LAB_MODEL_DELETE || a == LAB_MODEL_DELETE_LATEST || a == LAB_MODEL_DELETE_DATA) ask_to_delete(v, a);
     else open_form(v, a);
 }
 
@@ -401,6 +385,7 @@ static void show_hero(lab_model_view *v, const lab_model *m) {
     for (i = 0; i < m->version_count; i++) bytes += m->versions[i].size;
     lab_clear(v->hero.marks);
     if (!strcmp(v->app->status->loaded, v->name)) lab_mark(v->hero.marks, "loaded", theme_of(v));
+    if (x->is_weights_only) lab_mark(v->hero.marks, "weights only", theme_of(v)); /* (round 5e) */
     lab_format_count(x->params, params, sizeof params);
     lab_format_bytes(x->size, size, sizeof size);
     lab_format_bytes(bytes, total, sizeof total);
@@ -426,6 +411,9 @@ static void show_details(lab_model_view *v, const lab_model *m) {
     for (i = 0; i < m->fact_count; i++) lab_line(v->lines, m->facts[i].name, m->facts[i].value, t);
     if (!is_file(v)) {
         lab_line(v->lines, "Kept", !strcmp(x->kind, "client") ? "until it is downloaded" : "on the server", t);
+        if (x->is_weights_only) /* (an older version: the server keeps its weights only, weights-only-versions) */
+            lab_line(v->lines, "Optimizer's state", "not kept: it runs, is tested and copied as before; a training from "
+                                                    "it starts the optimizer's state from zero", t);
         snprintf(text, sizeof text, "%lld", x->version);
         lab_line(v->lines, "Changes", text, t);
     }
@@ -449,14 +437,21 @@ static void show_tabs(lab_model_view *v) {
     int64_t selected = 0;
     hold_tables(v);
     if (!m) return;
-    lab_table_title(v->tab[LAB_MODEL_LAYERS], "Layers", m->layer_count);
     lab_table_title(v->tab[LAB_MODEL_VERSIONS], "Versions", m->version_count);
-    lab_table_title(v->tab[LAB_MODEL_JOBS], "Jobs", m->job_count);
-    lab_table_title(v->tab[LAB_MODEL_SETTINGS], "Settings", m->setting_count);
+    if (m->is_partial) { /* (what the list of models tells: the rest comes with the next status) */
+        lab_str(v->tab[LAB_MODEL_LAYERS], "title", "Layers");
+        lab_str(v->tab[LAB_MODEL_JOBS], "title", "Jobs");
+        lab_str(v->tab[LAB_MODEL_SETTINGS], "title", "Settings");
+    } else {
+        lab_table_title(v->tab[LAB_MODEL_LAYERS], "Layers", m->layer_count);
+        lab_table_title(v->tab[LAB_MODEL_JOBS], "Jobs", m->job_count);
+        lab_table_title(v->tab[LAB_MODEL_SETTINGS], "Settings", m->setting_count);
+    }
     nodis_node_get_int(v->tabs, "selected", &selected);
     while (selected-- > 0) n = nodis_node_next_sibling(n);
-    if (n == v->tab[LAB_MODEL_LAYERS]) lab_table_show(&v->layers, m->layer_count);
-    else if (n == v->tab[LAB_MODEL_VERSIONS]) lab_items_show(&v->versions);
+    if (n == v->tab[LAB_MODEL_VERSIONS]) lab_items_show(&v->versions);
+    else if (m->is_partial) return;
+    else if (n == v->tab[LAB_MODEL_LAYERS]) lab_table_show(&v->layers, m->layer_count);
     else if (n == v->tab[LAB_MODEL_JOBS]) lab_table_show(&v->jobs, m->job_count);
     else lab_table_show(&v->settings, m->setting_count);
 }
@@ -482,15 +477,15 @@ static void build_actions(lab_model_view *v, const nodis_theme *t) {
         [LAB_MODEL_RUN] = "Run",             [LAB_MODEL_TRAIN] = "Train",
         [LAB_MODEL_COPY] = "Copy…",          [LAB_MODEL_GROW] = "Grow…",
         [LAB_MODEL_RENAME] = "Rename…",      [LAB_MODEL_REINIT] = "Reinitialize…",
-        [LAB_MODEL_DOWNLOAD] = "Download…",  [LAB_MODEL_DELETE_LATEST] = "Delete latest…",
-        [LAB_MODEL_DELETE] = "Delete…",
+        [LAB_MODEL_DOWNLOAD] = "Download…",  [LAB_MODEL_DELETE_DATA] = "Delete its data…",
+        [LAB_MODEL_DELETE_LATEST] = "Delete latest…", [LAB_MODEL_DELETE] = "Delete…",
     };
     int i;
     v->monitor = lab_quiet_button(v->hero.buttons, "Open monitor");
     lab_on_click(v->monitor, on_monitor, v);
     lab_detach(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) {
-        int deletes = i == LAB_MODEL_DELETE || i == LAB_MODEL_DELETE_LATEST;
+        int deletes = i == LAB_MODEL_DELETE || i == LAB_MODEL_DELETE_LATEST || i == LAB_MODEL_DELETE_DATA;
         nodis_node *n = v->actions[i] = lab_node(v->hero.buttons, "button");
         lab_str(n, "text", names[i]);
         lab_str(n, "variant", i == LAB_MODEL_LOAD ? "primary" : deletes ? "danger" : "secondary");
@@ -500,6 +495,8 @@ static void build_actions(lab_model_view *v, const nodis_theme *t) {
         lab_detach(n);
     }
     lab_str(v->actions[LAB_MODEL_DOWNLOAD], "tooltip", "To send the model elsewhere");
+    lab_str(v->actions[LAB_MODEL_DELETE_DATA], "tooltip", "The datasets that trained it, and those it was validated on: "
+                                                         "one that another model used too stays for that one");
 }
 
 static void build_tabs(lab_model_view *v) {
@@ -531,6 +528,7 @@ void lab_model_view_build(lab_model_view *v, struct lab_app *app, const nodis_th
     build_actions(v, t);
     v->known = lab_node(v->content, "known");
     lab_num(v->known, "gap", t->spacing[4]);
+    v->filling = lab_loading("Loading its layers, settings and jobs", t);
     build_tabs(v);
     v->choices = lab_node(v->known, "collapsible");
     lab_str(v->choices, "title", "Why it is made so: each choice");
@@ -551,6 +549,7 @@ void lab_model_view_free(lab_model_view *v) {
     int i;
     lab_model_target_free(&v->target);
     lab_model_target_free(&v->target); /* (its texts too, and the last download's path) */
+    lab_deleting_free(&v->deleting);
     nodis_node_free(v->monitor);
     for (i = 0; i < LAB_MODEL_ACTION_COUNT; i++) nodis_node_free(v->actions[i]);
     lab_table_free(&v->layers);
@@ -562,6 +561,7 @@ void lab_model_view_free(lab_model_view *v) {
     if (!nodis_node_parent(v->choices)) nodis_node_free(v->choices);
     nodis_node_free(v->known);
     nodis_node_free(v->loading);
+    if (!nodis_node_parent(v->filling)) nodis_node_free(v->filling);
     lab_changer_free(&v->changer);
     nodis_node_free(v->view);
 }
@@ -595,6 +595,7 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
     lab_detach(v->loading);
     lab_place(v->content, v->known, NULL, m != NULL);
+    lab_place(v->known, v->filling, v->tabs, m && m->is_partial);
     place_actions(v);
     if (m) {
         show_hero(v, m);

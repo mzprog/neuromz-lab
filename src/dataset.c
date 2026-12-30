@@ -33,6 +33,12 @@ void lab_dataset_open(lab_app *app, const lab_stored *x) {
     lab_line(lines, "Type", x->kind, t);
     lab_format_bytes(x->size, text, sizeof text);
     lab_line(lines, "Size", text, t);
+    if (x->parts) { /* (round 5e: split the old way, its parts are on the server's disk beside it) */
+        char size[32], parts[128];
+        lab_format_bytes(x->parts_size, size, sizeof size);
+        snprintf(parts, sizeof parts, "%lld on the server's disk, %s: deleted with it", x->parts, size);
+        lab_line(lines, "Parts", parts, t);
+    }
     lab_line(lines, "Uploaded by", x->owner, t);
     lab_format_time(x->created, text, sizeof text);
     lab_line(lines, "Created", text, t);

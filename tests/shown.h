@@ -42,6 +42,12 @@ const char *question(void);
 /* The button that says yes is red when it says "Delete", and only then. (`answer` checks it, too.) */
 void check_yes(void);
 int question_has(const char *want);
+/* (round 5e) A delete's question, from what the program's --dry-run listed: its title, and after it the space that it
+ * frees as the server tells it ("Frees …"), or, from a server before 2.3 (no delete-preview), the size it lists and that
+ * the server cannot tell what it frees. */
+int delete_asked(const char *title);
+/* the server lists what a delete takes along and frees (delete-preview): then the question says it, too */
+int has_preview(void);
 
 /* ------------------------------------------------------ what a job is doing */
 

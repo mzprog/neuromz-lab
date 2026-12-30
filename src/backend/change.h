@@ -18,11 +18,16 @@ typedef enum lab_change_kind {
     LAB_CHANGE_GROW,        /* models grow NAME (or, with OTHER, a version) --add NUMBER [--as OTHER] */
     LAB_CHANGE_REINIT,      /* -m NAME reinit [NUMBER]: the seed; -1: a random one */
     LAB_CHANGE_SET,         /* -m NAME set OTHER VALUE */
-    LAB_CHANGE_DELETE_MODEL, /* models delete NAME (with its versions; or a version alone) */
-    LAB_CHANGE_DELETE_LATEST, /* models delete --latest NAME */
+    /* The deletes (round 5e): NAME is one or more names, one in each line; flag: --dry-run, a preview that deletes
+     * nothing; else --yes (Lab has asked in its own dialog). What they list or delete comes in the status:
+     * lab_deletion. */
+    LAB_CHANGE_DELETE_MODEL, /* models delete NAME... (with its versions; or a version alone) */
+    LAB_CHANGE_DELETE_LATEST, /* models delete --latest NAME... */
 
     /* its datasets */
-    LAB_CHANGE_DELETE_DATASET, /* datasets delete NAME */
+    LAB_CHANGE_DELETE_DATASET, /* datasets delete NAME... (a name may be the start of names, with * after it) */
+    LAB_CHANGE_DELETE_DATA,    /* datasets delete -m NAME...: the datasets that trained the models of these names */
+    LAB_CHANGE_TRUNCATE,       /* datasets truncate: all of them (no NAME) */
     LAB_CHANGE_DERIVE,         /* datasets derive OTHER --from NAME --columns-file VALUE */
 
     /* its jobs: NAME is the id of one */
@@ -54,6 +59,9 @@ typedef enum lab_change_kind {
 } lab_change_kind;
 
 #define LAB_ALL_PROJECTS "*" /* (no name) */
+
+/* one of the deletes that come with a lab_deletion: of models, versions and datasets (changes.c) */
+int lab_change_deletes(lab_change_kind kind);
 
 typedef struct lab_change {
     lab_change_kind kind;

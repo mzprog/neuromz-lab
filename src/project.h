@@ -5,6 +5,7 @@
 #include "backend/status.h"
 #include "card.h"
 #include "changer.h"
+#include "deleting.h"
 #include "fileforms.h"
 #include "form.h"
 #include "items.h"
@@ -30,7 +31,9 @@ typedef struct lab_project_view {
     lab_form_kind give_kind; /* of that dialog, */
     char give_title[120 + LAB_NAME_SIZE];    /* with this title */
     nodis_node *tabs, *tab[LAB_PROJECT_TABS];
-    nodis_node *uploads, *upload; /* over the datasets, while the user may add one */
+    nodis_node *uploads, *upload; /* over the datasets, while the user may add one; */
+    nodis_node *delete_some, *delete_all; /* and while they may delete (round 5e: datasets-delete-many) */
+    lab_deleting deleting;        /* what the last of those is about */
     lab_fileform files;    /* what its dialog is about */
     lab_items items[LAB_PROJECT_TABS]; /* the models, the datasets and the jobs, by their kind */
     nodis_node *limits_section, *limits_lines;

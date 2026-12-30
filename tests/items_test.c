@@ -84,6 +84,16 @@ static void with_twins(void) {
     write_profile(gpu.port, "token = " TOKEN);
 }
 
+/* the same, and lab-kept was split into two parts before round 5e (NAME.p001, as the server cut them then) */
+static void with_parts(void) {
+    with_twins();
+    stop_server(&gpu);
+    copy_dataset(SONGS, "lab-kept.p001");
+    copy_dataset(SONGS, "lab-kept.p002");
+    start_server(&gpu);
+    write_profile(gpu.port, "token = " TOKEN);
+}
+
 /* thousands in one project */
 static void with_thousands(void) {
     char name[64];
@@ -391,9 +401,10 @@ static void ask_for_all(void) {
     activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
 static void at_all_asked(void) {
-    CHECK(question_has("|Delete 1,000 models?|The saved versions of a model are deleted with it. This cannot be"));
-    CHECK(question_has("\nand-9\n") && question_has("\nmodel-1000\n"));
-    CHECK(question_has("xor  (with 117 saved versions)"));
+    /* (round 5e) the server's list, its first lines, and how many more: the versions go with their models (a server
+     * before 2.3 cannot list them so: the program lists each version, too) */
+    CHECK(delete_asked("Delete 1,000 models?") && question_has("This cannot be undone."));
+    CHECK(question_has("\nand-9 · ") && question_has("\nmodel-1000 · ") && question_has(has_preview() ? "\n… and 988 more" : "\n… and 1105 more"));
     answer(0);
 }
 static int is_kept(void) { return !one()->changer.agreed; }
@@ -553,13 +564,16 @@ static void whole_range(void) {
 static void delete_range(void) {
     activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
+/* (round 5e) Lab's own dialog, from what the program's --dry-run lists: each with its size and the space it frees */
 static void agree_range(void) {
-    CHECK(question_has("|Delete 3 models?|") && question_has("\nlab-a\nlab-b\nlab-c  (with 1 saved version)|"));
+    CHECK(delete_asked("Delete 3 models?") && question_has("This cannot be undone."));
+    CHECK(question_has("\nlab-a · ") && question_has("\nlab-b · ") && question_has("\nlab-c · "));
+    CHECK(!has_preview() || question_has(" · with its 1 saved version"));
     answer(1);
 }
 static void check_twins(const char *kind);
 static void at_range_deleted(void) {
-    static const char *const args[] = {"models", "delete", "cli-a", "cli-b", "cli-c", NULL};
+    static const char *const args[] = {"models", "delete", "cli-a", "cli-b", "cli-c", "--yes", NULL};
     CHECK(has(one()->changer.outcome, "|3 models are deleted") && !models_table()->selected.count);
     run_in_music(args);
     check_twins("models");
@@ -779,7 +793,7 @@ static void check_twins(const char *kind) {
 }
 
 /* It is gone, and the page does not know it yet. */
-static void delete_behind(const char *kind, const char *name) { cli_in_music(kind, "delete", name, NULL); }
+static void delete_behind(const char *kind, const char *name) { cli_in_music(kind, "delete", name, "--yes"); }
 
 static void select_models(void) {
     CHECK(!in_window(table(LAB_ITEMS_MODELS)->tools));
@@ -791,25 +805,22 @@ static void delete_models(void) {
     CHECK(same_text(bulk_texts(items(LAB_ITEMS_MODELS)), "|Delete latest…|Delete…"));
     activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
 }
-static void agree_models(void) {
-    CHECK(question_has("|Delete 3 models?|") && question_has("\nlab-a\nlab-b\nlab-c  (with 1 saved version)|"));
-    answer(1);
-}
+/* (round 5e) One that is not there: the program deletes none of them, and says why; Lab does the same, before it
+ * asks. */
 static void at_failed(const char *kind, const char *one_name) {
     static const char *const names[] = {"cli-a", "cli-b", "cli-c"};
-    const char *const args[] = {kind, "delete", names[0], names[1], names[2], NULL};
+    const char *const args[] = {kind, "delete", names[0], names[1], names[2], "--yes", NULL};
     char *said = cli_fails(args), want[200];
-    snprintf(want, sizeof want, "|2 of 3 %s are deleted", kind);
-    CHECK(has(one()->changer.outcome, want));
-    CHECK(question_has("|Not deleted:\nlab-b: no ") && said && strstr(said, one_name));
+    snprintf(want, sizeof want, "no %.*s named 'lab-b'", (int)strlen(kind) - 1, kind);
+    CHECK(has(one()->changer.outcome, want) && !is_asked());
+    CHECK(said && strstr(said, one_name));
     SDL_free(said);
     check_twins(kind);
-    answer(0);
 }
 static void at_models_failed(void) {
-    CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 cli-a cli-c cli-kept cli-old lab-kept lab-old xor"));
+    CHECK(same_text(rows_of(LAB_ITEMS_MODELS), " and-9 and-10 cli-a cli-c cli-kept cli-old lab-a lab-c lab-kept lab-old xor"));
     at_failed("models", "cli-b");
-    CHECK(!table(LAB_ITEMS_MODELS)->selected.count); /* (it is not there) */
+    CHECK(table(LAB_ITEMS_MODELS)->selected.count == 2); /* (lab-b is not there; the others stay selected) */
 }
 static int is_told(void) { return !is_asked(); }
 static void menu_old(void) { open_menu(items(LAB_ITEMS_MODELS), "lab-old"); }
@@ -819,12 +830,15 @@ static void delete_latest(void) {
     pick("Delete latest…");
 }
 static void agree_latest(void) {
-    CHECK(question_has("|Delete the latest state of the model lab-old?|A model goes on from its newest saved version"));
+    CHECK(delete_asked("Delete the latest state of the model lab-old?") && question_has("\n\nlab-old · "));
     answer(1);
 }
 static void at_latest(void) {
     CHECK(has(one()->changer.outcome, "|lab-old is back at the newest saved version"));
-    cli_in_music("models", "delete", "--latest", "cli-old");
+    {
+        static const char *const latest[] = {"models", "delete", "--latest", "cli-old", "--yes", NULL};
+        run_in_music(latest);
+    }
     check_twins("models");
     forget_outcome();
     open_menu(items(LAB_ITEMS_MODELS), "lab-kept");
@@ -866,10 +880,6 @@ static void delete_datasets(void) {
     CHECK(same_text(bulk_texts(items(LAB_ITEMS_DATASETS)), "|Delete…"));
     activate(bulk_button(items(LAB_ITEMS_DATASETS), LAB_CHANGE_DELETE_DATASET), SDLK_RETURN);
 }
-static void agree_datasets(void) {
-    CHECK(question_has("|Delete 3 datasets?|") && question_has("\nlab-a\nlab-b\nlab-c|"));
-    answer(1);
-}
 static void at_datasets_failed(void) { at_failed("datasets", "cli-b"); }
 static void menu_kept(void) { open_menu(items(LAB_ITEMS_DATASETS), "lab-kept"); }
 static void derive(void) {
@@ -908,6 +918,122 @@ static int are_both(void) { return dataset("cli-new") && dataset("lab-new"); }
 static void at_both(void) {
     CHECK(same_text(dataset("lab-new")->sha256, dataset("cli-new")->sha256));
     CHECK(strcmp(dataset("lab-new")->sha256, dataset("lab-kept")->sha256));
+    close_window();
+}
+
+/* ---------------------------------- steps: the datasets' deletes (round 5e) */
+
+/* the server's own deletes of datasets: by the start of their names, and all */
+static int has_many(void) { return server_has(&gpu, "datasets-delete-many"); }
+static void at_delete_actions(void) {
+    CHECK(in_window(one()->upload));
+    CHECK(in_window(one()->delete_some) == has_many() && in_window(one()->delete_all) == has_many());
+    /* one that was split into parts before round 5e: its size, and theirs */
+    {
+        const nodis_node *kept = part(LAB_ITEMS_DATASETS, "lab-kept", 3), *old = part(LAB_ITEMS_DATASETS, "lab-old", 3);
+        CHECK(has_many() == (kept && strstr(texts(kept), "|2, ") != NULL));
+        CHECK(!old || !texts(old)[0]);
+    }
+    open_menu(items(LAB_ITEMS_DATASETS), "lab-kept");
+}
+static void delete_kept(void) {
+    CHECK(same_text(menu_texts(), "|Derive…|Delete…"));
+    forget_outcome();
+    pick("Delete…");
+}
+static void agree_kept(void) {
+    CHECK(delete_asked("Delete the dataset lab-kept?") && question_has("\n\nlab-kept · "));
+    CHECK(question_has("This cannot be undone.") && !strstr(question(), "cannot be deleted now"));
+    CHECK(!has_many() || question_has(" · with its parts lab-kept.p001, lab-kept.p002"));
+    answer(1);
+}
+static void at_kept_deleted(void) {
+    static const char *const same[] = {"datasets", "delete", "cli-kept", "--yes", NULL};
+    CHECK(has(one()->changer.outcome, "|lab-kept is deleted"));
+    CHECK(!has_preview() || has(one()->changer.outcome, " freed"));
+    run_in_music(same);
+    check_twins("datasets");
+    CHECK(!has_many() || (!dataset("lab-kept.p001") && !dataset("lab-kept.p002"))); /* (they go with it) */
+    if (!has_many()) return; /* (a server before 2.3: the rest is not offered, and its steps pass by) */
+    forget_outcome();
+    activate(one()->delete_some, SDLK_RETURN);
+}
+/* the steps of what a server before 2.3 does not offer: they pass by */
+static int is_form_or_old(void) { return !has_many() || is_form(); }
+static int is_asked_or_old(void) { return !has_many() || is_asked(); }
+static int is_done_or_old(void) { return !has_many() || is_done(); }
+static void type_star(void) {
+    if (!has_many()) return;
+    CHECK(has(app->form.dialog, "|Delete datasets by the start of their names|"));
+    type_text("lab-*");
+}
+static int is_star_refused(void) {
+    return !has_many() || (is_form() && has(app->form.note, "|Only the start of the names"));
+}
+static void type_start(void) {
+    if (!has_many()) return;
+    lab_str(app->form.fields[0], "value", "");
+    type_text("lab-");
+    press(SDLK_RETURN);
+}
+static void agree_start(void) {
+    if (!has_many()) return;
+    CHECK(delete_asked("Delete the datasets whose names start with lab-?"));
+    CHECK(question_has("\nlab-a · ") && question_has("\nlab-c · ") && question_has("\nlab-old · "));
+    CHECK(!strstr(question(), "\ncli-a · ")); /* (it may be named where a file stays for it) */
+    answer(1);
+}
+static void at_start_deleted(void) {
+    static const char *const same[] = {"datasets", "delete", "cli-*", "--yes", NULL};
+    if (!has_many()) return;
+    CHECK(has(one()->changer.outcome, "|4 datasets are deleted, ") && has(one()->changer.outcome, " freed"));
+    run_in_music(same);
+    check_twins("datasets");
+    CHECK(!dataset("lab-a") && dataset(SONGS));
+    forget_outcome();
+    activate(one()->delete_all, SDLK_RETURN);
+}
+static void at_truncate_asked(void) {
+    if (!has_many()) return;
+    CHECK(delete_asked("Delete all datasets of music?") && question_has("\n" SONGS " · "));
+    answer(0); /* (they stay) */
+}
+static void at_all_kept(void) {
+    CHECK(dataset(SONGS) && !one()->changer.waiting && dataset("lab-kept") == NULL);
+    close_window();
+}
+
+/* While a job waits for one, the server refuses to delete it; the dialog says so and only closes. */
+static void at_queue_datasets(void) {
+    CHECK(in_window(one()->delete_all) == has_many());
+    open_menu(items(LAB_ITEMS_DATASETS), SONGS);
+}
+static void delete_songs(void) { pick("Delete…"); }
+static void at_songs_blocked(void) {
+    if (!has_preview()) { /* (a server before 2.3 lists it, and refuses when it is asked to delete it) */
+        CHECK(delete_asked("Delete the dataset " SONGS "?"));
+        answer(0);
+        return;
+    }
+    CHECK(question_has("|The dataset " SONGS " cannot be deleted now|"));
+    CHECK(question_has(SONGS " is used by ") && question_has("jobs (j") && question_has(": the server refuses to delete it"));
+    CHECK(!strstr(question(), "|Delete|") && !strstr(question(), "This cannot be undone"));
+    answer(0);
+}
+static int is_closed(void) { return !is_asked() && !one()->changer.waiting; }
+static void at_closed(void) {
+    CHECK(dataset(SONGS));
+    CHECK(!has_preview() || has(one()->changer.outcome, "|The dataset " SONGS " cannot be deleted now"));
+    if (has_many()) activate(one()->delete_all, SDLK_RETURN);
+}
+static void at_all_blocked(void) {
+    if (!has_many()) {
+        close_window();
+        return;
+    }
+    CHECK(question_has("|All datasets of music cannot be deleted now|"));
+    CHECK(question_has("The project has jobs that wait, run or are paused: "));
+    answer(0);
     close_window();
 }
 
@@ -1082,12 +1208,19 @@ static void go_to_tab(int i) {
 static void scroll(int i) { lab_num(one()->scroll, "offset_y", i % 2 ? 0 : 600); }
 static void go_to_page(int i) { lab_app_show(app, i % 2 ? LAB_PAGE_PROJECTS : LAB_PAGE_HOME); }
 static void refresh(int i) { (void)i, lab_backend_refresh(app->backend); }
+/* (round 5e: the server lists what a delete frees first, and the question comes when it has: what is measured is the
+ * click, and the pass that shows the question, which is closed) */
 static void ask_all(int i) {
     lab_table *t = table(LAB_ITEMS_MODELS);
     if (!i) activate(t->all, SDLK_SPACE);
     else if (i == 1) activate(t->select_all, SDLK_RETURN);
-    else if (i % 2) press(SDLK_ESCAPE);
-    else activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+    else if (one()->changer.agreed) press(SDLK_ESCAPE); /* (the question is open) */
+    else if (!one()->changer.waiting) activate(bulk_button(items(LAB_ITEMS_MODELS), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN);
+}
+/* no question comes any more */
+static int is_quiet(void) {
+    if (one()->changer.agreed) press(SDLK_ESCAPE);
+    return !one()->changer.waiting && !one()->changer.agreed;
 }
 
 static const act acts[] = {{"sorting", sort_models},     {"another page", turn_models},
@@ -1140,14 +1273,22 @@ static const scenario scenarios[] = {
       {is_asked, agree}, {is_model, at_model}, {is_first_view, open_again}, {are_models, open_other},
       {is_model, at_model_again}}},
     {"models", with_twins, LONG_MS, LONG_MS,
-     {{connected, open_music}, {are_models, select_models}, {are_selected, delete_models}, {is_asked, agree_models},
-      {is_done, look}, {is_asked, at_models_failed}, {is_told, menu_old}, {is_menu, delete_latest},
+     {{connected, open_music}, {are_models, select_models}, {are_selected, delete_models},
+      {is_done, at_models_failed}, {is_told, menu_old}, {is_menu, delete_latest},
       {is_asked, agree_latest}, {is_done, at_latest}, {is_menu, copy_kept}, {is_form, type_copy},
       {is_done, at_copied}, {is_menu, rename_new}, {is_form, type_name}, {is_done, at_renamed}}},
     {"datasets", with_twins, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, next_tab}, {are_datasets, select_datasets},
-      {are_selected, delete_datasets}, {is_asked, agree_datasets}, {is_done, look}, {is_asked, at_datasets_failed},
+      {are_selected, delete_datasets}, {is_done, at_datasets_failed},
       {is_told, menu_kept}, {is_menu, derive}, {is_form, type_derived}, {is_done, at_derived}, {are_both, at_both}}},
+    {"datasets-delete", with_parts, LONG_MS, LONG_MS,
+     {{connected, open_music}, {are_models, next_tab}, {are_datasets, at_delete_actions}, {is_menu, delete_kept},
+      {is_asked, agree_kept}, {is_done, at_kept_deleted}, {is_form_or_old, type_star},
+      {is_star_refused, type_start}, {is_asked_or_old, agree_start}, {is_done_or_old, at_start_deleted},
+      {is_asked_or_old, at_truncate_asked}, {is_closed, at_all_kept}}},
+    {"datasets-blocked", with_queue, LONG_MS, LONG_MS,
+     {{connected, open_music}, {are_models, next_tab}, {are_datasets, at_queue_datasets}, {is_menu, delete_songs},
+      {is_asked, at_songs_blocked}, {is_closed, at_closed}, {is_asked_or_old, at_all_blocked}}},
     {"jobs", with_queue, LONG_MS, LONG_MS,
      {{connected, open_music}, {are_models, to_jobs}, {are_jobs, select_jobs}, {are_selected, pause_jobs},
       {is_asked, agree_pause}, {is_done, look}, {is_asked, at_paused}, {is_told, menu_j4}, {is_menu, resume_j4},
@@ -1162,7 +1303,7 @@ static const scenario scenarios[] = {
      {{connected, open_music}, {are_models, at_trainer}, {is_menu, at_trainer_menu},
       {is_own_selected, at_own_selected}, {are_jobs, at_reader_jobs}}},
     {"smooth", with_thousands, LONG_MS, LONG_MS,
-     {{connected, open_music}, {are_models, look}, {all_acted, close_window}}},
+     {{connected, open_music}, {are_models, look}, {all_acted, look}, {is_quiet, close_window}}},
 };
 
 int main(int argc, char **argv) {

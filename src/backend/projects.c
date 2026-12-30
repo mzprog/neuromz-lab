@@ -147,6 +147,9 @@ static int read_stored(const nmzp_val *item, int is_model, lab_stored *x) {
     nmzp_get_bool(item, "deleted_after_training", &x->goes_when_used);
     lab_get_text(item, "sha256", x->sha256, sizeof x->sha256);
     lab_get_text(item, "labels", x->labels, sizeof x->labels);
+    nmzp_get_bool(item, "weights_only", &x->is_weights_only); /* (round 5e: weights-only-versions) */
+    x->parts = lab_get_int(nmzp_get(item, "parts"), "count", 0); /* (a dataset split the old way: its parts on disk) */
+    x->parts_size = lab_get_int(nmzp_get(item, "parts"), "size", 0);
     x->loss = x->val = NAN;
     return is_model ? 0 : lab_take_text(item, "path", &x->path); /* (a dataset's alone: it is whole) */
 }

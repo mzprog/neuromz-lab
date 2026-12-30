@@ -210,6 +210,25 @@ static int find_in_list(const lab_models *all, lab_model *m) {
     return 1;
 }
 
+lab_model *lab_server_model_quick(const lab_models *all, const char *name) {
+    lab_model *m = calloc(1, sizeof *m);
+    size_t k;
+    if (!m) return NULL;
+    m->is_partial = 1;
+    if (lab_say(&m->name, "%s", name) || !find_in_list(all, m) || !m->versions) {
+        lab_model_free(m);
+        return NULL;
+    }
+    m->facts = calloc(1, sizeof *m->facts); /* (none yet: as lab_model_copy copies them) */
+    m->layers = calloc(1, sizeof *m->layers);
+    m->settings = calloc(1, sizeof *m->settings);
+    m->jobs = calloc(1, sizeof *m->jobs);
+    for (k = 0; k < m->version_count; k++) m->versions[k].loss = m->versions[k].val = NAN;
+    if (m->facts && m->layers && m->settings && m->jobs) return m;
+    lab_model_free(m);
+    return NULL;
+}
+
 /* what the job j ended with, if it made x */
 static void take_loss(lab_stored *x, const lab_job *j) {
     if (strcmp(j->id, x->made_by)) return;

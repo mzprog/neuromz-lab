@@ -13,7 +13,8 @@ typedef struct lab_changed {
     char made[32];         /* the batch of LAB_CHANGE_CREATE_BATCH, */
     char secret[512];      /* the token of LAB_CHANGE_CREATE_TOKEN (the command layer's room for one:
                               nmzc_profile's token[512]), */
-    lab_released released; /* and what LAB_CHANGE_RELEASE did */
+    lab_released released; /* and what LAB_CHANGE_RELEASE did; */
+    lab_deletion deletion; /* what a delete listed or deleted (lab_change_deletes): held, to let go */
     char *error;           /* why it failed, whole, to free; NULL: it did not, or no memory to say it */
     int reached;           /* a server refused it (else none was reached, or it was not asked) */
 } lab_changed;

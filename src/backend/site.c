@@ -157,6 +157,22 @@ lab_site *lab_site_here(const lab_config *c, const lab_status *s) {
     return x;
 }
 
+/* (round 5e: weights-only-versions) which saved versions keep the optimizer's state, and what the server deleted but
+ * could not remove yet (another program holds those files open: it tries again at every sweep) */
+static void read_kept(lab_site *x, const nmzp_val *storage) {
+    const char *state = nmzp_get_str(storage, "version_optimizer_state");
+    long long left = lab_get_int(storage, "left_bytes", 0);
+    char bytes[32];
+    if (state && !strcmp(state, "newest"))
+        add_fact(x, SERVER, "Saved versions", "the newest keeps the optimizer's state, the older ones their weights only");
+    else if (state && !strcmp(state, "every")) add_fact(x, SERVER, "Saved versions", "each keeps the optimizer's state");
+    else if (state) add_fact(x, SERVER, "Saved versions", state);
+    if (left <= 0) return;
+    lab_format_bytes(left, bytes, sizeof bytes);
+    say_fact(x, SERVER, "Not removed yet", "%s that the server deleted: another program holds the files open, and it tries "
+                                           "again at every sweep", bytes);
+}
+
 static void read_info(lab_site *x, const nmzp_val *a) {
     const nmzp_val *user = nmzp_get(a, "user");
     const char *name = nmzp_get_str(a, "name"), *role = nmzp_get_str(user, "role"), *token, *auth;
@@ -172,6 +188,7 @@ static void read_info(lab_site *x, const nmzp_val *a) {
     if (role && *role)
         say_fact(x, ACCOUNT, "Role", "%s in %s", role,
                  nmzp_get_str(user, "role_project") ? nmzp_get_str(user, "role_project") : "?");
+    read_kept(x, nmzp_get(a, "storage"));
 }
 
 /* what the server holds on the GPU, as `show device --full` says it */

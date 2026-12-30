@@ -17,6 +17,7 @@ typedef enum lab_model_action {
     LAB_MODEL_RENAME,
     LAB_MODEL_REINIT,
     LAB_MODEL_DOWNLOAD,
+    LAB_MODEL_DELETE_DATA, /* (round 5e) the datasets that trained it: `datasets delete -m MODEL` */
     LAB_MODEL_DELETE_LATEST,
     LAB_MODEL_DELETE,
     LAB_MODEL_ACTION_COUNT

@@ -5,6 +5,7 @@
 #include "backend/status.h"
 #include "card.h"
 #include "changer.h"
+#include "deleting.h"
 #include "form.h"
 #include "items.h"
 #include "modelforms.h"
@@ -30,7 +31,8 @@ typedef struct lab_model_view {
     nodis_node *actions[LAB_MODEL_ACTION_COUNT]; /* its buttons */
     nodis_node *monitor; /* before them, while there is a plan, or a job that has not ended */
     nodis_node *loading; /* until the server told, in place of this: */
-    nodis_node *known;  /* all below the hero */
+    nodis_node *known;  /* all below the hero; at its top, while only the list of models has told of the model: */
+    nodis_node *filling;
     nodis_node *tabs, *tab[LAB_MODEL_TAB_COUNT];
     lab_table layers, jobs, settings; /* in their tabs, */
     lab_items versions;               /* as these */
@@ -43,6 +45,7 @@ typedef struct lab_model_view {
     lab_details list;   /* what that knows: the versions */
     lab_change_kind doing;   /* the last change */
     lab_model_target target; /* what an open dialog is about */
+    lab_deleting deleting;   /* a delete: what the server listed first */
     lab_form_kind edit;      /* the dialog that changes a setting, */
     char edit_title[48], edited[LAB_NAME_SIZE], setting[24]; /* its title, and of which model it changes which */
     char number[24];    /* a layer's: its name in the table */

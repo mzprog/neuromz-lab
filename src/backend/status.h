@@ -87,6 +87,8 @@ typedef struct lab_stored {
     long long total;      /* its size with all of these */
     int is_version;       /* it is one of those (one whose model is not in the list is there as a model) */
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
+    int is_weights_only;  /* (round 5e) an older version that the server keeps without its optimizer's state */
+    long long parts, parts_size; /* (round 5e) a dataset's parts on the server's disk (NAME.p01 ...), and their bytes */
 } lab_stored;
 
 
@@ -215,6 +217,8 @@ typedef struct lab_model {
     void *structure;
     size_t structure_size;
     char *structure_path; /* NULL: none */
+    int is_partial;       /* (round 5e) only what the list of models tells: the page shows it at once, and its facts,
+                           * layers, settings and jobs come with the next status */
 } lab_model;
 
 void lab_model_free(lab_model *m);
@@ -427,6 +431,24 @@ typedef struct lab_pruned {
     long long followed; /* those that stay because somebody follows them */
 } lab_pruned;
 
+/* What a delete of models, saved versions or datasets lists (a preview: `--dry-run`), or what it deleted, as the neuromz
+ * program's `models delete`, `datasets delete` and `datasets truncate` say it (round 5e): the texts are held
+ * (lab_hold), each "" when there is nothing. */
+typedef struct lab_deletion {
+    int is_known;          /* the last delete told this (not a failure before its list) */
+    int is_dry;            /* it was a preview: nothing is deleted */
+    size_t count;          /* what it deletes, or only unlinks from the models named */
+    size_t blocked;        /* those that a job which waits, runs or is paused uses: the server refuses the delete then */
+    long long listed;      /* the bytes listed, */
+    long long freed;       /* and those that the delete really frees (it may be less, or more, or below 0) */
+    int freed_known;       /* 0: an older server cannot tell; then `note` says so, and freed is not known */
+    const char *lines;     /* each one, with its size, what it frees and takes along, and what stays and why (the
+                            * server's words, as written), line by line */
+    const char *warnings;  /* the jobs that block it, line by line */
+    const char *note;      /* the command's note (an older server), and the server's about the models named */
+    const char *deleted;   /* after the delete itself: the names deleted, one in each line */
+} lab_deletion;
+
 /* the settings that bound what the user does, as the Home page shows them: quota_mb, max_concurrent_jobs, ... */
 #define LAB_LIMIT_COUNT 6
 extern const char *const lab_limit_names[LAB_LIMIT_COUNT];
@@ -475,6 +497,9 @@ typedef struct lab_status {
     lab_plan *plan;
     lab_pruned pruned;    /* by the last LAB_CHANGE_PRUNE */
     char made[32];        /* the id of the batch that the last LAB_CHANGE_CREATE_BATCH made */
+    lab_deletion deletion; /* what the last delete of models, versions or datasets listed or deleted */
+    int can_delete_data;   /* (round 5e) the server deletes datasets by model and all of them (capability
+                              datasets-delete-many: `datasets delete -m`, `datasets truncate`) */
     lab_site *site;       /* while lab_backend_open_site wants it; NULL: not, or not known yet */
     lab_released released; /* by the last LAB_CHANGE_RELEASE */
     char secret[512];     /* the token that a LAB_CHANGE_CREATE_TOKEN made: only in the status that brings its end (the

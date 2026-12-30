@@ -113,7 +113,9 @@ static void go_to_page(void) {
 static int is_list(void) { return is_laid_out(list()->view) && !one()->name[0] && list()->count; }
 static nodis_node *row(const char *name) { return row_in(list(), name); }
 static nodis_node *link(const char *name) { return part_in(list(), name, 0); }
-static int is_open(const char *name) { return !strcmp(one()->name, name) && is_laid_out(one()->known); }
+/* all about it is there (round 5e: what the list of models tells shows first, and the rest comes after) */
+static int is_whole(void) { return !app->status || !app->status->model || !app->status->model->is_partial; }
+static int is_open(const char *name) { return !strcmp(one()->name, name) && is_laid_out(one()->known) && is_whole(); }
 static int is_xor(void) { return is_open("xor"); }
 static int is_names(void) { return is_open("names"); }
 static void click_xor(void) { activate(link("xor"), SDLK_RETURN); }
@@ -339,44 +341,63 @@ static void agree_both(void) {
     answer(1);
 }
 static void at_both_latest(void) {
-    static const char *const same[] = {"models", "delete", "--latest", "cli-c", "cli-old", NULL};
+    static const char *const same[] = {"models", "delete", "--latest", "cli-c", "cli-old", "--yes", NULL};
     run_in_music(same);
     CHECK(is_outcome("2 models are back at the newest saved version") && !list()->selected.count);
     CHECK(same_models("lab-old", "cli-old") && same_models("lab-c", "cli-c") && same_models("lab-c", "xor@first"));
     forget_outcome();
-    cli_in_music("models", "delete", "lab-b", NULL); /* it is gone, and the page does not know it yet */
-    cli_in_music("models", "delete", "cli-b", NULL);
+    cli_in_music("models", "delete", "lab-b", "--yes"); /* it is gone, and the page does not know it yet */
+    cli_in_music("models", "delete", "cli-b", "--yes");
 }
 static const char *const three[] = {"lab-a", "lab-b", "lab-old", NULL};
+static const char *const two[] = {"lab-a", "lab-old", NULL};
 static void select_three(void) {
     at_both_latest();
     select_these(list(), three);
 }
 static void delete_three(void) { activate(bulk_button(models(), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN); }
-static void agree_three(void) {
-    CHECK(question_has("|Delete 3 models?|The saved versions of a model are deleted with it. This cannot be undone."));
-    CHECK(question_has("\nlab-a\nlab-b\nlab-old  (with 1 saved version)|"));
-    answer(1);
-}
-static void look(void) {}
 static int exists(const char *model);
-static void at_three(void) {
+/* (round 5e) one of them is not there: the program deletes none of them and says why, and Lab, before it asks */
+static void at_none_deleted(void) {
     static const char *const names[] = {"a", "b", "c", "c@first", "old", "old@first"};
     const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "models", "delete", "cli-a",
-                                "cli-b", "cli-old", NULL};
+                                "cli-b", "cli-old", "--yes", NULL};
     int code = 0;
     char *text = run_program(args, NULL, &code), lab[40], program[40];
     size_t i;
-    CHECK(code != 0 && text && strstr(text, "cli-b")); /* it goes on after one that is not there, too */
+    CHECK(code != 0 && text && strstr(text, "cli-b") && strstr(text, "nothing deleted"));
     SDL_free(text);
-    CHECK(is_outcome("2 of 3 models are deleted") && question_has("|Not deleted:\nlab-b: no "));
+    CHECK(has(page()->changer.outcome, "no model named 'lab-b'") && !is_asked());
+    for (i = 0; i < COUNT(names); i++) {
+        snprintf(lab, sizeof lab, "lab-%s", names[i]);
+        snprintf(program, sizeof program, "cli-%s", names[i]);
+        CHECK(exists(lab) == exists(program));
+    }
+    CHECK(exists("lab-a") && exists("lab-old@first"));
+    forget_outcome();
+    select_these(list(), two);
+}
+static void delete_two(void) { activate(bulk_button(models(), LAB_CHANGE_DELETE_MODEL), SDLK_RETURN); }
+static void agree_two(void) {
+    CHECK(delete_asked("Delete 2 models?") && question_has("This cannot be undone."));
+    CHECK(question_has("\nlab-a · ") && question_has("\nlab-old · "));
+    CHECK(!has_preview() || question_has(" · with its 1 saved version"));
+    answer(1);
+}
+static void at_two(void) {
+    static const char *const names[] = {"a", "b", "c", "c@first", "old", "old@first"};
+    static const char *const same[] = {"models", "delete", "cli-a", "cli-old", "--yes", NULL};
+    char lab[40], program[40];
+    size_t i;
+    run_in_music(same);
+    CHECK(is_outcome(has_preview() ? "2 models are deleted, " : "2 models are deleted"));
+    CHECK(!has_preview() || has(page()->changer.outcome, " freed"));
     for (i = 0; i < COUNT(names); i++) {
         snprintf(lab, sizeof lab, "lab-%s", names[i]);
         snprintf(program, sizeof program, "cli-%s", names[i]);
         CHECK(exists(lab) == exists(program));
     }
     CHECK(exists("lab-c") && !exists("lab-a") && !exists("lab-old@first"));
-    answer(0);
     close_window();
 }
 
@@ -415,9 +436,28 @@ static int list_acted(void) {
                                {"a status", refresh},      {"a model, and back", open_and_close}};
     return all_done(acts, COUNT(acts));
 }
+static void at_many_versions(void);
+static Uint64 opened_at; /* (ms) */
 static void open_xor(void) {
+    opened_at = SDL_GetTicks();
     lab_models_page_open(page(), "xor");
     CHECK(is_loading(one()->loading, one()->known, "Loading the model"));
+}
+/* (round 5e) It shows at once what the list of models tells: the hero, its versions and their sizes; and that the rest
+ * is on its way. (Before, the page showed nothing until its structure and its jobs were read too.) */
+static int is_xor_painted(void) { return !strcmp(one()->name, "xor") && is_laid_out(one()->known); }
+static void at_xor_painted(void) {
+    printf("the model page's first paint: %llu ms after it was opened (%s)\n",
+           (unsigned long long)(SDL_GetTicks() - opened_at), is_whole() ? "all of it" : "what the list tells");
+    CHECK(says(one()->hero.title, "text", "xor") && says(one()->tab[LAB_MODEL_VERSIONS], "title", "Versions (100)"));
+    CHECK(is_whole() != in_window(one()->filling));
+    CHECK(is_whole() || (has(one()->filling, "|Loading its layers, settings and jobs") &&
+                         says(one()->tab[LAB_MODEL_LAYERS], "title", "Layers") && !in_window(action(LAB_MODEL_GROW))));
+}
+static void at_xor_whole(void) {
+    printf("the model page whole: %llu ms after it was opened\n", (unsigned long long)(SDL_GetTicks() - opened_at));
+    CHECK(!in_window(one()->filling));
+    at_many_versions();
 }
 
 static void at_many_versions(void) {
@@ -448,8 +488,8 @@ static int model_acted(void) {
 }
 static void ask_to_delete(void) { activate(action(LAB_MODEL_DELETE), SDLK_RETURN); }
 static void at_long_question(void) {
-    CHECK(question_has("|Delete the model xor?|Its 100 saved versions are deleted too: @"));
-    CHECK(question_has(" and 90 more. This cannot be undone.|Cancel|Delete"));
+    CHECK(delete_asked("Delete the model xor?") && question_has("\n\nxor · ") && question_has("|Cancel|Delete"));
+    CHECK(!has_preview() || question_has(" · with its 100 saved versions|"));
     answer(0);
 }
 static int is_not_asked(void) { return !one()->changer.agreed; }
@@ -582,7 +622,7 @@ static void at_xor(void) {
 /* the newest first, each with what its job ended with */
 static void at_versions(void) {
     const lab_model *m = app->status->model;
-    char want[400], size[48], when[32];
+    char want[600], size[48], when[32];
     size_t i;
     CHECK(m->version_count == 2 && same_text(rows_in(&one()->versions.table), " xor@second xor@first"));
     for (i = 0; i < m->version_count; i++) {
@@ -590,7 +630,8 @@ static void at_versions(void) {
         lab_format_bytes(x->size, size, sizeof size);
         lab_format_time(x->changed, when, sizeof when);
         CHECK(!isnan(x->loss) && !isnan(x->val));
-        snprintf(want, sizeof want, "|%s|%.6g|%.6g|%s|sam|%s|%s", x->name, x->loss, x->val, size, x->made_by, when);
+        snprintf(want, sizeof want, "|%s%s|%.6g|%.6g|%s|sam|%s|%s", x->name, x->is_weights_only ? " · weights only" : "",
+                 x->loss, x->val, size, x->made_by, when);
         CHECK(has(row_in(&one()->versions.table, x->name), want));
         cli_in_music("--json", "jobs", "show", x->made_by);
         CHECK(cli_says(x->name) && cli_has_result("loss", x->loss) && cli_has_result("val_loss", x->val));
@@ -781,8 +822,11 @@ static void at_optimizer(void) {
     activate(action(LAB_MODEL_DELETE_LATEST), SDLK_RETURN);
 }
 static void at_latest_question(void) {
-    CHECK(question_has("|Delete the latest state of xor-2?|xor-2 as it is now is deleted. It goes on from its newest "
-                       "saved version, which stays, as all the others. This cannot be undone.|Cancel|Delete"));
+    CHECK(delete_asked("Delete the latest state of xor-2?") && question_has(" This cannot be undone.\n\nxor-2 · "));
+    CHECK(question_has("|Cancel|Delete"));
+    /* what it frees, or why that is nothing: the server's words */
+    CHECK(!has_preview() || strstr(question(), " · the current state only: it goes on from xor-2@second, which stays|") ||
+          question_has(" · frees 0 B: it is a copy of its newest version now"));
     answer(1);
 }
 static int is_latest_gone(void) {
@@ -803,8 +847,8 @@ static void see_first(void) {
 static int is_first(void) { return is_open("xor-2@first"); }
 static void delete_version(void) { click(action(LAB_MODEL_DELETE)); }
 static void at_version_question(void) {
-    CHECK(question_has("|Delete the version xor-2@first?|This saved version is deleted. The model and its other "
-                       "versions stay. This cannot be undone.|Cancel|Delete"));
+    CHECK(delete_asked("Delete the version xor-2@first?") && question_has("\n\nxor-2@first · "));
+    CHECK(question_has("|Cancel|Delete"));
     answer(1);
 }
 static int is_notice(const char *text) { return is_list() && outcome_of(&page()->changer, text); }
@@ -816,8 +860,8 @@ static void open_last(void) {
 static int is_last(void) { return is_open("xor-2"); }
 static void delete_model(void) { click(action(LAB_MODEL_DELETE)); }
 static void refuse(void) {
-    CHECK(question_has("|Delete the model xor-2?|Its saved version is deleted too: @second. This cannot be undone.|"
-                       "Cancel|Delete"));
+    CHECK(delete_asked("Delete the model xor-2?") && question_has("\n\nxor-2 · ") && question_has("|Cancel|Delete"));
+    CHECK(!has_preview() || question_has(" · with its 1 saved version|"));
     answer(0);
 }
 static void delete_again(void) {
@@ -828,6 +872,44 @@ static void agree(void) { answer(1); }
 static int is_model_gone(void) { return is_notice("xor-2 is deleted"); }
 static void at_model_gone(void) {
     CHECK(!exists("xor-2") && !exists("xor-2@second") && app->topbar.model == NULL);
+    close_window();
+}
+
+/* ------------------------------------- steps: weights only, its data (round 5e) */
+
+/* An older version keeps its weights only, as the program lists it; a model's datasets go with "Delete its data…". */
+static int has_many(void) { return server_has(&gpu, "datasets-delete-many"); }
+static void open_first(void) { lab_models_page_open(page(), "xor@first"); }
+static int is_first_open(void) { return is_open("xor@first"); }
+static void at_first_weights(void) {
+    const char *list = cli_in_music("models", "list", NULL, NULL), *line = strstr(list, "  xor@first ");
+    int is_weights_only = line && strstr(line, "weights only") && strstr(line, "weights only") < strchr(line, '\n');
+    CHECK(line != NULL);
+    CHECK(has(one()->hero.marks, "|weights only") == !!is_weights_only);
+    CHECK(has(one()->lines, "|Optimizer's state|not kept: ") == !!is_weights_only);
+    CHECK(is_weights_only == server_has(&gpu, "weights-only-versions")); /* (the newest keeps it, by default) */
+    CHECK(!in_window(action(LAB_MODEL_DELETE_DATA))); /* (of a model, not of one of its versions) */
+    lab_models_page_open(page(), "xor");
+}
+static void at_xor_data(void) {
+    CHECK(!has(one()->hero.marks, "|weights only"));
+    CHECK(in_window(action(LAB_MODEL_DELETE_DATA)) == has_many());
+    if (has_many()) click(action(LAB_MODEL_DELETE_DATA)); /* (a server before 2.3 cannot: it is not offered) */
+}
+static int is_asked_or_old(void) { return !has_many() || is_asked(); }
+static void agree_data(void) {
+    if (!has_many()) return;
+    CHECK(delete_asked("Delete the data of xor?") && question_has("\n\nsongs-csv-") && question_has(" · it trained xor"));
+    answer(1);
+}
+static int is_data_deleted(void) { return !has_many() || said("The data of xor is deleted"); }
+static void at_data_deleted(void) {
+    if (!has_many()) {
+        close_window();
+        return;
+    }
+    CHECK(has(one()->changer.outcome, " freed") && !strstr(cli_in_music("datasets", "list", NULL, NULL), "songs-csv-"));
+    CHECK(is_xor()); /* (the model stays) */
     close_window();
 }
 
@@ -893,7 +975,7 @@ static int is_unloaded(void) { return said("No model is loaded now"); }
 static void at_unloaded(void) {
     CHECK(app->topbar.model == NULL && !texts(one()->hero.marks)[0]);
     /* somebody else deletes what is open */
-    cli_in_music("models", "delete", "xor", NULL);
+    cli_in_music("models", "delete", "xor", "--yes");
     lab_backend_refresh(app->backend);
 }
 static int is_gone(void) { return strstr(texts(one()->changer.outcome), "no model named 'xor@second'") != NULL; }
@@ -1060,7 +1142,7 @@ static int program_is_refused(const char *a, const char *b, const char *c, const
 }
 static void at_reader_loaded(void) {
     CHECK(program_is_refused("models", "copy", "xor", "mine") && program_is_refused("models", "rename", "xor", "mine"));
-    CHECK(program_is_refused("models", "delete", "xor", NULL));
+    CHECK(program_is_refused("models", "delete", "xor", "--yes"));
     to_settings();
 }
 static void at_reader_settings(void) {
@@ -1078,7 +1160,7 @@ static void at_trainer_menu(void) {
 }
 static void at_trainer(void) {
     check_rights(1, 0, 1);
-    CHECK(program_is_refused("models", "delete", "xor", NULL) && program_is_refused("models", "rename", "xor", "mine"));
+    CHECK(program_is_refused("models", "delete", "xor", "--yes") && program_is_refused("models", "rename", "xor", "mine"));
     click(action(LAB_MODEL_COPY));
 }
 static void type_mine(void) {
@@ -1167,10 +1249,10 @@ static const scenario scenarios[] = {
       {is_menu, unload_old}, {is_done, at_old_unloaded}, {is_menu, reinit_old}, {is_form, type_seven},
       {is_done, at_old_reinit}, {is_menu, download_old}, {is_form, type_old_path}, {is_done, at_old_downloaded},
       {is_version_there, menu_version}, {is_menu, at_version_menu}, {are_selected, latest_of_both},
-      {is_asked, agree_both}, {is_done, select_three}, {are_selected, delete_three}, {is_asked, agree_three},
-      {is_done, look}, {is_asked, at_three}}},
+      {is_asked, agree_both}, {is_done, select_three}, {are_selected, delete_three}, {is_done, at_none_deleted},
+      {are_selected, delete_two}, {is_asked, agree_two}, {is_done, at_two}}},
     {"many", with_many, LONG_MS, LONG_MS,
-     {{connected, go_to_page}, {is_list, at_many}, {list_acted, open_xor}, {is_xor, at_many_versions},
+     {{connected, go_to_page}, {is_list, at_many}, {list_acted, open_xor}, {is_xor_painted, at_xor_painted}, {is_xor, at_xor_whole},
       {are_versions, at_first_versions}, {model_acted, ask_to_delete}, {is_asked, at_long_question},
       {is_not_asked, close_window}}},
     {"busy", with_many, LONG_MS, LONG_MS,
@@ -1186,6 +1268,9 @@ static const scenario scenarios[] = {
       {are_versions, click_second_version}, {is_second, at_version}, {are_settings, at_version_settings},
       {is_xor, at_xor_again}, {is_list, open_names}, {is_names, at_names}, {are_settings, at_names_settings},
       {is_no_version, at_no_version}, {is_no_job, at_no_job}}},
+    {"data", with_music, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_first}, {is_first_open, at_first_weights}, {is_xor, at_xor_data},
+      {is_asked_or_old, agree_data}, {is_data_deleted, at_data_deleted}}},
     {"commands", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, click_xor}, {is_xor, load_xor}, {is_loaded, at_loaded}, {is_form, type_copy},
       {is_refused, type_other}, {is_copied, at_copied}, {is_form, type_rename}, {is_renamed, at_renamed},

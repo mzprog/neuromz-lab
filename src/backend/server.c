@@ -448,5 +448,6 @@ int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e) {
     if (lab_server_hello(v, s, e) || read_quota(v, s, e) || read_capabilities(v, s, e) ||
         lab_server_check_projects(v, s, e))
         return -1;
+    s->can_delete_data = lab_server_has(v, "datasets-delete-many");
     return lab_server_check_jobs(v, s, e);
 }

@@ -2,6 +2,7 @@
  * command for it, run by the command layer, which checks it, asks the server and says what went wrong. */
 #include "changes.h"
 
+#include "deletion.h"
 #include "platform.h"
 #include "trainer.h"
 
@@ -11,18 +12,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOST_WORDS 24
-
-/* the words of a command */
+/* the words of a command: as many as it has (round 5e: the names of a delete, any number of them) */
 typedef struct words {
-    const char *at[MOST_WORDS];
-    int n;
+    const char **at;
+    int n, room;
+    int is_broken;       /* there was no memory for all of them */
     char numbers[4][32]; /* (for those that are numbers) */
     int numbered;
+    char *names;         /* the names of a delete, each ended in place of its line's end */
 } words;
 
 static void add(words *w, const char *word) {
-    if (w->n < MOST_WORDS) w->at[w->n++] = word ? word : "";
+    if (w->n == w->room) {
+        int room = w->room ? 2 * w->room : 32;
+        const char **more = realloc(w->at, (size_t)room * sizeof *more);
+        if (!more) {
+            w->is_broken = 1;
+            return;
+        }
+        w->at = more;
+        w->room = room;
+    }
+    w->at[w->n++] = word ? word : "";
+}
+
+static void words_free(words *w) {
+    free(w->at);
+    free(w->names);
 }
 
 static void add_number(words *w, long long number, const char *unit) {
@@ -38,13 +54,38 @@ static void add_if(words *w, const char *option, const char *value) {
     add(w, value);
 }
 
+/* the names of a delete, one in each line, and then what it is: a preview, or the delete itself without a question
+ * (Lab asked in its own dialog: the command layer asks nobody) */
+static void add_names(words *w, const lab_change *c) {
+    char *at;
+    if (c->kind != LAB_CHANGE_TRUNCATE) {
+        if (!lab_copy_text(&w->names, c->name)) {
+            w->is_broken = 1;
+            return;
+        }
+        for (at = w->names; *at;) {
+            size_t n = strcspn(at, "\n");
+            int is_last = !at[n];
+            at[n] = '\0';
+            if (n) add(w, at);
+            at += n + !is_last;
+        }
+    }
+    add(w, c->flag ? "--dry-run" : "--yes");
+}
+
+int lab_change_deletes(lab_change_kind kind) {
+    return kind == LAB_CHANGE_DELETE_MODEL || kind == LAB_CHANGE_DELETE_LATEST || kind == LAB_CHANGE_DELETE_DATASET ||
+           kind == LAB_CHANGE_DELETE_DATA || kind == LAB_CHANGE_TRUNCATE;
+}
+
 int lab_change_is_of_file(lab_change_kind kind) {
     return kind == LAB_CHANGE_COPY || kind == LAB_CHANGE_GROW || kind == LAB_CHANGE_REINIT || kind == LAB_CHANGE_SET;
 }
 
 /* which change is in a project: its model, its dataset or its batch */
 static int is_in_project(lab_change_kind kind) {
-    return (kind >= LAB_CHANGE_LOAD && kind <= LAB_CHANGE_DERIVE && kind != LAB_CHANGE_UNLOAD) ||
+    return (kind >= LAB_CHANGE_LOAD && kind <= LAB_CHANGE_DERIVE && kind != LAB_CHANGE_UNLOAD) || /* (the deletes too) */
            kind == LAB_CHANGE_CREATE_BATCH || kind == LAB_CHANGE_PRUNE;
 }
 
@@ -81,9 +122,11 @@ static void server_words(const lab_change *c, words *w, const char **model) {
         if (c->number >= 0) add_number(w, c->number, "");
         break;
     case LAB_CHANGE_SET: *model = c->name, add(w, "set"), add(w, c->other), add(w, c->value); break;
-    case LAB_CHANGE_DELETE_MODEL: add(w, "models"), add(w, "delete"), add(w, c->name); break;
-    case LAB_CHANGE_DELETE_LATEST: add(w, "models"), add(w, "delete"), add(w, "--latest"), add(w, c->name); break;
-    case LAB_CHANGE_DELETE_DATASET: add(w, "datasets"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_DELETE_MODEL: add(w, "models"), add(w, "delete"), add_names(w, c); break;
+    case LAB_CHANGE_DELETE_LATEST: add(w, "models"), add(w, "delete"), add(w, "--latest"), add_names(w, c); break;
+    case LAB_CHANGE_DELETE_DATASET: add(w, "datasets"), add(w, "delete"), add_names(w, c); break;
+    case LAB_CHANGE_DELETE_DATA: add(w, "datasets"), add(w, "delete"), add(w, "-m"), add_names(w, c); break;
+    case LAB_CHANGE_TRUNCATE: add(w, "datasets"), add(w, "truncate"), add_names(w, c); break;
     case LAB_CHANGE_DERIVE:
         add(w, "datasets"), add(w, "derive"), add(w, c->other), add(w, "--from"), add(w, c->name);
         add(w, "--columns-file"), add(w, c->value);
@@ -216,12 +259,20 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
         if (file_words(c, &w, &model, &save, paths, out)) {
             free(paths[0]);
             free(paths[1]);
+            words_free(&w);
             return -1;
         }
     } else {
         server_words(c, &w, &model);
         if (is_in_project(c->kind) && !(c->project && !strcmp(c->project, LAB_ALL_PROJECTS)))
             in = c->project && c->project[0] ? c->project : project;
+    }
+    if (w.is_broken) {
+        lab_say(&out->error, "Out of memory");
+        free(paths[0]);
+        free(paths[1]);
+        words_free(&w);
+        return -1;
     }
     if (c->kind == LAB_CHANGE_CREATE_USER || c->kind == LAB_CHANGE_PASSWORD) calls.secret = c->value;
     failed = lab_layer_run_saving(l, in, model, save, w.n, w.at, &calls, &r);
@@ -234,9 +285,12 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
     }
     if (!failed) take_result(c, &r, out);
     else lab_say(&out->error, "%s", lab_text_of(&r.error));
+    if (lab_change_deletes(c->kind)) /* (also when it failed: what it listed, and what it deleted before that) */
+        lab_deletion_read(r.step, c->kind, c->flag, &out->deletion);
     out->reached = r.reached;
     lab_layer_ran_free(&r);
     free(paths[0]);
     free(paths[1]);
+    words_free(&w);
     return failed ? -1 : 0;
 }

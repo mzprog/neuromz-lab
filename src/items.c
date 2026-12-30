@@ -96,7 +96,7 @@ enum {
     MODEL_JOB,
     MODEL_CHANGED
 };
-enum { DATASET_NAME = 0, DATASET_FORMAT, DATASET_SIZE, DATASET_OWNER, DATASET_CREATED };
+enum { DATASET_NAME = 0, DATASET_FORMAT, DATASET_SIZE, DATASET_PARTS, DATASET_OWNER, DATASET_CREATED };
 
 static int is_version(void *user, size_t i) { return lab_items_known(user)->models[i].is_version; }
 
@@ -111,7 +111,10 @@ static int is_loaded(const lab_items *x, const char *name) {
 static void model_cell(void *user, size_t i, int what, char *out, size_t n) {
     const lab_stored *x = &lab_items_known(user)->models[i];
     switch (what) {
-    case MODEL_NAME: snprintf(out, n, "%s%s", x->name, is_loaded(user, x->name) ? " · loaded" : ""); break;
+    case MODEL_NAME:
+        snprintf(out, n, "%s%s%s", x->name, is_loaded(user, x->name) ? " · loaded" : "",
+                 x->is_weights_only ? " · weights only" : ""); /* (round 5e: an older version without its optimizer's state) */
+        break;
     case MODEL_PARAMS: lab_format_count(x->params, out, n); break;
     case MODEL_VERSIONS:
         if (x->versions) snprintf(out, n, "%zu version%s", x->versions, x->versions == 1 ? "" : "s");
@@ -148,6 +151,14 @@ static void dataset_cell(void *user, size_t i, int what, char *out, size_t n) {
     case DATASET_NAME: snprintf(out, n, "%s", x->name); break;
     case DATASET_FORMAT: snprintf(out, n, "%s", x->kind); break;
     case DATASET_SIZE: lab_format_bytes(x->size, out, n); break;
+    case DATASET_PARTS: { /* (round 5e: split the old way, its parts are on the server's disk beside it) */
+        char parts[48];
+        *out = '\0';
+        if (!x->parts) break;
+        lab_format_bytes(x->parts_size, parts, sizeof parts);
+        snprintf(out, n, "%lld, %s", x->parts, parts);
+        break;
+    }
     case DATASET_OWNER: snprintf(out, n, "%s", x->owner); break;
     default: lab_format_time(x->created, out, n); break;
     }
@@ -156,8 +167,9 @@ static void dataset_cell(void *user, size_t i, int what, char *out, size_t n) {
 static int dataset_number(void *user, size_t i, int what, long long *out) {
     const lab_stored *x = &lab_items_known(user)->datasets[i];
     if (what == DATASET_SIZE) *out = x->size;
+    if (what == DATASET_PARTS) *out = x->parts_size;
     if (what == DATASET_CREATED) *out = x->created;
-    return what == DATASET_SIZE || what == DATASET_CREATED;
+    return what == DATASET_SIZE || what == DATASET_PARTS || what == DATASET_CREATED;
 }
 
 static void job_cell(void *user, size_t i, int what, char *out, size_t n) {
@@ -447,9 +459,10 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                             {{"Name", 130, 1, 0, 0, DATASET_NAME},
                              {"Type", 70, 0, 0, 0, DATASET_FORMAT},
                              {"Size", 88, 0, 1, 0, DATASET_SIZE},
+                             {"Parts", 100, 0, 1, 760, DATASET_PARTS}, /* (of one split before 2.3: "4, 3.2 MiB") */
                              {"Uploaded by", 120, 0, 0, 640, DATASET_OWNER},
                              {"Created", 140, 0, 0, 520, DATASET_CREATED}},
-                            5, 0, 0, NULL, -1, name_at, NULL, dataset_cell, dataset_number, may_select, has_menu,
+                            6, 0, 0, NULL, -1, name_at, NULL, dataset_cell, dataset_number, may_select, has_menu,
                             open_dataset, open_menu, show_bulk, NULL, NULL, 0, NULL},
     [LAB_ITEMS_JOBS] = {"job", "jobs",
                         {{"Job", 64, 0, 0, 0, LAB_JOB_ID},
@@ -569,6 +582,7 @@ void lab_items_free(lab_items *x) {
     for (k = 0; k < LAB_ITEM_ACTIONS; k++) nodis_node_free(x->bulk[k]);
     if (!nodis_node_parent(x->busy)) nodis_node_free(x->busy);
     lab_table_free(&x->table);
+    lab_deleting_free(&x->deleting);
     lab_item_forget(x);
 }
 

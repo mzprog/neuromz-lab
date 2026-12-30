@@ -129,6 +129,8 @@ What `neuromz` changes about projects, the page changes with the same requests:
 | Datasets: "Upload…" | `datasets upload FILE...`, with `--format`; for a model that reads images as `-m NAME datasets upload` |
 | Datasets: "Derive" | `datasets derive NEW --from OLD --columns-file FILE` |
 | Datasets: "Delete" * | `datasets delete NAME...` |
+| Datasets: "Delete by name…" | `datasets delete START*` |
+| Datasets: "Delete all…" | `datasets truncate` |
 | Jobs: "Cancel", "Retry", "Delete" * | `jobs cancel ID...`, `jobs retry ID...`, `jobs delete ID...` |
 | Jobs: "Pause", "Resume" * | `jobs pause ID`, `jobs resume ID` |
 | Jobs: "Start first", "Start before" | `jobs move ID --first`, `jobs move ID --before ID2` |
@@ -148,7 +150,18 @@ Rows are selected as in most programs, with the mouse or the keyboard:
 These are about the page that shows. What is selected on the other pages stays while rows are added, and goes with a new
 selection. "Select all" is about all that the table has, on every page. Lab asks once and lists every name, then does
 them one after the other as `neuromz` does, whatever becomes of each, and says which ones failed, and why. These stay
-selected.
+selected. Deletes are one command with all the names, as `neuromz` takes them: when the server refuses one of them,
+nothing is deleted, and the page says why.
+
+A delete of models, versions or datasets first runs its command with `--dry-run`, and Lab's dialog shows what the
+server listed: each one with its size and the space that deleting it really frees, what it takes along (a model's
+versions, a dataset's parts), and what stays and why, in the server's words ("frees 0 B: the other versions use the same
+files"). Once the user agrees, the command runs with `--yes`. While a job waits for a dataset, runs or is paused on it,
+the server refuses to delete it, and the dialog says which jobs, and only closes. A server before NeuroMZ 2.3 cannot
+tell what a delete frees: the dialog shows the listed size and says so. "Delete by name…" and "Delete all…" need a server
+of NeuroMZ 2.3 or later (`datasets-delete-many`), and are not there otherwise. The Datasets table's "Parts" says how many
+parts the server keeps beside a dataset that it split before 2.3, and their size: "4, 3.2 MiB" (in a narrow window,
+the dataset's dialog says it).
 
 "Delete" and "Remove" ask first. The question about a project names it, and says what is deleted with it; what was
 added since then, the server does not delete, and the page says so. Only the owners of a project and the server's
@@ -184,6 +197,7 @@ says what it takes and does not close while the value is refused.
 | "Rename…" | `models rename NAME NEW` | who may change it |
 | "Reinitialize…" | `reinit [SEED]` | who may change it |
 | "Edit" beside a setting | `set NAME VALUE` | who may change it |
+| "Delete its data…" | `datasets delete -m NAME` (a server of NeuroMZ 2.3 or later) | trainers |
 | "Delete latest…" * | `models delete --latest NAME...` | who may change it |
 | "Delete…" * | `models delete NAME...`, of a version `NAME@LABEL` | who may change it |
 | "Download…" | `save FILE`, with `--no-optimizer` | everybody in the project |
@@ -196,8 +210,13 @@ While the number of blocks is typed, "Grow…" says what the model becomes: its 
 for the model with those blocks more (what `models grow` then says), and the size of its weights.
 
 Who may change a model are its owner, the project's owners and the server's admins. A saved version never changes: it
-can be loaded, copied, grown into a new model, downloaded and deleted. The questions before something is deleted name
-it, and the versions that go with it.
+can be loaded, copied, grown into a new model, downloaded and deleted. The questions before something is deleted list
+what goes and the space that frees, as on a project's page. An older version that keeps its weights only (the server's
+`[storage] version_optimizer_state`) says "weights only": it runs, is tested and copied as before, and a training from it
+starts the optimizer's state from zero, which the job's page notes, as `jobs show` does.
+
+The page shows at once what the list of models tells of the model (its versions, their sizes), and its layers,
+settings and jobs when they come: for its structure the server reads the model's whole file.
 
 Lab works with a model on its server. A download is only for sending the model elsewhere. It goes on where it was
 interrupted, and is checked against the server's SHA-256; a file that is there already is replaced only when you say so.

@@ -449,8 +449,10 @@ static int has_number(const char *text, int number) {
     char digits[16];
     const char *at;
     snprintf(digits, sizeof digits, "%d", number);
-    for (at = text; number && (at = strstr(at, digits)) != NULL; at++)
-        if (at == text || (at[-1] != '.' && !SDL_isdigit((unsigned char)at[-1]))) return 1; /* (not 0.12543) */
+    for (at = text; number && (at = strstr(at, digits)) != NULL; at++) /* a whole number (not 0.12543, not 4214157) */
+        if ((at == text || (at[-1] != '.' && !SDL_isdigit((unsigned char)at[-1]))) &&
+            !SDL_isdigit((unsigned char)at[strlen(digits)]))
+            return 1;
     return 0;
 }
 

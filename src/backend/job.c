@@ -2,6 +2,7 @@
  * print it. */
 #include "backend.h"
 #include "server.h"
+#include "../format.h"
 
 #include "states.h"
 
@@ -152,11 +153,33 @@ static void add_plan(lab_job_details *d, const nmzp_val *item) {
          lab_get_int(resumed, "epoch", 0), after, how_often);
 }
 
+/* (round 5e) the server's notes, as it wrote them: a training from a version that kept its weights only starts the
+ * optimizer's state from zero; and the parts of a plan's dataset that its stage cuts (split-on-demand), as `jobs show`
+ * of the neuromz program says them */
+static void add_notes(lab_job_details *d, const nmzp_val *item) {
+    const nmzp_val *notes = nmzp_get(item, "notes"), *parts = nmzp_get(item, "parts");
+    int waits = !lab_job_has_ended(d->job.state);
+    size_t i;
+    for (i = 0; notes && notes->type == NMZP_ARRAY && i < notes->n; i++)
+        if (nmzp_str(notes->items[i])) FACT("Note", "%s", nmzp_str(notes->items[i]));
+    for (i = 0; parts && parts->type == NMZP_ARRAY && i < parts->n; i++) {
+        const nmzp_val *p = parts->items[i];
+        int on_disk = 0;
+        char bytes[32];
+        nmzp_get_bool(p, "on_disk", &on_disk);
+        lab_format_bytes(lab_get_int(p, "bytes", 0), bytes, sizeof bytes);
+        FACT("Part", "%s of %s: %s, %s", lab_or_none(nmzp_get_str(p, "name")), lab_or_none(nmzp_get_str(p, "dataset")),
+             bytes, on_disk ? "cut (on the server's disk while its stage reads it)"
+                    : waits ? "not on disk (cut when its stage starts)" : "not on disk (deleted when its stage ended)");
+    }
+}
+
 static void add_facts(lab_job_details *d, const nmzp_val *item) {
     const nmzp_val *result = nmzp_get(item, "result");
     if (!nmzp_is_nil(result) && !strcmp(d->job.type, "train")) add_training(d, result);
     if (!nmzp_is_nil(result) && !strcmp(d->job.type, "predict")) add_prediction(d, result);
     add_model(d, item);
+    add_notes(d, item);
     add_plan(d, item);
     FACT("Attempt", "%lld", lab_get_int(item, "attempt", 1));
 }

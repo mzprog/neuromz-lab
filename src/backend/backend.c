@@ -17,6 +17,7 @@
 #include "config.h"
 #include "changes.h"
 #include "create.h"
+#include "deletion.h"
 #include "devices.h"
 #include "download.h"
 #include "library.h"
@@ -333,6 +334,7 @@ static void status_free(lab_status *s) {
     lab_let_go(s->profile);
     lab_let_go(s->default_profile);
     lab_live_let_go(&s->live);
+    lab_deletion_let_go(&s->deletion);
     lab_details_free(s->details);
     lab_models_free(s->models);
     lab_model_free(s->model);
@@ -357,6 +359,7 @@ static lab_status *status_copy(const lab_status *s) {
     c->profile = lab_hold(s->profile);
     c->default_profile = lab_hold(s->default_profile);
     lab_live_hold(&c->live);
+    lab_deletion_hold(&c->deletion);
     c->details = s->details ? lab_details_copy(s->details) : NULL;
     c->models = s->models ? lab_models_copy(s->models) : NULL;
     c->model = s->model ? lab_model_copy(s->model) : NULL;
@@ -724,6 +727,17 @@ static void set_loaded(session *n, const char *name, const char *project) {
     snprintf(n->loaded_in, sizeof n->loaded_in, "%s", project);
 }
 
+/* `name` is one of the names, one in each line (a delete's) */
+static int is_named(const char *names, const char *name) {
+    size_t n = strlen(name);
+    while (n && *names) {
+        size_t k = strcspn(names, "\n");
+        if (k == n && !strncmp(names, name, n)) return 1;
+        names += k + (names[k] != '\0');
+    }
+    return 0;
+}
+
 /* The loaded model goes with a change that is made, as the neuromz program's current one: a new name is its too, and
  * one that is deleted is not loaded any more. */
 static void follow_change(session *n, const char *project, const lab_change *c) {
@@ -731,7 +745,7 @@ static void follow_change(session *n, const char *project, const lab_change *c) 
     if (c->project[0] && strcmp(c->project, project)) return; /* (the loaded one is in the project in use) */
     if (c->kind == LAB_CHANGE_LOAD) set_loaded(n, c->name, project);
     if (c->kind == LAB_CHANGE_UNLOAD) set_loaded(n, "", "");
-    if (c->kind == LAB_CHANGE_DELETE_MODEL && !strcmp(n->loaded, c->name)) set_loaded(n, "", "");
+    if (c->kind == LAB_CHANGE_DELETE_MODEL && !c->flag && is_named(c->name, n->loaded)) set_loaded(n, "", "");
     if (c->kind == LAB_CHANGE_RENAME && !strncmp(n->loaded, c->name, base) && strchr("@", n->loaded[base])) {
         char name[sizeof n->loaded];
         snprintf(name, sizeof name, "%s%s", c->other, n->loaded + base);
@@ -792,6 +806,8 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (x->worked && x->change.kind == LAB_CHANGE_PRUNE) s->pruned = done.pruned;
     if (x->worked && x->change.kind == LAB_CHANGE_CREATE_BATCH) memcpy(s->made, done.made, sizeof s->made);
     if (x->worked && x->change.kind == LAB_CHANGE_RELEASE) s->released = done.released;
+    if (lab_change_deletes(x->change.kind)) lab_deletion_set(&s->deletion, &done.deletion); /* (also of one that failed) */
+    lab_deletion_let_go(&done.deletion);
     if (x->worked && x->change.kind == LAB_CHANGE_CREATE_TOKEN) memcpy(s->secret, done.secret, sizeof s->secret);
     memset(done.secret, 0, sizeof done.secret);
     if (x->worked && x->change.kind == LAB_CHANGE_SET && s->model) { /* to read again */
@@ -890,6 +906,26 @@ static int models_of_details(const lab_details *d, const char *project, lab_mode
     return 0;
 }
 
+/* A model that is opened now shows at once, with what the list of models tells of it (its versions, its sizes), before
+ * all about it is read: its structure and its settings (that the server reads from its whole file), and its jobs
+ * (round 5e: the page showed nothing for seconds before). The window takes the status as it is, which stays the same. */
+static void show_quickly(session *n, lab_status *s, lab_details *details, lab_models *models, const char *name) {
+    lab_details *was_details = s->details;
+    lab_models *was_models = s->models;
+    lab_model *was = s->model, *quick;
+    if (s->connection != LAB_CONNECTION_CONNECTED || s->plan || (was && !was->error && !strcmp(was->name, name)))
+        return; /* (it shows already; a plan's status goes in parts, which this would mix up) */
+    if (!(quick = lab_server_model_quick(models, name))) return; /* (not in the list: the server says why, next) */
+    s->details = details;
+    s->models = models;
+    s->model = quick;
+    show(n, s);
+    s->details = was_details;
+    s->models = was_models;
+    s->model = was;
+    lab_model_free(quick);
+}
+
 /* Read what the UI shows besides: all about the project that is open, the models, all about one of them, the jobs. */
 static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     wanted open = {0};
@@ -904,7 +940,9 @@ static int read_open(session *n, lab_server *v, lab_status *s, nmzp_error *e) {
     SDL_UnlockMutex(n->mutex);
     failed = (open.project[0] && lab_server_details(v, open.project, &details, e)) ||
              (open.models && models_of_details(details, s->role_project, &models, e)) ||
-             (open.models && !models && lab_server_models(v, s->role_project, &models, e)) ||
+             (open.models && !models && lab_server_models(v, s->role_project, &models, e));
+    if (!failed && open.models && lab_or_none(open.model)[0]) show_quickly(n, s, details, models, open.model);
+    failed = failed ||
              (open.models && lab_or_none(open.model)[0] && lab_server_model(v, models, open.model, s->model, &model, e)) ||
              (open.site && lab_server_site(v, s, open.user, &site, e)) ||
              read_jobs(v, &open.jobs, s, e);

@@ -67,6 +67,9 @@ lab_details *lab_details_copy(const lab_details *d);
 int lab_server_models(lab_server *v, const char *project, lab_models **out, nmzp_error *e);
 void lab_models_free(lab_models *m);
 lab_models *lab_models_copy(const lab_models *m);
+/* What the list tells of one of them at once, before all about it is read (round 5e): is_partial; NULL when the list
+ * does not have it, or there is no memory. */
+lab_model *lab_server_model_quick(const lab_models *all, const char *name);
 /* Ask for all about one of them, or about a version. `before` (or NULL) is what was known: what cannot have changed
  * is taken from it. */
 int lab_server_model(lab_server *v, const lab_models *all, const char *name, const lab_model *before, lab_model **out,

@@ -5,6 +5,7 @@
 #define LAB_ITEMS_H
 
 #include "changer.h"
+#include "deleting.h"
 #include "modelforms.h"
 #include "table.h"
 
@@ -63,6 +64,8 @@ typedef struct lab_items {
     lab_item_task *tasks;              /* with these */
     size_t task_count, ended, failed;
     lab_model_target model;            /* what a dialog about a model is about */
+    lab_deleting deleting;             /* a delete of models, versions or datasets: what the server listed first */
+    char freed[64];                    /* what that freed, after what is said of them: ", 2.5 KiB freed" */
     /* The one thing that its page is about is deleted, and `text` says so (NULL: the page is about a list). */
     void (*gone)(void *page, const char *text);
     void (*open_batch)(void *page, const char *id); /* the jobs of this batch shall show */

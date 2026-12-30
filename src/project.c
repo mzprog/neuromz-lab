@@ -14,6 +14,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define TITLE_MIN_WIDTH 280
@@ -39,6 +40,8 @@ static void allow_changes(void *page, int allowed) {
     lab_enable(v->remove, allowed);
     lab_enable(v->give, allowed);
     lab_enable(v->upload, allowed);
+    lab_enable(v->delete_some, allowed);
+    lab_enable(v->delete_all, allowed);
     lab_setform_enable(&v->limits, allowed);
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_enable(&v->items[kind], allowed);
 }
@@ -350,6 +353,73 @@ static void on_upload(nodis_event *ev, void *user) {
     lab_fileform_open(&v->files, LAB_FILEFORM_DATASETS);
 }
 
+/* ---- the datasets' deletes (round 5e): all of them, or those whose names start so, as `datasets truncate` and
+ * `datasets delete NAME*`; the server lists them first, with the space that really frees */
+
+static void on_datasets_deleted(void *user, const char *error, const lab_deletion *d) {
+    lab_project_view *v = user;
+    char *text = NULL, freed[64], count[32]; /* (whole) */
+    size_t deleted = 0;
+    const char *at;
+    for (at = lab_or_none(d->deleted); *at; at++) deleted += *at == '\n';
+    lab_deleting_freed(d, freed, sizeof freed);
+    lab_format_count((long long)deleted, count, sizeof count);
+    lab_say(&text, "%s dataset%s %s deleted%s", count, deleted == 1 ? "" : "s", deleted == 1 ? "is" : "are", freed);
+    end(v, error, lab_or_none(text));
+    free(text);
+}
+
+/* the user may delete every dataset of the project (the server refuses a truncate otherwise) */
+static int may_delete_all(const lab_project_view *v, const lab_details *d) {
+    size_t i;
+    for (i = 0; i < d->dataset_count; i++)
+        if (!lab_may_change(v->app->status, d->role, d->datasets[i].owner)) return 0;
+    return d->dataset_count > 0;
+}
+
+static void on_delete_all(nodis_event *ev, void *user) {
+    lab_project_view *v = user;
+    char *what = NULL; /* (whole) */
+    (void)ev;
+    if (v->changer.waiting || !known(v)) return;
+    lab_say(&what, "all datasets of %s", v->name);
+    lab_deleting_start(&v->deleting, &v->changer, LAB_CHANGE_TRUNCATE, "", v->name, lab_or_none(what),
+                       on_datasets_deleted, v);
+    free(what);
+}
+
+static int check_start(lab_form *f, char **why) {
+    const char *start = lab_form_value(f, 0);
+    if (strchr(start, '*')) lab_say(why, "Only the start of the names: Lab puts the * after it");
+    return !*start || strchr(start, '*') ? -1 : 0;
+}
+
+static void delete_by_start(lab_form *f) {
+    lab_project_view *v = f->user;
+    char *pattern = NULL, *what = NULL; /* (whole) */
+    lab_say(&pattern, "%s*", lab_form_value(f, 0));
+    lab_say(&what, "the datasets whose names start with %s", lab_form_value(f, 0));
+    lab_form_end(f, NULL);
+    lab_deleting_start(&v->deleting, &v->changer, LAB_CHANGE_DELETE_DATASET, lab_or_none(pattern), v->name,
+                       lab_or_none(what), on_datasets_deleted, v);
+    free(pattern);
+    free(what);
+}
+
+static void on_delete_by_start(nodis_event *ev, void *user) {
+    static const lab_form_kind kind = {"Delete datasets by the start of their names", "Find them", "Looking…",
+                                       check_start, delete_by_start, NULL};
+    lab_project_view *v = user;
+    lab_form *f = &v->app->form;
+    (void)ev;
+    if (v->changer.waiting || !known(v)) return;
+    lab_form_begin(f, v->app, &kind, v);
+    lab_form_say(f, "Those of one model, or of none: the server refuses a start that names datasets of several models. "
+                    "Nothing is deleted before you have seen them, and how much space that frees.");
+    lab_form_input(f, "The start of their names, as books- for books-1, books-2", "");
+    lab_form_show(f);
+}
+
 /* the tab that is in front; the others are shown when they are chosen */
 static void show_tabs(lab_project_view *v) {
     const lab_details *d = known(v);
@@ -360,8 +430,12 @@ static void show_tabs(lab_project_view *v) {
     lab_table_title(v->tab[LAB_ITEMS_MODELS], "Models", d->model_count - count_versions(d));
     lab_table_title(v->tab[LAB_ITEMS_DATASETS], "Datasets", d->dataset_count);
     lab_table_title(v->tab[LAB_ITEMS_JOBS], "Jobs", d->job_count);
+    lab_place(v->uploads, v->upload, nodis_node_first_child(v->uploads), lab_may_add(d->role));
+    lab_place(v->uploads, v->delete_some, v->delete_all, v->app->status->can_delete_data && lab_may_add(d->role) &&
+                                                d->dataset_count > 0);
+    lab_place(v->uploads, v->delete_all, NULL, v->app->status->can_delete_data && may_delete_all(v, d));
     lab_place(v->tab[LAB_ITEMS_DATASETS], v->uploads, nodis_node_first_child(v->tab[LAB_ITEMS_DATASETS]),
-              lab_may_add(d->role));
+              nodis_node_child_count(v->uploads) > 0);
     nodis_node_get_int(v->tabs, "selected", &selected);
     lab_items_show(&v->items[selected]);
 }
@@ -384,6 +458,14 @@ static void build_tabs(lab_project_view *v) {
     v->upload = lab_quiet_button(v->uploads, "Upload…");
     lab_str(v->upload, "tooltip", "Send files of this computer to the project, as datasets");
     lab_on_click(v->upload, on_upload, v);
+    v->delete_some = lab_danger_button(v->uploads, "Delete by name…");
+    lab_str(v->delete_some, "tooltip", "The datasets whose names start so, as datasets delete NAME* does it");
+    lab_on_click(v->delete_some, on_delete_by_start, v);
+    v->delete_all = lab_danger_button(v->uploads, "Delete all…");
+    lab_str(v->delete_all, "tooltip", "Every dataset of the project, as datasets truncate does it");
+    lab_on_click(v->delete_all, on_delete_all, v);
+    lab_detach(v->delete_some);
+    lab_detach(v->delete_all);
     lab_num(v->tab[LAB_ITEMS_DATASETS], "gap", theme_of(v)->spacing[2]);
     lab_detach(v->uploads);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
@@ -479,7 +561,11 @@ void lab_project_view_free(lab_project_view *v) {
     lab_fileform_free(&v->files);
     lab_setform_free(&v->limits);
     if (!nodis_node_parent(v->give)) nodis_node_free(v->give);
+    if (!nodis_node_parent(v->upload)) nodis_node_free(v->upload);
+    if (!nodis_node_parent(v->delete_some)) nodis_node_free(v->delete_some);
+    if (!nodis_node_parent(v->delete_all)) nodis_node_free(v->delete_all);
     nodis_node_free(v->uploads);
+    lab_deleting_free(&v->deleting);
     nodis_node_free(v->show_all);
     nodis_node_free(v->known);
     nodis_node_free(v->loading);

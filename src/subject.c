@@ -192,7 +192,7 @@ static int learn_model(lab_subject *x, const lab_status *s) {
         return 0; /* (it is as it was, once that is back) */
     }
     lab_let_go(name);
-    x->knows_model = m && !m->error;
+    x->knows_model = m && !m->error && !m->is_partial; /* (a partial one: its traits come with the next status) */
     x->traits = x->knows_model ? m->traits : none;
     x->refusal = NULL;
     if (m && m->error && lab_say(&x->refusal, "%s", m->error)) lab_say(&x->refusal, "Out of memory");
