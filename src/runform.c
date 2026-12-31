@@ -89,6 +89,8 @@ static const lab_field all[] = {
     TEXT("--noise", "Noise: sigma, 0 to 255", "None", LAB_RUN_INPUT, F | T | ALL),
     FLAG("--resize", "Resize the images", LAB_RUN_INPUT, W | I | M | F | T | ALL),
     TEXT("--batch", "Rows at once", "As many as fit", LAB_RUN_INPUT, T | ALL),
+    /* (round 6a; on a server with count-options: run.c) */
+    TEXT("--confusion-max", "Confusion matrix up to so many outputs", "100", LAB_RUN_RESULTS, T | ALL),
 
     TEXT("--length", "Length", "", LAB_RUN_WRITES, W | C | ALL),
     TEXT("--temperature", "Temperature", "0.7", LAB_RUN_WRITES, W | C | ALL),

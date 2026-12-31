@@ -80,6 +80,8 @@ static const lab_field own[] = {
     TEXT("--sample", "Continue this text", "None", LAB_TRAIN_WHILE, ALL),
     TEXT("--sample-length", "By so many characters", "200", LAB_TRAIN_WHILE, ALL),
     TEXT("--checkpoint-every", "Checkpoint every", "30m", LAB_TRAIN_WHILE, ALL),
+    /* (round 6a; on a server with count-options: train.c) */
+    TEXT("--health-rows", "Rows that the health check reads", "256", LAB_TRAIN_WHILE, ALL),
 
     CHOICE("--device", "Device", "Default: auto", devices, LAB_TRAIN_PROGRAM, ALL),
     CHOICE("--gpu-driver", "Driver of the GPU", "Default: the profile's", drivers, LAB_TRAIN_PROGRAM, ALL),

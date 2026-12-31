@@ -47,7 +47,10 @@ static int is_chat(const lab_run_page *p) { return p->subject.knows_model && p->
 
 /* the option shows for this model and this way */
 static int is_there(const lab_run_page *p, size_t i) {
+    const lab_status *s = p->app->status;
     if (!p->subject.knows_model || !lab_run_fits(i, p->way, p->subject.is_local, &p->subject.traits)) return 0;
+    if (!strcmp(lab_run_field(i)->key, "--confusion-max") && !p->subject.is_local && !(s && s->can.count_options))
+        return 0; /* (round 6a: an older server makes it of 20 outputs at most, and takes no number) */
     return may_upload(p) || strcmp(lab_run_field(i)->key, "--no-compress");
 }
 

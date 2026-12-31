@@ -80,7 +80,7 @@ add_library(lab_backend STATIC src/backend/asking.c src/backend/backend.c src/ba
                                src/backend/jsonread.c src/backend/layer.c src/backend/library.c src/backend/memory.c
                                src/backend/models.c src/backend/name.c src/backend/order.c src/backend/plan.c
                                src/backend/platform.c src/backend/presets.c src/backend/profile.c
-                               src/backend/projects.c src/backend/record.c src/backend/refusals.c
+                               src/backend/projects.c src/backend/question.c src/backend/record.c src/backend/refusals.c
                                src/backend/result.c src/backend/rights.c src/backend/runner.c src/backend/server.c
                                src/backend/site.c src/backend/sources.c src/backend/state.c src/backend/states.c
                                src/backend/structure.c src/backend/submit.c src/backend/talk.c src/backend/text.c
@@ -98,7 +98,7 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
                            src/entry.c src/layerform.c src/newmodel.c src/presetforms.c src/chooser.c src/commandbox.c
                            src/sourcelist.c src/subject.c src/trainform.c src/train.c
-                           src/runform.c src/results.c src/talkview.c src/run.c)
+                           src/runform.c src/results.c src/talkview.c src/run.c src/vocabview.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -250,7 +250,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # (the time a thread waits for a processo
   add_test(NAME home-busy COMMAND home_test busy ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/home-busy)
   list(APPEND LAB_TESTS home-busy)
 endif()
-foreach(s list keyboard pages several details use delete delete-current members hero home owner limits rights local reads)
+foreach(s list keyboard pages several details use delete delete-current members hero home owner limits rights local reads
+          describe)
   add_test(NAME projects-${s} COMMAND projects_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/projects-${s})
   list(APPEND LAB_TESTS projects-${s})
@@ -261,11 +262,12 @@ foreach(s tabs table pages select header select-pages open models datasets datas
   list(APPEND LAB_TESTS items-${s})
 endforeach()
 foreach(s list table again actions many busy menu details data commands grow download reader trainer no-dialog lost
-          local)
+          local units units-local predict predict-local)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()
-foreach(s numbers image series text about drawing wrong layers vocabulary many-tokens reader sizes refused local)
+foreach(s numbers image series text about drawing wrong layers vocabulary many-tokens bpe reader sizes refused
+          local)
   add_test(NAME newmodel-${s} COMMAND newmodel_test ${s} ${_server_program} ${_cli_program}
                                       ${LAB_TEST_DIR}/newmodel-${s})
   list(APPEND LAB_TESTS newmodel-${s})
@@ -286,8 +288,8 @@ foreach(s write letters several names about chat draw image numbers wide classes
   add_test(NAME run-${s} COMMAND run_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/run-${s})
   list(APPEND LAB_TESTS run-${s})
 endforeach()
-foreach(s list notes actions prune running output output-setting plan plan-reads steps states many reader own trainer
-          local)
+foreach(s list notes actions prune running output output-setting plan plan-reads plan-pause steps states many reader
+          own trainer local)
   add_test(NAME jobs-${s} COMMAND jobs_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/jobs-${s})
   list(APPEND LAB_TESTS jobs-${s})
 endforeach()

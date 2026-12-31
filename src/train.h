@@ -46,6 +46,7 @@ typedef struct lab_train {
     lab_startable checked;
     uint64_t timer;          /* until the next check; 0: none waits */
     int is_sending, is_asked; /* the files; the server was asked for the training */
+    int counts;          /* (round 6a) the options are arranged for a server with count-options */
     int is_training;         /* on this computer */
     int is_changed;          /* the form is another one since then */
     int is_told;             /* the outcome is about the last start, until the form changes */

@@ -32,6 +32,10 @@ int lab_vsay(char **out, const char *format, va_list args);
 void *lab_copy_of(const void *p, size_t bytes);
 /* the same of a text, into *out (what it had is not freed); 0 = no memory for it (one that is NULL is copied well) */
 int lab_copy_text(char **out, const char *text);
+/* (round 6a) a copy of count texts, each whole (NULL stays NULL); NULL: no memory, or none to copy */
+char **lab_texts_copy(char *const *all, size_t count);
+/* they are freed, and the array */
+void lab_texts_free(char **all, size_t count);
 /* a text that may be NULL, as one: "" */
 const char *lab_or_none(const char *s);
 

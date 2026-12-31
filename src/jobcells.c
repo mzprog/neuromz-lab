@@ -100,6 +100,11 @@ void lab_batch_jobs(const lab_batch *b, char *out, size_t n) {
     if (b->jobs) used = (size_t)snprintf(out, n, "%s of %s finished", finished, jobs);
     else used = (size_t)snprintf(out, n, "none yet");
     if (b->held && used < n) used += (size_t)snprintf(out + used, n - used, ", %s held", held);
+    if (b->paused && used < n) { /* (round 6a, batch-pause) */
+        char paused[32];
+        lab_format_count(b->paused, paused, sizeof paused);
+        used += (size_t)snprintf(out + used, n - used, ", %s paused", paused);
+    }
     if (b->expected > b->jobs && used < n) snprintf(out + used, n - used, ", %s to come", expected);
 }
 
@@ -172,6 +177,26 @@ static void add_duration(nodis_node *parent, const char *name, double seconds, c
     lab_figure(parent, name, text, t);
 }
 
+/* (round 6a) the loss that runs; while a validation pass runs it is the last of training, in another colour, and its
+ * tooltip says why */
+static void add_loss(nodis_node *parent, const lab_live *j, const nodis_theme *t) {
+    char text[48];
+    nodis_node *n, *value;
+    if (!j->is_validating) {
+        add_number(parent, "Loss", 5, j->loss, t);
+        return;
+    }
+    if (isnan(j->loss)) return;
+    snprintf(text, sizeof text, "%.5g", j->loss);
+    n = lab_node(parent, "figure");
+    lab_num(n, "gap", t->spacing[0]);
+    lab_muted(n, "Loss", t);
+    value = lab_label(n, text);
+    lab_color(value, "color", t->warning_text);
+    lab_str(n, "tooltip", LAB_VALIDATING);
+    lab_str(value, "tooltip", LAB_VALIDATING);
+}
+
 void lab_live_show(nodis_node *body, const lab_live *j, const nodis_theme *t) {
     nodis_node *n;
     char text[256], *said = NULL; /* (the phase whole: round 5c had 256 bytes for it) */
@@ -196,7 +221,7 @@ void lab_live_show(nodis_node *body, const lab_live *j, const nodis_theme *t) {
     lab_check(nodis_node_set_bool(n, "flex_wrap", 1));
     lab_num(n, "gap", t->spacing[6]);
     /* (as many digits as `jobs wait` prints) */
-    add_number(n, "Loss", 5, j->loss, t);
+    add_loss(n, j, t);
     add_number(n, "Validation loss", 5, j->val, t);
     add_number(n, "Last val", 6, j->last_val, t);
     add_duration(n, j->stage ? "Stage left" : "Time left", j->left_s, t);

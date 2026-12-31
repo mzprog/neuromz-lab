@@ -46,6 +46,8 @@ typedef struct lab_layer_calls {
     /* set by another thread to stop it: the layer is asked to (nmzc_request_stop), also while it waits for the server,
      * which the stop callback does not break off (NULL: none) */
     const volatile sig_atomic_t *stop_flag;
+    /* (round 6a) with a model saved after the command (-o): its result is the command's, not the save's */
+    int keeps_work_step;
     /* the command runs as at a terminal: a chat greets, and goes on after a line that fails */
     int interactive;
     /* a new password, for the command that asks for one (`user create`, `user passwd`) */

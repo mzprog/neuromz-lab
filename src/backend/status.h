@@ -56,12 +56,27 @@ typedef struct lab_limit {
     long long value;
 } lab_limit;
 
+/* (round 6a) what a project's storage is of: models (with the client models), datasets, and the rest (jobs, uploads,
+ * imports); is_known 0: an older server does not say it (project-info) */
+typedef struct lab_usage {
+    int is_known;
+    long long models, datasets, rest;
+} lab_usage;
+
 typedef struct lab_project {
     char name[LAB_NAME_SIZE], owner[LAB_NAME_SIZE];
     char role[16];   /* the user's there, as the server decides it: "" for none */
     int is_default;  /* the user's default project */
     long long usage; /* bytes stored; -1 when unknown */
+    lab_usage detail;     /* (round 6a) */
+    const char *description; /* (round 6a) whole, held (lab_hold) by each copy (lab_projects_copy); NULL or "": none */
+    long long last_used;  /* (round 6a) seconds since 1970; 0: never, or not known */
 } lab_project;
+
+/* copies of them that hold their descriptions; NULL: no memory */
+lab_project *lab_projects_copy_all(const lab_project *all, size_t count);
+/* they are freed, with what they hold */
+void lab_projects_free_all(lab_project *all, size_t count);
 
 typedef struct lab_member {
     char user[LAB_NAME_SIZE], role[16]; /* "reader", "trainer", "owner" */
@@ -89,6 +104,8 @@ typedef struct lab_stored {
     double loss, val;     /* that the job which made a version ended with; NAN: not known. (Only in lab_model.) */
     int is_weights_only;  /* (round 5e) an older version that the server keeps without its optimizer's state */
     long long parts, parts_size; /* (round 5e) a dataset's parts on the server's disk (NAME.p01 ...), and their bytes */
+    char model_kind[24];  /* (round 6a) what a model is, as `models list` says it: "text", "image", ...; "": not known */
+    long long context;    /* (round 6a) the tokens that a text model reads at once; 0: none, or not known */
 } lab_stored;
 
 
@@ -96,7 +113,8 @@ typedef struct lab_stored {
 typedef struct lab_job {
     char id[32], type[16], state[16], owner[LAB_NAME_SIZE], model[LAB_NAME_SIZE], dataset[LAB_NAME_SIZE];
     char batch[32];            /* what it was asked for in, together with others: the stages of a plan; "" */
-    char version[LAB_NAME_SIZE];          /* the label of the version it saved, "@stage101"; "" */
+    char version[2 * LAB_NAME_SIZE]; /* the version it saved, whole: "xor@stage101" (round 6a; till then the label,
+                                      * "@stage101"); "" */
     char after[32];            /* the job that it waits for; "" */
     long long created, started, finished; /* seconds since 1970; 0: not yet */
     long long stage, stages;   /* its place in a plan, from 1; 0: it is in none */
@@ -130,6 +148,7 @@ typedef struct lab_batch {
     long long jobs, finished;  /* how many are in it, and have ended */
     long long expected;        /* how many it was made for; 0: that was not said */
     long long held;            /* those that wait for room in the queue */
+    long long paused;          /* (round 6a, batch-pause) those that wait, and are paused */
     long long done, total;     /* mini-batches, */
     int is_open;               /* and more: jobs that have not started have an unknown number of them */
 } lab_batch;
@@ -149,6 +168,9 @@ typedef struct lab_details {
     char owner[LAB_NAME_SIZE], role[32]; /* the role is the user's in it */
     int is_default;           /* the user's default project */
     long long created, usage; /* bytes stored; -1 when unknown */
+    lab_usage detail;         /* (round 6a, as the next two: lab_project's) */
+    const char *description;  /* held by each copy */
+    long long last_used;
     lab_member *members;
     lab_stored *models; /* by name; the versions of a model right after it */
     lab_stored *datasets;
@@ -237,6 +259,7 @@ typedef struct lab_live {
     double loss, val;           /* of its last epoch; NAN: not known */
     double last_val;            /* the validation loss that the plan's stage before it ended with; NAN: not known */
     double left_s, plan_left_s; /* the time left for it, and for its plan; -1: not known */
+    int is_validating;          /* (round 6a) a validation pass runs now: the loss is still the last one of training */
 } lab_live;
 /* A copy of one holds its phase again (lab_live_hold), and lets go of it when it goes (lab_live_let_go: the phase is
  * NULL then). lab_live_set makes *to a copy of *from, and lets go of what *to had. */
@@ -326,6 +349,12 @@ typedef struct lab_job_details {
     long long output_size; /* the bytes of all of them */
     lab_epoch *epochs;     /* in their order; while it works, some of the last ones may come later */
     size_t epoch_count;
+    /* (round 6a) the datasets that it validates on, when there are several, each whole (NULL: one, or none), and the
+     * loss and the accuracy of each epoch on each of them: [2 * (epoch's place * validation_count + file's)], and one
+     * after it; NAN: not known (an older server: val-per-file). NULL: none. */
+    char **validations;
+    size_t validation_count;
+    double *per_file;
     long long ended;       /* so many have ended */
     unsigned long long epochs_next; /* when they are asked for again, in lab_clock's time */
     int is_broken;         /* (the backend's, while it reads them: there was no memory for all of it) */
@@ -353,6 +382,7 @@ typedef struct lab_plan {
      * stages have changed, in `stages`; the UI never sees one) */
     size_t *changed, changed_count;
     int is_change;
+    int is_stale;              /* (round 6a: a pause or resume changed stages that wait: all of it is read again) */
     unsigned long long serial; /* (which plan it is: each that is read anew has its own) */
 } lab_plan;
 
@@ -447,11 +477,25 @@ typedef struct lab_deletion {
     const char *warnings;  /* the jobs that block it, line by line */
     const char *note;      /* the command's note (an older server), and the server's about the models named */
     const char *deleted;   /* after the delete itself: the names deleted, one in each line */
+    const char *restored;  /* (round 6a) after a delete of a latest state: the version that each model goes on from,
+                            * "MODEL VERSION", one in each line, as the server says it */
 } lab_deletion;
 
 /* the settings that bound what the user does, as the Home page shows them: quota_mb, max_concurrent_jobs, ... */
 #define LAB_LIMIT_COUNT 6
 extern const char *const lab_limit_names[LAB_LIMIT_COUNT];
+
+/* (round 6a) what a server can do of what Lab offers since round 6a, by its capabilities; on this computer all */
+typedef struct lab_abilities {
+    int tokenize;      /* tokenize: how a model's tokenizer cuts a text */
+    int vocab_review;  /* vocab-review: a model's whole vocabulary, tokens removed from it, the BPE rules of `new` */
+    int model_summary; /* model-summary: the kind and the context of each model in the list */
+    int batch_pause;   /* batch-pause: a plan paused after the stage that runs, and resumed */
+    int job_metrics;   /* job-metrics: every epoch of a plan's stages, exported */
+    int project_info;  /* project-info: a project's description, its last use, and what its storage is of */
+    int val_per_file;  /* val-per-file: the validation loss on each file */
+    int count_options; /* count-options: predict's --top, test's --confusion-max, train's --health-rows */
+} lab_abilities;
 
 typedef struct lab_status {
     lab_connection connection;
@@ -500,6 +544,7 @@ typedef struct lab_status {
     lab_deletion deletion; /* what the last delete of models, versions or datasets listed or deleted */
     int can_delete_data;   /* (round 5e) the server deletes datasets by model and all of them (capability
                               datasets-delete-many: `datasets delete -m`, `datasets truncate`) */
+    lab_abilities can;     /* (round 6a) what else it can do; on this computer all of it */
     lab_site *site;       /* while lab_backend_open_site wants it; NULL: not, or not known yet */
     lab_released released; /* by the last LAB_CHANGE_RELEASE */
     char secret[512];     /* the token that a LAB_CHANGE_CREATE_TOKEN made: only in the status that brings its end (the

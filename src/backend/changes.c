@@ -99,6 +99,9 @@ static void server_words(const lab_change *c, words *w, const char **model) {
         add(w, "project"), add(w, "delete"), add(w, c->name);
         if (c->flag) add(w, "--force");
         break;
+    case LAB_CHANGE_DESCRIBE:
+        add(w, "project"), add(w, "set"), add(w, c->name), add(w, "--description"), add(w, c->value);
+        break;
     case LAB_CHANGE_GRANT: add(w, "grant"), add(w, c->other), add(w, c->value), add_if(w, "--project", c->name); break;
     case LAB_CHANGE_REVOKE: add(w, "revoke"), add(w, c->other), add_if(w, "--project", c->name); break;
     case LAB_CHANGE_LIMIT:
@@ -155,6 +158,8 @@ static void server_words(const lab_change *c, words *w, const char **model) {
         break;
     case LAB_CHANGE_CANCEL_BATCH: add(w, "batch"), add(w, "cancel"), add(w, c->name); break;
     case LAB_CHANGE_DELETE_BATCH: add(w, "batch"), add(w, "delete"), add(w, c->name); break;
+    case LAB_CHANGE_PAUSE_BATCH: add(w, "batch"), add(w, "pause"), add(w, c->name); break;
+    case LAB_CHANGE_RESUME_BATCH: add(w, "batch"), add(w, "resume"), add(w, c->name); break;
     case LAB_CHANGE_CREATE_USER:
         add(w, "user"), add(w, "create"), add(w, c->name);
         if (c->flag) add(w, "--admin");

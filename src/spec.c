@@ -185,6 +185,10 @@ static const lab_choice items[] = {{"--items", "one item in a line", NULL, NULL}
                                    {"--no-items", "running text", NULL, NULL},
                                    {NULL, NULL, NULL, NULL}};
 
+static const lab_choice symbols[] = {{"--symbols-apart", "apart", NULL, NULL},
+                                     {"--no-symbols-apart", "with letters and digits", NULL, NULL},
+                                     {NULL, NULL, NULL, NULL}};
+
 static const lab_choice shuffles[] = {{"--shuffle", "on", NULL, NULL},
                                       {"--no-shuffle", "off", NULL, NULL},
                                       {NULL, NULL, NULL, NULL}};
@@ -206,6 +210,13 @@ const lab_field lab_options[] = {
            T | J | D),
     OPTION(LAB_FIELD_TEXT, "--bpe", "Tokens to learn from it", "None: characters", NULL, VOCABULARY, T | J | D),
     OPTION(LAB_FIELD_FILE, "--tokenizer", "Tokenizer: folder or .nmz", "None", NULL, VOCABULARY, T | J | D),
+    /* (round 6a) only with --bpe: lab_option_fits */
+    OPTION(LAB_FIELD_TEXT, "--digits", "Numbers: grouped, runs or N", "grouped", NULL, VOCABULARY, T | J | D),
+    OPTION(LAB_FIELD_TEXT, "--max-repeat", "Longest run of one symbol", "4; 0: any", NULL, VOCABULARY, T | J | D),
+    OPTION(LAB_FIELD_CHOICE, "", "Symbols in tokens", "Default: apart", symbols, VOCABULARY, T | J | D),
+    OPTION(LAB_FIELD_FILE, "--required", "Tokens it must have: a file", "None; one in each line", NULL, VOCABULARY,
+           T | J | D),
+    OPTION(LAB_FIELD_LINES, "--require", "Tokens it must have, one in each line", "None", NULL, VOCABULARY, T | J | D),
     OPTION(LAB_FIELD_CHOICE, "", "The text has", "Default: by its look", items, VOCABULARY, T | J | D),
     OPTION(LAB_FIELD_FLAG, "--strip-diacritics", "Strip Arabic diacritics", NULL, NULL, VOCABULARY, T | J | D),
     OPTION(LAB_FIELD_FLAG, "--unify-alef", "One form of alef", NULL, NULL, VOCABULARY, T | J | D),
@@ -266,7 +277,24 @@ int lab_layer_fits(const lab_spec *s, lab_layers_at at, lab_layer_kind kind, int
     return (lab_layer_types[kind].kinds[at] >> s->kind & 1) != 0;
 }
 
-int lab_option_fits(const lab_spec *s, size_t option) { return (lab_options[option].kinds >> s->kind & 1) != 0; }
+/* (round 6a) the options of a BPE vocabulary: there with --bpe N */
+int lab_option_needs_bpe(size_t option) {
+    const lab_field *f = &lab_options[option];
+    return f->choices == symbols || !strcmp(f->key, "--digits") || !strcmp(f->key, "--max-repeat") ||
+           !strcmp(f->key, "--required") || !strcmp(f->key, "--require");
+}
+
+static size_t bpe_option(void) {
+    size_t i = 0;
+    while (i < LAB_OPTION_COUNT && strcmp(lab_options[i].key, "--bpe")) i++;
+    return i;
+}
+
+int lab_option_fits(const lab_spec *s, size_t option) {
+    if (!(lab_options[option].kinds >> s->kind & 1)) return 0;
+    if (lab_option_needs_bpe(option) && s->lacks_bpe_rules) return 0;
+    return !lab_option_needs_bpe(option) || lab_or_none(s->options[bpe_option()].text)[0] != '\0';
+}
 
 const char *lab_option_name(size_t option) {
     const lab_field *f = &lab_options[option];
@@ -517,6 +545,28 @@ static void add_option(lab_command *c, size_t option, const lab_option_value *v)
     char *value = lab_option_written(f, v);
     if (!value) {
         c->is_broken = 1;
+        return;
+    }
+    if (f->type == LAB_FIELD_LINES) { /* (round 6a: --require) the option again for each line */
+        const char *at = value, *end;
+        for (; *at; at = *end ? end + 1 : end) {
+            char *line;
+            end = strchr(at, '\n');
+            if (!end) end = at + strlen(at);
+            if (end == at || (end == at + 1 && *at == '\r')) continue;
+            line = malloc((size_t)(end - at) + 1);
+            if (!line) {
+                c->is_broken = 1;
+                break;
+            }
+            memcpy(line, at, (size_t)(end - at));
+            line[end - at] = '\0';
+            if (end > at && line[end - at - 1] == '\r') line[end - at - 1] = '\0';
+            lab_command_add(c, f->key, part);
+            lab_command_add(c, line, part);
+            free(line);
+        }
+        free(value);
         return;
     }
     if (value[0] && f->key[0]) lab_command_add(c, f->key, part);
@@ -796,6 +846,17 @@ static int take_option(reading *r, const lab_command *c, size_t *i) {
             continue;
         }
         if (strcmp(c->args[*i], f->key)) continue;
+        if (f->type == LAB_FIELD_LINES && lab_or_none(v->text)[0]) { /* (round 6a) one more line */
+            char *more = NULL;
+            int read;
+            if (++*i >= c->count || lab_say(&more, "%s\n%s", v->text, c->args[*i])) {
+                free(more);
+                return 0;
+            }
+            read = !lab_option_value_set(v, more, "");
+            free(more);
+            return read;
+        }
         return ++*i < c->count && read_option(&alone, c->args[*i], v);
     }
     return 0;

@@ -18,6 +18,8 @@ typedef struct lab_plan_view {
     nodis_node *scroll, *content;
     lab_hero hero;       /* with Copy all and Export in it, and what came of them before those: */
     nodis_node *note, *copy_all, *save;
+    nodis_node *pause, *resume, *metrics; /* (round 6a) the plan waits after the stage that runs, or goes on; every
+                                           * epoch of its stages into a file, CSV or JSON */
     nodis_node *copy;    /* in the live card: that stage */
     nodis_node *loading; /* until the server told, in place of this: */
     nodis_node *known;   /* all below the hero */
@@ -36,6 +38,9 @@ typedef struct lab_plan_view {
     int is_copy;            /* for the clipboard */
     char *saved;            /* what is told when it is written, whole; NULL: nothing (or no memory) */
     char exported[LAB_NAME_SIZE];     /* the model whose plan that is */
+    int is_holding;         /* (round 6a) a pause or a resume is asked for, */
+    int is_measuring;       /* or the metrics are written */
+    char *metrics_file;     /* there, whole (NULL: none) */
 
     lab_jobs_wanted wanted; /* what is open; without a model: nothing is */
     lab_plan *early;        /* the stages that the window knew of when it was opened, shown until the server tells */

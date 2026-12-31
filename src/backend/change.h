@@ -6,6 +6,7 @@ typedef enum lab_change_kind {
     LAB_CHANGE_CREATE = 0, /* project create NAME [--owner VALUE] */
     LAB_CHANGE_USE,        /* project use NAME; NAME "" is `project use -`, the user's default project */
     LAB_CHANGE_DELETE,     /* project delete NAME [--force: flag] */
+    LAB_CHANGE_DESCRIBE,   /* (round 6a, project-info) project set NAME --description VALUE ("" takes it away) */
     LAB_CHANGE_GRANT,      /* grant OTHER VALUE --project NAME: the user, the role */
     LAB_CHANGE_REVOKE,     /* revoke OTHER --project NAME */
     LAB_CHANGE_LIMIT,      /* settings set OTHER VALUE --project NAME, as also `quota set` and `retention set` */
@@ -45,6 +46,8 @@ typedef enum lab_change_kind {
     LAB_CHANGE_CREATE_BATCH, /* batch create [NAME] [--jobs NUMBER, when it is not 0]; the status has its id: made */
     LAB_CHANGE_CANCEL_BATCH, /* batch cancel NAME: the id, as in the next */
     LAB_CHANGE_DELETE_BATCH, /* batch delete NAME */
+    LAB_CHANGE_PAUSE_BATCH,  /* (round 6a, batch-pause) batch pause NAME: its jobs that wait; the one that runs ends */
+    LAB_CHANGE_RESUME_BATCH, /* batch resume NAME */
 
     /* the server itself */
     LAB_CHANGE_CREATE_USER,  /* user create NAME [--admin: flag], with the password VALUE; "": --no-password */

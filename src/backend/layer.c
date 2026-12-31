@@ -38,6 +38,7 @@ typedef struct running {
     lab_layer_ran *out;
     lab_text detach_message; /* what the layer writes when it lets the job go, whole (Lab says so in its own words, with
                               * the server that the message names) */
+    lab_text work_step;      /* (round 6a: keeps_work_step) the last result that was no load's or save's */
 } running;
 
 static void on_write(void *user, int stream, const char *text, size_t n) {
@@ -67,6 +68,13 @@ static void on_event(void *user, const nmzc_event *ev) {
         r->calls->turn(ev->on ? 1 : ev->stop ? -1 : 0, r->calls->user);
     if (ev->kind == NMZC_EVENT_STOPPABLE && ev->stop == NMZC_STOP_DETACH && ev->on && ev->message)
         r->detach_message.n = 0, lab_text_say(&r->detach_message, "%s", ev->message);
+    if (ev->kind == NMZC_EVENT_STEP && ev->step_json && r->calls && r->calls->keeps_work_step) {
+        json *step = json_read_repeats(ev->step_json);
+        const char *name = json_text(json_get(step, "step"));
+        if (step && strcmp(name, "save") && strcmp(name, "load"))
+            r->work_step.n = 0, lab_text_say(&r->work_step, "%s", ev->step_json);
+        json_free(step);
+    }
     if (ev->kind == NMZC_EVENT_JOB && ev->job) snprintf(r->out->followed, sizeof r->out->followed, "%s", ev->job);
     if (ev->kind == NMZC_EVENT_JOB && r->calls && r->calls->job)
         r->calls->job(ev->job, ev->state, ev->waiting, r->calls->user);
@@ -298,7 +306,8 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
     }
     {
         char *result = nmzc_result(ctx); /* (the caller's since round 5d; NULL: no memory) */
-        if (result && result[0]) out->step = json_read_repeats(result);
+        if (save && r.work_step.n && !r.work_step.is_broken) out->step = json_read_repeats(lab_text_of(&r.work_step));
+        else if (result && result[0]) out->step = json_read_repeats(result);
         free(result);
     }
     if (out->rc) take_failure(ctx, out);
@@ -306,6 +315,7 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
     nmzc_destroy(ctx);
     free(words);
     lab_text_free(&r.detach_message);
+    lab_text_free(&r.work_step);
     if (out->out.is_broken || out->err.is_broken) {
         out->rc = out->rc ? out->rc : 1;
         out->error.n = 0;
@@ -345,7 +355,9 @@ int lab_layer_sent(const nmzc_progress *p, lab_sent *s) {
     s->k = s->count = 1;
     s->done = p->done;
     s->size = p->size;
-    s->left_s = p->done > 0 && p->elapsed >= 1 && p->size > p->done
+    /* (round 6a) the layer's own time left; an older one's progress has none (its `left` -1): from the pace then */
+    s->left_s = p->left >= 0 ? p->left
+                : p->done > 0 && p->elapsed >= 1 && p->size > p->done
                     ? p->elapsed * (double)(p->size - p->done) / (double)p->done : -1;
     return 1;
 }

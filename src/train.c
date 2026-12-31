@@ -607,9 +607,16 @@ static void build_foot(lab_train *p, nodis_node *page, const nodis_theme *t) {
     lab_on_click(p->start, on_start, p);
 }
 
+/* (round 6a) the server takes the counts of count-options */
+static int counts(const lab_train *p) {
+    const lab_status *s = p->app->status;
+    return s && s->can.count_options;
+}
+
 /* Show the options that there are on a server, or on this computer. */
 static void arrange(lab_train *p) {
     const lab_subject *x = &p->subject;
+    p->counts = counts(p);
     nodis_node *fields = nodis_node_parent(x->is_local ? x->file.view : x->model.view);
     size_t i, k;
     for (i = LAB_TRAIN_COUNT; i-- > 0;) { /* each before the next one of its group */
@@ -621,7 +628,8 @@ static void arrange(lab_train *p) {
             parent = in;
             if (k > i) next = p->options[k].view;
         }
-        lab_place(parent ? parent : fields, p->options[i].view, next, lab_train_fits(i, p->subject.is_local));
+        lab_place(parent ? parent : fields, p->options[i].view, next, lab_train_fits(i, p->subject.is_local) &&
+                  (strcmp(lab_train_field(i)->key, "--health-rows") || p->subject.is_local || counts(p)));
     }
 }
 
@@ -693,6 +701,7 @@ static void start_anew(lab_train *p, const lab_status *s) {
 void lab_train_show(lab_train *p, const lab_status *s) {
     int is_new = lab_subject_is_other(&p->subject, s), learned;
     if (is_new) start_anew(p, s);
+    if (p->counts != counts(p)) arrange(p); /* (round 6a: the server's capabilities are known now) */
     if (p->app->pages.current != LAB_PAGE_TRAIN) return; /* (then nothing is read for it) */
     learned = lab_subject_learn(&p->subject, s);
     if (learned & LAB_SUBJECT_DATASETS) {

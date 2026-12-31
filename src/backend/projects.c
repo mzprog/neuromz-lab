@@ -10,6 +10,32 @@
 
 /* --------------------------------------------------------------- the list */
 
+lab_project *lab_projects_copy_all(const lab_project *all, size_t count) {
+    lab_project *c = lab_copy_of(all, count * sizeof *all);
+    size_t i;
+    for (i = 0; c && i < count; i++) c[i].description = lab_hold(all[i].description);
+    return c;
+}
+
+void lab_projects_free_all(lab_project *all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) lab_let_go(all[i].description);
+    free(all);
+}
+
+void lab_read_project_info(const nmzp_val *project, lab_usage *detail, const char **description, long long *last_used) {
+    const nmzp_val *d = nmzp_get(project, "usage_detail");
+    memset(detail, 0, sizeof *detail);
+    if (d && d->type == NMZP_MAP) { /* (round 6a: project-info) "the rest" is the jobs', the uploads' and the imports' */
+        detail->is_known = 1;
+        detail->models = lab_get_int(d, "models", 0) + lab_get_int(d, "client_models", 0);
+        detail->datasets = lab_get_int(d, "datasets", 0);
+        detail->rest = lab_get_int(d, "jobs", 0) + lab_get_int(d, "uploads", 0) + lab_get_int(d, "imports", 0);
+    }
+    lab_held_set(description, nmzp_get_str(project, "description"));
+    *last_used = lab_get_int(project, "last_used", 0);
+}
+
 /* as the server has it: an admin is an owner of every project, another user has the role of a member, and a login that
  * may only read reads */
 static void read_role(const nmzp_val *project, const lab_status *s, char *role, size_t n) {
@@ -55,17 +81,18 @@ int lab_server_check_projects(lab_server *v, lab_status *s, nmzp_error *e) {
             nmzp_get_bool(items->items[i], "default", &p[count].is_default);
             read_role(items->items[i], s, p[count].role, sizeof p[count].role);
             p[count].usage = lab_get_int(items->items[i], "usage", -1);
+            lab_read_project_info(items->items[i], &p[count].detail, &p[count].description, &p[count].last_used);
         }
         if (lab_take_text(a, "next", &cursor)) more = NULL;
         nmzp_val_free(a);
         if (!more) {
-            free(p);
+            lab_projects_free_all(p, count);
             free(cursor);
             return lab_no_memory(e);
         }
     } while (cursor && *cursor);
     free(cursor);
-    free(s->projects);
+    lab_projects_free_all(s->projects, s->project_count);
     s->projects = p;
     s->project_count = count;
     return 0;
@@ -76,6 +103,7 @@ int lab_server_check_projects(lab_server *v, lab_status *s, nmzp_error *e) {
 void lab_details_free(lab_details *d) {
     size_t i;
     if (!d) return;
+    lab_let_go(d->description);
     free(d->error);
     free(d->settings);
     free(d->members);
@@ -92,6 +120,7 @@ lab_details *lab_details_copy(const lab_details *d) {
     int texts = 1;
     if (!c) return NULL;
     c->error = NULL;
+    c->description = lab_hold(d->description);
     c->settings = lab_copy_of(d->settings, d->setting_count * sizeof *d->settings);
     c->members = lab_copy_of(d->members, d->member_count * sizeof *d->members);
     c->models = lab_copy_of(d->models, d->model_count * sizeof *d->models);
@@ -119,6 +148,7 @@ static int read_project(lab_server *v, lab_details *d, nmzp_error *e) {
     nmzp_get_bool(a, "default", &d->is_default);
     d->created = lab_get_int(a, "created", 0);
     d->usage = lab_get_int(a, "usage", -1);
+    lab_read_project_info(a, &d->detail, &d->description, &d->last_used);
     members = nmzp_get(a, "members");
     d->members = calloc(members && members->n ? members->n : 1, sizeof *d->members);
     for (i = 0; d->members && members && i < members->n; i++) {
@@ -150,6 +180,8 @@ static int read_stored(const nmzp_val *item, int is_model, lab_stored *x) {
     nmzp_get_bool(item, "weights_only", &x->is_weights_only); /* (round 5e: weights-only-versions) */
     x->parts = lab_get_int(nmzp_get(item, "parts"), "count", 0); /* (a dataset split the old way: its parts on disk) */
     x->parts_size = lab_get_int(nmzp_get(item, "parts"), "size", 0);
+    if (is_model) lab_get_text(item, "kind", x->model_kind, sizeof x->model_kind); /* (round 6a: model-summary) */
+    x->context = is_model ? lab_get_int(item, "context", 0) : 0;
     x->loss = x->val = NAN;
     return is_model ? 0 : lab_take_text(item, "path", &x->path); /* (a dataset's alone: it is whole) */
 }

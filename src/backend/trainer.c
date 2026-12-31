@@ -88,6 +88,7 @@ static void on_progress(const nmzc_progress *p, void *user) {
     l->epochs = p->max_epochs;
     l->done = p->fraction;
     lab_held_set(&l->phase, p->phase ? p->phase : "");
+    l->is_validating = p->phase && !strncmp(p->phase, "validating", 10); /* (round 6a) */
     l->loss = p->loss;
     l->val = p->val;
     l->left_s = p->left;

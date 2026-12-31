@@ -118,10 +118,15 @@ void lab_deletion_read(const json *step, lab_change_kind kind, int is_dry, lab_d
     const json *unlinked = json_get(step, "unlinked"), *models = json_get(step, "models");
     const json *blocked = json_get(step, "blocked"), *waiting = json_get(step, "waiting_or_running");
     const json *known = json_get(done ? done : step, "freed_known");
-    lab_text lines = {0}, warnings = {0}, note = {0}, deleted = {0};
+    const json *restored = json_get(step, "restored");
+    lab_text lines = {0}, warnings = {0}, note = {0}, deleted = {0}, from = {0};
     size_t i;
     memset(out, 0, sizeof *out);
-    out->lines = out->warnings = out->note = out->deleted = "";
+    out->lines = out->warnings = out->note = out->deleted = out->restored = "";
+    for (i = 0; i < count_of(restored); i++) /* (round 6a) the version that a model goes on from, as the server says */
+        lab_text_say(&from, "%s %s\n", json_text(json_get(json_at(restored, i), "model")),
+                     json_text(json_get(json_at(restored, i), "from")));
+    out->restored = held(&from, 0);
     if (!items || items->kind != '[') return;
     out->is_known = 1;
     out->is_dry = is_dry;
@@ -185,6 +190,7 @@ void lab_deletion_hold(lab_deletion *d) {
     d->warnings = lab_hold(d->warnings);
     d->note = lab_hold(d->note);
     d->deleted = lab_hold(d->deleted);
+    d->restored = lab_hold(d->restored);
 }
 
 void lab_deletion_let_go(lab_deletion *d) {
@@ -192,6 +198,7 @@ void lab_deletion_let_go(lab_deletion *d) {
     lab_let_go(d->warnings);
     lab_let_go(d->note);
     lab_let_go(d->deleted);
+    lab_let_go(d->restored);
     memset(d, 0, sizeof *d);
 }
 

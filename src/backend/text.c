@@ -183,3 +183,21 @@ int lab_copy_text(char **out, const char *text) {
     *out = text ? lab_copy_of(text, strlen(text) + 1) : NULL;
     return !text || *out;
 }
+
+char **lab_texts_copy(char *const *all, size_t count) {
+    char **c;
+    size_t i;
+    if (!all || !count || (c = calloc(count, sizeof *c)) == NULL) return NULL;
+    for (i = 0; i < count; i++)
+        if (!lab_copy_text(&c[i], all[i])) {
+            lab_texts_free(c, count);
+            return NULL;
+        }
+    return c;
+}
+
+void lab_texts_free(char **all, size_t count) {
+    size_t i;
+    for (i = 0; all && i < count; i++) free(all[i]);
+    free(all);
+}

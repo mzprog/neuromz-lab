@@ -50,6 +50,8 @@ void lab_state_mark(nodis_node *parent, const char *state, const nodis_theme *t)
 void lab_live_build(lab_card *c, const nodis_theme *t);
 
 /* The figures of a job that works, as the program's `jobs wait`: what it is at, a bar, its losses, the time left. */
+/* (round 6a) the tooltip of the loss while a validation pass runs */
+#define LAB_VALIDATING "Validation is running: this is the loss of the last training batches, until the epoch ends"
 void lab_live_show(nodis_node *body, const lab_live *j, const nodis_theme *t);
 
 #endif /* LAB_JOBCELLS_H */

@@ -5,6 +5,8 @@
 
 #include "app.h"
 #include "backend/json.h"
+#include "backend/jsonread.h"
+#include "backend/rights.h"
 #include "backend/states.h"
 #include "format.h"
 #include "jobcells.h"
@@ -205,19 +207,27 @@ static const lab_table_kind stages_kind = {
 
 /* ------------------------------------------------------------ what it says */
 
+/* (round 6a) its stages that wait, and are paused: by the user (batch pause, jobs pause) or by the server */
+static size_t paused_of(const lab_plan *p) {
+    size_t i, count = 0;
+    for (i = 0; i < p->count; i++) count += lab_job_waits(p->stages[i].job.state) && p->stages[i].job.is_paused;
+    return count;
+}
+
 static void show_hero(lab_plan_view *v, const lab_plan *p) {
-    char text[400];
+    char text[400], paused[48] = "";
     size_t i, ended = 0;
     int works = p->live.id[0] != '\0';
     for (i = 0; i < p->count; i++) ended += lab_job_has_ended(p->stages[i].job.state) != 0;
+    if (paused_of(p)) snprintf(paused, sizeof paused, " · %zu paused", paused_of(p));
     if (works && p->live.stage > 0 && ended < (size_t)p->live.stage - 1) ended = (size_t)p->live.stage - 1; /* (before) */
     lab_clear(v->hero.marks);
     if (p->count)
         lab_state_mark(v->hero.marks, works ? "running" : ended == p->count ? "ended" : "waiting", theme_of(v));
     if (!p->count) snprintf(text, sizeof text, "No job of this model is running or waiting, and it has had no plan");
     else if (p->batch[0])
-        snprintf(text, sizeof text, "%lld stage%s · %zu ended · batch %s · project %s", p->total,
-                 p->total == 1 ? "" : "s", ended, p->batch, p->project);
+        snprintf(text, sizeof text, "%lld stage%s · %zu ended%s · batch %s · project %s", p->total,
+                 p->total == 1 ? "" : "s", ended, paused, p->batch, p->project);
     else
         snprintf(text, sizeof text, "%zu job%s, one after the other, and no plan · %zu ended · project %s", p->count,
                  p->count == 1 ? "" : "s", ended, p->project);
@@ -334,11 +344,41 @@ static void note(lab_plan_view *v, const char *text, int is_wrong) {
     lab_color(v->note, "color", is_wrong ? t->danger_text : t->text_muted);
 }
 
+/* (round 6a) the user's role in the plan's project */
+static const char *role_in(const lab_status *s, const char *project) {
+    size_t i;
+    if (!strcmp(project, s->role_project)) return s->role;
+    for (i = 0; i < s->project_count; i++)
+        if (!strcmp(s->projects[i].name, project)) return s->projects[i].role;
+    return "";
+}
+
+/* (round 6a) what of the plan's stages that wait the user may pause, or resume: a batch-pause server's */
+static int may_hold(const lab_plan_view *v, const lab_plan *p, int paused) {
+    const lab_status *s = v->app->status;
+    size_t i;
+    if (!s || !s->can.batch_pause || s->local || !p->batch[0]) return 0;
+    for (i = 0; i < p->count; i++) {
+        const lab_job *j = &p->stages[i].job;
+        if (lab_job_waits(j->state) && !j->is_paused == !paused && lab_may_steer(s, role_in(s, p->project), j->owner))
+            return 1;
+    }
+    return 0;
+}
+
 /* the buttons, as it is now */
 static void show_copying(lab_plan_view *v, const lab_plan *p) {
     int may = p && p->count && !v->is_exporting;
+    const lab_status *s = v->app->status;
+    int measures = p && p->count && s && s->can.job_metrics && !s->local; /* (round 6a) */
+    lab_place(v->hero.buttons, v->pause, v->copy_all, p && may_hold(v, p, 0));
+    lab_place(v->hero.buttons, v->resume, v->copy_all, p && may_hold(v, p, 1));
+    lab_enable(v->pause, !v->is_holding);
+    lab_enable(v->resume, !v->is_holding);
     lab_place(v->hero.buttons, v->copy_all, v->save, p && p->count);
     lab_place(v->hero.buttons, v->save, NULL, p && p->count);
+    lab_place(v->hero.buttons, v->metrics, NULL, measures);
+    lab_enable(v->metrics, !v->is_measuring);
     lab_place(v->hero.buttons, v->note, v->copy_all, p && p->count);
     lab_place(v->live.head, v->copy, NULL, p && p->live.id[0]);
     lab_enable(v->copy_all, may);
@@ -446,6 +486,112 @@ static void on_save(nodis_event *ev, void *user) {
     start_export(user, NULL, 0);
 }
 
+/* ------------------------------------------------- (round 6a) pause, resume */
+
+static void on_held(const char *error, void *user) {
+    lab_plan_view *v = user;
+    int paused = v->is_holding == 1;
+    v->is_holding = 0;
+    if (!v->view) return;
+    if (error) note(v, error, 1);
+    else if (paused) note(v, "The plan is paused: the stage that runs ends, and the next ones wait until it is resumed", 0);
+    else note(v, "The plan goes on", 0);
+    show_copying(v, known(v));
+}
+
+static void hold(lab_plan_view *v, int pause) {
+    const lab_plan *p = known(v);
+    lab_change c = {LAB_CHANGE_PAUSE_BATCH, NULL, "", "", 0, 0, NULL};
+    if (!p || !p->batch[0] || v->is_holding) return;
+    c.kind = pause ? LAB_CHANGE_PAUSE_BATCH : LAB_CHANGE_RESUME_BATCH;
+    c.name = p->batch;
+    v->is_holding = pause ? 1 : 2;
+    note(v, pause ? "Pausing…" : "Resuming…", 0);
+    show_copying(v, p);
+    lab_backend_change(v->app->backend, &c, on_held, v);
+}
+
+static void on_pause(nodis_event *ev, void *user) {
+    (void)ev;
+    hold(user, 1);
+}
+
+static void on_resume(nodis_event *ev, void *user) {
+    (void)ev;
+    hold(user, 0);
+}
+
+/* --------------------------------------------- (round 6a) the stages' metrics */
+
+static void on_measured(const char *error, const json *step, const char *out, void *user) {
+    lab_plan_view *v = user;
+    char *text = NULL;
+    (void)out;
+    v->is_measuring = 0;
+    if (!error)
+        lab_say(&text, "Every epoch of %s stage%s, %s row%s, is in %s", json_text(json_get(step, "stages")),
+                strcmp(json_text(json_get(step, "stages")), "1") ? "s" : "", json_text(json_get(step, "rows")),
+                strcmp(json_text(json_get(step, "rows")), "1") ? "s" : "", lab_or_none(v->metrics_file));
+    if (v->view && !strcmp(v->wanted.model, v->exported)) {
+        note(v, error ? error : text ? text : "Out of memory", error != NULL);
+        show_copying(v, known(v));
+    } else if (error) {
+        lab_check(nodis_window_alert(v->app->win, "The metrics are not exported", error, "Close", NULL, NULL));
+    }
+    free(text);
+}
+
+static void on_metrics_file(nodis_window *win, nodis_status status, const char *const *paths, size_t count,
+                            void *user) {
+    lab_plan_view *v = user;
+    const lab_plan *p = known(v);
+    const char *words[6] = {"status", NULL, "--export", NULL, "--format", NULL};
+    lab_question q = {0};
+    size_t n;
+    int is_json;
+    (void)win;
+    if (!v->is_measuring) return; /* (another plan is open now) */
+    if (!v->view || !p || status != NODIS_OK || !count) {
+        v->is_measuring = 0;
+        if (v->view) note(v, status != NODIS_OK ? lab_no_file_dialog() : "", status != NODIS_OK);
+        if (v->view) show_copying(v, p);
+        return;
+    }
+    n = strlen(paths[0]);
+    is_json = n > 5 && !SDL_strcasecmp(paths[0] + n - 5, ".json");
+    free(v->metrics_file);
+    v->metrics_file = NULL;
+    if (lab_say(&v->metrics_file, "%s%s", paths[0],
+                is_json || (n > 4 && !SDL_strcasecmp(paths[0] + n - 4, ".csv")) ? "" : ".csv")) {
+        v->is_measuring = 0;
+        note(v, "Out of memory", 1);
+        return;
+    }
+    words[1] = p->model;
+    words[3] = v->metrics_file;
+    words[5] = is_json ? "json" : "csv";
+    q.words = words;
+    q.count = 6;
+    q.project = p->project;
+    snprintf(v->exported, sizeof v->exported, "%s", v->wanted.model);
+    note(v, "Exporting the metrics…", 0);
+    lab_backend_ask(v->app->backend, &q, on_measured, v);
+}
+
+static void on_metrics(nodis_event *ev, void *user) {
+    static const nodis_file_filter filters[] = {{"CSV", "csv"}, {"JSON", "json"}};
+    lab_plan_view *v = user;
+    const lab_plan *p = known(v);
+    char name[LAB_NAME_SIZE + 24]; /* metrics-MODEL.csv */
+    (void)ev;
+    if (!p || v->is_measuring) return;
+    v->is_measuring = 1;
+    show_copying(v, p);
+    note(v, "Choosing a file…", 0);
+    snprintf(name, sizeof name, "metrics-%s.csv", p->model[0] ? p->model : v->wanted.model);
+    lab_check(nodis_window_save_file(v->app->win, filters, 2, name, on_metrics_file, v));
+}
+
 /* --------------------------------------------------------------- building */
 
 static void build_chart(lab_plan_view *v, const nodis_theme *t) {
@@ -486,6 +632,15 @@ static void build_nodes(lab_plan_view *v, struct lab_app *app, const nodis_theme
     v->save = lab_quiet_button(v->hero.buttons, "Export");
     lab_str(v->save, "tooltip", "Save the plan and all its stages as a JSON file");
     lab_on_click(v->save, on_save, v);
+    v->metrics = lab_quiet_button(v->hero.buttons, "Export metrics…"); /* (round 6a) */
+    lab_str(v->metrics, "tooltip", "Save every epoch of each stage, its losses and accuracies, as CSV or JSON");
+    lab_on_click(v->metrics, on_metrics, v);
+    v->pause = lab_quiet_button(v->hero.buttons, "Pause after this stage");
+    lab_str(v->pause, "tooltip", "The stage that runs ends; the next ones wait until the plan is resumed");
+    lab_on_click(v->pause, on_pause, v);
+    v->resume = lab_quiet_button(v->hero.buttons, "Resume");
+    lab_str(v->resume, "tooltip", "The stages that wait go on");
+    lab_on_click(v->resume, on_resume, v);
     lab_card_build(&v->told, "What the server has queued", t);
     lab_num(v->told.panel, "grow", 0);
     v->told_text = lab_paragraph(v->told.body, "", t->text);
@@ -513,6 +668,10 @@ void lab_plan_view_free(lab_plan_view *v) {
     if (!nodis_node_parent(v->note)) nodis_node_free(v->note);
     if (!nodis_node_parent(v->copy_all)) nodis_node_free(v->copy_all);
     if (!nodis_node_parent(v->save)) nodis_node_free(v->save);
+    if (!nodis_node_parent(v->metrics)) nodis_node_free(v->metrics);
+    if (!nodis_node_parent(v->pause)) nodis_node_free(v->pause);
+    if (!nodis_node_parent(v->resume)) nodis_node_free(v->resume);
+    free(v->metrics_file);
     if (!nodis_node_parent(v->copy)) nodis_node_free(v->copy);
     lab_table_free(&v->stages);
     nodis_node_free(v->told.panel);
@@ -572,6 +731,7 @@ void lab_plan_view_open(lab_plan_view *v, const lab_jobs_wanted *w, const char *
     static const lab_jobs_wanted nothing;
     int was_open = v->view != NULL;
     lab_plan_view kept = *v; /* (what is copied or exported goes on) */
+    if (v->is_measuring) lab_backend_forget_questions(v->app->backend, v); /* (round 6a: the file is written still) */
     v->export = NULL;
     v->saved = NULL;
     lab_plan_view_free(v); /* (another one is built anew, with nothing else of the one before) */

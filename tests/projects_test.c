@@ -804,7 +804,10 @@ static void at_ann_reads(void) {
     const char *const args[] = {cli_program, "settings", "set", "max_epochs", "5", "--project", "music", NULL};
     int code = 0;
     char *said = run_program(args, NULL, &code);
-    CHECK(code != 0 && said && strstr(said, "forbidden")); /* (what is not offered is refused, indeed) */
+    /* (what is not offered is refused, indeed: round 6a's server says what it needs) */
+    CHECK(code != 0 && said && (strstr(said, "forbidden") || strstr(said, "by its owner")));
+    if (!said || (!strstr(said, "forbidden") && !strstr(said, "by its owner")))
+        fprintf(stderr, "  the program says: %s\n", said ? said : "");
     SDL_free(said);
     check_reader();
     lab_app_switch(app, "rita");
@@ -866,6 +869,45 @@ static void at_home_reads(void) {
 
 /* -------------------------------------------------------------- scenarios */
 
+/* ------------------------------------------- (round 6a) steps: its description */
+
+#define ABOUT_MUSIC "Songs, and the models that write them"
+static int without_info; /* (an older server: nothing of it is offered, nor said; the steps after this one go by) */
+static void click_describe(void) {
+    without_info = !server_has(&gpu, "project-info");
+    if (without_info) {
+        CHECK(!in_window(one()->describe) && !strstr(texts(one()->about), "models "));
+        return;
+    }
+    CHECK(in_window(one()->describe));
+    CHECK(has(one()->about, "|models "));
+    click(one()->describe);
+}
+static int is_describing(void) { return without_info || is_dialog(); }
+static void type_description(void) {
+    if (without_info) return;
+    CHECK(has(app->form.dialog, "|Describe music|") && app->form.count == 1);
+    type_text(ABOUT_MUSIC);
+    press(SDLK_RETURN);
+}
+static int is_described(void) {
+    if (without_info) return 1;
+    return !app->form.dialog && outcome_is("The description is changed") && has(one()->about, "|" ABOUT_MUSIC "|");
+}
+static void at_described(void) {
+    size_t i;
+    if (without_info) {
+        close_window();
+        return;
+    }
+    cli("project", "show", "music", NULL);
+    CHECK(cli_says("      " ABOUT_MUSIC "\n"));
+    for (i = 0; i < app->status->project_count && strcmp(app->status->projects[i].name, "music"); i++) {
+    }
+    CHECK(i < app->status->project_count && !strcmp(lab_or_none(app->status->projects[i].description), ABOUT_MUSIC));
+    close_window();
+}
+
 static const scenario scenarios[] = {
     {"list", with_server, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_list}, {is_dialog, type_new}, {is_created, at_created}}},
@@ -895,6 +937,9 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, open_music}, {is_music, at_members}, {is_dialog, type_nobody},
       {is_unknown, type_long}, {is_long_unknown, at_long_unknown}, {is_trainer, type_bob_now}, {are_changed, at_granted}, {is_reader, click_remove}, {is_asked, agree_revoke},
       {are_changed, at_revoked}}},
+    {"describe", with_music, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_music}, {is_music, click_describe}, {is_describing, type_description},
+      {is_described, at_described}}},
     {"hero", with_members, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_music}, {is_music, show_all}, {are_all_members, show_few},
       {are_few, click_use}, {has_outcome, at_in_use}, {has_outcome, at_default_again}}},

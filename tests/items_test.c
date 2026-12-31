@@ -192,10 +192,19 @@ static void forget_outcome(void) { lab_str(one()->changer.outcome, "text", ""); 
 
 /* ------------------------------------------------------- steps: the tables */
 
+/* a count as `models list` writes it: 2688, 12.7K, 3.4M */
+static void program_count(long long n, char *out, size_t size) {
+    if (n <= 0) snprintf(out, size, "-");
+    else if (n < 10000) snprintf(out, size, "%lld", n);
+    else if (n < 1000000) snprintf(out, size, "%.1fK", n / 1e3);
+    else if (n < 1000000000) snprintf(out, size, "%.1fM", n / 1e6);
+    else snprintf(out, size, "%.2fB", n / 1e9);
+}
+
 /* each model with what `models list` says of it */
 static void at_models(void) {
     const lab_details *d = details();
-    char size[48], when[32], want[600 + 2 * LAB_NAME_SIZE];
+    char size[48], when[32], want[700 + 2 * LAB_NAME_SIZE];
     size_t i;
     CHECK(says(one()->tab[LAB_ITEMS_MODELS], "title", "Models (3)"));
     CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (2)"));
@@ -209,8 +218,11 @@ static void at_models(void) {
         const lab_stored *x = &d->models[i];
         lab_format_bytes(x->size, size, sizeof size);
         lab_format_time(x->changed, when, sizeof when);
-        snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-14s %s", x->name, x->kind, x->version, size,
-                 x->owner, when);
+        char params[32], context[24] = "-"; /* (round 6a: the program's Kind, Parameters and Context) */
+        program_count(x->params, params, sizeof params);
+        if (x->context > 0) snprintf(context, sizeof context, "%lld", x->context);
+        snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-10s %-10s %-7s %-14s %s", x->name, x->kind,
+                 x->version, size, x->model_kind[0] ? x->model_kind : "-", params, context, x->owner, when);
         CHECK(cli_says(want));
         if (x->is_version) continue;
         snprintf(want, sizeof want, "|%s|%s|%s|%s|%s|%s", x->name, x->versions ? "2 versions" : "", size, x->owner,

@@ -732,7 +732,9 @@ static void at_stages(void) {
     for (i = 0; i < p->count; i++) {
         const lab_job *j = &p->stages[i].job;
         lab_format_duration(j->elapsed_s, time, sizeof time);
-        snprintf(want, sizeof want, "  stage %d/3  %-7s %-10s succeeded  loss %.6g  val %.6g  %s", (int)i + 1, j->id,
+        /* (round 6a) the version's whole name, MODEL@LABEL, in both */
+        CHECK(!strncmp(j->version, p->model, strlen(p->model)) && j->version[strlen(p->model)] == '@');
+        snprintf(want, sizeof want, "  stage %d/3  %-7s %s  succeeded  loss %.6g  val %.6g  %s", (int)i + 1, j->id,
                  j->version, j->loss, j->val, time);
         CHECK(strstr(said, want) != NULL);
         lab_format_loss(j->loss, loss, sizeof loss);
@@ -1071,6 +1073,40 @@ static void at_local(void) {
 
 /* -------------------------------------------------------------- scenarios */
 
+/* ------------------------------------- (round 6a) steps: a plan that waits */
+
+static void open_plan_monitor(void) { click(app->home.monitor); }
+static int has_pause(void) {
+    if (!server_has(&gpu, "batch-pause")) return is_plan();
+    return is_plan() && in_window(plan()->pause);
+}
+static int without_pause; /* (an older server: nothing is offered, and the steps after this one only go by) */
+static void pause_plan(void) {
+    without_pause = !server_has(&gpu, "batch-pause");
+    if (without_pause) {
+        CHECK(!in_window(plan()->pause) && !in_window(plan()->resume));
+        return;
+    }
+    click(plan()->pause);
+}
+static int is_plan_paused(void) { /* (each stage that waits is paused: their states come one by one) */
+    if (without_pause) return 1;
+    return in_window(plan()->resume) && !in_window(plan()->pause) && !plan()->is_holding &&
+           says(plan()->note, "text",
+                "The plan is paused: the stage that runs ends, and the next ones wait until it is resumed") &&
+           has(plan()->hero.facts, " paused · ");
+}
+static void at_plan_paused(void) {
+    if (without_pause) return;
+    cli_in_music("batch", "show", app->status->plan->batch, NULL);
+    CHECK(cli_says(" paused"));
+    click(plan()->resume);
+}
+static int is_plan_resumed(void) {
+    if (without_pause) return 1;
+    return !plan()->is_holding && !in_window(plan()->resume) && says(plan()->note, "text", "The plan goes on");
+}
+
 static const scenario scenarios[] = {
     {"list", with_queue, LONG_MS, LONG_MS,
      {{connected, go_and_load}, {is_list, at_list}, {are_all_states, at_queue}, {is_and_9, at_and_9},
@@ -1096,6 +1132,9 @@ static const scenario scenarios[] = {
     {"plan", with_server, LONG_MS, JOB_MS,
      {{connected, start_plan}, {runs_on_home, open_monitor}, {plan_ended, at_plan_ended}, {soon, at_stages},
       {is_list, open_model_slow}, {has_monitor, from_model}, {is_plan, at_from_model}}},
+    {"plan-pause", with_server, LONG_MS, JOB_MS,
+     {{connected, start_plan}, {runs_on_home, open_plan_monitor}, {has_pause, pause_plan}, {is_plan_paused, at_plan_paused},
+      {is_plan_resumed, close_window}}},
     {"plan-reads", with_server, READS_MS, JOB_MS,
      {{connected, start_plan}, {runs_on_home, open_monitor_now}, {is_monitor_open, at_monitor_open},
       {is_stage_copied, at_stage_copied}, {is_plan_known, note_reads},

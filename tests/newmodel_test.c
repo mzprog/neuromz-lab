@@ -722,6 +722,57 @@ static void at_many_tokens(void) {
     close_window();
 }
 
+/* (round 6a) The rules of a BPE vocabulary are there only with --bpe N: the program makes the same model with them. */
+WRONG(with_bpe_size, {CHOOSE, "The text has", "Default: by its look"}, {TYPE, "Tokens to learn from it", "300"});
+WRONG(with_bpe, {TYPE, "Numbers: grouped, runs or N", "runs"}, {TYPE, "Longest run of one symbol", "2"},
+      {CHOOSE, "Symbols in tokens", "with letters and digits"},
+      {TYPE, "Tokens it must have, one in each line", "rain"});
+static int is_bpe_shown(void) {
+    size_t i;
+    int shown = 0, all = 0;
+    for (i = 0; i < LAB_OPTION_COUNT; i++) {
+        if (!lab_option_needs_bpe(i)) continue;
+        all++;
+        shown += nodis_node_parent(page()->options[i].view) != NULL;
+    }
+    CHECK(all == 5);
+    return shown == all ? 1 : shown ? -1 : 0;
+}
+static void at_no_bpe(void) {
+    CHECK(is_bpe_shown() == 0);
+    do_these(with_file);
+}
+static void type_bpe(void) {
+    CHECK(is_bpe_shown() == 0); /* (a vocabulary of characters) */
+    do_these(with_bpe_size);
+}
+static void type_rules(void) { /* (they come with --bpe N) */
+    if (server_has(&gpu, "vocab-review")) do_these(with_bpe);
+}
+static void at_bpe_typed(void) {
+    const char *command = page()->command.line ? page()->command.line : "";
+    if (!server_has(&gpu, "vocab-review")) { /* (an older server: the rules are not offered, nor sent) */
+        CHECK(is_bpe_shown() == 0 && strstr(command, "--bpe 300") && !strstr(command, "--digits"));
+        create_unnamed();
+        return;
+    }
+    CHECK(is_bpe_shown() == 1);
+    CHECK(strstr(command, "--bpe 300 --digits runs --max-repeat 2 --no-symbols-apart --require rain"));
+    if (!strstr(command, "--require rain")) fprintf(stderr, "  %s\n", command);
+    if (!may_create()) fprintf(stderr, "  %s: %s\n", command, texts(page()->outcome));
+    create_unnamed();
+}
+static void at_bpe_made(void) {
+    char model[LAB_NAME_SIZE];
+    const char *args[] = {"-m", model, "show", "vocab", "--full", NULL};
+    check_random(0, " 300:out ");
+    snprintf(model, sizeof model, "%s", made[0]);
+    run_in_music(args);
+    if (server_has(&gpu, "vocab-review"))
+        CHECK(cli_says("rules: digits runs, max-repeat 2, symbols with letters") && cli_says("1 required token"));
+    close_window();
+}
+
 /* ----------------------------------------------------- sizes past 32 bits */
 
 /* A model whose sizes pass 2^31 - 1 and 2^32 is checked by the library as it is, in 64 bits, and nothing of it is made
@@ -866,6 +917,9 @@ int main(int argc, char **argv) {
          {{connected, open_page}, {is_page, type_file}, {is_done, create_unnamed},
           {is_text_copied, create_it}, {is_random_shown, at_file_made}, {is_page, type_tokens},
           {is_done, create_unnamed}, {is_text_copied, create_it}, {is_random_shown, at_tokens_made}}},
+        {"bpe", with_text, LONG_MS, LONG_MS,
+         {{connected, open_page}, {is_page, at_no_bpe}, {is_done, type_bpe}, {is_done, type_rules}, {is_done, at_bpe_typed},
+          {is_text_copied, create_it}, {is_random_shown, at_bpe_made}}},
         {"many-tokens", with_text, LONG_MS, LONG_MS,
          {{connected, open_page}, {is_page, type_file}, {is_done, type_many_tokens}, {is_done, at_many_tokens}}},
         {"reader", with_reader, LONG_MS, LONG_MS, {{connected, show_page}, {is_page, at_reader}}},

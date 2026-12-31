@@ -38,6 +38,7 @@ static void allow_changes(void *page, int allowed) {
     lab_enable(v->use, allowed);
     lab_enable(v->use_default, allowed);
     lab_enable(v->remove, allowed);
+    lab_enable(v->describe, allowed);
     lab_enable(v->give, allowed);
     lab_enable(v->upload, allowed);
     lab_enable(v->delete_some, allowed);
@@ -187,6 +188,45 @@ static void on_give(nodis_event *ev, void *user) {
     lab_form_show(f);
 }
 
+/* ---------------------------------------- (round 6a) its description */
+
+static void on_described(const char *error, void *user) {
+    lab_form *f = user;
+    lab_project_view *v = f->user;
+    if (!error) end(v, NULL, "The description is changed");
+    lab_form_end(f, error);
+}
+
+static void describe(lab_form *f) {
+    lab_project_view *v = f->user;
+    lab_change c = {LAB_CHANGE_DESCRIBE, NULL, "", "", 0, 0, NULL};
+    c.name = v->name;
+    c.value = lab_form_value(f, 0);
+    lab_backend_change(f->app->backend, &c, on_described, f);
+}
+
+/* (any text is one: the server keeps it whole, and "" is none) */
+static int check_description(lab_form *f, char **why) {
+    (void)f, (void)why;
+    return 0;
+}
+
+static void on_describe(nodis_event *ev, void *user) {
+    static const lab_form_kind kind = {NULL, "Save", "Saving…", check_description, describe, NULL};
+    lab_project_view *v = user;
+    lab_form *f = &v->app->form;
+    const lab_details *d = known(v);
+    (void)ev;
+    if (v->changer.waiting || !d) return;
+    v->give_kind = kind;
+    snprintf(v->give_title, sizeof v->give_title, "Describe %s", v->name);
+    v->give_kind.title = v->give_title;
+    lab_form_begin(f, v->app, &v->give_kind, v);
+    lab_form_say(f, "What the project is for, as its members see it. With nothing written it has no description.");
+    lab_form_input(f, "Description", lab_or_none(d->description));
+    lab_form_show(f);
+}
+
 static void revoke(void *user) {
     lab_project_view *v = user;
     lab_change c = {LAB_CHANGE_REVOKE, NULL, NULL, NULL, 0, 0, NULL};
@@ -248,6 +288,26 @@ static const lab_project *default_of(const lab_status *s) {
     return NULL;
 }
 
+/* (round 6a, project-info) "Models 1.2 MiB · datasets 300 KiB · the rest 4 KiB · last used ..." and its description */
+static void show_about(lab_project_view *v, const lab_details *d) {
+    char text[400], models[48], datasets[48], rest[48], when[48];
+    size_t used = 0;
+    text[0] = '\0';
+    if (d->detail.is_known) {
+        lab_format_bytes(d->detail.models, models, sizeof models);
+        lab_format_bytes(d->detail.datasets, datasets, sizeof datasets);
+        lab_format_bytes(d->detail.rest, rest, sizeof rest);
+        used = (size_t)snprintf(text, sizeof text, "models %s · datasets %s · the rest %s", models, datasets, rest);
+    }
+    if (d->last_used > 0 && used < sizeof text) {
+        lab_format_time(d->last_used, when, sizeof when);
+        snprintf(text + used, sizeof text - used, "%slast used %s", used ? " · " : "", when);
+    }
+    lab_clear(v->about);
+    if (d->description && d->description[0]) lab_paragraph(v->about, d->description, theme_of(v)->text);
+    if (text[0]) lab_paragraph(v->about, text, theme_of(v)->text_muted);
+}
+
 static void show_hero(lab_project_view *v, const lab_status *s, const lab_details *d) {
     const lab_project *own = default_of(s);
     int current = !strcmp(v->name, s->role_project);
@@ -265,6 +325,9 @@ static void show_hero(lab_project_view *v, const lab_status *s, const lab_detail
               own && strcmp(own->name, s->role_project) && strcmp(own->name, v->name));
     lab_place(v->hero.buttons, v->remove, nodis_node_first_child(v->hero.buttons),
               lab_may_delete_project(s, d->role, v->name));
+    lab_place(v->hero.buttons, v->describe, v->use,
+              s->can.project_info && (s->is_admin || lab_may_manage_project(s, d->role)));
+    show_about(v, d);
 }
 
 /* how many of the members show now */
@@ -487,9 +550,15 @@ static void build_hero(lab_project_view *v, const nodis_theme *t) {
     v->use = lab_node(v->hero.buttons, "button");
     lab_str(v->use, "text", "Use this project");
     lab_on_click(v->use, on_use, v);
+    v->describe = lab_quiet_button(v->hero.buttons, "Describe…"); /* (round 6a) */
+    lab_str(v->describe, "tooltip", "Write what the project is for");
+    lab_on_click(v->describe, on_describe, v);
+    v->about = lab_node(nodis_node_parent(v->hero.facts), "about");
+    lab_num(v->about, "gap", t->spacing[1]);
     lab_detach(v->remove);
     lab_detach(v->use_default);
     lab_detach(v->use);
+    lab_detach(v->describe);
 }
 
 static void build_member_form(lab_project_view *v, nodis_node *head, const nodis_theme *t) {
@@ -573,6 +642,7 @@ void lab_project_view_free(lab_project_view *v) {
     nodis_node_free(v->use);
     nodis_node_free(v->use_default);
     nodis_node_free(v->remove);
+    nodis_node_free(v->describe);
     nodis_node_free(v->view);
 }
 
@@ -608,6 +678,8 @@ void lab_project_view_open(lab_project_view *v, const char *name) {
     lab_detach(v->use);
     lab_detach(v->use_default);
     lab_detach(v->remove);
+    lab_detach(v->describe);
+    lab_clear(v->about);
     lab_clear(v->members);
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_table_reset(&v->items[kind].table);
     lab_check(nodis_node_set_int(v->tabs, "selected", LAB_ITEMS_MODELS));

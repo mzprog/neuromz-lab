@@ -13,7 +13,7 @@
 
 /* Make the paths of the files that the command reads whole ones: they start in the model's folder. */
 static void resolve_paths(lab_command *c, const char *folder) {
-    static const char *const options[] = {"--vocab", "--tokenizer"};
+    static const char *const options[] = {"--vocab", "--tokenizer", "--required"}; /* (round 6a: --required) */
     char *path;
     size_t i, at;
     for (i = 0; i < sizeof options / sizeof options[0]; i++) {
@@ -28,9 +28,11 @@ static void resolve_paths(lab_command *c, const char *folder) {
 
 /* the part of the wish that a failure is about: its name, or the file of its vocabulary */
 static int part_of(const lab_wish *w, const lab_layer_ran *r) {
-    size_t vocab = lab_command_find(&w->command, "--vocab") + 1;
+    size_t vocab = lab_command_find(&w->command, "--vocab") + 1, required = lab_command_find(&w->command, "--required") + 1;
     if (r->reached && r->code == NMZP_E_CONFLICT) return LAB_PART_NAME;
     if (vocab < w->command.count && strstr(lab_text_of(&r->error), w->command.args[vocab])) return w->command.parts[vocab];
+    if (required < w->command.count && strstr(lab_text_of(&r->error), w->command.args[required]))
+        return w->command.parts[required]; /* (round 6a) */
     return LAB_PART_NONE;
 }
 

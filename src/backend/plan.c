@@ -308,6 +308,7 @@ int lab_server_follow_plan(lab_server *v, lab_plan **plan, nmzp_error *e) {
     size_t at = current(*plan), next;
     lab_plan *now;
     int failed;
+    if ((*plan)->is_stale) goto again; /* (round 6a: after a pause or resume, all of it) */
     if (at == (*plan)->count) return 0;
     failed = look_at(v, *plan, at, e);
     if (failed && !lab_server_is_connected(v)) return -1;
@@ -326,6 +327,7 @@ int lab_server_follow_plan(lab_server *v, lab_plan **plan, nmzp_error *e) {
         (*plan)->live.id[0] = '\0'; /* (all have ended, as they should: none works, as a read of all of it says) */
         return 0;
     }
+again:
     snprintf(w.model, sizeof w.model, "%s", (*plan)->model);
     snprintf(w.project, sizeof w.project, "%s", (*plan)->project);
     snprintf(w.batch, sizeof w.batch, "%s", (*plan)->batch);

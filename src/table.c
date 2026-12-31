@@ -776,6 +776,7 @@ static void on_search(nodis_event *ev, void *user) {
 static void turn(lab_table *t, size_t page) {
     if (!t->count) return;
     t->page = page;
+    lab_num(t->table, "offset_y", 0); /* (another page: from its first row) */
     show_page(t);
     nodis_node_focus(t->table);
 }
@@ -854,6 +855,10 @@ void lab_table_build(lab_table *t, nodis_window *win, nodis_node *parent, const 
     lab_detach(t->table);
     lab_detach(t->none);
     lab_detach(t->pager);
+}
+
+void lab_table_rows_seen(lab_table *t, size_t rows) {
+    lab_num(t->table, "max_height", (double)(rows + 1) * ROW_HEIGHT); /* (and its header) */
 }
 
 void lab_table_free(lab_table *t) {

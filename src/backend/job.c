@@ -23,6 +23,8 @@ void lab_job_details_free(lab_job_details *d) {
     free(d->samples);
     free(d->output);
     free(d->epochs);
+    free(d->per_file);
+    lab_texts_free(d->validations, d->validation_count);
     lab_job_let_go(&d->job);
     lab_live_let_go(&d->live);
     free(d);
@@ -46,7 +48,13 @@ lab_job_details *lab_job_details_copy(const lab_job_details *d) {
     texts = lab_copy_text(&c->samples, d->samples) && texts;
     texts = lab_copy_text(&c->output, d->output) && texts;
     c->epochs = lab_copy_of(d->epochs, d->epoch_count * sizeof *d->epochs);
-    if (c->facts && c->notes && c->ranks && c->epochs && texts) return c;
+    c->per_file = d->per_file ? lab_copy_of(d->per_file, 2 * d->epoch_count * d->validation_count * sizeof *d->per_file)
+                              : NULL;
+    c->validations = lab_texts_copy(d->validations, d->validation_count);
+    if (!c->validations) c->validation_count = 0;
+    if (c->facts && c->notes && c->ranks && c->epochs && texts && !c->per_file == !d->per_file &&
+        !c->validations == !d->validations)
+        return c;
     lab_job_details_free(c);
     return NULL;
 }
@@ -86,6 +94,22 @@ static void add_number(lab_job_details *d, const nmzp_val *result, const char *k
     if (!isnan(number)) FACT(name, format, number * times);
 }
 
+/* (round 6a: val-per-file) with several files to validate on, the loss and the accuracy on each at the epoch that the
+ * model keeps, as `jobs show` says it: "validation NAME: loss X, accuracy Y%" */
+static void add_per_file(lab_job_details *d, const nmzp_val *result) {
+    const nmzp_val *losses = nmzp_get(result, "val_losses"), *accuracies = nmzp_get(result, "val_accuracies");
+    size_t i;
+    for (i = 0; i < d->validation_count && losses && losses->type == NMZP_ARRAY && i < losses->n; i++) {
+        double loss = NAN, accuracy = NAN;
+        char name[64 + LAB_NAME_SIZE];
+        if (!nmzp_num(losses->items[i], &loss)) continue;
+        if (accuracies && accuracies->type == NMZP_ARRAY && i < accuracies->n) nmzp_num(accuracies->items[i], &accuracy);
+        snprintf(name, sizeof name, "Validation on %s", d->validations[i]);
+        if (isnan(accuracy)) FACT(name, "loss %.6g", loss);
+        else FACT(name, "loss %.6g, accuracy %.1f%%", loss, accuracy * 100);
+    }
+}
+
 /* how a training ended, and with what */
 static void add_training(lab_job_details *d, const nmzp_val *result) {
     long long epochs = lab_get_int(result, "epochs", 0), best = lab_get_int(result, "best_epoch", 0);
@@ -104,6 +128,7 @@ static void add_training(lab_job_details *d, const nmzp_val *result) {
     add_number(d, result, "loss", "Loss", 1, "%.6g");
     if (target > 0) FACT("Target loss", "%g%s", target, converged ? "" : " (not reached)");
     add_number(d, result, "val_loss", "Validation loss", 1, "%.6g");
+    add_per_file(d, result);
     add_number(d, result, "accuracy", "Accuracy", 100, "%.1f%%");
     add_number(d, result, "val_accuracy", "Validation accuracy", 100, "%.1f%%");
     add_number(d, result, "psnr", "PSNR", 1, "%.2f dB");
@@ -345,11 +370,28 @@ static int find_output(lab_server *v, lab_job_details *d, const lab_job_details 
 #define LEAST_PAUSE_MS 1000 /* between two askings for them, */
 #define PAUSE_TIMES 20      /* which also is so many times what the last one took: there may be many */
 
+/* the k-th number of an array, or NAN */
+static double number_at(const nmzp_val *list, size_t k) {
+    double number = NAN;
+    if (list && list->type == NMZP_ARRAY && k < list->n && !nmzp_num(list->items[k], &number)) number = NAN;
+    return number;
+}
+
 static int read_epochs(lab_job_details *d, const nmzp_val *all) {
-    size_t i, n = all && all->type == NMZP_ARRAY ? all->n : 0;
+    size_t i, f, n = all && all->type == NMZP_ARRAY ? all->n : 0;
     d->epochs = calloc(n ? n : 1, sizeof *d->epochs);
     if (!d->epochs) return -1;
     d->epoch_count = n;
+    free(d->per_file);
+    d->per_file = NULL;
+    if (d->validation_count && (d->per_file = malloc(2 * (n ? n : 1) * d->validation_count * sizeof *d->per_file)) == NULL)
+        return -1;
+    for (i = 0; d->per_file && i < n; i++)
+        for (f = 0; f < d->validation_count; f++) {
+            d->per_file[2 * (i * d->validation_count + f)] = number_at(nmzp_get(all->items[i], "val_losses"), f);
+            d->per_file[2 * (i * d->validation_count + f) + 1] =
+                number_at(nmzp_get(all->items[i], "val_accuracies"), f);
+        }
     for (i = 0; i < n; i++) {
         const nmzp_val *item = all->items[i];
         lab_epoch *x = &d->epochs[i];
@@ -388,10 +430,28 @@ static int find_epochs(lab_server *v, lab_job_details *d, const nmzp_val *item, 
     d->ended = before->ended; /* (the new ones are still to be read) */
     d->epoch_count = before->epoch_count;
     d->epochs = lab_copy_of(before->epochs, before->epoch_count * sizeof *before->epochs);
-    return d->epochs ? 0 : lab_no_memory(e);
+    if (before->per_file && before->validation_count == d->validation_count)
+        d->per_file = lab_copy_of(before->per_file, 2 * before->epoch_count * d->validation_count * sizeof *d->per_file);
+    else if (d->validation_count && (d->per_file = malloc(2 * (d->epoch_count + 1) * d->validation_count *
+                                                          sizeof *d->per_file)) != NULL) {
+        size_t k;
+        for (k = 0; k < 2 * d->epoch_count * d->validation_count; k++) d->per_file[k] = NAN;
+    }
+    return d->epochs && !d->validation_count == !d->per_file ? 0 : lab_no_memory(e);
 }
 
 /* ------------------------------------------------------------------ all of it */
+
+/* (round 6a) the datasets it validates on, when they are several; -1: no memory */
+static int read_validations(lab_job_details *d, const nmzp_val *all) {
+    size_t i, n = all && all->type == NMZP_ARRAY && all->n > 1 ? all->n : 0;
+    if (!n) return 0;
+    if ((d->validations = calloc(n, sizeof *d->validations)) == NULL) return -1;
+    d->validation_count = n;
+    for (i = 0; i < n; i++)
+        if (!lab_copy_text(&d->validations[i], nmzp_str(all->items[i]) ? nmzp_str(all->items[i]) : "")) return -1;
+    return 0;
+}
 
 static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_details *before) {
     nmzp_error failure = {0};
@@ -399,6 +459,7 @@ static int read_item(lab_job_details *d, const nmzp_val *item, const lab_job_det
     const char *said = nmzp_get_str(nmzp_get(item, "error"), "message");
     lab_read_job(item, &d->job);
     lab_get_text(item, "project", d->project, sizeof d->project);
+    if (read_validations(d, nmzp_get(item, "validations"))) return -1;
     if (d->job.is_paused && lab_say(&d->waits_for, "until it is resumed")) return -1;
     if (!d->job.is_paused && lab_take_text(item, "waiting", &d->waits_for)) return -1;
     if (said && *said) { /* (whole, as the server wrote it) */

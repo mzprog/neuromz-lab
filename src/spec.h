@@ -92,7 +92,7 @@ typedef struct lab_layer_type {
 
 extern const lab_layer_type lab_layer_types[LAB_LAYER_KIND_COUNT];
 extern const lab_field lab_options[]; /* to one of type LAB_FIELD_END */
-#define LAB_OPTION_COUNT 38
+#define LAB_OPTION_COUNT 43
 
 /* "Numbers", ...; what its input is: "Image, as CHANNELSxHEIGHTxWIDTH" */
 const char *lab_model_kind_name(lab_model_kind kind);
@@ -135,6 +135,7 @@ typedef struct lab_spec {
     lab_model_kind kind;
     lab_spec_body bodies[LAB_MODEL_KIND_COUNT];
     lab_option_value options[LAB_OPTION_COUNT]; /* in the order of lab_options */
+    int lacks_bpe_rules; /* (round 6a) a server without vocab-review: --digits ... --require are not offered, nor sent */
 } lab_spec;
 
 /* Fill it with a small model of each kind. 0 = ok; -1 = there is no memory (it can be freed then). */
@@ -162,6 +163,8 @@ int lab_spec_problem(const lab_spec *s, int *part, char **why);
 /* A layer of this kind may be there, so many res( … ) deep. */
 int lab_layer_fits(const lab_spec *s, lab_layers_at at, lab_layer_kind kind, int depth);
 /* The option is one of this kind of model. */
+/* (round 6a) one of the options of a BPE vocabulary, that the model has only with --bpe N */
+int lab_option_needs_bpe(size_t option);
 int lab_option_fits(const lab_spec *s, size_t option);
 /* the name of an option without its dashes, which is also that of a model's setting: "lr", "shuffle" */
 const char *lab_option_name(size_t option);

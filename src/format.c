@@ -129,6 +129,10 @@ void lab_format_sent(const lab_sent *s, char *out, size_t n) {
     lab_format_bytes(s->size, size, sizeof size);
     lab_format_duration(s->left_s, left, sizeof left);
     if (s->count > 1) snprintf(count, sizeof count, " (%d of %d)", s->k, s->count);
+    if (!s->size) { /* (not known: only what is gone) */
+        snprintf(out, n, "%s %s%s: %s", s->state == LAB_SENT_READING ? "Reading" : "Sending", s->file, count, done);
+        return;
+    }
     snprintf(out, n, "%s %s%s: %s of %s, %d%%%s%s", s->state == LAB_SENT_READING ? "Reading" : "Sending", s->file,
              count, done, size, (int)(100 * part), s->left_s >= 0 ? ", time left " : "", s->left_s >= 0 ? left : "");
 }

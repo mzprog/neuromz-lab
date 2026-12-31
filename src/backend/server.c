@@ -449,5 +449,13 @@ int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e) {
         lab_server_check_projects(v, s, e))
         return -1;
     s->can_delete_data = lab_server_has(v, "datasets-delete-many");
+    s->can.tokenize = lab_server_has(v, "tokenize"); /* (round 6a) */
+    s->can.vocab_review = lab_server_has(v, "vocab-review");
+    s->can.model_summary = lab_server_has(v, "model-summary");
+    s->can.batch_pause = lab_server_has(v, "batch-pause");
+    s->can.job_metrics = lab_server_has(v, "job-metrics");
+    s->can.project_info = lab_server_has(v, "project-info");
+    s->can.val_per_file = lab_server_has(v, "val-per-file");
+    s->can.count_options = lab_server_has(v, "count-options");
     return lab_server_check_jobs(v, s, e);
 }

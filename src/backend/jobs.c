@@ -65,7 +65,9 @@ void lab_read_job(const nmzp_val *item, lab_job *j) {
     lab_get_text(item, "batch", j->batch, sizeof j->batch);
     lab_get_text(item, "after", j->after, sizeof j->after);
     lab_get_text(item, "project", j->project, sizeof j->project);
-    if (version) snprintf(j->version, sizeof j->version, "%s", version + strcspn(version, "@")); /* (it fits: a name) */
+    /* (round 6a) the version's whole name, MODEL@LABEL, as the server says it (a label alone after the model's name) */
+    if (version && *version == '@') snprintf(j->version, sizeof j->version, "%s%s", j->model, version);
+    else if (version) snprintf(j->version, sizeof j->version, "%s", version); /* (it fits: two names) */
     j->created = int_or_0(item, "created");
     j->started = int_or_0(item, "started");
     j->finished = int_or_0(item, "finished");
@@ -231,6 +233,7 @@ static void read_batch(const nmzp_val *item, lab_batch *b) {
     b->finished = int_or_0(item, "jobs_finished");
     b->expected = int_or_0(item, "expected");
     b->held = int_or_0(nmzp_get(item, "counts"), "held");
+    b->paused = int_or_0(item, "paused");
     b->done = int_or_0(item, "done");
     b->total = int_or_0(item, "total");
     b->is_open = int_or_0(item, "total_unknown") > 0;
@@ -348,6 +351,7 @@ static void read_training(lab_live *j, const nmzp_val *progress) {
     j->epochs = int_or_0(progress, "epochs");
     j->loss = lab_get_number(progress, "loss");
     j->val = lab_get_number(progress, "val_loss");
+    j->is_validating = phase && !strncmp(phase, "validating", 10); /* (round 6a; job-phases) */
     if (epoch < j->epoch) return; /* an epoch that is over */
     if (between || (phase && strcmp(phase, "training"))) { /* its mini-batches are done */
         move_to(j, epoch, 1);

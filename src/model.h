@@ -10,6 +10,7 @@
 #include "items.h"
 #include "modelforms.h"
 #include "table.h"
+#include "vocabview.h"
 
 struct lab_app;
 
@@ -18,6 +19,9 @@ typedef enum lab_model_tab {
     LAB_MODEL_VERSIONS, /* (not for a version) */
     LAB_MODEL_JOBS,
     LAB_MODEL_SETTINGS,
+    LAB_MODEL_TOKENIZE, /* (round 6a) a text model's: how it cuts a text, */
+    LAB_MODEL_PREDICT,  /* what it takes to come next after one, */
+    LAB_MODEL_VOCABULARY, /* and a BPE model's tokens (vocabview.c) */
     LAB_MODEL_TAB_COUNT
 } lab_model_tab;
 
@@ -36,6 +40,7 @@ typedef struct lab_model_view {
     nodis_node *tabs, *tab[LAB_MODEL_TAB_COUNT];
     lab_table layers, jobs, settings; /* in their tabs, */
     lab_items versions;               /* as these */
+    lab_vocab_view units;             /* (round 6a) */
     nodis_node *details, *lines;      /* what else is known, closed at first */
     nodis_node *choices, *reasons;    /* of a model that was made just now, why it is as it is; else not there */
 

@@ -20,6 +20,8 @@ int lab_may_set_password(const lab_status *s, const char *user);
 
 /* Make a model or a dataset: a new one, or from one that is there. */
 int lab_may_add(const char *role);
+/* (round 6a) a role in the project, "reader" or more (not "none"): what models.predict needs (PERM_READ) */
+int lab_may_read(const char *role);
 /* Change, replace, or delete a model, a dataset or a job that belongs to `owner`. */
 int lab_may_change(const lab_status *s, const char *role, const char *owner);
 /* Cancel, retry, pause, resume and move a job that belongs to `owner`: one's own also in a project that one only

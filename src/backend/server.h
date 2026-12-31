@@ -148,6 +148,9 @@ int lab_server_ask_job(lab_server *v, const char *id, int with_history, nmzp_val
 void lab_read_job(const nmzp_val *item, lab_job *j);
 /* the settings of a level, all of them, into *out (what it had is freed; to free); -1 = no memory */
 int lab_read_settings(const nmzp_val *all, lab_setting **out, size_t *count);
+/* (round 6a: project-info) what a project object tells of its storage, its description (held in *description) and its
+ * last use */
+void lab_read_project_info(const nmzp_val *project, lab_usage *detail, const char **description, long long *last_used);
 /* How far a job is that works. *live has what was known at the last look, or nothing: it does not go back. With `pace`
  * (or NULL) the time that is left for its plan is told, too. */
 void lab_read_live(const nmzp_val *job, const lab_pace *pace, lab_live *live);

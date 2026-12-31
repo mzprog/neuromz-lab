@@ -124,6 +124,9 @@ void lab_table_hide(lab_table *t, int what, int is_hidden);
 int lab_table_fits(const lab_table *t, size_t i, double width);
 /* The title of the tab that has a table: "Jobs (12)". */
 void lab_table_title(nodis_node *tab, const char *name, size_t count);
+/* (round 6a) It shows so many rows at once: the others of its page scroll in it, under its header, and the bar above
+ * it, with the search and the tools, stays in sight with them. (Before, it is as high as its page.) */
+void lab_table_rows_seen(lab_table *t, size_t rows);
 /* Nothing is known of them now: the rows stay as they are, and do nothing. */
 void lab_table_hold(lab_table *t);
 

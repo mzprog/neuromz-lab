@@ -177,17 +177,33 @@ static long long total_of(const char *name) {
     return total;
 }
 
+/* a count as `models list` writes it: 2688, 12.7K, 3.4M */
+static void program_count(long long n, char *out, size_t size) {
+    if (n <= 0) snprintf(out, size, "-");
+    else if (n < 10000) snprintf(out, size, "%lld", n);
+    else if (n < 1000000) snprintf(out, size, "%.1fK", n / 1e3);
+    else if (n < 1000000000) snprintf(out, size, "%.1fM", n / 1e6);
+    else snprintf(out, size, "%.2fB", n / 1e9);
+}
+
 static void check_row(const char *name, const char *params, const char *versions, const char *made_by) {
     const lab_stored *x = stored(name);
-    char want[400], size[48], total[48], when[32];
+    char want[500], size[48], total[48], when[32], kind[40], context[32] = "|-", count[32];
     CHECK(x != NULL);
     if (!x) return;
     lab_format_bytes(x->size, size, sizeof size);
     lab_format_bytes(total_of(name), total, sizeof total);
     lab_format_time(x->changed, when, sizeof when);
-    snprintf(want, sizeof want, "|%s|%s%s|%s|%s|sam%s|%s", name, params, versions, size, total, made_by, when);
+    /* (round 6a: Kind and Context: a row has the cells of all columns, however wide the table is, and "-" from a
+     * server that does not say them) */
+    snprintf(kind, sizeof kind, "|%s", x->model_kind[0] ? x->model_kind : "-");
+    if (x->context > 0) snprintf(context, sizeof context, "|%lld", x->context);
+    snprintf(want, sizeof want, "|%s%s|%s%s%s|%s|%s|sam%s|%s", name, kind, params, context, versions, size, total,
+             made_by, when);
     CHECK(has(row(name), want));
-    snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-14s %s", name, "server", x->version, size, "sam", when);
+    program_count(x->params, count, sizeof count);
+    snprintf(want, sizeof want, "  %-28s %-7s v%-4lld %-10s %-10s %-10s %-7s %-14s %s", name, "server", x->version,
+             size, kind + 1, count, context + 1, "sam", when);
     CHECK(cli_says(want));
 }
 
@@ -245,18 +261,18 @@ static void at_empty(void) {
 
 /* ------------------------------------------- steps: sorting and searching */
 
-static void by_params(void) { sort_by(list(), 1); }
-static int is_by_params(void) { return is_sorted_by(list(), 1, 0); }
+static void by_params(void) { sort_by(list(), 2); } /* (round 6a: after Name and Kind) */
+static int is_by_params(void) { return is_sorted_by(list(), 2, 0); }
 static void at_by_params(void) {
     CHECK(!strncmp(rows_in(list()), " cli-a", 6) && strstr(rows_in(list()), " xor names"));
-    sort_by(list(), 4);
+    sort_by(list(), 6);
 }
-static int is_by_total(void) { return is_sorted_by(list(), 4, 0); }
+static int is_by_total(void) { return is_sorted_by(list(), 6, 0); }
 static void again(void) {
     CHECK(strstr(rows_in(list()), " xor names")); /* (two versions; the text) */
-    sort_by(list(), 4);
+    sort_by(list(), 6);
 }
-static int is_by_total_down(void) { return is_sorted_by(list(), 4, 1); }
+static int is_by_total_down(void) { return is_sorted_by(list(), 6, 1); }
 static void at_by_total(void) {
     CHECK(!strncmp(rows_in(list()), " names xor ", 11));
     search_in(list(), "LAB-");
@@ -264,7 +280,7 @@ static void at_by_total(void) {
 static int is_found(void) { return total_has(list(), "|4 of 10 models"); }
 static void at_found(void) {
     CHECK(!strstr(rows_in(list()), "cli-") && strstr(rows_in(list()), " lab-old"));
-    activate(part_in(list(), "lab-old", 2), SDLK_RETURN); /* "1 version" */
+    activate(part_in(list(), "lab-old", 4), SDLK_RETURN); /* "1 version" (round 6a: after Kind, Parameters, Context) */
 }
 static int is_version_there(void) { return is_laid_out(lab_table_row(list(), "lab-old@first")); }
 static void at_version_there(void) {
@@ -322,7 +338,7 @@ static void at_old_downloaded(void) {
     save_model("lab-old", "cli-old.nmz");
     CHECK(is_outcome("lab-old is downloaded to ") && same_files("old.nmz", "cli-old.nmz"));
     forget_outcome();
-    activate(part_in(list(), "lab-old", 2), SDLK_RETURN);
+    activate(part_in(list(), "lab-old", 4), SDLK_RETURN);
 }
 static void menu_version(void) { open_menu(models(), "lab-old@first"); }
 static const char *const with_versions[] = {"lab-c", "lab-old", NULL};
@@ -415,7 +431,7 @@ static void at_many(void) {
     lab_num(page()->list_view, "offset_y", 0);
 }
 
-static void sort_list(int i) { (void)i, sort_by(list(), 4); }
+static void sort_list(int i) { (void)i, sort_by(list(), 6); }
 static void turn_list(int i) { activate(i % 2 ? list()->previous : list()->next, SDLK_RETURN); }
 static void search_list(int i) { search_in(list(), i % 2 ? "model" : "9"); }
 static void select_list(int i) {
@@ -598,15 +614,18 @@ static void check_settings(const char *name, int may_change) {
 static void at_xor(void) {
     const lab_model *m = app->status->model;
     const lab_stored *x = &m->about;
-    char want[600], size[48], total[48], when[32];
+    char want[600], size[48], total[48], when[32], kind[48];
     CHECK(says(one()->hero.title, "text", "xor") && !texts(one()->hero.marks)[0]);
     lab_format_bytes(x->size, size, sizeof size);
     lab_format_bytes(total_of("xor"), total, sizeof total);
     lab_format_time(x->changed, when, sizeof when);
-    snprintf(want, sizeof want, "|13 parameters · %s (%s with its 2 versions) · loss %.6g · val loss %.6g · made by j2"
-                                " · owner sam · changed %s", size, total, x->loss, x->val, when);
-    if (isnan(x->loss)) snprintf(want, sizeof want, "|13 parameters · %s (%s with its 2 versions) · made by j2 · owner "
-                                                    "sam · changed %s", size, total, when);
+    /* (round 6a, model-summary: its kind first, as the server says it) */
+    snprintf(kind, sizeof kind, "%s%s", x->model_kind, x->model_kind[0] ? " model · " : "");
+    CHECK(!server_has(&gpu, "model-summary") || !strcmp(x->model_kind, "regression"));
+    snprintf(want, sizeof want, "|%s13 parameters · %s (%s with its 2 versions) · loss %.6g · val loss %.6g · made by j2"
+                                " · owner sam · changed %s", kind, size, total, x->loss, x->val, when);
+    if (isnan(x->loss)) snprintf(want, sizeof want, "|%s13 parameters · %s (%s with its 2 versions) · made by j2 · owner "
+                                                    "sam · changed %s", kind, size, total, when);
     CHECK(same_text(texts(one()->hero.facts), want));
     CHECK(m->layer_count == 4 && says(one()->tab[LAB_MODEL_LAYERS], "title", "Layers (4)"));
     CHECK(says(one()->tab[LAB_MODEL_VERSIONS], "title", "Versions (2)"));
@@ -655,7 +674,7 @@ static void at_model_jobs(void) {
         CHECK(has(row_in(&one()->jobs, j->id), want) && has(row_in(&one()->jobs, j->id), when));
         CHECK(has(row_in(&one()->jobs, j->id), j->version) && has(row_in(&one()->jobs, j->id), j->dataset));
     }
-    CHECK(!strcmp(m->jobs[0].version, "@second") && m->jobs[0].created >= m->jobs[1].created);
+    CHECK(!strcmp(m->jobs[0].version, "xor@second") && m->jobs[0].created >= m->jobs[1].created); /* (round 6a: whole) */
     sort_by(&one()->jobs, 0); /* by their numbers */
 }
 static int is_by_job(void) { return is_sorted_by(&one()->jobs, 0, 0); }
@@ -829,11 +848,19 @@ static void at_latest_question(void) {
           question_has(" · frees 0 B: it is a copy of its newest version now"));
     answer(1);
 }
-static int is_latest_gone(void) {
-    return said("The latest state of xor-2 is deleted: it is what its newest version was");
-}
+static int is_latest_gone(void) { return said("The latest state of xor-2 is deleted: it goes on from xor-2@"); }
+/* (round 6a, 1d) It goes on from the version that the server names, which Lab says. A round-4a server gives each record
+ * of a renamed model the time of its own write: on a slow disk the second can change between two of them, and @first
+ * is then the newest (once in five runs of the suite). A server since round 5c gives them one time, and then it is
+ * @second, as it is with delete-preview (round 5e). */
 static void at_latest_gone(void) {
-    CHECK(same_models("xor-2", "xor-2@second") && exists("xor-2@first"));
+#define GONE "The latest state of xor-2 is deleted: it goes on from "
+    const char *from = said(GONE "xor-2@first, its newest version") ? "xor-2@first" : "xor-2@second";
+    CHECK(said(GONE "xor-2@first, its newest version") || said(GONE "xor-2@second, its newest version"));
+#undef GONE
+    CHECK(!has_preview() || !strcmp(from, "xor-2@second"));
+    if (strcmp(from, "xor-2@second")) fprintf(stderr, "  (the server took %s for the newest version)\n", from);
+    CHECK(same_models("xor-2", from) && exists("xor-2@first") && exists("xor-2@second"));
     to_versions();
 }
 static void menu_first(void) {
@@ -1135,7 +1162,8 @@ static int program_is_refused(const char *a, const char *b, const char *c, const
     const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", a, b, c, d, NULL};
     int code = 0;
     char *said = run_program(args, NULL, &code);
-    int refused = code != 0 && said && (strstr(said, "forbidden") || strstr(said, "role") || strstr(said, "owner"));
+    int refused = code != 0 && said && (strstr(said, "forbidden") || strstr(said, "role") || strstr(said, "owner") ||
+                                        strstr(said, "belongs to") || strstr(said, "this needs a")); /* (6a's words) */
     if (!refused) fprintf(stderr, "  the program says: %s\n", said ? said : "");
     SDL_free(said);
     return refused;
@@ -1236,6 +1264,270 @@ static void at_refused_dialog(void) {
     close_window();
 }
 
+/* ------------------------------------- (round 6a) steps: a text model's units */
+
+/* a text that a BPE vocabulary is learned from */
+static void write_rain(void) {
+    static const char line[] = "The rain in Spain fell %d times, %d times in the plain. \xc3\xa9t\xc3\xa9\n";
+    char path[1024], *text = SDL_malloc(200 * (sizeof line + 8)), *to = text;
+    int i;
+    for (i = 0; i < 200; i++) to += sprintf(to, line, i * 7 % 200, i * i % 97);
+    in_dir(path, sizeof path, "rain.txt");
+    CHECK(write_private(path, text) == 0);
+    SDL_free(text);
+}
+
+static char rain[1024], words_file[1024], removed_text[256];
+#define RAIN_TEXT "The rain in Spain"
+
+/* sam's BPE model `words`, not trained yet, beside the others */
+static void with_words(void) {
+    const char *const words[] = {"new", "text", "16", "16:embed", "16", "300:out", "--vocab", rain, "--bpe", "300",
+                                 "--seed", "3", "--name", "words", NULL};
+    with_music();
+    write_rain();
+    in_dir(rain, sizeof rain, "rain.txt");
+    run_in_music(words);
+}
+/* the same as a file of this computer */
+static void with_local_words(void) {
+    const char *args[] = {cli_program, "--profile", "local", "-o", words_file, "new", "text", "16", "16:embed", "16",
+                          "300:out", "--vocab", rain, "--bpe", "300", "--seed", "3", NULL};
+    with_local();
+    write_rain();
+    in_dir(rain, sizeof rain, "rain.txt");
+    in_dir(words_file, sizeof words_file, "words.nmz");
+    cli_run(args);
+}
+/* the program's own words about it, here or in music */
+static void ask_program(const char *a, const char *b, const char *c) {
+    if (app->status->local) {
+        const char *const args[] = {cli_program, "--profile", "local", "-m", words_file, a, b, c, NULL};
+        cli_run(args);
+    } else {
+        const char *const args[] = {"-m", "words", a, b, c, NULL};
+        run_in_music(args);
+    }
+}
+
+/* (round 6a, model-summary) the kind of each model, and the context of a text model; "-" for none */
+static void check_kinds(void) {
+    const lab_details *d = app->status->details;
+    size_t i, k, shown = 0;
+    if (!server_has(&gpu, "model-summary")) return;
+    for (k = 0; k < list()->kind->column_count; k++)
+        if (!strcmp(list()->kind->columns[k].title, "Kind") || !strcmp(list()->kind->columns[k].title, "Context"))
+            shown += !list()->is_hidden[k];
+    CHECK(shown == 2);
+    for (i = 0; d && i < d->model_count; i++) {
+        if (!strcmp(d->models[i].name, "words"))
+            CHECK(!strcmp(d->models[i].model_kind, "text") && d->models[i].context == 16);
+        if (!strcmp(d->models[i].name, "xor")) CHECK(d->models[i].model_kind[0] && d->models[i].context == 0);
+    }
+}
+static void open_words(void) {
+    char folder[1024];
+    if (!app->status->local) check_kinds();
+    in_dir(folder, sizeof folder, ".");
+    if (app->status->local) lab_app_open_file(app, folder, "words");
+    else lab_models_page_open(page(), "words");
+}
+static int is_words(void) { return is_open("words"); }
+static int has_tab(lab_model_tab tab) { return nodis_node_parent(one()->tab[tab]) != NULL; }
+/* (an older server: neither tab is there, and the steps after this one only go by) */
+static int without_units;
+static void at_words(void) {
+    without_units = !app->status->local && !server_has(&gpu, "tokenize");
+    if (without_units) {
+        CHECK(!has_tab(LAB_MODEL_TOKENIZE) && !has_tab(LAB_MODEL_VOCABULARY));
+        return;
+    }
+    CHECK(has_tab(LAB_MODEL_TOKENIZE) && has_tab(LAB_MODEL_VOCABULARY));
+    if (!app->status->local && server_has(&gpu, "model-summary"))
+        CHECK(has(one()->hero.facts, "text model · context "));
+    to_tab(LAB_MODEL_TOKENIZE);
+}
+static int is_units_tab(void) { return without_units || is_laid_out(one()->units.text); }
+static void cut_text(void) {
+    if (without_units) return;
+    write_in(one()->units.text, RAIN_TEXT);
+    click(one()->units.cut);
+}
+static int is_cut(void) { return without_units || (!one()->units.is_cutting && one()->units.found.count > 0); }
+/* each unit as `tokenize` prints it */
+static void at_cut(void) {
+    if (without_units) return;
+    const lab_vocab_view *x = &one()->units;
+    char want[400];
+    size_t i;
+    ask_program("tokenize", RAIN_TEXT, NULL);
+    snprintf(want, sizeof want, ": %zu token%s", x->found.count, x->found.count == 1 ? "" : "s");
+    CHECK(cli_says(want) && row_count(&x->units) == x->found.count);
+    CHECK(has(x->summary, want + 2));
+    for (i = 0; i < x->found.count; i++) {
+        snprintf(want, sizeof want, "  %6zu  %7lld  %s\n", i + 1, x->found.all[i].id, x->found.all[i].text);
+        CHECK(cli_says(want));
+    }
+    to_tab(LAB_MODEL_VOCABULARY);
+}
+static int is_vocabulary(void) {
+    if (without_units) return 1;
+    return one()->units.is_read && !one()->units.is_reading && is_laid_out(one()->units.vocabulary.view);
+}
+static const char *to_remove[2];
+static char remove_id[32];
+/* all of its tokens, as `show vocab --full` has them; the last one learned is selected (removing one that others are
+ * built on removes those too, and the dry run lists them all) */
+static void at_vocabulary(void) {
+    if (without_units) return;
+    const lab_vocab_view *x = &one()->units;
+    char want[400];
+    size_t i, learned = x->all.count;
+    ask_program("show", "vocab", "--full");
+    snprintf(want, sizeof want, " %zu tokens", x->all.count);
+    CHECK(x->all.count == 300 && cli_says(want) && x->is_editable);
+    CHECK(has(x->facts, "|Tokens|300") && has(x->refusal, "Select tokens to remove them"));
+    for (i = 0; i < x->all.count; i++) {
+        snprintf(want, sizeof want, "  %7lld  %s", x->all.all[i].id, x->all.all[i].text);
+        CHECK(cli_says(want));
+        if (x->all.all[i].what[0] == '=') learned = i; /* (the last learned: no other is built on it) */
+    }
+    CHECK(learned < x->all.count);
+    snprintf(remove_id, sizeof remove_id, "%lld", x->all.all[learned].id);
+    snprintf(removed_text, sizeof removed_text, "%s", x->all.all[learned].text);
+    to_remove[0] = remove_id;
+    choose_in(one()->units.vocabulary.choice, "Learned"); /* (those after the bytes: the first page has it) */
+    lab_table_sort_by(&one()->units.vocabulary, 0, 1); /* (by its id, down: the last learned is in sight on top) */
+}
+static int is_learned_listed(void) {
+    return without_units || lab_table_row(&one()->units.vocabulary, remove_id) != NULL;
+}
+static void select_learned(void) {
+    if (without_units) return;
+    select_these(&one()->units.vocabulary, to_remove);
+}
+/* (the table's tools are above it, and stay in sight while its rows scroll: nothing is scrolled back to them) */
+static void at_selected(void) {
+    if (without_units) return;
+    const lab_vocab_view *x = &one()->units;
+    double rows = 0;
+    CHECK(x->vocabulary.selected.count == 1 && !(nodis_node_state(x->remove) & NODIS_STATE_DISABLED));
+    CHECK(nodis_node_get_number(x->vocabulary.table, "max_height", &rows) == NODIS_OK && rows > 0);
+}
+static int is_remove_shown(void) {
+    if (without_units) return 1;
+    nodis_rect r = nodis_node_rect(one()->units.remove), all = nodis_node_rect(nodis_window_root(app->win));
+    return in_window(one()->units.remove) && r.y >= 0 && r.h > 0 && r.y + r.h <= all.h;
+}
+static void remove_selected(void) {
+    if (without_units) return;
+    click(one()->units.remove);
+}
+/* what goes is listed first, as the program's dry run says it */
+static void at_removal_question(void) {
+    if (without_units) return;
+    char want[300];
+    snprintf(want, sizeof want, "%s (%s)", removed_text, remove_id);
+    CHECK(question_has("Remove 1 token?") && question_has(want));
+    press(SDLK_TAB); /* (Cancel has the focus) */
+    press(SDLK_RETURN);
+}
+static int is_removed(void) { return without_units || (said("1 token removed") && one()->units.is_read); }
+static void at_removed(void) {
+    if (without_units) {
+        close_window();
+        return;
+    }
+    char want[300];
+    CHECK(said(app->status->local ? "1 token removed, 1 new one in their places: the vocabulary has 300 tokens, and "
+                                    "the file is saved"
+                                  : "1 token removed, 1 new one in their places: the vocabulary has 300 tokens; the "
+                                    "model is a new version on the server"));
+    ask_program("show", "vocab", "--full");
+    snprintf(want, sizeof want, "1 token removed so far: %s", removed_text);
+    CHECK(cli_says(want) && one()->units.all.count == 300);
+    close_window();
+}
+
+/* ---------------------------- (round 6a) steps: a text model's next units */
+
+/* the program's own `predict TEXT --top N` (top NULL: none, as an older server is asked) */
+static void ask_program_top(const char *text, const char *top) {
+    if (app->status->local) {
+        const char *const args[] = {cli_program, "--profile", "local", "-m", words_file, "predict", text, "--top", top,
+                                    NULL};
+        cli_run(args);
+    } else {
+        const char *const args[] = {"-m", "words", "predict", text, top ? "--top" : NULL, top, NULL};
+        run_in_music(args);
+    }
+}
+/* ann only reads in music: models.predict needs no more */
+static void with_reader_words(void) {
+    const char *const grant[] = {"name", "music", "user", "ann", "role", "reader", NULL};
+    with_words();
+    as_admin(&gpu, "projects.grant", grant, NULL, 0);
+    work_in_music("token = " ANN_TOKEN);
+}
+static int with_count; /* how many are listed can be told: here, and on a server with count-options */
+static void at_predict_tab(void) {
+    CHECK(has_tab(LAB_MODEL_PREDICT));
+    CHECK(!app->status->local || has_tab(LAB_MODEL_TOKENIZE)); /* (the order: Tokenize, Predict, Vocabulary) */
+    if (has_tab(LAB_MODEL_TOKENIZE))
+        CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_TOKENIZE]) == one()->tab[LAB_MODEL_PREDICT]);
+    if (has_tab(LAB_MODEL_VOCABULARY))
+        CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_PREDICT]) == one()->tab[LAB_MODEL_VOCABULARY]);
+    with_count = app->status->local || server_has(&gpu, "count-options");
+    to_tab(LAB_MODEL_PREDICT);
+}
+static int is_predict_tab(void) { return is_laid_out(one()->units.guess_text); }
+/* (a key goes to what has the focus when it comes: the text first, then the count) */
+static void type_guess_text(void) {
+    const lab_vocab_view *x = &one()->units;
+    CHECK((nodis_node_parent(x->count_row) != NULL) == with_count);
+    if (with_count) CHECK(says(x->count, "value", "10"));
+    write_in(x->guess_text, RAIN_TEXT);
+    if (!with_count) click(x->guess); /* (with none to tell, the text is asked about as it is) */
+}
+static int is_guess_typed(void) { return !with_count || says(one()->units.guess_text, "value", RAIN_TEXT); }
+/* a count that is not one is refused in Lab's words */
+static void type_wrong_count(void) {
+    if (!with_count) return;
+    write_in(one()->units.count, "0");
+    click(one()->units.guess);
+}
+static int is_count_refused(void) { return !with_count || said("How many of the most likely to list is a whole"); }
+static void predict_three(void) {
+    if (!with_count) return;
+    CHECK(!one()->units.is_guessing && one()->units.next_count == 0);
+    write_in(one()->units.count, "3");
+    click(one()->units.guess);
+}
+static int is_predicted(void) { return !one()->units.is_guessing && one()->units.next_count > 0; }
+/* each as the program lists it, with its probability */
+static void at_predicted(void) {
+    const lab_vocab_view *x = &one()->units;
+    size_t want = with_count ? 3 : 10, i;
+    char line[400];
+    CHECK(x->next_count == want && row_count(&x->nexts) == want);
+    snprintf(line, sizeof line, "The %zu most likely next tokens", want);
+    CHECK(says(x->guess_summary, "text", line));
+    ask_program_top(RAIN_TEXT, with_count ? "3" : NULL);
+    snprintf(line, sizeof line, "The %zu most likely next tokens after \"" RAIN_TEXT "\":", want);
+    CHECK(cli_says(line));
+    for (i = 0; i < x->next_count; i++) {
+        snprintf(line, sizeof line, "  %4zu  %s", i + 1, x->next[i].text);
+        CHECK(cli_says(line));
+        snprintf(line, sizeof line, " %6.2f%%\n", 100.0 * x->next[i].p);
+        CHECK(cli_says(line));
+        CHECK(i == 0 || x->next[i].p <= x->next[i - 1].p);
+    }
+    close_window();
+}
+
+static int units_selected(void) { return without_units || are_selected(); }
+static int units_asked(void) { return without_units || is_asked(); }
+
 static const scenario scenarios[] = {
     {"list", with_music, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, at_list}, {is_names, go_back}, {is_list, at_list_again},
@@ -1307,6 +1599,24 @@ static const scenario scenarios[] = {
      {{connected, go_to_page}, {is_list, click_xor}, {is_xor, lose}, {is_lost, come_back}, {is_xor, close_window}}},
     {"local", with_local, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_local, at_local}, {is_new_model, close_window}}},
+    {"units", with_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_words}, {is_units_tab, cut_text},
+      {is_cut, at_cut}, {is_vocabulary, at_vocabulary}, {is_learned_listed, select_learned},
+      {units_selected, at_selected}, {is_remove_shown, remove_selected},
+      {units_asked, at_removal_question}, {is_removed, at_removed}}},
+    {"predict", with_reader_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_predict_tab}, {is_predict_tab, type_guess_text},
+      {is_guess_typed, type_wrong_count},
+      {is_count_refused, predict_three}, {is_predicted, at_predicted}}},
+    {"predict-local", with_local_words, LONG_MS, LONG_MS,
+     {{connected, open_words}, {is_words, at_predict_tab}, {is_predict_tab, type_guess_text},
+      {is_guess_typed, type_wrong_count},
+      {is_count_refused, predict_three}, {is_predicted, at_predicted}}},
+    {"units-local", with_local_words, LONG_MS, LONG_MS,
+     {{connected, open_words}, {is_words, at_words}, {is_units_tab, cut_text}, {is_cut, at_cut},
+      {is_vocabulary, at_vocabulary}, {is_learned_listed, select_learned},
+      {units_selected, at_selected}, {is_remove_shown, remove_selected}, {units_asked, at_removal_question},
+      {is_removed, at_removed}}},
 };
 
 int main(int argc, char **argv) {

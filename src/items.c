@@ -94,7 +94,9 @@ enum {
     MODEL_VAL,
     MODEL_OWNER,
     MODEL_JOB,
-    MODEL_CHANGED
+    MODEL_CHANGED,
+    MODEL_KIND,   /* (round 6a: model-summary) */
+    MODEL_CONTEXT
 };
 enum { DATASET_NAME = 0, DATASET_FORMAT, DATASET_SIZE, DATASET_PARTS, DATASET_OWNER, DATASET_CREATED };
 
@@ -127,6 +129,11 @@ static void model_cell(void *user, size_t i, int what, char *out, size_t n) {
     case MODEL_VAL: lab_format_loss(what == MODEL_LOSS ? x->loss : x->val, out, n); break;
     case MODEL_OWNER: snprintf(out, n, "%s", x->owner); break;
     case MODEL_JOB: snprintf(out, n, "%s", x->made_by); break;
+    case MODEL_KIND: snprintf(out, n, "%s", x->model_kind[0] ? x->model_kind : "-"); break;
+    case MODEL_CONTEXT: /* (0: none, as `models list` says it) */
+        if (x->context > 0) lab_format_count(x->context, out, n);
+        else snprintf(out, n, "-");
+        break;
     default: lab_format_time(x->changed, out, n); break;
     }
 }
@@ -141,6 +148,7 @@ static int model_number(void *user, size_t i, int what, long long *out) {
     case MODEL_LOSS: *out = lab_loss_place(x->loss); return 1;
     case MODEL_VAL: *out = lab_loss_place(x->val); return 1;
     case MODEL_CHANGED: *out = x->changed; return 1;
+    case MODEL_CONTEXT: *out = x->context; return 1;
     default: return 0;
     }
 }
@@ -289,7 +297,23 @@ static int kept_number(void *user, size_t i, int what, long long *out) {
     return what == KEPT_SIZE;
 }
 
-enum { PROJECT_NAME = 0, PROJECT_OWNER, PROJECT_ROLE, PROJECT_STORED };
+enum {
+    PROJECT_NAME = 0,
+    PROJECT_OWNER,
+    PROJECT_ROLE,
+    PROJECT_STORED,
+    PROJECT_DESCRIPTION, /* (round 6a: project-info) */
+    PROJECT_MODELS,
+    PROJECT_DATASETS,
+    PROJECT_REST,
+    PROJECT_USED
+};
+
+/* (round 6a) bytes of its usage; -1: not known */
+static long long project_part(const lab_project *p, int what) {
+    if (!p->detail.is_known) return -1;
+    return what == PROJECT_MODELS ? p->detail.models : what == PROJECT_DATASETS ? p->detail.datasets : p->detail.rest;
+}
 
 /* as `project list` says it: "music · current · your default" for the name */
 static void project_cell(void *user, size_t i, int what, char *out, size_t n) {
@@ -302,6 +326,15 @@ static void project_cell(void *user, size_t i, int what, char *out, size_t n) {
         break;
     case PROJECT_OWNER: snprintf(out, n, "%s", p->owner); break;
     case PROJECT_ROLE: snprintf(out, n, "%s", p->role); break;
+    case PROJECT_DESCRIPTION: snprintf(out, n, "%s", lab_or_none(p->description)); break;
+    case PROJECT_MODELS:
+    case PROJECT_DATASETS:
+    case PROJECT_REST:
+        if (project_part(p, what) >= 0) lab_format_bytes(project_part(p, what), out, n);
+        break;
+    case PROJECT_USED:
+        if (p->last_used > 0) lab_format_time(p->last_used, out, n);
+        break;
     default:
         if (p->usage >= 0) lab_format_bytes(p->usage, out, n);
         break;
@@ -309,8 +342,15 @@ static void project_cell(void *user, size_t i, int what, char *out, size_t n) {
 }
 
 static int project_number(void *user, size_t i, int what, long long *out) {
-    if (what == PROJECT_STORED) *out = lab_items_known(user)->projects[i].usage;
-    return what == PROJECT_STORED;
+    const lab_project *p = &lab_items_known(user)->projects[i];
+    switch (what) {
+    case PROJECT_STORED: *out = p->usage; return 1;
+    case PROJECT_MODELS:
+    case PROJECT_DATASETS:
+    case PROJECT_REST: *out = project_part(p, what); return 1;
+    case PROJECT_USED: *out = p->last_used; return 1;
+    default: return 0;
+    }
 }
 
 /* the states that `jobs list --state` knows, after what `jobs queue` lists */
@@ -475,14 +515,16 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                         7, 0, 1, NULL, -1, name_at, NULL, OF_JOBS, NULL, NULL, 0, job_state},
     [LAB_ITEMS_CURRENT] = {"model", "models",
                            {{"Name", 130, 1, 0, 0, MODEL_NAME},
+                            {"Kind", 96, 0, 0, 1100, MODEL_KIND},
                             {"Parameters", 110, 0, 1, 800, MODEL_PARAMS},
+                            {"Context", 90, 0, 1, 1200, MODEL_CONTEXT},
                             {"Versions", 114, 0, 0, 0, MODEL_VERSIONS},
                             {"Size", 88, 0, 1, 0, MODEL_SIZE},
                             {"With versions", 130, 0, 1, 550, MODEL_TOTAL},
                             {"Owner", 100, 0, 0, 1000, MODEL_OWNER},
                             {"Made by", 96, 0, 0, 900, MODEL_JOB},
                             {"Changed", 140, 0, 0, 690, MODEL_CHANGED}},
-                           8, 0, 0, NULL, 2, name_at, is_version, OF_MODELS},
+                           10, 0, 0, NULL, 4, name_at, is_version, OF_MODELS},
     [LAB_ITEMS_VERSIONS] = {"saved version", "saved versions",
                             {{"Name", 130, 1, 0, 0, MODEL_NAME},
                              {"Loss", 110, 0, 1, 560, MODEL_LOSS},
@@ -550,8 +592,13 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                             {{"Project", 160, 1, 0, 0, PROJECT_NAME},
                              {"Owner", 120, 0, 0, 520, PROJECT_OWNER},
                              {"Your role", 100, 0, 0, 640, PROJECT_ROLE},
-                             {"Stored", 96, 0, 1, 0, PROJECT_STORED}},
-                            4, 0, 0, NULL, -1, name_at, NULL, project_cell, project_number, may_select, has_menu,
+                             {"Description", 180, 1, 0, 900, PROJECT_DESCRIPTION},
+                             {"Stored", 96, 0, 1, 0, PROJECT_STORED},
+                             {"Models", 96, 0, 1, 760, PROJECT_MODELS},
+                             {"Datasets", 96, 0, 1, 1000, PROJECT_DATASETS},
+                             {"The rest", 96, 0, 1, 1240, PROJECT_REST},
+                             {"Last used", 140, 0, 0, 1100, PROJECT_USED}},
+                            9, 0, 0, NULL, -1, name_at, NULL, project_cell, project_number, may_select, has_menu,
                             open_project, open_menu, show_bulk, NULL, NULL, 0, NULL},
 };
 
@@ -590,6 +637,17 @@ void lab_items_free(lab_items *x) {
 
 void lab_items_show(lab_items *x) {
     const lab_details *d = lab_items_known(x);
+    if (x->kind == LAB_ITEMS_PROJECTS) { /* (round 6a) nor one without project-info these */
+        const lab_status *s = x->changer->app->status;
+        int is_known = s && s->can.project_info, what;
+        for (what = PROJECT_DESCRIPTION; what <= PROJECT_USED; what++) lab_table_hide(&x->table, what, !is_known);
+    }
+    if (x->kind == LAB_ITEMS_CURRENT) { /* (round 6a) a server without model-summary does not say them */
+        const lab_status *s = x->changer->app->status;
+        int is_known = s && s->can.model_summary;
+        lab_table_hide(&x->table, MODEL_KIND, !is_known);
+        lab_table_hide(&x->table, MODEL_CONTEXT, !is_known);
+    }
     if (d) lab_table_show(&x->table, lab_item_count(d, x->kind));
     else lab_table_hold(&x->table);
 }

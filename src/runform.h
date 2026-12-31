@@ -7,7 +7,7 @@
 #include "backend/running.h"
 #include "spec.h"
 
-#define LAB_RUN_COUNT 68
+#define LAB_RUN_COUNT 69
 
 /* the groups, in the order of the form */
 #define LAB_RUN_INPUT "Input"

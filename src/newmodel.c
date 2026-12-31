@@ -259,7 +259,7 @@ static void arrange(lab_newmodel *p) {
     for (i = 0; i < LAB_OPTION_COUNT; i++) { /* (only some of the training's come and go) */
         size_t next = i + 1;
         nodis_node *before = NULL;
-        if (strcmp(lab_options[i].group, "Batches and epochs")) continue;
+        if (strcmp(lab_options[i].group, "Batches and epochs") && !lab_option_needs_bpe(i)) continue;
         while (next < LAB_OPTION_COUNT && !nodis_node_parent(p->options[next].view)) next++;
         if (next < LAB_OPTION_COUNT) before = p->options[next].view;
         if (before) lab_place(nodis_node_parent(before), p->options[i].view, before, lab_option_fits(&p->spec, i));
@@ -328,6 +328,7 @@ static void on_option(void *user) {
         lab_option_value *v = &p->spec.options[i];
         lab_option_value_set(v, lab_entry_text(&p->options[i]), lab_entry_more(&p->options[i])); /* (whole) */
     }
+    arrange(p); /* (round 6a: the options of BPE come with --bpe N) */
     change(p);
 }
 
@@ -635,6 +636,11 @@ void lab_newmodel_free(lab_newmodel *p) {
 
 void lab_newmodel_show(lab_newmodel *p, const lab_status *s) {
     int is_other = strcmp(lab_or_none(p->profile), lab_or_none(s->profile)) || p->is_local != s->local;
+    int lacks = !s->local && !s->can.vocab_review; /* (round 6a: an older server knows no rules of a BPE) */
+    if (lacks != p->spec.lacks_bpe_rules) {
+        p->spec.lacks_bpe_rules = lacks;
+        if (!is_other) arrange(p), change(p);
+    }
     if (is_other || s->connection == LAB_CONNECTION_CONNECTING) p->is_creating = 0;
     if (is_other) {
         lab_held_set(&p->profile, lab_or_none(s->profile));

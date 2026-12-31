@@ -450,6 +450,12 @@ static int is_right_with_text(checker *k, lab_known_text *known) {
     }
     if (write_text(k, (int)count)) return 0; /* (at most MOST_CHARACTERS) */
     drop(k, "--bpe");
+    if (is_bpe) { /* (round 6a: the rules of a BPE go with it; the whole command was checked with them above) */
+        static const char *const rules[] = {"--digits", "--max-repeat", "--symbols-apart", "--no-symbols-apart",
+                                            "--required", "--require"};
+        size_t r;
+        for (r = 0; r < sizeof rules / sizeof *rules; r++) drop(k, rules[r]);
+    }
     drop(k, "--items");
     drop(k, "--no-items");
     if (k->text.is_items) lab_command_add(&k->command, "--items", LAB_PART_NONE);

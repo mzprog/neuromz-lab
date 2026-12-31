@@ -26,6 +26,8 @@ int lab_may_set_password(const lab_status *s, const char *user) {
 
 int lab_may_add(const char *role) { return is_trainer(role); }
 
+int lab_may_read(const char *role) { return is_trainer(role) || !strcmp(role, "reader"); }
+
 int lab_may_change(const lab_status *s, const char *role, const char *owner) {
     return is_owner(role) || (is_trainer(role) && !strcmp(owner, s->user));
 }

@@ -19,9 +19,12 @@
 #include "create.h"
 #include "deletion.h"
 #include "devices.h"
+#include "jsonread.h"
+#include "layer.h"
 #include "download.h"
 #include "library.h"
 #include "platform.h"
+#include "question.h"
 #include "refusals.h"
 #include "runner.h"
 #include "server.h"
@@ -192,6 +195,15 @@ typedef struct chore {
     lab_sent sent_now; /* how far it is: the session's mutex guards it */
 } chore;
 
+/* (round 6a) a command that the UI asks, and what came of it */
+typedef struct asked {
+    struct asked *next;
+    lab_question *q;
+    lab_answer_fn fn; /* (the UI's: NULL once it is forgotten) */
+    void *user;
+    lab_layer_ran ran; /* the thread's */
+} asked;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -204,6 +216,7 @@ typedef struct errand {
     exporting *exporting;   /* or write this, */
     chore *chore;           /* or do this, with that login if it is for a server */
     reading *reading;       /* or read this, the same */
+    asked *asked;           /* or ask this, the same (round 6a) */
 } errand;
 
 typedef struct session {
@@ -281,6 +294,8 @@ struct lab_backend {
     lab_model_fn model_fn;
     void *model_user;
     session *worker;       /* the files that are sent or written */
+    session *asker;        /* (round 6a) the command that is asked, */
+    asked *questions;      /* and those that wait for it, in their order */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -329,7 +344,7 @@ static void status_free(lab_status *s) {
     if (!s) return;
     free(s->error);
     lab_devices_free(s->devices, s->device_count);
-    free(s->projects);
+    lab_projects_free_all(s->projects, s->project_count);
     lab_profiles_free(s->profiles, s->profile_count);
     lab_let_go(s->profile);
     lab_let_go(s->default_profile);
@@ -353,7 +368,7 @@ static lab_status *status_copy(const lab_status *s) {
     texts = lab_copy_text(&c->error, s->error);
     c->devices = lab_devices_copy(s->devices, s->device_count);
     if (!c->devices) c->device_count = 0;
-    c->projects = lab_copy_of(s->projects, s->project_count * sizeof *s->projects);
+    c->projects = lab_projects_copy_all(s->projects, s->project_count);
     c->profiles = lab_profiles_copy(s->profiles, s->profile_count);
     if (!c->profiles) c->profile_count = 0;
     c->profile = lab_hold(s->profile);
@@ -804,6 +819,9 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (x->worked) follow_change(n, s->role_project, &x->change);
     if (x->worked && x->change.kind == LAB_CHANGE_PASSWORD) renew_password(n, v, s, &x->change);
     if (x->worked && x->change.kind == LAB_CHANGE_PRUNE) s->pruned = done.pruned;
+    if (x->worked && s->plan && (x->change.kind == LAB_CHANGE_PAUSE_BATCH || x->change.kind == LAB_CHANGE_RESUME_BATCH ||
+                                 x->change.kind == LAB_CHANGE_PAUSE || x->change.kind == LAB_CHANGE_RESUME))
+        s->plan->is_stale = 1; /* (its stages that wait changed too, and the look at it follows only the one that works) */
     if (x->worked && x->change.kind == LAB_CHANGE_CREATE_BATCH) memcpy(s->made, done.made, sizeof s->made);
     if (x->worked && x->change.kind == LAB_CHANGE_RELEASE) s->released = done.released;
     if (lab_change_deletes(x->change.kind)) lab_deletion_set(&s->deletion, &done.deletion); /* (also of one that failed) */
@@ -853,7 +871,7 @@ static void look_for_project(pending *x, const lab_status *s) {
  * again here). */
 static int is_followed(const lab_plan *p, const lab_jobs_wanted *of) {
     size_t i;
-    if (!p || p->error || strcmp(p->model, of->model) || strcmp(p->project, of->project) ||
+    if (!p || p->error || p->is_stale || strcmp(p->model, of->model) || strcmp(p->project, of->project) ||
         (of->batch[0] && strcmp(p->batch, of->batch)))
         return 0;
     for (i = 0; i < p->count; i++)
@@ -1540,6 +1558,37 @@ static void run_reading(session *n) {
     free(why);
 }
 
+static void deliver_answer(void *user);
+
+/* (round 6a) on its thread: the command, as one run of the program, by the profile's login or here */
+static void run_question(session *n) {
+    asked *x = n->errand.asked;
+    const lab_question *q = x->q;
+    const lab_config *c = n->errand.login;
+    lab_login l;
+    lab_layer_calls calls;
+    char *path = NULL; /* the model's file here, whole */
+    int works;
+    memset(&calls, 0, sizeof calls);
+    calls.stop_flag = &n->interrupt;
+    calls.keeps_work_step = 1; /* (`vocab remove --yes` here: its counts, and not the save's) */
+    l.profile = q->is_local ? c->profile : lab_or_none(n->profile);
+    l.password = c->password;
+    l.config = NULL;
+    if (q->is_local && lab_or_none(q->model)[0] && (path = lab_trainer_find(lab_or_none(q->folder), q->model)) == NULL) {
+        end_errand(n, 0, "Out of memory", deliver_answer);
+        return;
+    }
+    if (q->is_local)
+        works = !lab_layer_run_saving(&l, "", lab_or_none(path), q->saves ? path : NULL, q->count, q->words, &calls,
+                                      &x->ran);
+    else
+        works = !lab_layer_run_saving(&l, lab_or_none(q->project)[0] ? q->project : lab_or_none(c->project),
+                                      lab_or_none(q->model), NULL, q->count, q->words, &calls, &x->ran);
+    free(path);
+    end_errand(n, works, works ? "" : lab_text_of(&x->ran.error), deliver_answer);
+}
+
 /* from the configuration on, for the reason `why` */
 static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     char *path = lab_config_path();
@@ -1570,6 +1619,10 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     }
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
+    if (c->local) { /* (round 6a) all of it, here */
+        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1};
+        s->can = all;
+    }
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
     s->timeout_ms = c->reply_timeout_ms > 0 ? c->reply_timeout_ms : LAB_TIMEOUT_S * 1000LL;
     if (c->local) lab_platform_user(s->user, sizeof s->user);
@@ -1641,7 +1694,15 @@ static void reading_free(reading *x) {
     free(x);
 }
 
+static void asked_free(asked *x) {
+    if (!x) return;
+    lab_question_free(x->q);
+    lab_layer_ran_free(&x->ran);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    asked_free(e->asked);
     reading_free(e->reading);
     chore_free(e->chore);
     exporting_free(e->exporting);
@@ -1696,6 +1757,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.exporting) run_export(n);
     else if (n->errand.chore) run_chore(n);
     else if (n->errand.reading) run_reading(n);
+    else if (n->errand.asked) run_question(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1791,6 +1853,37 @@ static void leave(lab_backend *b, session **which) {
     *which = NULL;
 }
 
+/* (round 6a) those that wait are not asked */
+static void drop_questions(lab_backend *b) {
+    asked *x;
+    while ((x = b->questions) != NULL) {
+        b->questions = x->next;
+        asked_free(x);
+    }
+}
+
+/* (round 6a) Another profile is used: what was asked of the one before is not done, and each asker is told so, after
+ * all of them are let go of (an asker may ask anew). */
+static void tell_dropped(lab_backend *b) {
+    static const char why[] = "Another profile is used now: what was asked is not done";
+    asked *list = b->questions, *x;
+    lab_answer_fn fn = NULL;
+    void *user = NULL;
+    b->questions = NULL;
+    if (b->asker && b->asker->errand.asked) {
+        fn = b->asker->errand.asked->fn;
+        user = b->asker->errand.asked->user;
+        b->asker->errand.asked->fn = NULL;
+    }
+    leave(b, &b->asker);
+    if (fn) fn(why, NULL, "", user);
+    while ((x = list) != NULL) {
+        list = x->next;
+        if (x->fn) x->fn(why, NULL, "", x->user);
+        asked_free(x);
+    }
+}
+
 /* ---------------------------------------------------------- start and stop */
 
 lab_backend *lab_backend_start(nodis_window *win, int check_ms, int job_ms, lab_status_fn fn, void *user) {
@@ -1868,6 +1961,8 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->runner);
     leave(b, &b->talker);
     leave(b, &b->worker);
+    leave(b, &b->asker);
+    drop_questions(b);
     making_free(b->check_next);
     attempt_free(b->trial_next);
     trip_free(b->glance_next);
@@ -1899,6 +1994,7 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     leave(b, &b->talker);
     leave(b, &b->worker);
     b->now = n;
+    tell_dropped(b); /* (round 6a: what was asked of the other profile is not done) */
     return 0;
 }
 
@@ -2907,4 +3003,91 @@ void lab_backend_read_model(lab_backend *b, int is_file, const char *where, cons
     }
     b->reader = e.reading ? session_start(b, "", &e) : NULL;
     if (!b->reader) fn(NULL, "Out of memory", user);
+}
+
+/* ---------------------------------------------------------- (round 6a) questions */
+
+static lab_config *copy_preferences(void);
+
+/* the next one that waits, if none is asked now */
+static void ask_next(lab_backend *b) {
+    errand e = {0};
+    asked *x;
+    while (!b->asker && (x = b->questions) != NULL) {
+        lab_answer_fn fn = x->fn;
+        void *user = x->user;
+        int has_login;
+        b->questions = x->next;
+        x->next = NULL;
+        memset(&e, 0, sizeof e);
+        if (b->now && !x->q->is_local) {
+            SDL_LockMutex(b->now->mutex);
+            has_login = b->now->errand.login != NULL;
+            SDL_UnlockMutex(b->now->mutex);
+        } else {
+            has_login = x->q->is_local;
+        }
+        e.login = !has_login ? NULL : x->q->is_local ? copy_preferences() : copy_login(b);
+        if (!e.login) {
+            asked_free(x);
+            if (fn) fn(has_login ? "Out of memory" : "There is no connection to a server", NULL, "", user);
+            continue;
+        }
+        e.asked = x;
+        b->asker = session_start(b, "", &e); /* (it frees x when it cannot start: no memory or thread for it) */
+        if (!b->asker && fn) fn("Out of memory", NULL, "", user);
+    }
+}
+
+/* on the window's loop */
+static void deliver_answer(void *user) {
+    lab_backend *b = user;
+    session *n = b->asker;
+    asked *x;
+    int over;
+    if (!n) return;
+    SDL_LockMutex(n->mutex);
+    over = n->over;
+    SDL_UnlockMutex(n->mutex);
+    if (!over) return;
+    b->asker = NULL;
+    SDL_WaitThread(n->thread, NULL);
+    x = n->errand.asked;
+    n->errand.asked = NULL;
+    if (x && x->fn)
+        x->fn(n->works ? NULL : n->outcome && n->outcome[0] ? n->outcome : "Out of memory", x->ran.step,
+              lab_text_of(&x->ran.out), x->user);
+    asked_free(x);
+    destroy(n);
+    ask_next(b);
+}
+
+void lab_backend_ask(lab_backend *b, const lab_question *q, lab_answer_fn fn, void *user) {
+    asked *x = calloc(1, sizeof *x), **at = &b->questions;
+    if (x) x->q = lab_question_copy(q);
+    if (!x || !x->q) {
+        free(x);
+        fn("Out of memory", NULL, "", user);
+        return;
+    }
+    x->fn = fn;
+    x->user = user;
+    while (*at) at = &(*at)->next;
+    *at = x;
+    ask_next(b);
+}
+
+void lab_backend_forget_questions(lab_backend *b, void *user) {
+    asked *x;
+    if (!b) return;
+    for (x = b->questions; x; x = x->next)
+        if (x->user == user) x->fn = NULL;
+    if (b->asker && b->asker->errand.asked && b->asker->errand.asked->user == user) b->asker->errand.asked->fn = NULL;
+}
+
+int lab_backend_is_asking(const lab_backend *b, const void *user) {
+    const asked *x;
+    for (x = b->questions; x; x = x->next)
+        if (x->user == user && x->fn) return 1;
+    return b->asker && b->asker->errand.asked && b->asker->errand.asked->user == user && b->asker->errand.asked->fn;
 }

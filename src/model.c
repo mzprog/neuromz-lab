@@ -120,12 +120,27 @@ static void change(lab_model_view *v, lab_change_kind kind) {
     lab_changer_start(&v->changer, what, &c, 1, on_changed, v);
 }
 
+/* the version that a delete of the latest state of `model` goes on from, as the server said it; 0: it did not */
+static int from_version(const lab_deletion *d, const char *model, char *out, size_t n) {
+    const char *at = d->restored ? d->restored : "";
+    size_t k = strlen(model);
+    for (; *at; at += strcspn(at, "\n") + (at[strcspn(at, "\n")] != '\0'))
+        if (!strncmp(at, model, k) && at[k] == ' ') {
+            snprintf(out, n, "%.*s", (int)strcspn(at + k + 1, "\n"), at + k + 1);
+            return *out != '\0';
+        }
+    return 0;
+}
+
 /* A delete has ended: the server's list was shown first, with what it really frees (round 5e). */
 static void on_deleted(void *user, const char *error, const lab_deletion *d) {
     lab_model_view *v = user;
-    char *text = NULL, freed[64]; /* (whole) */
+    char *text = NULL, freed[64], version[2 * LAB_NAME_SIZE]; /* (whole) */
     lab_deleting_freed(d, freed, sizeof freed);
-    if (v->doing == LAB_CHANGE_DELETE_LATEST)
+    if (v->doing == LAB_CHANGE_DELETE_LATEST && from_version(d, v->name, version, sizeof version))
+        lab_say(&text, "The latest state of %s is deleted: it goes on from %s, its newest version%s", v->name, version,
+                freed); /* (round 6a: the server's choice, named) */
+    else if (v->doing == LAB_CHANGE_DELETE_LATEST)
         lab_say(&text, "The latest state of %s is deleted: it is what its newest version was%s", v->name, freed);
     else if (v->doing == LAB_CHANGE_DELETE_DATA)
         lab_say(&text, "The data of %s is deleted%s", v->name, freed);
@@ -399,6 +414,14 @@ static void show_hero(lab_model_view *v, const lab_model *m) {
     else snprintf(text, sizeof text, "%s parameter%s · %s%s%s%s · made by %s · owner %s · changed %s", params,
                   x->params == 1 ? "" : "s", size, all, losses[0] ? " · " : "", losses,
                   x->made_by[0] ? x->made_by : "no job", x->owner, when);
+    if (x->model_kind[0]) { /* (round 6a: model-summary) "text model · context 128 · ..." */
+        char kind[200 + sizeof text], context[32];
+        lab_format_count(x->context, context, sizeof context);
+        snprintf(kind, sizeof kind, "%s model%s%s · %s", x->model_kind, x->context > 0 ? " · context " : "",
+                 x->context > 0 ? context : "", text);
+        lab_str(v->hero.facts, "text", kind);
+        return;
+    }
     lab_str(v->hero.facts, "text", text);
 }
 
@@ -453,6 +476,9 @@ static void show_tabs(lab_model_view *v) {
     else if (m->is_partial) return;
     else if (n == v->tab[LAB_MODEL_LAYERS]) lab_table_show(&v->layers, m->layer_count);
     else if (n == v->tab[LAB_MODEL_JOBS]) lab_table_show(&v->jobs, m->job_count);
+    else if (n == v->tab[LAB_MODEL_TOKENIZE]) lab_vocab_show_units(&v->units);
+    else if (n == v->tab[LAB_MODEL_PREDICT]) lab_vocab_show_predict(&v->units, m);
+    else if (n == v->tab[LAB_MODEL_VOCABULARY]) lab_vocab_show_vocabulary(&v->units);
     else lab_table_show(&v->settings, m->setting_count);
 }
 
@@ -508,6 +534,14 @@ static void build_tabs(lab_model_view *v) {
     lab_items_build(&v->versions, LAB_ITEMS_VERSIONS, &v->changer, v->tab[LAB_MODEL_VERSIONS]);
     lab_table_build(&v->jobs, win, v->tab[LAB_MODEL_JOBS], &jobs_kind, v);
     lab_table_build(&v->settings, win, v->tab[LAB_MODEL_SETTINGS], &settings_kind, v);
+    lab_str(v->tab[LAB_MODEL_TOKENIZE], "title", "Tokenize");
+    lab_str(v->tab[LAB_MODEL_PREDICT], "title", "Predict");
+    lab_str(v->tab[LAB_MODEL_VOCABULARY], "title", "Vocabulary");
+    lab_vocab_build(&v->units, v->app, &v->changer, v->tab[LAB_MODEL_TOKENIZE], v->tab[LAB_MODEL_PREDICT],
+                    v->tab[LAB_MODEL_VOCABULARY], nodis_window_theme(win));
+    lab_detach(v->tab[LAB_MODEL_TOKENIZE]);
+    lab_detach(v->tab[LAB_MODEL_PREDICT]);
+    lab_detach(v->tab[LAB_MODEL_VOCABULARY]);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }
 
@@ -556,6 +590,10 @@ void lab_model_view_free(lab_model_view *v) {
     lab_table_free(&v->jobs);
     lab_table_free(&v->settings);
     lab_items_free(&v->versions);
+    lab_vocab_free(&v->units);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_TOKENIZE])) nodis_node_free(v->tab[LAB_MODEL_TOKENIZE]);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_PREDICT])) nodis_node_free(v->tab[LAB_MODEL_PREDICT]);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_VOCABULARY])) nodis_node_free(v->tab[LAB_MODEL_VOCABULARY]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_JOBS])) nodis_node_free(v->tab[LAB_MODEL_JOBS]);
     if (!nodis_node_parent(v->choices)) nodis_node_free(v->choices);
@@ -591,6 +629,13 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
     const lab_model *m = known(v);
     int is_told = s->model && !strcmp(s->model->name, v->name); /* (not while the page is not in front) */
     lab_changer_show(&v->changer, s);
+    if (m) { /* (round 6a) the tabs of a text model's units: the last ones, so the others keep their places */
+        nodis_node *predict = v->tab[LAB_MODEL_PREDICT], *vocabulary = v->tab[LAB_MODEL_VOCABULARY];
+        lab_place(v->tabs, v->tab[LAB_MODEL_TOKENIZE], nodis_node_parent(predict) ? predict : vocabulary,
+                  lab_vocab_may_tokenize(s, m));
+        lab_place(v->tabs, predict, vocabulary, lab_vocab_may_predict(s, m));
+        lab_place(v->tabs, vocabulary, NULL, lab_vocab_may_review(s, m));
+    }
     show_tabs(v);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
     lab_detach(v->loading);
@@ -646,6 +691,10 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_table_reset(&v->versions.table);
     lab_place(v->tabs, v->tab[LAB_MODEL_JOBS], v->tab[LAB_MODEL_SETTINGS], !is_file(v));
     lab_place(v->tabs, v->tab[LAB_MODEL_VERSIONS], v->tab[LAB_MODEL_JOBS], !is_file(v) && !is_version(v));
+    lab_detach(v->tab[LAB_MODEL_TOKENIZE]);
+    lab_detach(v->tab[LAB_MODEL_PREDICT]);
+    lab_detach(v->tab[LAB_MODEL_VOCABULARY]);
+    lab_vocab_open(&v->units, name, is_version(v));
     lab_check(nodis_node_set_int(v->tabs, "selected", 0));
     lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
     lab_detach(v->known);

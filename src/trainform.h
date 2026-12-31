@@ -6,7 +6,7 @@
 #include "backend/training.h"
 #include "spec.h"
 
-#define LAB_TRAIN_OWN 38      /* the options that only `train` has */
+#define LAB_TRAIN_OWN 39      /* the options that only `train` has */
 #define LAB_TRAIN_SETTINGS 24 /* and those that a model keeps, too: the last of lab_options */
 #define LAB_TRAIN_COUNT (LAB_TRAIN_OWN + LAB_TRAIN_SETTINGS)
 

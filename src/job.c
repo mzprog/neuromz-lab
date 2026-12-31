@@ -146,7 +146,8 @@ enum {
     EPOCH_VAL_PSNR,
     EPOCH_RATE,
     EPOCH_TIME,
-    EPOCH_BEST
+    EPOCH_BEST,
+    EPOCH_PER_FILE /* (round 6a: val-per-file) */
 };
 
 /* (its name is only for the table; one is asked for right after the other) */
@@ -169,10 +170,22 @@ static double epoch_value(const lab_epoch *x, int what) {
     }
 }
 
+/* (round 6a) the validation loss on each file: "books 0.1234 · news 0.2345" (NAN: "-") */
+static void per_file_cell(const lab_job_details *d, size_t i, char *out, size_t n) {
+    size_t f, used = 0;
+    *out = '\0';
+    for (f = 0; d->per_file && f < d->validation_count && used < n; f++) {
+        char loss[40];
+        lab_format_loss(d->per_file[2 * (i * d->validation_count + f)], loss, sizeof loss);
+        used += (size_t)snprintf(out + used, n - used, "%s%s %s", f ? " · " : "", d->validations[f], loss[0] ? loss : "-");
+    }
+}
+
 static void epoch_cell(void *user, size_t i, int what, char *out, size_t n) {
     const lab_epoch *x = &known(user)->epochs[i];
     double value = epoch_value(x, what);
-    if (what == EPOCH_NUMBER) lab_format_count(x->epoch, out, n);
+    if (what == EPOCH_PER_FILE) per_file_cell(known(user), i, out, n);
+    else if (what == EPOCH_NUMBER) lab_format_count(x->epoch, out, n);
     else if (what == EPOCH_BEST) snprintf(out, n, "%s", x->is_better ? "the best so far" : "");
     else if (isnan(value)) *out = '\0';
     else if (what == EPOCH_LOSS || what == EPOCH_VAL) lab_format_loss(value, out, n);
@@ -184,6 +197,7 @@ static void epoch_cell(void *user, size_t i, int what, char *out, size_t n) {
 
 static int epoch_number(void *user, size_t i, int what, long long *out) {
     const lab_epoch *x = &known(user)->epochs[i];
+    if (what == EPOCH_PER_FILE) return 0; /* (by its text) */
     if (what == EPOCH_NUMBER) *out = x->epoch;
     else if (what == EPOCH_BEST) *out = x->is_better;
     else *out = lab_loss_place(epoch_value(x, what));
@@ -195,6 +209,7 @@ static const lab_table_kind epochs_kind = {
     {{"Epoch", 80, 0, 1, 0, EPOCH_NUMBER},
      {"Loss", 110, 1, 1, 0, EPOCH_LOSS},
      {"Validation loss", 130, 1, 1, 0, EPOCH_VAL},
+     {"Validation per file", 200, 1, 0, 1410, EPOCH_PER_FILE}, /* (each column before it fits) */
      {"Accuracy", 100, 0, 1, 540, EPOCH_ACCURACY},
      {"Validation accuracy", 170, 0, 1, 800, EPOCH_VAL_ACCURACY},
      {"PSNR", 100, 0, 1, 640, EPOCH_PSNR},
@@ -202,7 +217,7 @@ static const lab_table_kind epochs_kind = {
      {"Learning rate", 126, 0, 1, 1080, EPOCH_RATE},
      {"Time", 110, 0, 1, 480, EPOCH_TIME},
      {"", 130, 1, 0, 1210, EPOCH_BEST}},
-    10, 0, 1, NULL, -1, epoch_name, NULL, epoch_cell, epoch_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,
+    11, 0, 1, NULL, -1, epoch_name, NULL, epoch_cell, epoch_number, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0,
     NULL};
 
 /* the lines of the chart, when there are others */
@@ -235,6 +250,7 @@ static void show_epochs(lab_job_view *v, const lab_job_details *d) {
         }
         lab_table_hide(&v->epoch_rows, what, i == d->epoch_count);
     }
+    lab_table_hide(&v->epoch_rows, EPOCH_PER_FILE, !d->per_file || !d->validation_count);
     draw_epochs(v, d);
     lab_place(v->epochs.body, v->chart, v->epoch_rows.view, d->epoch_count > 1);
     lab_table_show(&v->epoch_rows, d->epoch_count);

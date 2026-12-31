@@ -9,6 +9,7 @@
 #include "chore.h"
 #include "command.h"
 #include "profile.h"
+#include "question.h"
 #include "record.h"
 #include "running.h"
 #include "status.h"
@@ -194,6 +195,18 @@ void lab_backend_correct_profile(lab_backend *b, const char *name, const lab_fau
                                  lab_done_fn fn, void *user);
 /* Save the password that was given for the profile in use. */
 void lab_backend_save_password(lab_backend *b, lab_done_fn fn, void *user);
+
+/* (round 6a) Ask one of the program's commands beside all else (question.h), one after the other in the order they are
+ * asked for: fn gets how it went (error NULL: it worked; else why not, whole: a server's message as it wrote it), its
+ * result (the step object of its --json; NULL: none came) and what it wrote, valid in the call. A command that changes
+ * something is followed by lab_backend_refresh, for what is shown. When another profile is used meanwhile, fn is not
+ * called any more, nor for what was asked with a `user` that lab_backend_forget_questions forgot. */
+struct json;
+typedef void (*lab_answer_fn)(const char *error, const struct json *step, const char *out, void *user);
+void lab_backend_ask(lab_backend *b, const lab_question *q, lab_answer_fn fn, void *user);
+void lab_backend_forget_questions(lab_backend *b, void *user);
+/* one is asked now, or waits, for this user */
+int lab_backend_is_asking(const lab_backend *b, const void *user);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);
