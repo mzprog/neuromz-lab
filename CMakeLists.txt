@@ -98,7 +98,8 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/job.c src/jobcells.c src/jobforms.c src/plan.c src/spec.c
                            src/entry.c src/layerform.c src/newmodel.c src/presetforms.c src/chooser.c src/commandbox.c
                            src/sourcelist.c src/subject.c src/trainform.c src/train.c
-                           src/runform.c src/results.c src/talkview.c src/run.c src/vocabview.c)
+                           src/runform.c src/results.c src/talkview.c src/run.c src/vocabview.c
+                           src/buildview.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -262,7 +263,8 @@ foreach(s tabs table pages select header select-pages open models datasets datas
   list(APPEND LAB_TESTS items-${s})
 endforeach()
 foreach(s list table again actions many busy menu details data commands grow download reader trainer no-dialog lost
-          local units units-local predict predict-local)
+          local units units-local predict predict-local build build-local build-chars build-chars-local
+          build-changed build-changed-elsewhere build-changed-local units-profile)
   add_test(NAME models-${s} COMMAND models_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/models-${s})
   list(APPEND LAB_TESTS models-${s})
 endforeach()

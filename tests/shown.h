@@ -142,6 +142,8 @@ void slow_pass(int i);
  * well. The output is valid until the next call. */
 const char *cli(const char *a, const char *b, const char *c, const char *d);
 const char *cli_run(const char *const *args);
+/* (round 6b) the same, with this input (the lines that it reads) */
+const char *cli_run_input(const char *const *args, const char *input);
 /* the arguments of a command (NULL: no more) in the project `music` of the profile `gpu`, whatever is current */
 void run_in_music(const char *const *more);
 /* the same in the project `music` of the profile `gpu`, whatever is current */

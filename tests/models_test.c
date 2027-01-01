@@ -3,6 +3,7 @@
  *
  *   models_test SCENARIO NEUROMZ-SERVER NEUROMZ DIR     DIR: a folder for its files */
 #include "format.h"
+#include "results.h"
 #include "shown.h"
 #include "ui.h"
 
@@ -10,6 +11,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define LONG_MS 600000 /* an interval that does not come: what changes was asked for */
@@ -1475,8 +1477,9 @@ static void at_predict_tab(void) {
     CHECK(!app->status->local || has_tab(LAB_MODEL_TOKENIZE)); /* (the order: Tokenize, Predict, Vocabulary) */
     if (has_tab(LAB_MODEL_TOKENIZE))
         CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_TOKENIZE]) == one()->tab[LAB_MODEL_PREDICT]);
-    if (has_tab(LAB_MODEL_VOCABULARY))
-        CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_PREDICT]) == one()->tab[LAB_MODEL_VOCABULARY]);
+    if (has_tab(LAB_MODEL_VOCABULARY)) /* (round 6b: Build between them, where the server can) */
+        CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_PREDICT]) ==
+              one()->tab[has_tab(LAB_MODEL_BUILD) ? LAB_MODEL_BUILD : LAB_MODEL_VOCABULARY]);
     with_count = app->status->local || server_has(&gpu, "count-options");
     to_tab(LAB_MODEL_PREDICT);
 }
@@ -1522,6 +1525,309 @@ static void at_predicted(void) {
         CHECK(cli_says(line));
         CHECK(i == 0 || x->next[i].p <= x->next[i - 1].p);
     }
+    close_window();
+}
+
+/* ---------------------- (round 6b) steps: a text built one unit at a time */
+
+#define CHARS_PICKS "1\n2\n1\n0\n"  /* the choices of a character model's text, as the program reads them */
+#define WORDS_PICKS "2\n1\n3\n0\n"  /* and of a BPE model's: the second one, the first, the third */
+
+static lab_build_view *build(void) { return &one()->build; }
+static char chars_file[1024];
+static const char *build_model = "words"; /* (the character model: "names" there, chars.nmz here) */
+static const char *build_prime = RAIN_TEXT;
+static const char *build_top = "3";
+static const char *picks = WORDS_PICKS;
+static lab_text first_list;          /* the first list as the program prints it */
+static int without_build;            /* an older server: the tab is not there, and the steps after go by */
+
+/* sam's character model here, of names one in each line (it ends a text with a line break) */
+static void with_local_chars(void) {
+    const char *args[] = {cli_program, "--profile", "local", "-o", chars_file, "new", "text", "8", "8:embed", "8", "8",
+                          "96:out", "--vocab", "ascii", "--items", "--seed", "3", NULL};
+    with_local();
+    in_dir(chars_file, sizeof chars_file, "chars.nmz");
+    cli_run(args);
+    build_model = "chars";
+    build_prime = "";
+    build_top = "4";
+    picks = CHARS_PICKS;
+}
+/* ann, who only reads in music, with its character model `names` */
+static void with_reader_names(void) {
+    const char *const grant[] = {"name", "music", "user", "ann", "role", "reader", NULL};
+    with_music();
+    as_admin(&gpu, "projects.grant", grant, NULL, 0);
+    work_in_music("token = " ANN_TOKEN);
+    build_model = "names";
+    build_prime = "";
+    build_top = "4";
+    picks = CHARS_PICKS;
+}
+static void open_build_model(void) {
+    char folder[1024];
+    in_dir(folder, sizeof folder, ".");
+    if (app->status->local) lab_app_open_file(app, folder, build_model);
+    else lab_models_page_open(page(), build_model);
+}
+static int is_build_model(void) { return is_open(build_model); }
+
+/* the program's own `generate TEXT --top N` with the same choices; its output is cli_says' */
+static void ask_program_build(const char *top, const char *input) {
+    char file[1024];
+    if (app->status->local) {
+        const char *const args[] = {cli_program, "--profile", "local", "-m", file, "generate", build_prime, "--top",
+                                    top, NULL};
+        in_dir(file, sizeof file, !strcmp(build_model, "chars") ? "chars.nmz" : "words.nmz");
+        cli_run_input(args, input);
+    } else {
+        const char *const args[] = {cli_program, "--profile", "gpu", "--project", "music", "-m", build_model,
+                                    "generate", build_prime, "--top", top, NULL};
+        cli_run_input(args, input);
+    }
+}
+
+/* the text so far and the list, as the program prints them at each step */
+static void list_as_printed(lab_text *out) {
+    const lab_build_view *x = build();
+    size_t i;
+    out->n = 0;
+    lab_text_say(out, "The text so far%s", x->text.n ? ": " : ": (nothing yet)");
+    lab_text_add(out, lab_text_of(&x->text), x->text.n);
+    lab_text_say(out, "\n");
+    for (i = 0; i < x->next_count; i++) {
+        const char *label = x->next[i].label, *p;
+        int w = 0;
+        for (p = label; *p; p++) w += ((unsigned char)*p & 0xC0) != 0x80;
+        lab_text_say(out, "  %4zu. %s%*s %6.2f%%\n", i + 1, label, w < 16 ? 16 - w : 0, "", 100.0 * x->next[i].p);
+    }
+}
+
+static void at_build_tab(void) {
+    without_build = !app->status->local && !server_has(&gpu, "predict-ids");
+    without_units = without_build; /* (the steps in the Vocabulary tab are there only to change the model meanwhile) */
+    if (without_build) { /* (an older server: the tab is not offered, and Predict is as before) */
+        CHECK(!has_tab(LAB_MODEL_BUILD) && has_tab(LAB_MODEL_PREDICT));
+        return;
+    }
+    CHECK(has_tab(LAB_MODEL_BUILD) && has_tab(LAB_MODEL_PREDICT));
+    CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_PREDICT]) == one()->tab[LAB_MODEL_BUILD]);
+    if (has_tab(LAB_MODEL_VOCABULARY))
+        CHECK(nodis_node_next_sibling(one()->tab[LAB_MODEL_BUILD]) == one()->tab[LAB_MODEL_VOCABULARY]);
+    to_tab(LAB_MODEL_BUILD);
+}
+static int is_build_tab(void) { return without_build || is_laid_out(build()->prime); }
+/* a count that is not one is refused in Lab's words; nothing is asked */
+static void type_wrong_build_count(void) {
+    if (without_build) return;
+    CHECK(says(build()->count, "value", "10") && !build()->is_building);
+    CHECK(!in_window(build()->nexts.view) && !in_window(build()->so_far));
+    CHECK(nodis_node_state(build()->end) & NODIS_STATE_DISABLED);
+    write_in(build()->count, "0");
+    click(build()->start);
+}
+static int is_build_count_refused(void) {
+    return without_build || said("How many candidates to list is a whole number, 1 or more");
+}
+static void type_prime(void) {
+    if (without_build) return;
+    CHECK(!build()->is_building && !build()->is_waiting);
+    write_in(build()->prime, build_prime);
+}
+static int is_prime_typed(void) { return without_build || says(build()->prime, "value", build_prime); }
+static void start_build(void) {
+    if (without_build) return;
+    write_in(build()->count, build_top);
+    click(build()->start);
+}
+static int is_listed(void) {
+    return without_build || (build()->is_building && !build()->is_waiting && build()->next_count > 0 &&
+                              are_rows_shown(&build()->nexts));
+}
+static int picked; /* of the choices */
+/* the n-th of the choices: its row is clicked */
+static void pick_next(void) {
+    const char *at = picks;
+    int k;
+    char name[32];
+    if (without_build) return;
+    for (k = 0; k < picked; k++) at = strchr(at, '\n') + 1;
+    snprintf(name, sizeof name, "%.*s", (int)strcspn(at, "\n"), at);
+    picked++;
+    activate(part_in(&build()->nexts, name, 0), SDLK_RETURN);
+}
+/* each as the program lists it, likeliest first; the first one is chosen */
+static void at_first_list(void) {
+    if (without_build) return;
+    const lab_build_view *x = build();
+    size_t want = (size_t)atoi(build_top), i;
+    char line[200];
+    CHECK(x->next_count == want && row_count(&x->nexts) == want && x->chosen == 0);
+    snprintf(line, sizeof line, "The %zu most likely next %s", want, x->tokens ? "tokens" : "characters");
+    CHECK(says(x->summary, "text", line));
+    CHECK(x->tokens == !strcmp(build_model, "words"));
+    CHECK(!(nodis_node_state(x->end) & NODIS_STATE_DISABLED) && in_window(x->so_far_title));
+    CHECK(has(x->so_far_title, x->text.n ? "The text so far" : "The text so far: nothing yet"));
+    for (i = 0; i < x->next_count; i++) { /* (a row: its number and what it adds, which a click adds) */
+        char name[32];
+        snprintf(name, sizeof name, "%zu", i + 1);
+        snprintf(line, sizeof line, "%zu. %s", i + 1, x->next[i].label);
+        CHECK(has(part_in(&x->nexts, name, 0), line));
+        snprintf(line, sizeof line, "%.2f%%", 100.0 * x->next[i].p);
+        CHECK(has(row_in(&x->nexts, name), line));
+        CHECK(i == 0 || x->next[i].p <= x->next[i - 1].p);
+    }
+    list_as_printed(&first_list);
+    picked = 0;
+    pick_next();
+}
+static int is_chosen(long long n) {
+    return without_build || (build()->chosen == n && !build()->is_waiting && build()->is_building);
+}
+static int is_one_chosen(void) { return is_chosen(1); }
+static int is_two_chosen(void) { return is_chosen(2); }
+static int is_three_chosen(void) { return is_chosen(3); }
+/* the same text and list as the program's with the same choices; then the list again with five */
+static void at_three_chosen(void) {
+    if (without_build) return;
+    const lab_build_view *x = build();
+    lab_text want = {0};
+    char line[200];
+    snprintf(line, sizeof line, "The text so far: 3 %s chosen, the last %s", x->tokens ? "tokens" : "characters",
+             lab_text_of(&x->last));
+    CHECK(has(x->so_far_title, line) && x->last.n);
+    ask_program_build(build_top, picks);
+    CHECK(cli_says(lab_text_of(&first_list)));
+    list_as_printed(&want);
+    CHECK(cli_says(lab_text_of(&want)));
+    lab_text_free(&want);
+    lab_text_say(&want, "(3 %s chosen):\n", x->tokens ? "tokens" : "characters");
+    lab_text_add(&want, lab_text_of(&x->text), x->text.n);
+    lab_text_say(&want, "\n");
+    CHECK(cli_says(lab_text_of(&want)));
+    lab_text_free(&want);
+    write_in(build()->count, "5");
+    press(SDLK_RETURN);
+}
+static int is_relisted(void) { return without_build || (is_three_chosen() && build()->next_count == 5); }
+/* the count: five of them for the same text, as the program lists them */
+static void at_relisted(void) {
+    if (without_build) return;
+    lab_text want = {0};
+    CHECK(row_count(&build()->nexts) == 5 && build()->chosen == 3);
+    ask_program_build("5", picks);
+    list_as_printed(&want);
+    CHECK(cli_says(lab_text_of(&want)));
+    lab_text_free(&want);
+    click(build()->end);
+}
+static int is_build_ended(void) { return without_build || (build()->is_ended && in_window(build()->copy)); }
+/* the whole text, to copy, and how many were chosen */
+static void at_build_ended(void) {
+    if (without_build) return;
+    const lab_build_view *x = build();
+    char line[200];
+    snprintf(line, sizeof line, "The text (3 %s chosen):", x->tokens ? "tokens" : "characters");
+    CHECK(says(x->so_far_title, "text", line));
+    CHECK(!x->is_building && !in_window(x->nexts.view) && in_window(x->so_far));
+    CHECK(nodis_node_state(x->end) & NODIS_STATE_DISABLED);
+    click(x->copy);
+}
+static int is_build_copied(void) { return without_build || said("The text is copied"); }
+static void at_build_copied(void) {
+    if (!without_build) {
+        char *text = SDL_GetClipboardText(), *want = lab_clean_text(lab_text_of(&build()->text));
+        /* (as it shows: a byte that is no whole character, as an untrained model's byte tokens are, is U+FFFD) */
+        CHECK(text && want && !strcmp(text, want));
+        SDL_free(text);
+        free(want);
+    }
+    lab_text_free(&first_list);
+    close_window();
+}
+
+/* --- a change of the model while it is built: the layer refuses the next choice, and it is begun again */
+
+static void to_vocabulary(void) {
+    if (without_build) return;
+    CHECK(build()->chosen == 1);
+    to_tab(LAB_MODEL_VOCABULARY);
+}
+static void agree_removal(void) {
+    if (without_build) return;
+    CHECK(question_has("Remove 1 token?"));
+    press(SDLK_TAB); /* (Cancel has the focus) */
+    press(SDLK_RETURN);
+}
+static int is_token_removed(void) { return without_build || (said("1 token removed") && one()->units.is_read); }
+static void back_to_build(void) {
+    if (without_build) return;
+    to_tab(LAB_MODEL_BUILD);
+}
+static int is_build_back(void) { return without_build || are_rows_shown(&build()->nexts); }
+#define BEGIN_AGAIN "the session's model is no longer the one this text began with: begin it again"
+static void pick_after_change(void) {
+    if (without_build) return;
+    CHECK(build()->is_building && build()->chosen == 1);
+    activate(part_in(&build()->nexts, "1", 0), SDLK_RETURN);
+}
+/* the model changes on the server by another session, the program's: the server's revision tells the layer */
+static void reinit_by_program(void) {
+    const char *const args[] = {"-m", "words", "reinit", "7", NULL};
+    if (without_build) return;
+    CHECK(build()->is_building && build()->chosen == 1);
+    run_in_music(args);
+    activate(part_in(&build()->nexts, "1", 0), SDLK_RETURN);
+}
+static int is_after_change(void) { return without_build || (!build()->is_waiting && (said(BEGIN_AGAIN) || build()->chosen == 2)); }
+static void at_after_change(void) {
+    if (without_build) return;
+    CHECK(said(BEGIN_AGAIN)); /* (the layer's words, as they are: here and on a server) */
+    CHECK(!build()->is_building && build()->chosen == 1 && !in_window(build()->nexts.view));
+    CHECK(in_window(build()->so_far) && !(nodis_node_state(build()->start) & NODIS_STATE_DISABLED));
+    click(build()->start); /* (again, with the model as it is now) */
+}
+static int is_begun_again(void) { return without_build || (is_listed() && build()->chosen == 0); }
+
+/* --- the tabs of a text model through a profile that is not the default one (round 6a asked the default's server) */
+
+static void with_other_default(void) {
+    char text[1024];
+    with_words();
+    snprintf(text, sizeof text,
+             "default = dead\n[dead]\nhost = " HOST "\nport = %d\ntoken = " TOKEN "\n[gpu]\nhost = " HOST
+             "\nport = %d\ntoken = " TOKEN "\n[local]\nmode = local\n",
+             closed_port(), gpu.port);
+    CHECK(write_private(conf, text) == 0);
+}
+static void to_gpu(void) {
+    CHECK(!strcmp(lab_or_none(app->status->profile), "dead"));
+    lab_app_switch(app, "gpu");
+}
+static int on_gpu(void) { return connected() && !strcmp(lab_or_none(app->status->profile), "gpu"); }
+static void to_predict(void) {
+    if (without_units) return;
+    to_tab(LAB_MODEL_PREDICT);
+}
+static void predict_rain(void) {
+    if (without_units) return;
+    write_in(one()->units.guess_text, RAIN_TEXT);
+}
+static int is_rain_typed(void) { return without_units || says(one()->units.guess_text, "value", RAIN_TEXT); }
+static void predict_ten(void) {
+    if (without_units) return;
+    click(one()->units.guess);
+}
+static int is_predict_shown(void) { return without_units || is_predict_tab(); }
+static int is_predicted_ten(void) { return without_units || is_predicted(); }
+static void at_predicted_ten(void) {
+    if (without_units) return;
+    CHECK(one()->units.next_count == 10); /* (the count's 10, or an older server's own 10) */
+    to_tab(LAB_MODEL_VOCABULARY);
+}
+static void at_vocabulary_read(void) {
+    if (!without_units) CHECK(one()->units.all.count == 300 && has(one()->units.facts, "|Tokens|300"));
     close_window();
 }
 
@@ -1612,6 +1918,46 @@ static const scenario scenarios[] = {
      {{connected, open_words}, {is_words, at_predict_tab}, {is_predict_tab, type_guess_text},
       {is_guess_typed, type_wrong_count},
       {is_count_refused, predict_three}, {is_predicted, at_predicted}}},
+    {"build", with_reader_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_build_tab}, {is_build_tab, type_wrong_build_count},
+      {is_build_count_refused, type_prime}, {is_prime_typed, start_build}, {is_listed, at_first_list},
+      {is_one_chosen, pick_next}, {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen},
+      {is_relisted, at_relisted}, {is_build_ended, at_build_ended}, {is_build_copied, at_build_copied}}},
+    {"build-local", with_local_words, LONG_MS, LONG_MS,
+     {{connected, open_words}, {is_words, at_build_tab}, {is_build_tab, type_wrong_build_count},
+      {is_build_count_refused, type_prime}, {is_prime_typed, start_build}, {is_listed, at_first_list},
+      {is_one_chosen, pick_next}, {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen},
+      {is_relisted, at_relisted}, {is_build_ended, at_build_ended}, {is_build_copied, at_build_copied}}},
+    {"build-chars", with_reader_names, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_build_model}, {is_build_model, at_build_tab},
+      {is_build_tab, type_wrong_build_count}, {is_build_count_refused, start_build}, {is_listed, at_first_list},
+      {is_one_chosen, pick_next}, {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen},
+      {is_relisted, at_relisted}, {is_build_ended, at_build_ended}, {is_build_copied, at_build_copied}}},
+    {"build-chars-local", with_local_chars, LONG_MS, LONG_MS,
+     {{connected, open_build_model}, {is_build_model, at_build_tab}, {is_build_tab, type_wrong_build_count},
+      {is_build_count_refused, start_build}, {is_listed, at_first_list},
+      {is_one_chosen, pick_next}, {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen},
+      {is_relisted, at_relisted}, {is_build_ended, at_build_ended}, {is_build_copied, at_build_copied}}},
+    {"build-changed", with_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_build_tab}, {is_build_tab, type_prime},
+      {is_prime_typed, start_build}, {is_listed, at_first_list}, {is_one_chosen, to_vocabulary},
+      {is_vocabulary, at_vocabulary}, {is_learned_listed, select_learned}, {units_selected, at_selected},
+      {is_remove_shown, remove_selected}, {units_asked, agree_removal}, {is_token_removed, back_to_build},
+      {is_build_back, pick_after_change}, {is_after_change, at_after_change}, {is_begun_again, close_window}}},
+    {"build-changed-elsewhere", with_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_build_tab}, {is_build_tab, type_prime},
+      {is_prime_typed, start_build}, {is_listed, at_first_list}, {is_one_chosen, reinit_by_program},
+      {is_after_change, at_after_change}, {is_begun_again, close_window}}},
+    {"build-changed-local", with_local_words, LONG_MS, LONG_MS,
+     {{connected, open_words}, {is_words, at_build_tab}, {is_build_tab, type_prime},
+      {is_prime_typed, start_build}, {is_listed, at_first_list}, {is_one_chosen, to_vocabulary},
+      {is_vocabulary, at_vocabulary}, {is_learned_listed, select_learned}, {units_selected, at_selected},
+      {is_remove_shown, remove_selected}, {units_asked, agree_removal}, {is_token_removed, back_to_build},
+      {is_build_back, pick_after_change}, {is_after_change, at_after_change}, {is_begun_again, close_window}}},
+    {"units-profile", with_other_default, LONG_MS, LONG_MS,
+     {{not_connected, to_gpu}, {on_gpu, go_to_page}, {is_list, open_words}, {is_words, at_words},
+      {is_units_tab, cut_text}, {is_cut, to_predict}, {is_predict_shown, predict_rain}, {is_rain_typed, predict_ten},
+      {is_predicted_ten, at_predicted_ten}, {is_vocabulary, at_vocabulary_read}}},
     {"units-local", with_local_words, LONG_MS, LONG_MS,
      {{connected, open_words}, {is_words, at_words}, {is_units_tab, cut_text}, {is_cut, at_cut},
       {is_vocabulary, at_vocabulary}, {is_learned_listed, select_learned},

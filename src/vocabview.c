@@ -615,6 +615,7 @@ static void on_removed(const char *error, const json *step, const char *out, voi
     x->after_read = text;
     read_vocabulary(x);
     say(x, text ? text : "Out of memory", 0);
+    lab_backend_build_changed(x->app->backend); /* (round 6b: a text built of the model before is built no further) */
     lab_backend_refresh(x->app->backend); /* (its facts, and on a server its versions) */
 }
 

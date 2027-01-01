@@ -478,6 +478,7 @@ static void show_tabs(lab_model_view *v) {
     else if (n == v->tab[LAB_MODEL_JOBS]) lab_table_show(&v->jobs, m->job_count);
     else if (n == v->tab[LAB_MODEL_TOKENIZE]) lab_vocab_show_units(&v->units);
     else if (n == v->tab[LAB_MODEL_PREDICT]) lab_vocab_show_predict(&v->units, m);
+    else if (n == v->tab[LAB_MODEL_BUILD]) lab_build_show(&v->build);
     else if (n == v->tab[LAB_MODEL_VOCABULARY]) lab_vocab_show_vocabulary(&v->units);
     else lab_table_show(&v->settings, m->setting_count);
 }
@@ -536,11 +537,14 @@ static void build_tabs(lab_model_view *v) {
     lab_table_build(&v->settings, win, v->tab[LAB_MODEL_SETTINGS], &settings_kind, v);
     lab_str(v->tab[LAB_MODEL_TOKENIZE], "title", "Tokenize");
     lab_str(v->tab[LAB_MODEL_PREDICT], "title", "Predict");
+    lab_str(v->tab[LAB_MODEL_BUILD], "title", "Build");
     lab_str(v->tab[LAB_MODEL_VOCABULARY], "title", "Vocabulary");
     lab_vocab_build(&v->units, v->app, &v->changer, v->tab[LAB_MODEL_TOKENIZE], v->tab[LAB_MODEL_PREDICT],
                     v->tab[LAB_MODEL_VOCABULARY], nodis_window_theme(win));
+    lab_build_build(&v->build, v->app, &v->changer, v->tab[LAB_MODEL_BUILD], nodis_window_theme(win));
     lab_detach(v->tab[LAB_MODEL_TOKENIZE]);
     lab_detach(v->tab[LAB_MODEL_PREDICT]);
+    lab_detach(v->tab[LAB_MODEL_BUILD]);
     lab_detach(v->tab[LAB_MODEL_VOCABULARY]);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }
@@ -591,7 +595,9 @@ void lab_model_view_free(lab_model_view *v) {
     lab_table_free(&v->settings);
     lab_items_free(&v->versions);
     lab_vocab_free(&v->units);
+    lab_build_free(&v->build);
     if (!nodis_node_parent(v->tab[LAB_MODEL_TOKENIZE])) nodis_node_free(v->tab[LAB_MODEL_TOKENIZE]);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_BUILD])) nodis_node_free(v->tab[LAB_MODEL_BUILD]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_PREDICT])) nodis_node_free(v->tab[LAB_MODEL_PREDICT]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VOCABULARY])) nodis_node_free(v->tab[LAB_MODEL_VOCABULARY]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_VERSIONS])) nodis_node_free(v->tab[LAB_MODEL_VERSIONS]);
@@ -631,10 +637,14 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
     lab_changer_show(&v->changer, s);
     if (m) { /* (round 6a) the tabs of a text model's units: the last ones, so the others keep their places */
         nodis_node *predict = v->tab[LAB_MODEL_PREDICT], *vocabulary = v->tab[LAB_MODEL_VOCABULARY];
-        lab_place(v->tabs, v->tab[LAB_MODEL_TOKENIZE], nodis_node_parent(predict) ? predict : vocabulary,
+        nodis_node *build = v->tab[LAB_MODEL_BUILD]; /* (round 6b: after Predict) */
+        nodis_node *after_predict = nodis_node_parent(build) ? build : vocabulary;
+        lab_place(v->tabs, v->tab[LAB_MODEL_TOKENIZE], nodis_node_parent(predict) ? predict : after_predict,
                   lab_vocab_may_tokenize(s, m));
-        lab_place(v->tabs, predict, vocabulary, lab_vocab_may_predict(s, m));
+        lab_place(v->tabs, predict, after_predict, lab_vocab_may_predict(s, m));
+        lab_place(v->tabs, build, vocabulary, lab_build_may(s, m));
         lab_place(v->tabs, vocabulary, NULL, lab_vocab_may_review(s, m));
+        lab_build_know(&v->build, m);
     }
     show_tabs(v);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
@@ -693,8 +703,10 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_place(v->tabs, v->tab[LAB_MODEL_VERSIONS], v->tab[LAB_MODEL_JOBS], !is_file(v) && !is_version(v));
     lab_detach(v->tab[LAB_MODEL_TOKENIZE]);
     lab_detach(v->tab[LAB_MODEL_PREDICT]);
+    lab_detach(v->tab[LAB_MODEL_BUILD]);
     lab_detach(v->tab[LAB_MODEL_VOCABULARY]);
     lab_vocab_open(&v->units, name, is_version(v));
+    lab_build_open(&v->build, name);
     lab_check(nodis_node_set_int(v->tabs, "selected", 0));
     lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
     lab_detach(v->known);

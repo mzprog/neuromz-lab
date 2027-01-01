@@ -324,6 +324,139 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
     return out->rc ? -1 : 0;
 }
 
+/* ------------------------------------------------ (round 6b) a session that stays */
+
+struct lab_layer_session {
+    running r;
+    lab_layer_ran ran;   /* what its commands write (kept short: each command begins it anew) */
+    lab_login login;
+    char *profile, *password, *config, *project, *model; /* its own copies, whole */
+    char **words;        /* nmzc_start's, valid until nmzc_finish */
+    nmzc_ctx *ctx;
+    watcher w;
+    SDL_Thread *looking;
+};
+
+static int copy_or_null(char **out, const char *text) { return !text || lab_copy_text(out, text); }
+
+void lab_layer_close(lab_layer_session *s) {
+    if (!s) return;
+    if (s->looking) {
+        SDL_SetAtomicInt(&s->w.done, 1);
+        SDL_WaitThread(s->looking, NULL);
+    }
+    if (s->ctx) {
+        nmzc_finish(s->ctx, 0);
+        nmzc_destroy(s->ctx);
+    }
+    free(s->words);
+    lab_layer_ran_free(&s->ran);
+    lab_text_free(&s->r.detach_message);
+    lab_text_free(&s->r.work_step);
+    free(s->profile);
+    lab_wipe_free(s->password);
+    free(s->config);
+    free(s->project);
+    free(s->model);
+    free(s);
+}
+
+lab_layer_session *lab_layer_open(const lab_login *l, const char *project, const char *model,
+                                  const lab_layer_calls *calls, lab_text *error) {
+    lab_layer_session *s = calloc(1, sizeof *s);
+    nmzc_callbacks cb;
+    nmzc_options o;
+    int n = 0, shell = 0, rc;
+    if (!s || !copy_or_null(&s->profile, l->profile) || !copy_or_null(&s->password, l->password) ||
+        !copy_or_null(&s->config, l->config) || !lab_copy_text(&s->project, lab_or_none(project)) ||
+        !lab_copy_text(&s->model, lab_or_none(model)) || !(s->words = calloc(10, sizeof *s->words))) {
+        lab_layer_close(s);
+        lab_text_say(error, "There is no memory for it");
+        return NULL;
+    }
+    s->login.profile = s->profile;
+    s->login.password = s->password;
+    s->login.config = s->config;
+    s->r.login = &s->login;
+    s->r.calls = calls;
+    s->r.out = &s->ran;
+    memset(&cb, 0, sizeof cb);
+    cb.user = &s->r;
+    cb.write = on_write;
+    cb.event = on_event;
+    cb.stop = on_stop;
+    cb.read_line = on_line;
+    cb.read_secret = on_secret;
+    cb.read_password = on_password;
+    cb.getenv = on_getenv;
+    cb.connect = on_connect;
+    memset(&o, 0, sizeof o);
+    o.program = "neuromz-lab";
+    o.program_version = LAB_VERSION;
+    o.stop_name = "";
+    o.no_run_object = 1; /* (it lives as long as the text is built) */
+    if (lab_guard) lab_guard(s->config ? s->config : SDL_getenv("NEUROMZ_CLIENT_CONFIG"), SDL_getenv("HOME"), NULL, 0);
+    if (!(s->ctx = nmzc_create(&cb, &o))) {
+        lab_layer_close(s);
+        lab_text_say(error, "There is no memory for it");
+        return NULL;
+    }
+    if (s->password && s->password[0]) nmzc_set_password(s->ctx, s->password);
+    s->words[n++] = (char *)"neuromz";
+    s->words[n++] = (char *)"--quiet";
+    if (s->profile && s->profile[0]) {
+        s->words[n++] = (char *)"--profile";
+        s->words[n++] = s->profile;
+    }
+    if (s->project[0]) {
+        s->words[n++] = (char *)"--project";
+        s->words[n++] = s->project;
+    }
+    if (s->model[0]) {
+        s->words[n++] = (char *)"-m";
+        s->words[n++] = s->model;
+    }
+    if (calls && calls->stop_flag) {
+        s->w.ctx = s->ctx;
+        s->w.flag = calls->stop_flag;
+        SDL_SetAtomicInt(&s->w.done, 0);
+        s->looking = SDL_CreateThread(watch_stop, "lab-stop", &s->w);
+    }
+    rc = nmzc_start(s->ctx, n, s->words, &shell); /* (no command: the model is loaded, or chosen on the server) */
+    if (rc) {
+        s->ran.rc = rc;
+        take_failure(s->ctx, &s->ran);
+        lab_text_say(error, "%s", lab_text_of(&s->ran.error));
+        lab_layer_close(s);
+        return NULL;
+    }
+    lab_layer_ran_free(&s->ran);
+    return s;
+}
+
+nmzc_ctx *lab_layer_ctx(const lab_layer_session *s) { return s->ctx; }
+
+int lab_layer_again(lab_layer_session *s, int argc, const char *const *argv, lab_text *error) {
+    int rc;
+    lab_layer_ran_free(&s->ran);
+    rc = nmzc_run(s->ctx, argc, (char **)argv);
+    if (rc) {
+        s->ran.rc = rc;
+        take_failure(s->ctx, &s->ran);
+        lab_text_say(error, "%s", lab_text_of(&s->ran.error));
+    }
+    lab_layer_ran_free(&s->ran);
+    return rc ? -1 : 0;
+}
+
+void lab_layer_failure(lab_layer_session *s, lab_text *error) {
+    lab_layer_ran_free(&s->ran);
+    s->ran.rc = 1;
+    take_failure(s->ctx, &s->ran);
+    lab_text_say(error, "%s", lab_text_of(&s->ran.error));
+    lab_layer_ran_free(&s->ran);
+}
+
 int lab_layer_run(const lab_login *l, const char *project, const char *model, const char *word, const lab_command *c,
                   const lab_layer_calls *calls, lab_layer_ran *out) {
     const char **argv;

@@ -41,7 +41,8 @@ number below holds). `check_interval_ms` (30000) is how often the connection is 
 often the jobs that run are looked at while a page shows them (every second, or more often, for the one job or plan
 that is open); `job_output_bytes` (262144) how much of a prediction's rows a job's page shows (all of them can be saved);
 `local_log_bytes` (4000) how much of its log a training on this computer keeps, its newest lines; and `most_results`
-(40) how many runs the Run page of a model keeps, the oldest going first. `check_memory_mb` and `check_short_memory_mb`
+(40) how many runs the Run page of a model keeps, the oldest going first; `build_top` (10) how many candidates the
+Build tab of a text model lists at first. `check_memory_mb` and `check_short_memory_mb`
 are under New model. Lab reads the first two when it starts, the others each time it uses them.
 
 ## Settings
@@ -186,6 +187,16 @@ first, with the losses that their jobs ended with), "Jobs" (the newest first) an
 `show --full`, `models list` and `status MODEL` say; the rest of it is under "Details", which opens with a click. A
 version opens the same way, and has no versions of its own. "Edit" beside a setting opens a dialog for that one, which
 says what it takes and does not close while the value is refused.
+
+A text model has more tabs: "Tokenize" (`tokenize TEXT`), "Predict" (`predict TEXT --top N`), "Build" and, for a BPE
+model, "Vocabulary" (`show vocab --full`, `vocab remove`). "Build" builds a text one unit at a time, as
+`generate TEXT --top N` does: a text to begin with (none: the model begins a text), how many candidates to list, and
+"Start". The text so far shows as the text itself, above the most likely next units, each with its number, what it adds
+(a space as ␣, a line break as ⏎, as `tokenize` shows them) and its probability. A click on one adds it, and the next
+ones are listed; Enter in the count lists them again with that many. "End" shows the whole text, to copy, and how many
+units were chosen. It is there on this computer, and on a server with the capability `predict-ids` (NeuroMZ 2.3) for
+everybody in the project. When the model changes meanwhile (another version, tokens removed), the next choice is
+refused, in the command layer's words, and the text can be begun again.
 
 | On the page | `neuromz` | Who |
 |---|---|---|

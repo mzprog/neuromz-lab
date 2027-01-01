@@ -24,6 +24,7 @@
 #define LAB_JOB_OUTPUT_BYTES (256 << 10) /* job_output_bytes: so many of a prediction's rows are shown (all are saved) */
 #define LAB_LOCAL_LOG_BYTES 4000    /* local_log_bytes: what a training here keeps of its log, its last lines */
 #define LAB_MOST_RESULTS 40         /* most_results: the runs that the page of a model keeps; the oldest goes */
+#define LAB_BUILD_TOP 10            /* build_top: (round 6b) the candidates of a text built one unit at a time, at first */
 #define LAB_TIMEOUT_S 10            /* to connect, and for each answer (client.conf's reply_timeout_ms, else this) */
 
 typedef struct lab_backend lab_backend;
@@ -207,6 +208,40 @@ void lab_backend_ask(lab_backend *b, const lab_question *q, lab_answer_fn fn, vo
 void lab_backend_forget_questions(lab_backend *b, void *user);
 /* one is asked now, or waits, for this user */
 int lab_backend_is_asking(const lab_backend *b, const void *user);
+
+/* (round 6b) A text built one unit at a time, as the program's `generate TEXT --top N` (the command layer's
+ * nmzc_steps_*), in a session of the layer of its own, with the model of q (its model, folder, project and is_local;
+ * its words are not used): begun after `prime` ("": after the model's end of a text) with `top` candidates in each
+ * list; then each choice adds one unit, and the list for the next one follows. One at a time: a new one ends the one
+ * before. fn gets each outcome on the window's loop: error NULL: *b is the text so far and the next list; else why not,
+ * whole (the layer's words, a server's as it wrote them), and *b is the text and the list as they were. b->is_over:
+ * the text is built no further (begin it again). When another profile is used, fn is told so once. */
+typedef struct lab_built_unit {
+    int id;
+    const char *label; /* as `tokenize` shows it: ␣ a space, ⏎ a line break, \xNN a byte */
+    double p;          /* its probability, 0 to 1 */
+} lab_built_unit;
+typedef struct lab_built {
+    const char *text;  /* the prime and the chosen units' bytes, NUL-terminated (it may end within a character) */
+    size_t size;       /* its bytes */
+    const lab_built_unit *next; /* the list, the likeliest first */
+    size_t count;
+    long long chosen;  /* the units chosen so far */
+    int tokens;        /* they are tokens (else characters) */
+    const char *last;  /* the label of the last one chosen; "": none yet */
+    int is_over;
+} lab_built;
+typedef void (*lab_built_fn)(const char *error, const lab_built *b, void *user);
+void lab_backend_build(lab_backend *b, const lab_question *q, const char *prime, long long top, lab_built_fn fn,
+                       void *user);
+/* the candidate `id` of the list is added, or the list made again with `top` of them; one at a time (the UI waits) */
+void lab_backend_build_choose(lab_backend *b, int id);
+void lab_backend_build_top(lab_backend *b, long long top);
+/* The model changed since the text began: the session loads it again, and the layer refuses the next choice. */
+void lab_backend_build_changed(lab_backend *b);
+/* It ends: fn is not called any more. */
+void lab_backend_build_end(lab_backend *b);
+int lab_backend_is_building(const lab_backend *b);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);

@@ -204,6 +204,31 @@ typedef struct asked {
     lab_layer_ran ran; /* the thread's */
 } asked;
 
+/* (round 6b) a text built one unit at a time: what the UI asks for next, and what came of the last thing asked */
+enum { BUILD_NONE = 0, BUILD_CHOOSE, BUILD_TOP, BUILD_RELOAD };
+
+typedef struct building {
+    lab_question *q;   /* its model, here or on the server (its folder, its project) */
+    char *prime;
+    long long top;
+    lab_built_fn fn;   /* (the UI's: NULL once it is forgotten) */
+    void *user;
+    /* under the session's mutex: */
+    int want;          /* BUILD_*: what the thread does next, */
+    long long value;   /* with this (an id, a count) */
+    int reload;        /* the model changed: the session loads it again before it goes on */
+    int has_news;      /* what follows is new for the UI */
+    lab_text error;    /* why the last call failed ("": it did not) */
+    int is_over;       /* the build has ended: it is begun again */
+    lab_text text;     /* the text so far */
+    lab_built_unit *next; /* the list for the next unit, the texts in `labels` */
+    size_t count;
+    lab_text labels;   /* their labels, each ended by a NUL */
+    long long chosen;
+    int tokens;
+    lab_text last;     /* the label of the last one chosen */
+} building;
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -217,6 +242,7 @@ typedef struct errand {
     chore *chore;           /* or do this, with that login if it is for a server */
     reading *reading;       /* or read this, the same */
     asked *asked;           /* or ask this, the same (round 6a) */
+    building *building;     /* or build this text, the same (round 6b) */
 } errand;
 
 typedef struct session {
@@ -296,6 +322,7 @@ struct lab_backend {
     session *worker;       /* the files that are sent or written */
     session *asker;        /* (round 6a) the command that is asked, */
     asked *questions;      /* and those that wait for it, in their order */
+    session *builder;      /* (round 6b) the text that is built */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -1572,7 +1599,7 @@ static void run_question(session *n) {
     memset(&calls, 0, sizeof calls);
     calls.stop_flag = &n->interrupt;
     calls.keeps_work_step = 1; /* (`vocab remove --yes` here: its counts, and not the save's) */
-    l.profile = q->is_local ? c->profile : lab_or_none(n->profile);
+    l.profile = c->profile; /* (the profile in use, also on a server: round 6a had n->profile, "", the default one) */
     l.password = c->password;
     l.config = NULL;
     if (q->is_local && lab_or_none(q->model)[0] && (path = lab_trainer_find(lab_or_none(q->folder), q->model)) == NULL) {
@@ -1587,6 +1614,130 @@ static void run_question(session *n) {
                                       lab_or_none(q->model), NULL, q->count, q->words, &calls, &x->ran);
     free(path);
     end_errand(n, works, works ? "" : lab_text_of(&x->ran.error), deliver_answer);
+}
+
+static void deliver_built(void *user);
+
+/* (round 6b) on its thread, under the mutex: what the steps have now goes to the UI */
+static void take_steps(building *x, const nmzc_steps *st) {
+    size_t n = 0, i, len = 0;
+    const nmzc_unit *c = nmzc_steps_candidates(st, &n);
+    const char *text = nmzc_steps_text(st, &len);
+    lab_built_unit *next = calloc(n ? n : 1, sizeof *next);
+    x->text.n = x->labels.n = 0;
+    lab_text_add(&x->text, text ? text : "", len);
+    for (i = 0; next && i < n; i++) {
+        next[i].id = c[i].id;
+        next[i].p = c[i].p;
+        lab_text_add(&x->labels, c[i].label ? c[i].label : "", strlen(c[i].label ? c[i].label : "") + 1);
+    }
+    free(x->next);
+    x->next = next;
+    x->count = next ? n : 0;
+    if (!next || x->labels.is_broken || x->text.is_broken) lab_text_say(&x->error, "Out of memory");
+    x->chosen = nmzc_steps_count(st);
+    x->tokens = nmzc_steps_tokens(st);
+}
+
+/* tell the UI: error "" = it worked */
+static void tell_built(session *n, const nmzc_steps *st, const char *error, int is_over, const char *last) {
+    building *x = n->errand.building;
+    SDL_LockMutex(n->mutex);
+    x->error.n = 0;
+    if (error[0]) lab_text_say(&x->error, "%s", error);
+    else if (st) take_steps(x, st);
+    if (!error[0] && last) {
+        x->last.n = 0;
+        lab_text_say(&x->last, "%s", last);
+    }
+    x->is_over = is_over;
+    x->has_news = 1;
+    if (!n->stop) nodis_window_post(n->win, deliver_built, n->backend);
+    SDL_UnlockMutex(n->mutex);
+}
+
+/* the label of the candidate id, as the steps have it now ("": not there) */
+static const char *label_of(const nmzc_steps *st, int id, lab_text *out) {
+    size_t n = 0, i;
+    const nmzc_unit *c = nmzc_steps_candidates(st, &n);
+    out->n = 0;
+    lab_text_add(out, "", 0); /* (ended there) */
+    for (i = 0; i < n; i++)
+        if (c[i].id == id) lab_text_say(out, "%s", c[i].label ? c[i].label : "");
+    return lab_text_of(out);
+}
+
+/* (round 6b) on its thread: the session of the layer that the text is built in, as long as the UI wants it */
+static void run_building(session *n) {
+    building *x = n->errand.building;
+    const lab_question *q = x->q;
+    const lab_config *c = n->errand.login;
+    lab_login l;
+    lab_layer_calls calls;
+    lab_layer_session *ls = NULL;
+    nmzc_steps *st = NULL;
+    lab_text why = {0}, label = {0};
+    char *path = NULL; /* the model's file here, whole */
+    const char *model = lab_or_none(q->model);
+    int is_stale = 0;
+    memset(&calls, 0, sizeof calls);
+    calls.stop_flag = &n->interrupt;
+    l.profile = c->profile; /* (the profile in use: on a server the one that this login is of) */
+    l.password = c->password;
+    l.config = NULL;
+    if (q->is_local && (path = lab_trainer_find(lab_or_none(q->folder), model)) == NULL)
+        lab_text_say(&why, "Out of memory");
+    else
+        ls = lab_layer_open(&l, q->is_local ? "" : lab_or_none(q->project)[0] ? q->project : lab_or_none(c->project),
+                            q->is_local ? path : model, &calls, &why);
+    if (ls && nmzc_steps_start(lab_layer_ctx(ls), x->prime, x->top, &st)) lab_layer_failure(ls, &why);
+    if (!ls || !st) {
+        tell_built(n, NULL, why.n ? lab_text_of(&why) : "Out of memory", 1, NULL);
+    } else {
+        tell_built(n, st, "", 0, "");
+        for (;;) {
+            int want, reload, stop, failed = 0;
+            long long value;
+            SDL_LockMutex(n->mutex);
+            while (!n->stop && !x->want && !x->reload) SDL_WaitCondition(n->changed, n->mutex);
+            want = x->want;
+            value = x->value;
+            reload = x->reload;
+            stop = n->stop;
+            x->want = BUILD_NONE;
+            x->reload = 0;
+            SDL_UnlockMutex(n->mutex);
+            if (stop) break;
+            why.n = 0;
+            if (reload) { /* (the layer refuses the next choice then, as the model is another one) */
+                const char *words[2] = {"load", NULL};
+                words[1] = q->is_local ? path : model;
+                is_stale |= !lab_layer_again(ls, 2, words, &why);
+                why.n = 0;
+            }
+            if (want == BUILD_CHOOSE) {
+                label_of(st, (int)value, &label);
+                failed = nmzc_steps_choose(st, (int)value);
+            } else if (want == BUILD_TOP) {
+                failed = nmzc_steps_top(st, value);
+            } else {
+                continue;
+            }
+            if (failed) lab_layer_failure(ls, &why);
+            /* (the layer refused it because the model changed, by Lab here or elsewhere: each call after it is refused
+             * too, so the text is built no further; another refusal, a timeout say, leaves it to try again) */
+            if (failed && nmzc_steps_is_stale(st)) is_stale = 1;
+            tell_built(n, st, failed ? why.n ? lab_text_of(&why) : "Out of memory" : "", failed && is_stale,
+                       want == BUILD_CHOOSE ? lab_text_of(&label) : NULL);
+            if (failed && is_stale) break;
+        }
+    }
+    nmzc_steps_end(st);
+    lab_layer_close(ls);
+    lab_text_free(&why);
+    lab_text_free(&label);
+    free(path);
+    end_errand(n, 1, "", deliver_built);
 }
 
 /* from the configuration on, for the reason `why` */
@@ -1620,7 +1771,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     if (c->local) { /* (round 6a) all of it, here */
-        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1};
+        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1, 1};
         s->can = all;
     }
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
@@ -1701,7 +1852,20 @@ static void asked_free(asked *x) {
     free(x);
 }
 
+static void building_free(building *x) {
+    if (!x) return;
+    lab_question_free(x->q);
+    free(x->prime);
+    lab_text_free(&x->error);
+    lab_text_free(&x->text);
+    lab_text_free(&x->labels);
+    lab_text_free(&x->last);
+    free(x->next);
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    building_free(e->building);
     asked_free(e->asked);
     reading_free(e->reading);
     chore_free(e->chore);
@@ -1758,6 +1922,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.chore) run_chore(n);
     else if (n->errand.reading) run_reading(n);
     else if (n->errand.asked) run_question(n);
+    else if (n->errand.building) run_building(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -1962,6 +2127,7 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->talker);
     leave(b, &b->worker);
     leave(b, &b->asker);
+    leave(b, &b->builder);
     drop_questions(b);
     making_free(b->check_next);
     attempt_free(b->trial_next);
@@ -1995,6 +2161,19 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
     leave(b, &b->worker);
     b->now = n;
     tell_dropped(b); /* (round 6a: what was asked of the other profile is not done) */
+    if (b->builder && b->builder->errand.building && b->builder->errand.building->fn) { /* (round 6b) */
+        building *x = b->builder->errand.building;
+        lab_built_fn fn = x->fn;
+        void *user = x->user;
+        lab_built none;
+        memset(&none, 0, sizeof none);
+        none.text = "";
+        none.last = "";
+        none.is_over = 1;
+        x->fn = NULL;
+        leave(b, &b->builder);
+        fn("Another profile is used now: the text is not built on", &none, user);
+    }
     return 0;
 }
 
@@ -3091,3 +3270,125 @@ int lab_backend_is_asking(const lab_backend *b, const void *user) {
         if (x->user == user && x->fn) return 1;
     return b->asker && b->asker->errand.asked && b->asker->errand.asked->user == user && b->asker->errand.asked->fn;
 }
+
+/* ---------------------------------------------------- (round 6b) a text, built */
+
+/* on the window's loop */
+static void deliver_built(void *user) {
+    lab_backend *b = user;
+    session *n = b->builder;
+    building *x;
+    lab_built out;
+    lab_built_unit *next = NULL;
+    lab_text text = {0}, labels = {0}, last = {0}, error = {0};
+    const char *label;
+    size_t i;
+    int news, over;
+    if (!n) return;
+    x = n->errand.building;
+    memset(&out, 0, sizeof out);
+    SDL_LockMutex(n->mutex);
+    news = x->has_news;
+    over = n->over;
+    x->has_news = 0;
+    if (news) { /* (copies: the thread goes on meanwhile) */
+        lab_text_add(&text, lab_text_of(&x->text), x->text.n);
+        lab_text_add(&labels, lab_text_of(&x->labels), x->labels.n);
+        lab_text_add(&last, lab_text_of(&x->last), x->last.n);
+        lab_text_add(&error, lab_text_of(&x->error), x->error.n);
+        next = x->next ? lab_copy_of(x->next, (x->count ? x->count : 1) * sizeof *next) : calloc(1, sizeof *next);
+        out.count = next ? x->count : 0;
+        out.chosen = x->chosen;
+        out.tokens = x->tokens;
+        out.is_over = x->is_over || over;
+    }
+    SDL_UnlockMutex(n->mutex);
+    if (over) { /* (it has ended: all it had is told now) */
+        b->builder = NULL;
+        SDL_WaitThread(n->thread, NULL);
+        n->errand.building = NULL;
+    }
+    for (i = 0, label = labels.s ? labels.s : ""; next && i < out.count; i++) {
+        next[i].label = label;
+        label += strlen(label) + 1;
+    }
+    out.text = lab_text_of(&text);
+    out.size = text.n;
+    out.next = next;
+    out.last = lab_text_of(&last);
+    if (news && x->fn) {
+        int broken = text.is_broken || labels.is_broken || last.is_broken || error.is_broken || !next;
+        x->fn(broken ? "Out of memory" : error.n ? lab_text_of(&error) : NULL, &out, x->user);
+    }
+    if (over) {
+        building_free(x);
+        destroy(n);
+    }
+    free(next);
+    lab_text_free(&text);
+    lab_text_free(&labels);
+    lab_text_free(&last);
+    lab_text_free(&error);
+}
+
+void lab_backend_build(lab_backend *b, const lab_question *q, const char *prime, long long top, lab_built_fn fn,
+                       void *user) {
+    building *x = calloc(1, sizeof *x);
+    errand e = {0};
+    lab_built none;
+    int has_login = q->is_local;
+    memset(&none, 0, sizeof none);
+    none.text = "";
+    none.last = "";
+    none.is_over = 1;
+    lab_backend_build_end(b); /* (one at a time) */
+    if (x) x->q = lab_question_copy(q);
+    if (!x || !x->q || !lab_copy_text(&x->prime, lab_or_none(prime))) {
+        building_free(x);
+        fn("Out of memory", &none, user);
+        return;
+    }
+    x->top = top;
+    x->fn = fn;
+    x->user = user;
+    if (b->now && !q->is_local) {
+        SDL_LockMutex(b->now->mutex);
+        has_login = b->now->errand.login != NULL;
+        SDL_UnlockMutex(b->now->mutex);
+    }
+    e.login = !has_login ? NULL : q->is_local ? copy_preferences() : copy_login(b);
+    if (!e.login) {
+        building_free(x);
+        fn(has_login ? "Out of memory" : "There is no connection to a server", &none, user);
+        return;
+    }
+    e.building = x;
+    b->builder = session_start(b, "", &e); /* (it frees x when it cannot start) */
+    if (!b->builder) fn("Out of memory", &none, user);
+}
+
+static void want_built(lab_backend *b, int want, long long value, int reload) {
+    session *n = b->builder;
+    if (!n) return;
+    SDL_LockMutex(n->mutex);
+    if (want) {
+        n->errand.building->want = want;
+        n->errand.building->value = value;
+    }
+    n->errand.building->reload |= reload;
+    SDL_SignalCondition(n->changed);
+    SDL_UnlockMutex(n->mutex);
+}
+
+void lab_backend_build_choose(lab_backend *b, int id) { want_built(b, BUILD_CHOOSE, id, 0); }
+
+void lab_backend_build_top(lab_backend *b, long long top) { want_built(b, BUILD_TOP, top, 0); }
+
+void lab_backend_build_changed(lab_backend *b) { want_built(b, BUILD_NONE, 0, 1); }
+
+void lab_backend_build_end(lab_backend *b) {
+    if (b->builder && b->builder->errand.building) b->builder->errand.building->fn = NULL;
+    leave(b, &b->builder);
+}
+
+int lab_backend_is_building(const lab_backend *b) { return b->builder != NULL; }

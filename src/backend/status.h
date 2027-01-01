@@ -495,6 +495,7 @@ typedef struct lab_abilities {
     int project_info;  /* project-info: a project's description, its last use, and what its storage is of */
     int val_per_file;  /* val-per-file: the validation loss on each file */
     int count_options; /* count-options: predict's --top, test's --confusion-max, train's --health-rows */
+    int predict_ids;   /* (round 6b) predict-ids: a text built one unit at a time (`generate TEXT --top N`) */
 } lab_abilities;
 
 typedef struct lab_status {

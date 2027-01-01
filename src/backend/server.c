@@ -457,5 +457,6 @@ int lab_server_check(lab_server *v, lab_status *s, nmzp_error *e) {
     s->can.project_info = lab_server_has(v, "project-info");
     s->can.val_per_file = lab_server_has(v, "val-per-file");
     s->can.count_options = lab_server_has(v, "count-options");
+    s->can.predict_ids = lab_server_has(v, "predict-ids"); /* (round 6b) */
     return lab_server_check_jobs(v, s, e);
 }

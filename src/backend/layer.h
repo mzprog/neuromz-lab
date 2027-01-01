@@ -82,6 +82,21 @@ int lab_layer_run_saving(const lab_login *l, const char *project, const char *mo
                          const char *const *argv, const lab_layer_calls *calls, lab_layer_ran *out);
 void lab_layer_ran_free(lab_layer_ran *r);
 
+/* (round 6b) `neuromz [--profile P] [--project X] [-m MODEL]` without a command: a session of the layer that stays, for
+ * the calls of its own that Lab makes (nmzc_steps_*: a text built one unit at a time) and for more commands. Its login
+ * is copied; calls stays valid until lab_layer_close. NULL: *error says why (the server's words as it wrote them, as
+ * lab_layer_run's). */
+typedef struct lab_layer_session lab_layer_session;
+lab_layer_session *lab_layer_open(const lab_login *l, const char *project, const char *model,
+                                  const lab_layer_calls *calls, lab_text *error);
+nmzc_ctx *lab_layer_ctx(const lab_layer_session *s);
+/* One more command in it (argv[0] is its name): 0 = it worked; else *error says why. */
+int lab_layer_again(lab_layer_session *s, int argc, const char *const *argv, lab_text *error);
+/* why its last call failed (nmzc_failure_get), in words as lab_layer_run says them, into *error */
+void lab_layer_failure(lab_layer_session *s, lab_text *error);
+/* its end (NULL is allowed) */
+void lab_layer_close(lab_layer_session *s);
+
 /* A file on its way, as Lab tells it: 1 = p is that (NMZC_PROGRESS_BYTES), and *s says how far it is. */
 int lab_layer_sent(const nmzc_progress *p, lab_sent *s);
 

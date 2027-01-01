@@ -593,6 +593,15 @@ const char *cli_run(const char *const *args) {
     return said ? said : "";
 }
 
+const char *cli_run_input(const char *const *args, const char *input) {
+    int code = -1;
+    SDL_free(said);
+    said = run_program(args, input, &code);
+    CHECK(code == 0);
+    if (code) fprintf(stderr, "  the program says: %s\n", said ? said : "");
+    return said ? said : "";
+}
+
 const char *cli(const char *a, const char *b, const char *c, const char *d) {
     const char *const args[] = {cli_program, "--profile", lab_or_none(app->status->profile), a, b, c, d, NULL};
     return cli_run(args);
