@@ -480,6 +480,7 @@ static void show_tabs(lab_model_view *v) {
     else if (n == v->tab[LAB_MODEL_PREDICT]) lab_vocab_show_predict(&v->units, m);
     else if (n == v->tab[LAB_MODEL_BUILD]) lab_build_show(&v->build);
     else if (n == v->tab[LAB_MODEL_VOCABULARY]) lab_vocab_show_vocabulary(&v->units);
+    else if (n == v->tab[LAB_MODEL_NETWORK]) lab_net_show(&v->net);
     else lab_table_show(&v->settings, m->setting_count);
 }
 
@@ -542,6 +543,9 @@ static void build_tabs(lab_model_view *v) {
     lab_vocab_build(&v->units, v->app, &v->changer, v->tab[LAB_MODEL_TOKENIZE], v->tab[LAB_MODEL_PREDICT],
                     v->tab[LAB_MODEL_VOCABULARY], nodis_window_theme(win));
     lab_build_build(&v->build, v->app, &v->changer, v->tab[LAB_MODEL_BUILD], nodis_window_theme(win));
+    lab_str(v->tab[LAB_MODEL_NETWORK], "title", "Network");
+    lab_net_build(&v->net, v->app, &v->changer, v->tab[LAB_MODEL_NETWORK], v->scroll, nodis_window_theme(win));
+    lab_detach(v->tab[LAB_MODEL_NETWORK]);
     lab_detach(v->tab[LAB_MODEL_TOKENIZE]);
     lab_detach(v->tab[LAB_MODEL_PREDICT]);
     lab_detach(v->tab[LAB_MODEL_BUILD]);
@@ -596,6 +600,8 @@ void lab_model_view_free(lab_model_view *v) {
     lab_items_free(&v->versions);
     lab_vocab_free(&v->units);
     lab_build_free(&v->build);
+    lab_net_free(&v->net);
+    if (!nodis_node_parent(v->tab[LAB_MODEL_NETWORK])) nodis_node_free(v->tab[LAB_MODEL_NETWORK]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_TOKENIZE])) nodis_node_free(v->tab[LAB_MODEL_TOKENIZE]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_BUILD])) nodis_node_free(v->tab[LAB_MODEL_BUILD]);
     if (!nodis_node_parent(v->tab[LAB_MODEL_PREDICT])) nodis_node_free(v->tab[LAB_MODEL_PREDICT]);
@@ -645,6 +651,12 @@ void lab_model_view_show(lab_model_view *v, const lab_status *s) {
         lab_place(v->tabs, build, vocabulary, lab_build_may(s, m));
         lab_place(v->tabs, vocabulary, NULL, lab_vocab_may_review(s, m));
         lab_build_know(&v->build, m);
+        { /* (round 6c) after Settings, before a text model's tabs */
+            nodis_node *first = v->tab[LAB_MODEL_TOKENIZE];
+            if (!nodis_node_parent(first)) first = nodis_node_parent(predict) ? predict : nodis_node_parent(build) ? build : vocabulary;
+            lab_place(v->tabs, v->tab[LAB_MODEL_NETWORK], nodis_node_parent(first) ? first : NULL, lab_net_may(s, m));
+        }
+        lab_net_know(&v->net, m);
     }
     show_tabs(v);
     if (s->connection != LAB_CONNECTION_CONNECTED || !v->name[0] || !is_told) return;
@@ -705,8 +717,10 @@ void lab_model_view_open(lab_model_view *v, const char *name) {
     lab_detach(v->tab[LAB_MODEL_PREDICT]);
     lab_detach(v->tab[LAB_MODEL_BUILD]);
     lab_detach(v->tab[LAB_MODEL_VOCABULARY]);
+    lab_detach(v->tab[LAB_MODEL_NETWORK]);
     lab_vocab_open(&v->units, name, is_version(v));
     lab_build_open(&v->build, name);
+    lab_net_open(&v->net, name, is_file(v));
     lab_check(nodis_node_set_int(v->tabs, "selected", 0));
     lab_check(nodis_node_clear_state(v->details, NODIS_STATE_OPEN));
     lab_detach(v->known);

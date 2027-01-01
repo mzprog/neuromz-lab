@@ -8,6 +8,7 @@
 #include "check.h"
 #include "chore.h"
 #include "command.h"
+#include "explore.h"
 #include "profile.h"
 #include "question.h"
 #include "record.h"
@@ -25,6 +26,7 @@
 #define LAB_LOCAL_LOG_BYTES 4000    /* local_log_bytes: what a training here keeps of its log, its last lines */
 #define LAB_MOST_RESULTS 40         /* most_results: the runs that the page of a model keeps; the oldest goes */
 #define LAB_BUILD_TOP 10            /* build_top: (round 6b) the candidates of a text built one unit at a time, at first */
+#define LAB_EXPLORE_MEMORY_KB 65536 /* explore_memory_kb: (round 6c) what the network explorer may hold at once, in KiB */
 #define LAB_TIMEOUT_S 10            /* to connect, and for each answer (client.conf's reply_timeout_ms, else this) */
 
 typedef struct lab_backend lab_backend;
@@ -242,6 +244,30 @@ void lab_backend_build_changed(lab_backend *b);
 /* It ends: fn is not called any more. */
 void lab_backend_build_end(lab_backend *b);
 int lab_backend_is_building(const lab_backend *b);
+
+/* (round 6c) The network explorer: q's model (its model, folder, project and is_local; its words are not used) in a
+ * session of the layer of its own, on a thread of its own: here the model's file, read slice by slice when the library
+ * can; on a server only the slices asked for (capability explore), never the whole model. First fn gets its stages
+ * (LAB_EXPLORED_OPENED), or why it cannot be read; then what each ask asked for, one after the other in the order they
+ * were asked, each with the ask's tag. When a call is refused because the model changed (another version, its file
+ * written again), it is opened again: the stages come again, with the next epoch, and what was still to do is dropped.
+ * One at a time: a new one ends the one before. When another profile is used, fn is told so once (an error, epoch 0). */
+void lab_backend_explore(lab_backend *b, const lab_question *q, lab_explored_fn fn, void *user);
+/* the weights and the biases of a slice; 0: asked, -1: not (no memory, or nothing is explored) */
+int lab_backend_explore_weights(lab_backend *b, long long tag, const lab_slice *slice);
+/* the Input, Z and A of these neurons at token position pos (-1: the last) of a text (its bytes, as the program reads
+ * a typed one: lab_typed_text): one pass of it through the model */
+int lab_backend_explore_values(lab_backend *b, long long tag, const char *text, size_t n, long long pos,
+                               const lab_neurons *asks, int count);
+/* an ask that the view no longer wants: 1 when it was not begun yet and is forgotten (nothing comes for it), 0 when
+ * it is being read or was (what comes is told as usual) */
+int lab_backend_explore_forget(lab_backend *b, long long tag);
+
+/* The model changed (a status told another version or file time): it is opened again before the next ask. */
+void lab_backend_explore_changed(lab_backend *b);
+/* It ends: fn is not called any more. */
+void lab_backend_explore_end(lab_backend *b);
+int lab_backend_is_exploring(const lab_backend *b);
 
 /* milliseconds, for lab_status's last_checked */
 unsigned long long lab_clock(void);

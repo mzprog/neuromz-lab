@@ -42,7 +42,8 @@ often the jobs that run are looked at while a page shows them (every second, or 
 that is open); `job_output_bytes` (262144) how much of a prediction's rows a job's page shows (all of them can be saved);
 `local_log_bytes` (4000) how much of its log a training on this computer keeps, its newest lines; and `most_results`
 (40) how many runs the Run page of a model keeps, the oldest going first; `build_top` (10) how many candidates the
-Build tab of a text model lists at first. `check_memory_mb` and `check_short_memory_mb`
+Build tab of a text model lists at first; `explore_memory_kb` (65536, 64 MiB) how much of a model's weights and
+values the Network tab holds at once. `check_memory_mb` and `check_short_memory_mb`
 are under New model. Lab reads the first two when it starts, the others each time it uses them.
 
 ## Settings
@@ -198,6 +199,31 @@ units were chosen. It is there on this computer, and on a server with the capabi
 everybody in the project. When the model changes meanwhile (another version, tokens removed), the next choice is
 refused, in the command layer's words, and the text can be begun again.
 
+The text to begin with is read as the program reads a text it is given: `\n` is a line break and `\\` a backslash
+(`generate TEXT`), as are the texts of the Run page and the sentence of the Network tab.
+
+"Network" (after "Settings") walks through the whole network, whatever its size. Each stage (a layer, or a part of
+one, as `show stages` names them) is a column of neurons, drawn as circles, with the net's input first; the lines into a
+neuron are its weights, coloured by them, from the neurons of the stage it reads. Several stages show side by side, as
+many as the window is wide, and as many neurons of each as it is high. The bar at the top names every stage: a click on
+one shows a spinner until what shows there has come, and then the view is there, with what the stage reads before it.
+The wheel scrolls the neurons of the column under it, with Shift (or sideways) the columns; a drag of the background, the
+arrow keys, Page Up and Page Down and Home move the view too. There is no zoom out. A click on a neuron shows its bias,
+on a line its weight (of a convolution's line, its kernel), as `show weights --stage S --units A-B [--inputs C-D]` shows
+them. Only what is in view and next to it is read, and what the view has left is freed: all of it together stays within
+`explore_memory_kb`, and the line under the view says how much it holds. On this computer the weights are read from the
+model's file, slice by slice, without loading the model; on a server only the slices asked for are sent, never the
+model.
+
+For a text model a sentence can go through the network (written as the Build tab's text, with `\n` for a line break):
+"Run" reads it, and then each neuron shows its A under its number, and the lines into it light up by its A; a click on
+it shows its Input, Z and A at the token chosen beside the sentence (the last one at first), as `show values --text T
+--pos P --stage S --units A-B` does. On this computer a sentence's pass needs the whole model in memory: it is loaded
+for the pass and kept for the next one only while its weights fit in `explore_memory_kb` (a bigger model is loaded again
+for each sentence); on a server the server runs it. When the model changes meanwhile (another version, the file written again), it is
+read again as it is now. The tab is there on this computer, and on a server with the capability `explore` (NeuroMZ 2.3)
+for everybody in the project; an older server does not have it, and the tab is not there.
+
 | On the page | `neuromz` | Who |
 |---|---|---|
 | "Import…" | `import PATH`, with `--name` and `--overwrite` | trainers |
@@ -213,6 +239,7 @@ refused, in the command layer's words, and the text can be begun again.
 | "Delete…" * | `models delete NAME...`, of a version `NAME@LABEL` | who may change it |
 | "Download…" | `save FILE`, with `--no-optimizer` | everybody in the project |
 | "Train" | `train`, on the Train page | trainers |
+| "Network" | `show stages`, `show weights --stage S`, `show values --text T --stage S` | everybody in the project |
 
 All but "Edit" are on the model's page and in the "⋯" menu of its row. Those with a * can be done with several at once,
 as on a project's page: models in the list, and versions in their tab.
@@ -499,7 +526,11 @@ a slow connection and go on with it, and make every kind of mistake, which `neur
 tests run a model in each way on the Run page, give the command that it shows to `neuromz` with the same server, and
 compare the texts, the numbers and the files to the last byte; they chat, stop a long text, stop waiting for a job, and
 make every kind of mistake. The look tests do the same for each view under "Look inside", for every kind of model, and
-compare its lines with those of `neuromz`. All of these do it as an admin or owner and as users with fewer rights. The
+compare its lines with those of `neuromz`. The network tests walk through a text model in the Network tab, on this
+computer and on a server: they go to stages by the bar, compare the bias of a neuron, the weight of a line and the
+Input, Z and A of a sentence (with a line break in it) with what `show weights` and `show values` print, count that the
+server was asked only for slices, and walk every stage with an `explore_memory_kb` smaller than the model, while the
+explorer holds no more than it and frees what the view left. All of these do it as an admin or owner and as users with fewer rights. The
 switch tests go from one profile to another, between two servers and this computer, and to servers that are down or
 never answer. The settings tests edit, add, test and delete profiles in the Settings page, and give passwords in the
 dialog, and correct what keeps Lab from connecting. Two of them do it with a disk that needs a second for each write,

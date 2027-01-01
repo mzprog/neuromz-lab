@@ -236,12 +236,17 @@ static long long count_of(lab_build_view *x) {
 static void on_start(nodis_event *ev, void *user) {
     lab_build_view *x = user;
     const lab_status *s = x->app->status;
-    const char *prime = "";
+    const char *typed = "";
+    char *prime;
     lab_question q = {0};
     long long top;
     (void)ev;
     if (!x->model[0] || !s || (top = count_of(x)) == 0) return;
-    nodis_node_get_string(x->prime, "value", &prime);
+    nodis_node_get_string(x->prime, "value", &typed);
+    if ((prime = lab_typed_text(typed, NULL)) == NULL) { /* (round 6c: as the program reads it: \n a line break) */
+        say(x, "Out of memory", 1);
+        return;
+    }
     q.model = x->model;
     q.folder = lab_or_none(x->app->models.folder);
     q.is_local = s->local;
@@ -258,6 +263,7 @@ static void on_start(nodis_event *ev, void *user) {
     show_list(x);
     say(x, "Listing the most likely first units…", 0);
     lab_backend_build(x->app->backend, &q, prime, top, on_built, x); /* (a text begun before ends) */
+    free(prime);
 }
 
 /* Enter in the count: while a text is built, the list again with so many */
@@ -311,7 +317,7 @@ void lab_build_build(lab_build_view *x, struct lab_app *app, lab_changer *change
                         "probability, and a click on one adds it to the text.", t->text_muted);
     x->prime = lab_node(body, "textarea");
     lab_check(nodis_node_set_int(x->prime, "rows", PRIME_ROWS));
-    lab_str(x->prime, "placeholder", "A text to begin with (none: the model begins a text)");
+    lab_str(x->prime, "placeholder", "A text to begin with (none: the model begins a text); \\n is a line break");
     row = lab_row(body, "line");
     lab_num(row, "gap", t->spacing[3]);
     count = lab_row(row, "count");

@@ -1565,6 +1565,16 @@ static void with_reader_names(void) {
     build_top = "4";
     picks = CHARS_PICKS;
 }
+/* (round 6c) a text to begin with that has `\n` in it: Lab reads it as the program does, a line break */
+#define ESCAPED_PRIME "The rain\\nin Spain"
+static void with_escaped_words(void) {
+    with_reader_words();
+    build_prime = ESCAPED_PRIME;
+}
+static void with_local_escaped_words(void) {
+    with_local_words();
+    build_prime = ESCAPED_PRIME;
+}
 static void open_build_model(void) {
     char folder[1024];
     in_dir(folder, sizeof folder, ".");
@@ -1681,6 +1691,16 @@ static void at_first_list(void) {
     list_as_printed(&first_list);
     picked = 0;
     pick_next();
+}
+/* the text so far begins with the line break, not with a backslash and an n; the rest as the program has it */
+static void at_escaped_list(void) {
+    if (!without_build) {
+        const lab_build_view *x = build();
+        const char *text = lab_text_of(&x->text);
+        CHECK(x->text.n >= strlen("The rain\nin Spain") && !strncmp(text, "The rain\nin Spain", 18));
+        CHECK(!strstr(text, "\\n"));
+    }
+    at_first_list();
 }
 static int is_chosen(long long n) {
     return without_build || (build()->chosen == n && !build()->is_waiting && build()->is_building);
@@ -1928,6 +1948,14 @@ static const scenario scenarios[] = {
       {is_build_count_refused, type_prime}, {is_prime_typed, start_build}, {is_listed, at_first_list},
       {is_one_chosen, pick_next}, {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen},
       {is_relisted, at_relisted}, {is_build_ended, at_build_ended}, {is_build_copied, at_build_copied}}},
+    {"build-escaped", with_escaped_words, LONG_MS, LONG_MS,
+     {{connected, go_to_page}, {is_list, open_words}, {is_words, at_build_tab}, {is_build_tab, type_prime},
+      {is_prime_typed, start_build}, {is_listed, at_escaped_list}, {is_one_chosen, pick_next},
+      {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen}, {is_relisted, close_window}}},
+    {"build-escaped-local", with_local_escaped_words, LONG_MS, LONG_MS,
+     {{connected, open_words}, {is_words, at_build_tab}, {is_build_tab, type_prime},
+      {is_prime_typed, start_build}, {is_listed, at_escaped_list}, {is_one_chosen, pick_next},
+      {is_two_chosen, pick_next}, {is_three_chosen, at_three_chosen}, {is_relisted, close_window}}},
     {"build-chars", with_reader_names, LONG_MS, LONG_MS,
      {{connected, go_to_page}, {is_list, open_build_model}, {is_build_model, at_build_tab},
       {is_build_tab, type_wrong_build_count}, {is_build_count_refused, start_build}, {is_listed, at_first_list},

@@ -229,6 +229,42 @@ typedef struct building {
     lab_text last;     /* the label of the last one chosen */
 } building;
 
+/* (round 6c) the network explorer: what the UI asks, in its order, and what came of it, in the same order */
+typedef struct explore_ask {
+    struct explore_ask *next;
+    int what;           /* LAB_EXPLORED_WEIGHTS or LAB_EXPLORED_VALUES */
+    long long tag;
+    lab_slice slice;    /* (weights) */
+    char *text;         /* (values) its bytes, */
+    size_t n;
+    long long pos;
+    lab_neurons *asks;  /* and what of it */
+    int count;
+} explore_ask;
+
+typedef struct explore_news {
+    struct explore_news *next;
+    lab_explored e;     /* its texts and arrays are these: */
+    char *error;
+    lab_net_stage *stages;
+    lab_neurons *asked;
+    lab_text labels;    /* each ended by a NUL, */
+    char **label_at;    /* and where each begins */
+} explore_news;
+
+typedef struct exploring {
+    lab_question *q;    /* its model, here or on the server (its folder, its project) */
+    lab_explored_fn fn; /* (the UI's: NULL once it is forgotten) */
+    void *user;
+    /* under the session's mutex: */
+    explore_ask *asks;  /* what is to do, the first first */
+    explore_news *news; /* what the UI was not told yet, the same */
+    int reopen;         /* the model changed: it is opened again before the next ask */
+} exploring;
+
+static void explore_ask_free(explore_ask *a);
+static void explore_news_free(explore_news *x);
+
 /* what a session does once, instead of using a profile to the end */
 typedef struct errand {
     lab_config *test;       /* try this, */
@@ -243,6 +279,7 @@ typedef struct errand {
     reading *reading;       /* or read this, the same */
     asked *asked;           /* or ask this, the same (round 6a) */
     building *building;     /* or build this text, the same (round 6b) */
+    exploring *exploring;   /* or explore this model, the same (round 6c) */
 } errand;
 
 typedef struct session {
@@ -323,6 +360,8 @@ struct lab_backend {
     session *asker;        /* (round 6a) the command that is asked, */
     asked *questions;      /* and those that wait for it, in their order */
     session *builder;      /* (round 6b) the text that is built */
+    session *explorer;     /* (round 6c) the model that the network explorer reads, */
+    unsigned explorer_gen; /* and how often one began or ended: what a delivery was for */
     session *left; /* those that were stopped, and may still run */
     kept_password *passwords;
     lab_refusals *refusals;
@@ -1740,6 +1779,239 @@ static void run_building(session *n) {
     end_errand(n, 1, "", deliver_built);
 }
 
+/* ------------------------------------------------- (round 6c) the network explorer, on its thread */
+
+static void deliver_explored(void *user);
+
+/* news for the UI, after what it was not told yet */
+static void tell_explored(session *n, explore_news *w) {
+    exploring *x = n->errand.exploring;
+    explore_news **at;
+    if (!w) return; /* (no memory for it: the UI's ask stays without an answer, as the thread's end tells it) */
+    SDL_LockMutex(n->mutex);
+    for (at = &x->news; *at; at = &(*at)->next) continue;
+    *at = w;
+    if (!n->stop) nodis_window_post(n->win, deliver_explored, n->backend);
+    SDL_UnlockMutex(n->mutex);
+}
+
+static explore_news *new_news(int what, long long tag, int epoch, const char *error) {
+    explore_news *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->e.what = what;
+    w->e.tag = tag;
+    w->e.epoch = epoch;
+    if (error && !lab_copy_text(&w->error, error)) w->error = NULL;
+    w->e.error = error ? w->error ? w->error : "Out of memory" : NULL;
+    return w;
+}
+
+/* the model's stages, or why there are none */
+static explore_news *opened_news(const nmzc_explore *e, int epoch, const lab_text *why) {
+    explore_news *w;
+    int count = nmzc_explore_stage_count(e), i, ok = 1;
+    if (!e) return new_news(LAB_EXPLORED_OPENED, 0, epoch, why->n ? lab_text_of(why) : "Out of memory");
+    if (!(w = new_news(LAB_EXPLORED_OPENED, 0, epoch, NULL))) return NULL;
+    w->stages = calloc(count > 0 ? (size_t)count : 1, sizeof *w->stages);
+    for (i = 0; w->stages && ok && i < count; i++) {
+        nmzc_stage st;
+        lab_net_stage *to = &w->stages[i];
+        if (nmzc_explore_stage(e, i, &st)) break;
+        ok = lab_copy_text(&to->name, st.name ? st.name : "") &&
+             (!st.activation || lab_copy_text(&to->activation, st.activation));
+        to->layer = st.layer;
+        to->source = st.source;
+        to->units = st.units;
+        to->inputs = st.inputs;
+        to->links = st.links;
+        to->kernel = st.kernel;
+        to->has_bias = st.has_bias;
+        to->has_values = st.has_values;
+        w->e.stage_count = i + 1;
+    }
+    if (!w->stages || !ok) {
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_OPENED, 0, epoch, "Out of memory");
+    }
+    w->e.stages = w->stages;
+    return w;
+}
+
+/* a * b, and 0 when it is more than a size holds */
+static size_t times(size_t a, size_t b) { return b && a > (size_t)-1 / b ? 0 : a * b; }
+
+static explore_news *read_weights(nmzc_explore *e, lab_layer_session *ls, const explore_ask *a, int epoch,
+                                  lab_text *why) {
+    explore_news *w = new_news(LAB_EXPLORED_WEIGHTS, a->tag, epoch, NULL);
+    const lab_slice *sl = &a->slice;
+    nmzc_stage st;
+    long long in_from = sl->in_from, in_count = sl->in_count;
+    size_t weights = 0, count = sl->count > 0 ? (size_t)sl->count : 0, all;
+    if (!w) return NULL;
+    w->e.slice = *sl;
+    if (nmzc_explore_stage(e, sl->stage, &st)) {
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_WEIGHTS, a->tag, epoch, "The model has no such stage");
+    }
+    if (st.links == NMZC_LINKS_ONE_TO_ONE) {
+        in_from = sl->from, in_count = sl->count; /* (its own neurons) */
+        if (sl->in_count) weights = times(count, (size_t)st.kernel);
+    } else if (st.links != NMZC_LINKS_NONE && sl->in_count > 0) {
+        weights = times(times(count, (size_t)sl->in_count), (size_t)st.kernel);
+        if (!weights && count) { /* (more than memory can be asked for) */
+            explore_news_free(w);
+            return new_news(LAB_EXPLORED_WEIGHTS, a->tag, epoch, "Out of memory");
+        }
+    } else if (sl->in_count <= 0) { /* the biases alone: any source neuron, which is not read */
+        in_from = 0, in_count = st.inputs > 0 ? 1 : 0;
+    }
+    all = weights + count;
+    w->e.numbers = malloc((all ? all : 1) * sizeof *w->e.numbers);
+    if (!w->e.numbers || all < weights) {
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_WEIGHTS, a->tag, epoch, "Out of memory");
+    }
+    if (nmzc_explore_weights(e, sl->stage, sl->from, sl->count, in_from, in_count, weights ? w->e.numbers : NULL,
+                             w->e.numbers + weights)) {
+        why->n = 0;
+        lab_layer_failure(ls, why);
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_WEIGHTS, a->tag, epoch, why->n ? lab_text_of(why) : "Out of memory");
+    }
+    w->e.number_count = all;
+    w->e.weight_count = weights;
+    return w;
+}
+
+static explore_news *read_values(nmzc_explore *e, lab_layer_session *ls, const explore_ask *a, int epoch,
+                                 lab_text *why) {
+    explore_news *w = new_news(LAB_EXPLORED_VALUES, a->tag, epoch, NULL);
+    nmzc_stage_ask *asks = calloc(a->count > 0 ? (size_t)a->count : 1, sizeof *asks);
+    const char *const *labels;
+    size_t all = 0, at = 0, n = 0, i;
+    int k, ok = w && asks;
+    for (k = 0; ok && k < a->count; k++) all += 3 * (size_t)a->asks[k].count;
+    if (ok) w->e.numbers = malloc((all ? all : 1) * sizeof *w->e.numbers);
+    if (ok) w->asked = lab_copy_of(a->asks, (a->count > 0 ? (size_t)a->count : 1) * sizeof *w->asked);
+    if (!ok || !w->e.numbers || !w->asked) {
+        free(asks);
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_VALUES, a->tag, epoch, "Out of memory");
+    }
+    for (k = 0; k < a->count; k++) {
+        size_t c = (size_t)a->asks[k].count;
+        asks[k].stage = a->asks[k].stage;
+        asks[k].from = a->asks[k].from;
+        asks[k].count = a->asks[k].count;
+        asks[k].input = w->e.numbers + at;
+        asks[k].z = w->e.numbers + at + c;
+        asks[k].a = w->e.numbers + at + 2 * c;
+        at += 3 * c;
+    }
+    if (nmzc_explore_values(e, a->text, a->n, a->pos, asks, a->count)) {
+        free(asks);
+        why->n = 0;
+        lab_layer_failure(ls, why);
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_VALUES, a->tag, epoch, why->n ? lab_text_of(why) : "Out of memory");
+    }
+    free(asks);
+    labels = nmzc_explore_labels(e, &n);
+    for (i = 0; labels && i < n; i++) lab_text_add(&w->labels, labels[i] ? labels[i] : "", strlen(labels[i] ? labels[i] : "") + 1);
+    w->label_at = calloc(n ? n : 1, sizeof *w->label_at);
+    if (!w->label_at || w->labels.is_broken) {
+        explore_news_free(w);
+        return new_news(LAB_EXPLORED_VALUES, a->tag, epoch, "Out of memory");
+    }
+    for (i = 0, at = 0; i < n; i++) {
+        w->label_at[i] = w->labels.s + at;
+        at += strlen(w->labels.s + at) + 1;
+    }
+    w->e.labels = (const char *const *)w->label_at;
+    w->e.label_count = n;
+    w->e.pos = nmzc_explore_pos(e);
+    w->e.asked = w->asked;
+    w->e.asked_count = a->count;
+    w->e.number_count = all;
+    return w;
+}
+
+/* the model: here its file, slice by slice; on a server the session's model there */
+static nmzc_explore *open_explored(const lab_question *q, lab_layer_session *ls, const char *path, lab_text *why) {
+    nmzc_explore *e = NULL;
+    int failed = q->is_local ? nmzc_explore_open_file(lab_layer_ctx(ls), path, &e) : nmzc_explore_open(lab_layer_ctx(ls), &e);
+    why->n = 0;
+    if (failed) {
+        lab_layer_failure(ls, why);
+        return NULL;
+    }
+    /* (round 6c) a model file's whole net, loaded for a sentence's pass, is kept after it only while it fits in what
+     * the explorer may hold (explore_memory_kb); a bigger one is loaded again for the next sentence */
+    nmzc_explore_keep(e, (int64_t)lab_config_lab_number("explore_memory_kb", LAB_EXPLORE_MEMORY_KB) * 1024);
+    return e;
+}
+
+/* (round 6c) on its thread: the session of the layer that the model is read in, as long as the UI wants it */
+static void run_exploring(session *n) {
+    exploring *x = n->errand.exploring;
+    const lab_question *q = x->q;
+    const lab_config *c = n->errand.login;
+    lab_login l;
+    lab_layer_calls calls;
+    lab_layer_session *ls = NULL;
+    nmzc_explore *e = NULL;
+    lab_text why = {0};
+    char *path = NULL; /* the model's file here, whole */
+    int epoch = 1;
+    memset(&calls, 0, sizeof calls);
+    calls.stop_flag = &n->interrupt;
+    l.profile = c->profile; /* (the profile in use: on a server the one that this login is of) */
+    l.password = c->password;
+    l.config = NULL;
+    if (q->is_local && (path = lab_trainer_find(lab_or_none(q->folder), lab_or_none(q->model))) == NULL)
+        lab_text_say(&why, "Out of memory");
+    else /* (here without a model: the file is read by itself, not loaded whole) */
+        ls = lab_layer_open(&l, q->is_local ? "" : lab_or_none(q->project)[0] ? q->project : lab_or_none(c->project),
+                            q->is_local ? "" : lab_or_none(q->model), &calls, &why);
+    if (ls) e = open_explored(q, ls, path, &why);
+    tell_explored(n, opened_news(e, epoch, &why));
+    while (e) {
+        explore_ask *a = NULL;
+        explore_news *w;
+        int reopen, stop;
+        SDL_LockMutex(n->mutex);
+        while (!n->stop && !x->asks && !x->reopen) SDL_WaitCondition(n->changed, n->mutex);
+        stop = n->stop;
+        reopen = x->reopen;
+        x->reopen = 0;
+        if (!stop && !reopen && (a = x->asks) != NULL) x->asks = a->next;
+        SDL_UnlockMutex(n->mutex);
+        if (stop) break;
+        if (a) {
+            w = a->what == LAB_EXPLORED_WEIGHTS ? read_weights(e, ls, a, epoch, &why) : read_values(e, ls, a, epoch, &why);
+            explore_ask_free(a);
+            reopen = w && w->e.error && nmzc_explore_is_stale(e); /* (the model changed: each call after it is refused) */
+            tell_explored(n, w);
+        }
+        if (reopen) { /* opened again, as it is now: what was still to do was for the one before */
+            SDL_LockMutex(n->mutex);
+            while ((a = x->asks) != NULL) {
+                x->asks = a->next;
+                explore_ask_free(a);
+            }
+            SDL_UnlockMutex(n->mutex);
+            nmzc_explore_close(e);
+            e = open_explored(q, ls, path, &why);
+            tell_explored(n, opened_news(e, ++epoch, &why));
+        }
+    }
+    nmzc_explore_close(e);
+    lab_layer_close(ls);
+    lab_text_free(&why);
+    free(path);
+    end_errand(n, 1, "", deliver_explored);
+}
+
 /* from the configuration on, for the reason `why` */
 static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     char *path = lab_config_path();
@@ -1771,7 +2043,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     if (c->local) { /* (round 6a) all of it, here */
-        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1, 1};
+        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         s->can = all;
     }
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
@@ -1864,7 +2136,51 @@ static void building_free(building *x) {
     free(x);
 }
 
+static void explore_ask_free(explore_ask *a) {
+    if (!a) return;
+    free(a->text);
+    free(a->asks);
+    free(a);
+}
+
+static void stages_free(lab_net_stage *stages, int count) {
+    int i;
+    for (i = 0; stages && i < count; i++) {
+        free(stages[i].name);
+        free(stages[i].activation);
+    }
+    free(stages);
+}
+
+static void explore_news_free(explore_news *x) {
+    if (!x) return;
+    free(x->error);
+    stages_free(x->stages, x->e.stage_count);
+    free(x->asked);
+    free(x->e.numbers);
+    lab_text_free(&x->labels);
+    free(x->label_at);
+    free(x);
+}
+
+static void exploring_free(exploring *x) {
+    if (!x) return;
+    lab_question_free(x->q);
+    while (x->asks) {
+        explore_ask *a = x->asks;
+        x->asks = a->next;
+        explore_ask_free(a);
+    }
+    while (x->news) {
+        explore_news *w = x->news;
+        x->news = w->next;
+        explore_news_free(w);
+    }
+    free(x);
+}
+
 static void errand_free(const errand *e) {
+    exploring_free(e->exploring);
     building_free(e->building);
     asked_free(e->asked);
     reading_free(e->reading);
@@ -1923,6 +2239,7 @@ static int SDLCALL thread_main(void *user) {
     else if (n->errand.reading) run_reading(n);
     else if (n->errand.asked) run_question(n);
     else if (n->errand.building) run_building(n);
+    else if (n->errand.exploring) run_exploring(n);
     else run_to_the_end(n);
     SDL_LockMutex(n->mutex);
     n->ended = 1;
@@ -2128,6 +2445,7 @@ void lab_backend_stop(lab_backend *b) {
     leave(b, &b->worker);
     leave(b, &b->asker);
     leave(b, &b->builder);
+    leave(b, &b->explorer);
     drop_questions(b);
     making_free(b->check_next);
     attempt_free(b->trial_next);
@@ -2173,6 +2491,18 @@ int lab_backend_switch(lab_backend *b, const char *profile) {
         x->fn = NULL;
         leave(b, &b->builder);
         fn("Another profile is used now: the text is not built on", &none, user);
+    }
+    if (b->explorer && b->explorer->errand.exploring && b->explorer->errand.exploring->fn) { /* (round 6c) */
+        exploring *x = b->explorer->errand.exploring;
+        lab_explored_fn fn = x->fn;
+        void *user = x->user;
+        lab_explored none;
+        memset(&none, 0, sizeof none);
+        none.error = "Another profile is used now: the model is not read on";
+        x->fn = NULL;
+        b->explorer_gen++;
+        leave(b, &b->explorer);
+        fn(&none, user);
     }
     return 0;
 }
@@ -3392,3 +3722,151 @@ void lab_backend_build_end(lab_backend *b) {
 }
 
 int lab_backend_is_building(const lab_backend *b) { return b->builder != NULL; }
+
+/* --------------------------------------------------- (round 6c) the network explorer */
+
+/* on the window's loop */
+static void deliver_explored(void *user) {
+    lab_backend *b = user;
+    session *n = b->explorer;
+    exploring *x;
+    explore_news *list, *w;
+    lab_explored_fn fn;
+    void *fn_user;
+    unsigned gen = b->explorer_gen;
+    int over;
+    if (!n) return;
+    x = n->errand.exploring;
+    SDL_LockMutex(n->mutex);
+    list = x->news;
+    x->news = NULL;
+    over = n->over;
+    SDL_UnlockMutex(n->mutex);
+    if (over) { /* (it has ended: all it had is told now, and n is the UI's) */
+        b->explorer = NULL;
+        SDL_WaitThread(n->thread, NULL);
+        n->errand.exploring = NULL;
+    }
+    fn = x->fn;
+    fn_user = x->user;
+    while ((w = list) != NULL) {
+        list = w->next;
+        if (fn && b->explorer_gen == gen) fn(&w->e, fn_user); /* (fn may end it, or begin another: then no more) */
+        explore_news_free(w);
+    }
+    if (over) {
+        exploring_free(x);
+        destroy(n);
+    }
+}
+
+void lab_backend_explore(lab_backend *b, const lab_question *q, lab_explored_fn fn, void *user) {
+    exploring *x = calloc(1, sizeof *x);
+    errand e = {0};
+    lab_explored none;
+    int has_login = q->is_local;
+    memset(&none, 0, sizeof none);
+    lab_backend_explore_end(b); /* (one at a time) */
+    b->explorer_gen++;
+    if (x) x->q = lab_question_copy(q);
+    if (!x || !x->q) {
+        exploring_free(x);
+        none.error = "Out of memory";
+        fn(&none, user);
+        return;
+    }
+    x->fn = fn;
+    x->user = user;
+    if (b->now && !q->is_local) {
+        SDL_LockMutex(b->now->mutex);
+        has_login = b->now->errand.login != NULL;
+        SDL_UnlockMutex(b->now->mutex);
+    }
+    e.login = !has_login ? NULL : q->is_local ? copy_preferences() : copy_login(b);
+    if (!e.login) {
+        exploring_free(x);
+        none.error = has_login ? "Out of memory" : "There is no connection to a server";
+        fn(&none, user);
+        return;
+    }
+    e.exploring = x;
+    b->explorer = session_start(b, "", &e); /* (it frees x when it cannot start) */
+    if (!b->explorer) {
+        none.error = "Out of memory";
+        fn(&none, user);
+    }
+}
+
+static int explore_push(lab_backend *b, explore_ask *a) {
+    session *n = b->explorer;
+    explore_ask **at;
+    if (!n || !n->errand.exploring || !n->errand.exploring->fn) {
+        explore_ask_free(a);
+        return -1;
+    }
+    SDL_LockMutex(n->mutex);
+    for (at = &n->errand.exploring->asks; *at; at = &(*at)->next) continue;
+    *at = a;
+    SDL_SignalCondition(n->changed);
+    SDL_UnlockMutex(n->mutex);
+    return 0;
+}
+
+int lab_backend_explore_weights(lab_backend *b, long long tag, const lab_slice *slice) {
+    explore_ask *a = calloc(1, sizeof *a);
+    if (!a) return -1;
+    a->what = LAB_EXPLORED_WEIGHTS;
+    a->tag = tag;
+    a->slice = *slice;
+    return explore_push(b, a);
+}
+
+int lab_backend_explore_values(lab_backend *b, long long tag, const char *text, size_t n, long long pos,
+                               const lab_neurons *asks, int count) {
+    explore_ask *a = calloc(1, sizeof *a);
+    if (a) {
+        a->what = LAB_EXPLORED_VALUES;
+        a->tag = tag;
+        a->pos = pos;
+        a->n = n;
+        a->count = count;
+        a->text = malloc(n + 1);
+        a->asks = lab_copy_of(asks, (count > 0 ? (size_t)count : 1) * sizeof *asks);
+    }
+    if (!a || !a->text || !a->asks) {
+        explore_ask_free(a);
+        return -1;
+    }
+    memcpy(a->text, text, n);
+    a->text[n] = '\0';
+    return explore_push(b, a);
+}
+
+int lab_backend_explore_forget(lab_backend *b, long long tag) {
+    session *n = b->explorer;
+    explore_ask **at, *a = NULL;
+    if (!n || !n->errand.exploring) return 0;
+    SDL_LockMutex(n->mutex);
+    for (at = &n->errand.exploring->asks; *at && (*at)->tag != tag; at = &(*at)->next) continue;
+    if ((a = *at) != NULL) *at = a->next;
+    SDL_UnlockMutex(n->mutex);
+    explore_ask_free(a);
+    return a != NULL;
+}
+
+void lab_backend_explore_changed(lab_backend *b) {
+    session *n = b->explorer;
+    if (!n || !n->errand.exploring) return;
+    SDL_LockMutex(n->mutex);
+    n->errand.exploring->reopen = 1;
+    SDL_SignalCondition(n->changed);
+    SDL_UnlockMutex(n->mutex);
+}
+
+void lab_backend_explore_end(lab_backend *b) {
+    if (b->explorer && b->explorer->errand.exploring) b->explorer->errand.exploring->fn = NULL;
+    if (b->explorer) b->explorer_gen++;
+    leave(b, &b->explorer);
+}
+
+int lab_backend_is_exploring(const lab_backend *b) { return b->explorer != NULL; }

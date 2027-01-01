@@ -1,7 +1,7 @@
 # Notes for Nodis
 
 What NeuroMZ Lab needs that Nodis lacks, and what does not work in it. Nodis is not changed for them here.
-Seen with Nodis 0.1.0, commit 04a127b; from note 24 on, commit f1dd15f; notes 35 to 37 with commit 2903898. The notes that Nodis has answered since say so
+Seen with Nodis 0.1.0, commit 04a127b; from note 24 on, commit f1dd15f; notes 35 to 44 with commit 2903898. The notes that Nodis has answered since say so
 at their end; the rest is open.
 
 Each note says: its kind (bug, missing feature, unclear API), where, what Lab tried to do, what it expected and
@@ -468,3 +468,92 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a "label" 60 wide with a text 200 wide; put the mouse on it.
 - **Blocking:** no. Lab measures the text of each cell with nodis_window_measure_text against the room of its column,
   and sets "tooltip" to the whole text when it does not fit (write_cell in `src/table.c`).
+
+## 38. A link of a graph cannot be clicked
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget's input (`src/widgets/graph/graph_input.c`), seen with commit 2903898
+- **Tried:** Lab's network explorer (round 6c): a click on a weight's line shows that weight.
+- **Expected:** a click on a link selects it, as a click on a graph node does: a "selected_link" prop and a
+  NODIS_EVENT_TYPE_CHANGE, or a function that tells the link at a point (`nodis_graph_link_at(graph, x, y, &link)`).
+- **Actual:** only graph nodes are hit; a click on a link is a click on the background (it deselects the node).
+- **Steps:** a graph with two nodes and a link between them; click the middle of the link.
+- **Blocking:** no. Lab finds the line itself (line_at in `src/netview.c`): it keeps every link's two nodes, and follows
+  the curve the graph draws (from the right of one circle to the back of the other's arrowhead, its control points
+  pulled out by max(ahead / 2, 40 - ahead / 2)) in 24 straight pieces, at zoom 1. A handler on NODIS_EVENT_TYPE_CLICK
+  stops the click when it is on a line, so the node chosen before stays. This depends on how Nodis draws a link today:
+  a change there moves what Lab hits.
+
+## 39. A graph node cannot be coloured
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget's props and functions, seen with commit 2903898
+- **Tried:** the explorer lights each neuron (a circle) up by its activation after a sentence went through the net.
+- **Expected:** a value for a graph node, coloured as a link's (`nodis_graph_set_node_value`, with "value_center",
+  "value_range", "near_color" and "far_color"), or a fill colour for each graph node.
+- **Actual:** every graph node has the theme's colours; only links take a value.
+- **Steps:** a graph of circles; try to draw one of them red.
+- **Blocking:** no. While a sentence is lit, Lab gives the lines into each neuron that neuron's A as their value (the
+  warning colour for the far end), and the neuron's title has its A under its number ("12 · 0.734"). A neuron without
+  lines into it in view does not light up.
+
+## 40. The view of a graph cannot be read, and nothing tells it moved
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget (pan and zoom are internal), seen with commit 2903898
+- **Tried:** the explorer loads only what is near the view: it must know which part of the graph is in view.
+- **Expected:** props or a function for the pan and the zoom (`nodis_graph_get_view(graph, &x, &y, &zoom)`), and an
+  event when the user pans or zooms.
+- **Actual:** the application cannot tell what is in view after a drag of the background or a turn of the wheel.
+- **Steps:** a graph larger than its node; drag the background; try to read where the view is.
+- **Blocking:** no. Lab keeps the view itself: it places every graph node with nodis_graph_set_node_position, stops
+  NODIS_EVENT_TYPE_SCROLL (so the graph never zooms: it stays at 1), and at NODIS_EVENT_TYPE_DRAG_END on the background
+  takes the drag's distance from the event's x and y as its own pan and makes the graph again at pan 0 (note 41). During
+  the drag the graph pans as usual, and the heads over the columns follow it by the same distance.
+
+## 41. The view of a graph cannot be set by code
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget, seen with commit 2903898 (only nodis_graph_fit moves the view)
+- **Tried:** the explorer's layer bar: a click on a stage goes there.
+- **Expected:** `nodis_graph_set_view(graph, x, y, zoom)`, or a function that brings a graph node into view.
+- **Actual:** nodis_graph_fit shows everything; nothing shows one part.
+- **Steps:** a graph wider than its node; try to show its right end.
+- **Blocking:** no. As in note 40, Lab's own pan decides where each graph node is placed; nodis_graph_clear resets the
+  graph's view, and since every node is placed, nothing fits it again, so the view stays at pan 0 and zoom 1.
+
+## 42. One graph node or link cannot be taken out
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget's functions, seen with commit 2903898 (only nodis_graph_clear)
+- **Tried:** the explorer frees what the view left and adds what came into it as the user walks through the net.
+- **Expected:** `nodis_graph_remove_node` (and its links) and `nodis_graph_remove_link`; ideally ids that stay.
+- **Actual:** the graph can only be cleared whole.
+- **Steps:** a graph of three nodes; try to take the middle one out.
+- **Blocking:** no. Lab clears the graph and adds what is in view again after each move (a few hundred circles and a few
+  thousand lines on a large window), which also sizes and layers every node again. It is quick enough at that size;
+  with a remove and an add of only what changed, a move would cost what changed, not what is in view.
+
+## 43. The zoom of a graph has fixed bounds, and the wheel always zooms
+
+- **Kind:** missing feature
+- **Where:** NODIS__GRAPH_ZOOM_MIN and NODIS__GRAPH_ZOOM_MAX (`src/widgets/graph/graph_internal.h`: 0.4 and 4), and
+  the wheel in `graph_input.c`, seen with commit 2903898
+- **Tried:** the explorer has no zoom out (memory cannot hold millions of numbers), and its wheel scrolls a column.
+- **Expected:** "zoom_min" and "zoom_max" props (1 and 1: no zoom), or a prop that gives the wheel to the application.
+- **Actual:** the wheel zooms between 0.4 and 4; the application can only stop NODIS_EVENT_TYPE_SCROLL altogether.
+- **Steps:** a graph; turn the wheel over it.
+- **Blocking:** no. Lab stops NODIS_EVENT_TYPE_SCROLL in a handler on the graph and scrolls the column under the
+  mouse itself (with Shift, or a sideways wheel, the columns).
+
+## 44. Text cannot be placed in a graph's coordinates
+
+- **Kind:** missing feature
+- **Where:** the "graph" widget, seen with commit 2903898
+- **Tried:** the name of each stage over its column of neurons, moving with the view.
+- **Expected:** labels that a graph places and pans with its nodes (`nodis_graph_add_label(graph, x, y, text)`), or
+  graph nodes without a frame.
+- **Actual:** only graph nodes are drawn, each with its frame or circle.
+- **Steps:** a graph; try to write a heading over a group of its nodes.
+- **Blocking:** no. Lab puts the heads in a "scroll" over the graph, a label as wide as a column each, with scroll_x
+  on, the wheel stopped, and "offset_x" set from its own pan (and moved with a drag of the background).

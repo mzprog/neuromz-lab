@@ -321,8 +321,14 @@ static void add_given(const lab_runform *f, lab_way way, const lab_traits *t, la
     const char *given = f->given ? f->given : "";
     int is_text = t->is_sequence && (lab_way_takes_sample(way) || ((1u << way) & LONG_TEXT));
     if (is_text && *given) lab_command_add(c, "--text", LAB_PART_GIVEN);
-    if (way == LAB_WAY_DRAW || ((way == LAB_WAY_WRITE || is_text) && *given)) add_text(c, given, LAB_PART_GIVEN);
-    else if (way == LAB_WAY_NUMBERS || (lab_way_takes_sample(way) && !is_text))
+    if (way == LAB_WAY_DRAW || ((way == LAB_WAY_WRITE || is_text) && *given)) {
+        /* (round 6c) the text as the program reads a typed one (\n a line break, \\ a backslash), written so that it
+         * reads those bytes again */
+        char *bytes = lab_typed_text(given, NULL);
+        if (bytes) add_text(c, bytes, LAB_PART_GIVEN);
+        else c->is_broken = 1;
+        free(bytes);
+    } else if (way == LAB_WAY_NUMBERS || (lab_way_takes_sample(way) && !is_text))
         add_split(c, given, " \t\r\n,;", NULL, LAB_PART_GIVEN);
 }
 

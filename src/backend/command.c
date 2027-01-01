@@ -3,6 +3,8 @@
 
 #include "server.h"
 
+#include <neuromz_client.h>
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,15 +57,31 @@ void lab_command_free(lab_command *c) {
     memset(c, 0, sizeof *c);
 }
 
-/* In a text \n is a line break, and \\ a backslash; any other backslash is one. */
-void lab_text_unescape(char *text) {
-    char *to = text;
-    for (; *text; text++) {
-        int is_pair = text[0] == '\\' && (text[1] == 'n' || text[1] == '\\');
-        if (is_pair) text++;
-        *to++ = is_pair && *text == 'n' ? '\n' : *text;
+/* (round 6c) a typed text as the neuromz program reads it: the command layer's own reading (nmzc_text_unescape), so
+ * that Lab and the program read a text alike */
+char *lab_typed_text(const char *typed, size_t *n) {
+    char *bytes = nmzc_text_unescape(typed, n), *out;
+    size_t len;
+    if (!bytes) return NULL;
+    len = n ? *n : strlen(bytes);
+    out = malloc(len + 1); /* (Lab's own memory: freed with free, as all of Lab's texts) */
+    if (out) {
+        memcpy(out, bytes, len);
+        out[len] = '\0';
     }
-    *to = '\0';
+    nmzc_free(bytes);
+    return out;
+}
+
+/* In a text \n is a line break, and \\ a backslash; any other backslash is one (the layer's reading: it is never
+ * longer than the text). Without memory for it the text stays as it is: 0 then, else 1. */
+int lab_text_unescape(char *text) {
+    size_t n = 0;
+    char *bytes = lab_typed_text(text, &n);
+    if (!bytes) return 0;
+    memcpy(text, bytes, n + 1);
+    free(bytes);
+    return 1;
 }
 
 void lab_command_read_texts(lab_command *c) {

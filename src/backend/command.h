@@ -31,8 +31,11 @@ size_t lab_command_find(const lab_command *c, const char *text);
 /* Read the escapes in the texts that a model writes, as the neuromz program does with a command that is typed: until
  * then they are as the user wrote them. */
 void lab_command_read_texts(lab_command *c);
-/* the same with one text, in its place */
-void lab_text_unescape(char *text);
+/* the same with one text, in its place (the layer's reading, nmzc_text_unescape); 0: no memory, and it is as it was */
+int lab_text_unescape(char *text);
+/* (round 6c) a text that the user typed, as the neuromz program reads it (`\n` a line break, `\\` a backslash: the
+ * layer's nmzc_text_unescape), malloc'd (*n, if not NULL: its bytes); NULL: no memory */
+char *lab_typed_text(const char *typed, size_t *n);
 /* It is empty then. */
 void lab_command_free(lab_command *c);
 
