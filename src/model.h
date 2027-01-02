@@ -5,6 +5,7 @@
 #include "backend/status.h"
 #include "card.h"
 #include "changer.h"
+#include "collections.h"
 #include "deleting.h"
 #include "form.h"
 #include "items.h"
@@ -26,6 +27,8 @@ typedef enum lab_model_tab {
     LAB_MODEL_BUILD,    /* (round 6b) a text built one unit at a time (buildview.c), */
     LAB_MODEL_VOCABULARY, /* and a BPE model's tokens (vocabview.c) */
     LAB_MODEL_NETWORK,  /* (round 6c) the network explorer (netview.c): after Settings, before a text model's tabs */
+    LAB_MODEL_COLLECTIONS, /* (round 6d) a text model's file here: the collections in its folder (collections.c), the
+                              last tab; on a server they are the project's */
     LAB_MODEL_TAB_COUNT
 } lab_model_tab;
 
@@ -47,6 +50,7 @@ typedef struct lab_model_view {
     lab_vocab_view units;             /* (round 6a) */
     lab_build_view build;             /* (round 6b) */
     lab_net_view net;                 /* (round 6c) */
+    lab_colls colls;                  /* (round 6d) */
     nodis_node *details, *lines;      /* what else is known, closed at first */
     nodis_node *choices, *reasons;    /* of a model that was made just now, why it is as it is; else not there */
 

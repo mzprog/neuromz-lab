@@ -306,12 +306,14 @@ enum {
     PROJECT_MODELS,
     PROJECT_DATASETS,
     PROJECT_REST,
+    PROJECT_COLLECTIONS, /* (round 6d) */
     PROJECT_USED
 };
 
 /* (round 6a) bytes of its usage; -1: not known */
 static long long project_part(const lab_project *p, int what) {
-    if (!p->detail.is_known) return -1;
+    if (!p->detail.is_known || (what == PROJECT_COLLECTIONS && !p->detail.has_collections)) return -1;
+    if (what == PROJECT_COLLECTIONS) return p->detail.collections;
     return what == PROJECT_MODELS ? p->detail.models : what == PROJECT_DATASETS ? p->detail.datasets : p->detail.rest;
 }
 
@@ -330,6 +332,7 @@ static void project_cell(void *user, size_t i, int what, char *out, size_t n) {
     case PROJECT_MODELS:
     case PROJECT_DATASETS:
     case PROJECT_REST:
+    case PROJECT_COLLECTIONS:
         if (project_part(p, what) >= 0) lab_format_bytes(project_part(p, what), out, n);
         break;
     case PROJECT_USED:
@@ -347,7 +350,8 @@ static int project_number(void *user, size_t i, int what, long long *out) {
     case PROJECT_STORED: *out = p->usage; return 1;
     case PROJECT_MODELS:
     case PROJECT_DATASETS:
-    case PROJECT_REST: *out = project_part(p, what); return 1;
+    case PROJECT_REST:
+    case PROJECT_COLLECTIONS: *out = project_part(p, what); return 1;
     case PROJECT_USED: *out = p->last_used; return 1;
     default: return 0;
     }
@@ -596,9 +600,10 @@ static const lab_table_kind kinds[LAB_ITEMS_COUNT] = {
                              {"Stored", 96, 0, 1, 0, PROJECT_STORED},
                              {"Models", 96, 0, 1, 760, PROJECT_MODELS},
                              {"Datasets", 96, 0, 1, 1000, PROJECT_DATASETS},
+                             {"Collections", 96, 0, 1, 1180, PROJECT_COLLECTIONS},
                              {"The rest", 96, 0, 1, 1240, PROJECT_REST},
                              {"Last used", 140, 0, 0, 1100, PROJECT_USED}},
-                            9, 0, 0, NULL, -1, name_at, NULL, project_cell, project_number, may_select, has_menu,
+                            10, 0, 0, NULL, -1, name_at, NULL, project_cell, project_number, may_select, has_menu,
                             open_project, open_menu, show_bulk, NULL, NULL, 0, NULL},
 };
 
@@ -640,7 +645,11 @@ void lab_items_show(lab_items *x) {
     if (x->kind == LAB_ITEMS_PROJECTS) { /* (round 6a) nor one without project-info these */
         const lab_status *s = x->changer->app->status;
         int is_known = s && s->can.project_info, what;
+        size_t i;
+        int has_collections = 0; /* (round 6d) a server before them does not say their part */
         for (what = PROJECT_DESCRIPTION; what <= PROJECT_USED; what++) lab_table_hide(&x->table, what, !is_known);
+        for (i = 0; d && i < d->project_count; i++) has_collections |= d->projects[i].detail.has_collections;
+        lab_table_hide(&x->table, PROJECT_COLLECTIONS, !is_known || !has_collections);
     }
     if (x->kind == LAB_ITEMS_CURRENT) { /* (round 6a) a server without model-summary does not say them */
         const lab_status *s = x->changer->app->status;

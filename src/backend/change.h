@@ -58,6 +58,16 @@ typedef enum lab_change_kind {
                                 0]; the status has the token once: secret */
     LAB_CHANGE_DELETE_TOKEN, /* token delete NAME --user USER, where the name is USER/NAME */
     LAB_CHANGE_RELEASE,      /* release; the status has what became of it: lab_released */
+
+    /* (round 6d) the collections of a project (capability collections), or here the files NAME.nmzc: NAME is then the
+     * path of one, and OTHER the model's file */
+    LAB_CHANGE_CREATE_COLLECTION, /* collections create NAME, made by the model OTHER (-m) */
+    LAB_CHANGE_ADD_TEXT,          /* collections add NAME VALUE: one text (its escapes, \n and \\, read as the
+                                     program reads them) */
+    LAB_CHANGE_REMOVE_ITEMS,      /* collections remove NAME ID...: the ids in VALUE, with spaces or commas; or (VALUE
+                                     "") --source OTHER: every item of that file */
+    LAB_CHANGE_DELETE_COLLECTION, /* collections delete NAME... (one in each line), --dry-run or --yes as the deletes
+                                     above: lab_deletion */
     LAB_CHANGE_COUNT
 } lab_change_kind;
 

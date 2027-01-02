@@ -362,15 +362,26 @@ static void read_training(lab_live *j, const nmzp_val *progress) {
     }
 }
 
-/* a prediction or an importance job: how many rows or passes */
+/* a prediction or an importance job: how many rows or passes; (round 6d) a collect job: bytes of its file, and its
+ * chunks cut and its items added */
 static void read_counting(lab_live *j, const nmzp_val *job) {
     const char *unit = nmzp_get_str(job, "unit");
     long long done = int_or_0(job, "done"), total = int_or_0(job, "total");
-    char what[48];
+    char what[160];
+    int used;
     if (!unit) unit = "done";
-    if (total > 0) snprintf(what, sizeof what, "%s %lld/%lld", unit, done, total);
-    else snprintf(what, sizeof what, "%s %lld", unit, done);
-    set_phase(j, what, done, total);
+    if (total > 0) used = snprintf(what, sizeof what, "%s %lld/%lld", unit, done, total);
+    else used = snprintf(what, sizeof what, "%s %lld", unit, done);
+    if (nmzp_get(job, "chunks") && used > 0 && (size_t)used < sizeof what) { /* (the part done before them) */
+        long long chunks = int_or_0(job, "chunks");
+        if (total > 0) used += snprintf(what + used, sizeof what - (size_t)used, " %d%%", (int)(100 * done / total));
+        if ((size_t)used < sizeof what)
+            snprintf(what + used, sizeof what - (size_t)used, ", %lld chunk%s cut, %lld added", chunks,
+                     chunks == 1 ? "" : "s", int_or_0(job, "added"));
+        lab_held_set(&j->phase, what);
+    } else {
+        set_phase(j, what, done, total);
+    }
     j->done = total > 0 ? (double)done / (double)total : 0;
 }
 

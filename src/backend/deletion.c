@@ -65,7 +65,7 @@ static void say_kept(lab_text *t, const json *kept, const char *before) {
 }
 
 /* one item: "m@stage1 · 933 B · frees 2.5 KiB", with what it takes along and what stays of it */
-static void say_item(lab_text *t, const json *item, int freed_known) {
+static void say_item(lab_text *t, const json *item, int freed_known, int is_collection) {
     const json *deleted = json_get(item, "deleted"), *kept = json_get(item, "kept"), *parts = json_get(item, "parts");
     const json *models = json_get(item, "models");
     const char *kind = json_text(json_get(item, "kind")), *from = json_text(json_get(item, "restored_from"));
@@ -88,6 +88,10 @@ static void say_item(lab_text *t, const json *item, int freed_known) {
     if (count_of(models)) {
         lab_text_say(t, " · it trained ");
         join(t, models);
+    }
+    if (is_collection && number_of(item, "items", -1) >= 0) { /* (round 6d) "· 1200 items" */
+        long long n = number_of(item, "items", 0);
+        lab_text_say(t, " · %lld item%s", n, n == 1 ? "" : "s");
     }
     lab_text_say(t, "\n");
     if (!is_why) say_kept(t, kept, "  ");
@@ -137,7 +141,7 @@ void lab_deletion_read(const json *step, lab_change_kind kind, int is_dry, lab_d
     out->count = count_of(items) + count_of(unlinked);
     for (i = 0; i < count_of(items); i++) {
         const json *item = json_at(items, i);
-        say_item(&lines, item, out->freed_known);
+        say_item(&lines, item, out->freed_known, kind == LAB_CHANGE_DELETE_COLLECTION);
         if (json_text(json_get(item, "blocked_by"))[0]) { /* (a model that a job uses) */
             out->blocked++;
             lab_text_say(&warnings, "%s is used by job %s: the server refuses to delete it until that has ended, or is "

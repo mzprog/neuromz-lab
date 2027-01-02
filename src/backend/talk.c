@@ -26,12 +26,27 @@ static void tell(talk *t, lab_talk what, const char *text, size_t n) {
 
 static void say(talk *t, lab_talk what, const char *text) { tell(t, what, text, strlen(text)); }
 
+/* (round 6d) a line of the context that a line got: "Context: 3 items of collection notes (exact search):", each
+ * item "  1. #12      0.8731  notes.txt:3", and "  (dropped, ...)" */
+static int is_context(const char *line, size_t n) {
+    size_t digits = n > 2 && !strncmp(line, "  ", 2) ? strspn(line + 2, "0123456789") : 0;
+    if (n > 9 && !strncmp(line, "Context: ", 9)) return 1;
+    if (digits && 2 + digits + 3 <= n && !strncmp(line + 2 + digits, ". #", 3)) return 1;
+    return n > 11 && !strncmp(line, "  (dropped,", 11);
+}
+
 /* a line that it writes besides the answers */
 static void on_line(talk *t, const char *line, size_t n) {
     lab_text note = {0};
     if (!t->lines) { /* (the greeting, line after line) */
         if (t->said.n) lab_text_add(&t->said, "\n", 1);
         lab_text_add(&t->said, line, n);
+        return;
+    }
+    if (is_context(line, n)) { /* (round 6d) the items of --context COLLECTION that the line got, as it wrote them */
+        lab_text_add(&note, line + strspn(line, " "), n - strspn(line, " "));
+        say(t, LAB_TALK_NOTE, lab_text_of(&note));
+        lab_text_free(&note);
         return;
     }
     if (n < 2 || line[0] != '(' || line[n - 1] != ')') return;

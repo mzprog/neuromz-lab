@@ -45,12 +45,14 @@ static int is_number_option(const char *key) {
                                       "--steps",  "--guidance",    "--seed",   "--count",  "--context",
                                       "--sample", "--limit",       "--noise",  "--batch",  "--window",
                                       "--stride", "--horizon",     "sample",   "--from",   "--chars",
-                                      "--layer",  "--head",        "--unit",   "--pos",    "--repeats"};
+                                      "--layer",  "--head",        "--unit",   "--pos",    "--repeats", "--k"};
     size_t i;
     for (i = 0; i < COUNT(all); i++)
         if (!strcmp(key, all[i])) return 1;
     return 0;
 }
+
+static int is_whole(const char *text) { return *text && strspn(text, "0123456789") == strlen(text); }
 
 /* The argument at i is an option: whether its value follows it. (Several options of training may be of one part.) */
 static int has_value(const lab_command *c, size_t i) {
@@ -88,7 +90,8 @@ static void write_value(lab_json *j, const lab_command *c, size_t i, int is_trai
         for (k = 1; k <= n; k++) lab_json_number(j, c->args[i + k]);
         if (n > 1) lab_json_close(j, ']');
     } else if (is_training) lab_json_number(j, c->args[i + 1]);
-    else if (is_number_option(c->args[i])) lab_json_number(j, c->args[i + 1]);
+    else if (is_number_option(c->args[i]) && (strcmp(c->args[i], "--context") || is_whole(c->args[i + 1])))
+        lab_json_number(j, c->args[i + 1]); /* (round 6d: --context NAME is a collection) */
     else lab_json_string(j, c->args[i + 1]);
 }
 

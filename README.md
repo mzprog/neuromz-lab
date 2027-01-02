@@ -171,6 +171,47 @@ admins see "Delete", "Give a role…" and "Change a limit…", each of which ope
 one's own models, datasets and jobs, and for those who may change all; who may train may also make new ones from any.
 Nobody can delete the project `default` or take a project from its owner.
 
+### Collections
+
+A collection holds texts and their vectors, made by one text model, and is searched by meaning (`neuromz collections`,
+`search`). On a server with the capability `collections` (NeuroMZ 2.3) a project has a fourth tab, "Collections",
+after "Jobs", for everybody in the project; an older server does not have it, and the tab is not there. On this computer
+a text model's file has the tab, the last one of its page: the collections there are the files `NAME.nmzc` in the
+model's folder (with their index `NAME.nmzc.hnsw`), made by that model.
+
+Its table has what `collections list` says of each: name, the model that made its vectors (on a server also its
+version, and the version now when the model has been trained since: "words (v3, now v5)"), items, size (with its index),
+whether it has an HNSW index, owner and when it changed. A click on a name shows all of it, as `collections show` does.
+The row's menu searches in it, adds a text or files, removes items and deletes it:
+
+| On the page | `neuromz` | Who |
+|---|---|---|
+| "Create…" | `collections create NAME`, with `-m MODEL` (here the model of the page) | trainers |
+| "Add a text…" | `collections add NAME TEXT` | trainers |
+| "Add files…" | `collections add NAME --file FILE... [--chunk N] [--overlap N]` | trainers |
+| "Remove items…" | `collections remove NAME ID...`, or `--source FILE` | trainers |
+| "Delete…" | `collections delete NAME`, the server's dry run first, then `--yes` | its owner, the project's owner, an admin |
+| the search | `search NAME TEXT [--k N] [--exact]` | everybody in the project |
+
+A name that is a plain number is refused: `generate --context N` is a smaller window. "Add files…" takes files, globs,
+folders and `@LIST` files as "Upload…" does, and the length of a chunk and the overlap in tokens (none: the settings'
+`collections.chunk_tokens` and `collections.chunk_overlap`, the server's or those of `client.conf`). It shows the
+progress as an upload does: on a server the upload, and then the server's collect job as it cuts and embeds the chunks
+("job j4 running: bytes 12000/48000 25%, 120 chunks cut, 118 added": the bytes as `neuromz` follows the job, the
+chunks and items as the job's status says them, asked at most twice a second; an older server says only the bytes);
+here the chunks as they are embedded. Closing the dialog stops the upload, or
+leaves the job to go on, as `--detach` does. "Delete…" asks first, with what the delete frees and the items that go. On a
+server with collections the project's line of what it stores says their part ("models 56.8 KiB · datasets 23.4 KiB ·
+collections 412.8 KiB · the rest 11.9 KiB"), and the table of projects has a "Collections" column; when the list of
+the collections has other sizes than the usage counted (one was added or removed after the check, by Lab or by
+`neuromz`), the usage is asked again.
+
+The search box under the table searches the chosen collection for a text (`\n` a line break): its nearest items, best
+first, with their score (cosine similarity), the start of their text, and where they came from ("rain.txt:12", the file
+and its line, or "a text"); a click on one shows its whole text. "How many" empty is the setting `collections.search_k`;
+"Exact" reads every vector, also where the collection searches through its index. The line above the results says which
+search it was.
+
 The project in use is remembered in `client.state`, for `neuromz` too. Until Lab closes or changes the profile, it also
 comes before `NEUROMZ_PROJECT` and the `project` of the profile. When it is deleted, it stays the current one, as with
 `neuromz`, and the page says that it is not there. This computer has no projects: they are a server's.
@@ -196,7 +237,12 @@ model, "Vocabulary" (`show vocab --full`, `vocab remove`). "Build" builds a text
 (a space as ␣, a line break as ⏎, as `tokenize` shows them) and its probability. A click on one adds it, and the next
 ones are listed; Enter in the count lists them again with that many. "End" shows the whole text, to copy, and how many
 units were chosen. It is there on this computer, and on a server with the capability `predict-ids` (NeuroMZ 2.3) for
-everybody in the project. When the model changes meanwhile (another version, tokens removed), the next choice is
+everybody in the project. With collections (here, or on a server with `collections`) its "Context" chooses one of this
+model's collections, and "Items" how many of its nearest items (none: the model's setting `context-k`): "Start" asks
+`generate TEXT --context NAME --k N --prompt-only` for the text the model reads, those items before the text in the
+model's layout (its settings `context-layout` and `context-item`), and the text is built after it. The items it used
+show above the text, each with its score and where it came from, and those left out because they did not fit the
+model's window. When the model changes meanwhile (another version, tokens removed), the next choice is
 refused, in the command layer's words, and the text can be begun again.
 
 The text to begin with is read as the program reads a text it is given: `\n` is a line break and `\\` a backslash
@@ -409,6 +455,12 @@ for the same run. A moment after each change it is checked by the rules of `neur
 field, and "Run" waits until nothing is. What only the server can refuse, it says when it runs; a size past
 2,147,483,647, which a server before NeuroMZ 2.3 cannot read, is not sent to one, as on the Train page.
 
+For "Write text" and "Chat", "Sees so much at once, or a collection" takes a number (`--context N`, a smaller window)
+or the name of a collection (on this computer its file): `--context NAME`, with "Items of the collection" as `--k N`.
+The nearest items come before the text (before each line of a chat) in the model's layout; the notes of the run say
+which items it used (`context` of `--json`), and those that did not fit the window, and a chat shows them as notes
+before each answer.
+
 One thing runs at a time. What comes of it shows under the form, the newest first, and stays there until Lab closes
 (the last 40), to compare runs: a text as it is written, numbers, the images, the figures of a test and how often it
 took one class for another, and the files that were written. Without a seed `neuromz` takes another one each time; Lab
@@ -460,7 +512,9 @@ signed in; and its buttons:
 
 - Overview: `show server --full` and `show device --full`, with the versions of Lab, of the library and of the
   protocol, as `version --full`. On this computer the entry is called "This computer", and this is all of the page.
-- Storage: `show storage --detail`, how much of each kind is stored, and each thing with its size.
+- Storage: `show storage --detail`, how much of each kind is stored, and each thing with its size. A server with
+  collections says their part: it is on a line of its own, and "Datasets" is then the datasets without them (the server
+  counts them among the datasets, for older clients).
 - Limits: `settings show --user`, and the server's own, as `settings show --system`.
 - Users: `user list`, with the number of tokens of each.
 - Tokens: `token list`. "New token…" makes one, with a scope, a time after which it expires, and shows it once.
@@ -525,7 +579,10 @@ the server for, what they say of the plan and the two trained models, on this co
 a slow connection and go on with it, and make every kind of mistake, which `neuromz` has to refuse as well. The run
 tests run a model in each way on the Run page, give the command that it shows to `neuromz` with the same server, and
 compare the texts, the numbers and the files to the last byte; they chat, stop a long text, stop waiting for a job, and
-make every kind of mistake. The look tests do the same for each view under "Look inside", for every kind of model, and
+make every kind of mistake. The collections tests create a collection in the Collections tab, on a
+server and on this computer, add a text and a file to it (and see its progress), search it (also exactly), remove an
+item and delete it, comparing each with `collections show`, `search` and `collections list`; a reader may only search,
+and the Build tab's context uses the items of `generate --context NAME --prompt-only`. The look tests do the same for each view under "Look inside", for every kind of model, and
 compare its lines with those of `neuromz`. The network tests walk through a text model in the Network tab, on this
 computer and on a server: they go to stages by the bar, compare the bias of a neuron, the weight of a line and the
 Input, Z and A of a sentence (with a line break in it) with what `show weights` and `show values` print, count that the

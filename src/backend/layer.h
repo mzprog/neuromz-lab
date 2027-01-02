@@ -99,6 +99,10 @@ void lab_layer_close(lab_layer_session *s);
 
 /* A file on its way, as Lab tells it: 1 = p is that (NMZC_PROGRESS_BYTES), and *s says how far it is. */
 int lab_layer_sent(const nmzc_progress *p, lab_sent *s);
+/* (round 6d) The work on files that were sent, or on those here, as the program's line says it: 1 = p is that
+ * (NMZC_PROGRESS_LINE: its phase; NMZC_PROGRESS_TEXT: its text, the line of a server's job), and *s is
+ * LAB_SENT_WORKING with it. */
+int lab_layer_working(const nmzc_progress *p, lab_sent *s);
 
 /* the text of a field of the step, or "" */
 const char *lab_layer_text(const lab_layer_ran *r, const char *key);

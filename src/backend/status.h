@@ -61,6 +61,8 @@ typedef struct lab_limit {
 typedef struct lab_usage {
     int is_known;
     long long models, datasets, rest;
+    int has_collections;  /* (round 6d) the server says the collections' part (a server before them does not) */
+    long long collections; /* (their files and indexes; not among the datasets) */
 } lab_usage;
 
 typedef struct lab_project {
@@ -271,7 +273,8 @@ void lab_live_set(lab_live *to, const lab_live *from);
 typedef enum lab_sent_state {
     LAB_SENT_READING = 0, /* for its SHA-256: the server may have it already */
     LAB_SENT_SENDING,
-    LAB_SENT_ASKING       /* all are there, and the server is asked to go on: that is not stopped any more */
+    LAB_SENT_ASKING,      /* all are there, and the server is asked to go on: that is not stopped any more */
+    LAB_SENT_WORKING      /* (round 6d) the work on them: here, or the server's job, which is followed (`working`) */
 } lab_sent_state;
 
 /* how far the files are on their way */
@@ -282,6 +285,9 @@ typedef struct lab_sent {
     int k, count;          /* the k-th of them */
     long long done, size;  /* the bytes of all of them that are read or sent */
     double left_s;         /* the time that the rest takes; -1: not known yet */
+    char working[256];     /* (round 6d, LAB_SENT_WORKING) how far the work is, as the program's line says it:
+                              "embedding 120/500 chunks", "job j4 running: chunks 120/500 24%" */
+    double fraction;       /* (the same) the part of it done, 0 to 1; -1: not known */
 } lab_sent;
 
 /* a training that a server has queued */
@@ -422,6 +428,8 @@ typedef struct lab_storage {
     long long used, quota_mb; /* all of it, and the most in MiB; 0: no quota */
     long long disk_free;      /* on the server's disk; -1: not known */
     long long models, client_models, datasets, jobs, uploads, imports; /* (the client models are among the models) */
+    int has_collections;  /* (round 6d) the server says the collections' part: a server before them does not */
+    long long collections; /* (among the datasets, as the client models are among the models) */
 } lab_storage;
 
 /* all about the server itself */
@@ -497,6 +505,8 @@ typedef struct lab_abilities {
     int count_options; /* count-options: predict's --top, test's --confusion-max, train's --health-rows */
     int predict_ids;   /* (round 6b) predict-ids: a text built one unit at a time (`generate TEXT --top N`) */
     int explore;       /* (round 6c) explore: a model's stages, slices of their weights, a text's values in them */
+    int collections;   /* (round 6d) collections: texts with their vectors, searched by meaning, and a model's
+                          generation with the nearest of them before it (RAG) */
 } lab_abilities;
 
 typedef struct lab_status {

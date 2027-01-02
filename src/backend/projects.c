@@ -31,6 +31,8 @@ void lab_read_project_info(const nmzp_val *project, lab_usage *detail, const cha
         detail->models = lab_get_int(d, "models", 0) + lab_get_int(d, "client_models", 0);
         detail->datasets = lab_get_int(d, "datasets", 0);
         detail->rest = lab_get_int(d, "jobs", 0) + lab_get_int(d, "uploads", 0) + lab_get_int(d, "imports", 0);
+        detail->has_collections = nmzp_get(d, "collections") != NULL; /* (round 6d) */
+        detail->collections = lab_get_int(d, "collections", 0);
     }
     lab_held_set(description, nmzp_get_str(project, "description"));
     *last_used = lab_get_int(project, "last_used", 0);

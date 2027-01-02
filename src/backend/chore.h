@@ -11,7 +11,10 @@ typedef enum lab_chore_kind {
     LAB_CHORE_DATASETS = 0, /* `datasets upload FILE...` */
     LAB_CHORE_MODEL,        /* `load FILE`: it becomes the server's model that is named after it */
     LAB_CHORE_IMPORT,       /* `import FILE|DIR [--name NAME] [--overwrite]`, or here `import FILE|DIR -o FILE` */
-    LAB_CHORE_PACK          /* `pack FILE.csv` */
+    LAB_CHORE_PACK,         /* `pack FILE.csv` */
+    LAB_CHORE_COLLECT       /* (round 6d) `collections add NAME --file FILE... [--chunk N] [--overlap N]`: the files
+                               are cut into chunks, and each becomes an item; on a server its collect job does that, and
+                               is followed to its end. Here NAME is the collection's file, and `model` the model's */
 } lab_chore_kind;
 
 typedef struct lab_chore {
@@ -27,12 +30,16 @@ typedef struct lab_chore {
     int header;        /* of the CSV: 1 or 0; -1: as it looks */
     char delimiter[8]; /* "": as it looks */
     const char *wide;  /* the columns that keep 64 bits: their names or numbers, "auto" or "digits"; NULL or "": none */
+    const char *model; /* (round 6d) here, the file of the collection's model; NULL or "": none */
+    long long chunk, overlap; /* (round 6d) of a collection's files, in tokens; 0: the settings' (the server's, or
+                                 here client.conf's collections.chunk_tokens and collections.chunk_overlap) */
 } lab_chore; /* (its texts are the asker's: a copy has its own, whole, and "" for NULL) */
 
 /* what came of it */
 typedef struct lab_chored {
     char name[LAB_NAME_SIZE]; /* of the dataset (when it is one) or the model */
     char *text;     /* what to tell: a line for each file; to free */
+    long long added; /* (round 6d) the items that the files of a collection became */
 } lab_chored;
 
 /* a copy of all of it, to free with lab_chore_free; NULL: no memory */

@@ -213,7 +213,9 @@ static void show_storage(lab_server_page *p, const lab_site *x) {
     snprintf(text, sizeof text, "every version%s%s", s->client_models > 0 ? "; made for clients: " : "",
              s->client_models > 0 ? size : "");
     add_kind(p, "Models", s->models, text);
-    add_kind(p, "Datasets", s->datasets, "");
+    /* (round 6d) the server counts the collections among the datasets: here each on its own line */
+    add_kind(p, "Datasets", s->has_collections ? s->datasets - s->collections : s->datasets, "");
+    if (s->has_collections) add_kind(p, "Collections", s->collections, "their items, vectors and indexes");
     add_kind(p, "Jobs", s->jobs, "their events and outputs");
     if (s->uploads > 0)
         add_kind(p, "Unfinished uploads", s->uploads, "deleted 24 hours after their last bytes");

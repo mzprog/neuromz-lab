@@ -99,7 +99,7 @@ add_library(lab_app STATIC src/app.c src/topbar.c src/sidemenu.c src/pages.c src
                            src/entry.c src/layerform.c src/newmodel.c src/presetforms.c src/chooser.c src/commandbox.c
                            src/sourcelist.c src/subject.c src/trainform.c src/train.c
                            src/runform.c src/results.c src/talkview.c src/run.c src/vocabview.c
-                           src/buildview.c src/netview.c)
+                           src/buildview.c src/netview.c src/collections.c)
 target_include_directories(lab_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(lab_app PUBLIC lab_backend PRIVATE SDL3::SDL3 lab_flags)
 add_executable(neuromz_lab src/main.c)
@@ -186,7 +186,7 @@ endif()
 add_dependencies(lab_testing lab_test_child)
 foreach(t smoke_test limits_test config_test profile_test connect_test home_test projects_test items_test models_test
           newmodel_test train_test run_test look_test jobs_test batches_test files_test here_test server_test
-          switch_test settings_test size_test guard_test ends_test network_test)
+          switch_test settings_test size_test guard_test ends_test network_test collections_test)
   add_executable(${t} tests/${t}.c)
   target_link_libraries(${t} PRIVATE lab_app lab_testing nmzp::nmzp lab_flags)
   if(t STREQUAL "limits_test") # (it calls the backend alone, which uses the app's format.c)
@@ -200,7 +200,7 @@ foreach(t smoke_test limits_test config_test profile_test connect_test home_test
 endforeach()
 set_target_properties(lab_testing smoke_test limits_test config_test connect_test home_test projects_test items_test
                       models_test newmodel_test train_test run_test look_test jobs_test batches_test files_test
-                      here_test server_test switch_test size_test guard_test ends_test network_test
+                      here_test server_test switch_test size_test guard_test ends_test network_test collections_test
                       PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 foreach(p neuromz neuromz-server)
   if(TARGET ${p}_program)
@@ -223,6 +223,7 @@ foreach(p neuromz neuromz-server)
     add_dependencies(switch_test ${p}_program)
     add_dependencies(size_test ${p}_program)
     add_dependencies(network_test ${p}_program)
+    add_dependencies(collections_test ${p}_program)
   endif()
 endforeach()
 
@@ -308,6 +309,11 @@ foreach(s users limits reader password local)
 endforeach()
 foreach(s network network-local network-memory network-reader)
   add_test(NAME ${s} COMMAND network_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
+  list(APPEND LAB_TESTS ${s})
+endforeach()
+foreach(s collections collections-local collections-reader collections-context collections-context-local
+          collections-run collections-run-local) # (round 6d)
+  add_test(NAME ${s} COMMAND collections_test ${s} ${_server_program} ${_cli_program} ${LAB_TEST_DIR}/${s})
   list(APPEND LAB_TESTS ${s})
 endforeach()
 foreach(s presets why why-there file)

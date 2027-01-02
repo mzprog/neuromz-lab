@@ -21,6 +21,8 @@ typedef struct lab_changed {
 
 /* one of LAB_CHANGE_COPY, GROW, REINIT and SET: on this computer they change a model's file */
 int lab_change_is_of_file(lab_change_kind kind);
+/* (round 6d) one of a collection's: here too, on its file */
+int lab_change_is_of_collection(lab_change_kind kind);
 
 /* Make it with this login, in the project in use (`project`, "": the profile's), or on this computer (is_local: c->name
  * is a model of the folder c->project, and a new file c->other starts there when its path is not whole). 0 = it is

@@ -275,11 +275,87 @@ static void fill_pack(lab_form *f) {
     lab_form_checkbox(f, "Replace the file if it is there");
 }
 
+/* --------------------------------------------- (round 6d) a collection's files */
+
+enum { COLLECT_CHUNK = 0, COLLECT_OVERLAP };
+
+/* a count of tokens as it is typed: "" the settings', else a whole number (-1: it is not one) */
+static long long tokens_of(const char *text) {
+    char *end;
+    long long n;
+    if (!*text) return 0;
+    if (strspn(text, "0123456789") != strlen(text)) return -1;
+    n = SDL_strtoll(text, &end, 10);
+    return n < 1 ? -1 : n;
+}
+
+static int check_collect(lab_form *f, char **why) {
+    if (check_datasets(f, why)) return -1;
+    if (tokens_of(lab_form_value(f, COLLECT_CHUNK)) < 0 || tokens_of(lab_form_value(f, COLLECT_OVERLAP)) < 0) {
+        lab_say(why, "The length of a chunk and the overlap are whole numbers of tokens, 1 or more");
+        return -1;
+    }
+    return 0;
+}
+
+static void on_collecting(const lab_sent *s, void *user) {
+    lab_form_sending(user, s, "The files are there: the server cuts them into chunks…");
+}
+
+static void collect(lab_form *f) {
+    lab_fileform *x = f->user;
+    lab_chore c = {0};
+    c.kind = LAB_CHORE_COLLECT;
+    lab_sourcelist_read(&f->sources, &c.files);
+    c.name = lab_or_none(x->collection);
+    c.is_local = x->is_local;
+    c.model = x->model;
+    c.chunk = tokens_of(lab_form_value(f, COLLECT_CHUNK));
+    c.overlap = tokens_of(lab_form_value(f, COLLECT_OVERLAP));
+    snprintf(c.project, sizeof c.project, "%s", x->project);
+    free(x->written);
+    x->written = NULL;
+    lab_backend_do_chore(x->app->backend, &c, on_collecting, on_done, f);
+    lab_command_free(&c.files);
+}
+
+void lab_fileform_collect(lab_fileform *x, const char *word, const char *name, int is_local, const char *model) {
+    static const lab_form_kind kind = {"Add files", "Add", "Adding…", check_collect, collect, stop};
+    lab_form *f = &x->app->form;
+    char *text = NULL;
+    free(x->collection);
+    free(x->collection_name);
+    free(x->model);
+    x->collection = x->collection_name = x->model = NULL;
+    lab_copy_text(&x->collection, word);
+    lab_copy_text(&x->collection_name, name);
+    if (model) lab_copy_text(&x->model, model);
+    x->is_local = is_local;
+    x->is_import = 0;
+    lab_form_begin(f, x->app, &kind, x);
+    lab_say(&text, "Each file (a text, UTF-8) is cut into chunks, which end at a sentence or a line where they can; "
+                   "each becomes an item of %s, with the file and the place it came from.%s", name,
+            is_local ? "" : " The server does that in a job of its own: it goes on when this dialog is closed.");
+    lab_form_say(f, lab_or_none(text));
+    free(text);
+    lab_form_sources(f, "No files yet", "notes.txt, docs/*.md, a folder, @LIST");
+    lab_form_say(f, is_local ? "The tokens in a chunk, and those that two chunks share (none: client.conf's "
+                               "collections.chunk_tokens and collections.chunk_overlap):"
+                             : "The tokens in a chunk, and those that two chunks share (none: the server's settings "
+                               "collections.chunk_tokens and collections.chunk_overlap):");
+    lab_form_input(f, "Tokens in a chunk", "");
+    lab_form_input(f, "Tokens two chunks share", "");
+    lab_form_show(f);
+}
+
 /* ------------------------------------------------------------- opening one */
 
 void lab_fileform_free(lab_fileform *x) {
     free(x->written);
-    x->written = NULL;
+    free(x->collection);
+    free(x->collection_name);
+    free(x->model);
+    x->written = x->collection = x->collection_name = x->model = NULL;
 }
 
 void lab_fileform_open(lab_fileform *x, lab_fileform_kind kind) {

@@ -168,7 +168,8 @@ static int read_whole(reading *g, const char *key, const char *value, int part) 
         {"--length", &a->length, 1, INT64_MAX, "It needs a whole number, 1 or more"},
         {"--count", &a->count, 1, INT64_MAX, "It needs a whole number, 1 or more"},
         {"--top-k", &a->top_k, 0, INT64_MAX, "It needs a whole number, 0 or more"},
-        {"--context", &a->context, 1, INT64_MAX, "It needs a whole number, 1 or more"},
+        {"--context", &a->context, 1, INT64_MAX, "It needs a whole number, 1 or more, or a collection's name"},
+        {"--k", &a->k, 1, INT64_MAX, "It needs a whole number of items, 1 or more"},
         {"--steps", &a->steps, 1, INT64_MAX, "It needs a whole number, 1 or more"},
         {"--batch", &a->batch, 1, INT64_MAX, "It needs a whole number of rows, 1 or more"},
         {"--sample", ranks ? &a->drawn : &a->sample, ranks ? 2 : 1, INT64_MAX,
@@ -273,6 +274,8 @@ static int read_option(reading *g, size_t i, size_t *used) {
         if (!strcmp(key, "--data")) take_data(g, value, part);
         else if (!strcmp(key, "--stop")) return 0; /* (any number of them, of any length: round 5c took 16) */
         else if (text) *text = value;
+        else if (!strcmp(key, "--context") && strspn(value, "0123456789") != strlen(value))
+            a->collection = value; /* (round 6d: a collection, whose items come before the text) */
         else if (lab_way_takes_sample(g->r->way) && !strcmp(key, "--batch")) { /* (of the training that it steps) */
             lab_command_add(&a->rest.command, key, part);
             lab_command_add(&a->rest.command, value, part);
@@ -343,6 +346,9 @@ static int check_writing(reading *g) {
         return wrong(g->out, part_of(g, "--new-only"), "It is for models that write names, one in each line");
     if (!a->length && !t->length)
         return wrong(g->out, part_of(g, "--length"), "This model keeps no length: say how long the text shall be");
+    if (a->k && !a->collection)
+        return wrong(g->out, part_of(g, "--k"), "It is how many items of a collection: give the collection's name as "
+                                                "what it sees at once");
     return 0;
 }
 

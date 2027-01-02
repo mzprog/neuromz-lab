@@ -33,7 +33,7 @@ static const char *copy_text(char **at, const char *text) {
 
 lab_chore *lab_chore_copy(const lab_chore *x) {
     const size_t texts = strlen(x->name ? x->name : "") + strlen(x->path ? x->path : "") +
-                         strlen(x->wide ? x->wide : "") + 3;
+                         strlen(x->wide ? x->wide : "") + strlen(x->model ? x->model : "") + 4;
     lab_chore *copy = malloc(sizeof *x + texts); /* (the texts follow it) */
     char *at;
     if (!copy) return NULL;
@@ -42,6 +42,7 @@ lab_chore *lab_chore_copy(const lab_chore *x) {
     copy->name = copy_text(&at, x->name);
     copy->path = copy_text(&at, x->path);
     copy->wide = copy_text(&at, x->wide);
+    copy->model = copy_text(&at, x->model);
     memset(&copy->files, 0, sizeof copy->files);
     lab_command_copy(&copy->files, &x->files, NULL, NULL);
     if (!copy->files.is_broken) return copy;
@@ -159,16 +160,61 @@ static int tell_datasets(const lab_layer_ran *r, lab_chored *out, char **err) {
     return -1;
 }
 
+/* (round 6d) each file that a collection got, as Lab says it: "notes.txt: 120 items (ids 1 to 120)"; when one was
+ * refused, why, in err (0: none was) */
+static int tell_collected(const lab_layer_ran *r, lab_chored *out, char **err) {
+    const json *all = json_get(r->step, "files");
+    size_t i, refused = 0;
+    out->added = strtoll(json_text(json_get(r->step, "added")), NULL, 10);
+    for (i = 0; all && i < all->count; i++) {
+        const json *one = all->items[i], *ok = json_get(one, "ok");
+        const char *file = lab_source_file_name(json_text(json_get(one, "file")));
+        long long items = strtoll(json_text(json_get(one, "items")), NULL, 10);
+        if (ok && ok->kind == 't' && items > 0)
+            tell(out, "%s: %lld item%s (ids %s to %s)", file, items, items == 1 ? "" : "s",
+                 json_text(json_get(one, "first_id")), json_text(json_get(one, "last_id")));
+        else if (ok && ok->kind == 't') tell(out, "%s: no items (it has no text)", file);
+        else {
+            lab_text why = {0};
+            refusal(r, refused++, &why);
+            tell(out, "%s: %s", file, why.n ? lab_text_of(&why) : lab_text_of(&r->error));
+            lab_text_free(&why);
+        }
+    }
+    if (!refused) return 0;
+    if (all->count > 1) {
+        lab_say(err, "%d of %d files are added", (int)(all->count - refused), (int)all->count);
+        return -1;
+    }
+    free(out->text); /* (the one file's line says only why: that is the error) */
+    out->text = NULL;
+    {
+        lab_text why = {0};
+        refusal(r, 0, &why);
+        lab_say(err, "%s", why.n ? lab_text_of(&why) : lab_text_of(&r->error));
+        lab_text_free(&why);
+    }
+    return -1;
+}
+
 /* ----------------------------------------------------------- the commands */
 
 #define OWN_WORDS 12 /* the most that a chore has besides its files: "pack FILE --out PATH --header ..." is 10 */
 
 typedef struct words {
-    const char **at; /* room for the files and OWN_WORDS more */
+    const char **at; /* room for the files (twice: `--file FILE` for a collection's) and OWN_WORDS more */
     int n;
+    char numbers[2][32]; /* (for those that are numbers) */
+    int numbered;
 } words;
 
 static void add(words *w, const char *word) { w->at[w->n++] = word; }
+
+static const char *number_word(words *w, long long n) {
+    char *at = w->numbers[w->numbered++ % 2];
+    snprintf(at, sizeof w->numbers[0], "%lld", n);
+    return at;
+}
 
 /* (a file in the way is refused before the work: the command would take its place) */
 static int is_in_the_way(const lab_chore *x, char **err) {
@@ -245,6 +291,12 @@ static int words_for(const lab_chore *x, words *w, char **err) {
         if (!x->is_local && x->name[0]) add(w, "--name"), add(w, x->name);
         if (!x->is_local && x->overwrite) add(w, "--overwrite");
         return 0;
+    case LAB_CHORE_COLLECT:
+        add(w, "collections"), add(w, "add"), add(w, x->name);
+        for (i = 0; i < x->files.count; i++) add(w, "--file"), add(w, x->files.args[i]);
+        if (x->chunk > 0) add(w, "--chunk"), add(w, number_word(w, x->chunk));
+        if (x->overlap > 0) add(w, "--overlap"), add(w, number_word(w, x->overlap));
+        return 0;
     case LAB_CHORE_PACK:
         if (is_in_the_way(x, err)) return -1;
         add(w, "pack"), add(w, x->files.args[0]), add(w, "--out"), add(w, x->path);
@@ -268,7 +320,7 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
         lab_say(err, "There is no file");
         return -1;
     }
-    w.at = calloc(x->files.count + OWN_WORDS, sizeof *w.at);
+    w.at = calloc(2 * x->files.count + OWN_WORDS, sizeof *w.at);
     if (!w.at) {
         lab_say(err, "Out of memory");
         return -1;
@@ -287,8 +339,17 @@ int lab_chore_run(const lab_config *c, const lab_chore *x, const lab_layer_calls
     }
     if (x->kind == LAB_CHORE_PACK || (x->kind == LAB_CHORE_IMPORT && x->is_local))
         failed = lab_layer_run_saving(&l, "", "", x->kind == LAB_CHORE_IMPORT ? x->path : NULL, w.n, w.at, calls, &r);
+    else if (x->kind == LAB_CHORE_COLLECT && x->is_local)
+        failed = lab_layer_run_saving(&l, "", x->model, NULL, w.n, w.at, calls, &r);
     else failed = lab_layer_run_words(&l, project, "", w.n, w.at, calls, &r);
     free(w.at);
+    if (x->kind == LAB_CHORE_COLLECT && json_get(r.step, "files")) {
+        const int refused = tell_collected(&r, out, err);
+        if (failed && !refused) lab_say(err, "%s", lab_text_of(&r.error));
+        failed = failed || refused;
+        lab_layer_ran_free(&r);
+        return failed ? -1 : 0;
+    }
     if (x->kind == LAB_CHORE_DATASETS && json_get(r.step, "datasets")) {
         const int refused = tell_datasets(&r, out, err);
         if (failed && !refused) lab_say(err, "%s", lab_text_of(&r.error)); /* (before a file was tried) */

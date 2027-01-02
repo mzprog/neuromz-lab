@@ -113,7 +113,9 @@ void lab_form_sending(lab_form *f, const lab_sent *s, const char *asking) {
     int is_asked = s->state == LAB_SENT_ASKING;
     lab_format_sent(s, text, sizeof text);
     lab_place(f->dialog, f->bar, f->note, 1);
-    lab_num(f->bar, "value", is_asked || !s->size ? 1 : (double)s->done / (double)s->size);
+    if (s->state == LAB_SENT_WORKING) /* (round 6d) the work on them, after they were sent */
+        lab_num(f->bar, "value", s->fraction >= 0 ? s->fraction : 0);
+    else lab_num(f->bar, "value", is_asked || !s->size ? 1 : (double)s->done / (double)s->size);
     lab_form_progress(f, is_asked ? asking : text);
 }
 

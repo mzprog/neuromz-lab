@@ -250,6 +250,7 @@ void lab_app_free(lab_app *app) {
     free(app->switching);
     app->switching = NULL;
     lab_backend_stop(app->backend);
+    app->backend = NULL; /* (round 6d: it is freed; the views that forget their questions see it is gone) */
     lab_home_free(&app->home);
     lab_projects_free(&app->projects);
     lab_models_page_free(&app->models);

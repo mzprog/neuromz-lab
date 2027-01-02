@@ -19,6 +19,8 @@ typedef struct lab_ask {
     const char *text_file, *image, *out, *run, *rows;
     const char *end; /* NULL: the model's; "": none (and any number of --stop texts: the library ends at each) */
     int64_t length, count, top_k, context, steps, batch, sample; /* 0: not given; */
+    const char *collection; /* (round 6d) --context NAME, a collection (the program's): NULL none; with --k, */
+    int64_t k;              /* its nearest items (0: the model's context-k) */
     int has_top_k;
     double temperature, top_p, repetition_penalty, guidance; /* 0 as well, but: */
     int has_guidance;

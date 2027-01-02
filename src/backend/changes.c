@@ -74,9 +74,31 @@ static void add_names(words *w, const lab_change *c) {
     add(w, c->flag ? "--dry-run" : "--yes");
 }
 
+/* the ids of a remove, as they were typed: with spaces or commas between them (each ended in place) */
+static void add_ids(words *w, const char *ids) {
+    char *at;
+    free(w->names);
+    w->names = NULL;
+    if (!lab_copy_text(&w->names, ids)) {
+        w->is_broken = 1;
+        return;
+    }
+    for (at = w->names; *at;) {
+        size_t n = strcspn(at, " ,\t\n");
+        int is_last = !at[n];
+        at[n] = '\0';
+        if (n) add(w, at);
+        at += n + !is_last;
+    }
+}
+
 int lab_change_deletes(lab_change_kind kind) {
     return kind == LAB_CHANGE_DELETE_MODEL || kind == LAB_CHANGE_DELETE_LATEST || kind == LAB_CHANGE_DELETE_DATASET ||
-           kind == LAB_CHANGE_DELETE_DATA || kind == LAB_CHANGE_TRUNCATE;
+           kind == LAB_CHANGE_DELETE_DATA || kind == LAB_CHANGE_TRUNCATE || kind == LAB_CHANGE_DELETE_COLLECTION;
+}
+
+int lab_change_is_of_collection(lab_change_kind kind) {
+    return kind >= LAB_CHANGE_CREATE_COLLECTION && kind <= LAB_CHANGE_DELETE_COLLECTION;
 }
 
 int lab_change_is_of_file(lab_change_kind kind) {
@@ -86,7 +108,7 @@ int lab_change_is_of_file(lab_change_kind kind) {
 /* which change is in a project: its model, its dataset or its batch */
 static int is_in_project(lab_change_kind kind) {
     return (kind >= LAB_CHANGE_LOAD && kind <= LAB_CHANGE_DERIVE && kind != LAB_CHANGE_UNLOAD) || /* (the deletes too) */
-           kind == LAB_CHANGE_CREATE_BATCH || kind == LAB_CHANGE_PRUNE;
+           kind == LAB_CHANGE_CREATE_BATCH || kind == LAB_CHANGE_PRUNE || lab_change_is_of_collection(kind);
 }
 
 /* the command of a change on a server; *model: the one it acts on with -m */
@@ -187,6 +209,17 @@ static void server_words(const lab_change *c, words *w, const char **model) {
         break;
     }
     case LAB_CHANGE_RELEASE: add(w, "release"); break;
+    case LAB_CHANGE_CREATE_COLLECTION:
+        *model = c->other;
+        add(w, "collections"), add(w, "create"), add(w, c->name);
+        break;
+    case LAB_CHANGE_ADD_TEXT: add(w, "collections"), add(w, "add"), add(w, c->name), add(w, c->value); break;
+    case LAB_CHANGE_REMOVE_ITEMS:
+        add(w, "collections"), add(w, "remove"), add(w, c->name);
+        if (c->value[0]) add_ids(w, c->value);
+        else add(w, "--source"), add(w, c->other);
+        break;
+    case LAB_CHANGE_DELETE_COLLECTION: add(w, "collections"), add(w, "delete"), add_names(w, c); break;
     default: break;
     }
 }
@@ -269,7 +302,7 @@ int lab_change_run(const lab_login *l, const char *project, int is_local, const 
         }
     } else {
         server_words(c, &w, &model);
-        if (is_in_project(c->kind) && !(c->project && !strcmp(c->project, LAB_ALL_PROJECTS)))
+        if (is_in_project(c->kind) && !(c->project && !strcmp(c->project, LAB_ALL_PROJECTS)) && !is_local)
             in = c->project && c->project[0] ? c->project : project;
     }
     if (w.is_broken) {

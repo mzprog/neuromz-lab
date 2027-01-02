@@ -264,9 +264,16 @@ static const char *went_on(const char *text, const char *prompt) {
     return n && !strncmp(text, prompt, n) ? text + n : text;
 }
 
+/* (round 6d) with --context NAME the model read `read`, the items before the text (NULL: none): what came after it,
+ * or after the text */
+static const char *went_on_read(const char *text, const char *prompt, const char *read) {
+    const char *after = went_on(text, read);
+    return after != text ? after : went_on(text, prompt);
+}
+
 /* the text a model wrote, as the program printed it: after the prompt, without the line's end that it adds */
-static void say_printed(lab_json *said, const char *printed, const char *prompt) {
-    const char *text = went_on(printed, prompt);
+static void say_printed(lab_json *said, const char *printed, const char *prompt, const char *read) {
+    const char *text = went_on_read(printed, prompt, read);
     size_t n = strlen(text);
     char *copy;
     if (n && text[n - 1] == '\n') n--;
@@ -280,6 +287,7 @@ static void say_printed(lab_json *said, const char *printed, const char *prompt)
 
 /* a text model's result: its step's texts or items; else (out of --json the step has no `text`) what it printed */
 static void take_written(const json *step, const char *prompt, const char *printed, lab_json *said) {
+    const char *read = json_get(step, "prompt") ? json_text(json_get(step, "prompt")) : NULL;
     const json *texts = json_get(step, "texts"), *items = json_get(step, "items");
     size_t i;
     if (items || texts) {
@@ -298,12 +306,44 @@ static void take_written(const json *step, const char *prompt, const char *print
             lab_json_key(said, "seed");
             lab_json_number(said, json_text(json_get(texts->items[i], "seed")));
             lab_json_key(said, "text");
-            lab_json_string(said, went_on(json_text(json_get(texts->items[i], "text")), prompt));
+            lab_json_string(said, went_on_read(json_text(json_get(texts->items[i], "text")), prompt, read));
             lab_json_close(said, '}');
         }
         lab_json_close(said, ']');
-    } else if (json_get(step, "text")) lab_json_string(said, went_on(json_text(json_get(step, "text")), prompt));
-    else if (*printed) say_printed(said, printed, prompt);
+    } else if (json_get(step, "text")) {
+        lab_json_string(said, went_on_read(json_text(json_get(step, "text")), prompt, read));
+    } else if (*printed) {
+        say_printed(said, printed, prompt, read);
+    }
+}
+
+/* (round 6d) the items of --context COLLECTION that came before the text, in the notes: "Context: 3 items of notes
+ * (exact search)", then each "1. item 12 · 0.8731 · notes.txt:3", as the program lists them at a terminal */
+static void take_context(const json *step, lab_result *out) {
+    const json *c = json_get(step, "context"), *items = json_get(c, "items"), *dropped = json_get(c, "dropped");
+    lab_text t = {0};
+    size_t i, n = items && items->kind == '[' ? items->count : 0;
+    if (!c || c->kind != '{') return;
+    lab_text_say(&t, "%sContext: %zu item%s of collection %s (%s search)\n", out->notes ? out->notes : "", n,
+                 n == 1 ? "" : "s", json_text(json_get(c, "collection")), json_text(json_get(c, "search")));
+    for (i = 0; i < n; i++) {
+        const json *it = items->items[i];
+        const char *source = json_text(json_get(it, "source"));
+        lab_text_say(&t, "  %zu. item %s · %.4f · ", i + 1, json_text(json_get(it, "id")),
+                     strtod(json_text(json_get(it, "score")), NULL));
+        if (*source) lab_text_say(&t, "%s:%s\n", source, json_text(json_get(it, "line")));
+        else lab_text_say(&t, "a text\n");
+    }
+    if (dropped && dropped->kind == '[' && dropped->count) {
+        lab_text_say(&t, "  Left out, as they did not fit the model's window with the text:");
+        for (i = 0; i < dropped->count; i++) lab_text_say(&t, " item %s", json_text(dropped->items[i]));
+        lab_text_say(&t, "\n");
+    }
+    if (!t.is_broken && t.s) {
+        free(out->notes);
+        out->notes = copy_text(t.s);
+    }
+    lab_text_free(&t);
 }
 
 static int add_file(lab_result *out, const char *path, int keep) {
@@ -396,12 +436,17 @@ static int names_server(const char *line, size_t n) {
  * it wrote) and its remarks go to the notes, as Lab's own did, and all of it when the results went into files
  * (to_files); a remark that names the server is left out. A view of the model (trace, show, a ranking) is the
  * program's text as it is. NULL: nothing is left. */
-static char *result_text(const char *all, int is_run, int to_files, char **notes) {
+static char *result_text(const char *all, int is_run, int to_files, int has_context, char **notes) {
     lab_text text = {0}, said = {0};
     const char *line;
+    int in_context = 0; /* (round 6d: the items of --context NAME, as the program lists them first; the notes have them
+                           from its step) */
     if (*notes) lab_text_say(&said, "%s", *notes);
     for (line = all; *line; line += strcspn(line, "\n"), line += *line == '\n') {
         size_t n = strcspn(line, "\n");
+        if (has_context && line == all && !strncmp(line, "Context: ", 9)) in_context = 1;
+        else if (in_context && strncmp(line, "  ", 2)) in_context = 0;
+        if (in_context) continue;
         if (!is_run) lab_text_say(&text, "%.*s%s", (int)n, line, line[n] ? "\n" : "");
         else if (is_remark(line, n) ? !names_server(line, n) : to_files || !strncmp(line, "Wrote ", 6))
             lab_text_say(&said, "%.*s\n", (int)n, line);
@@ -454,7 +499,7 @@ static void take_result(const lab_running *r, const lab_ask *a, const lab_layer_
     out->text = result_text(lab_text_of(&ran->out), r->way < LAB_WAY_IMPORTANCE, /* (the Run page's ways) */
                             a->out && (r->way == LAB_WAY_WRITE || r->way == LAB_WAY_DRAW || r->way == LAB_WAY_IMAGE ||
                                        r->way == LAB_WAY_FILE),
-                            &out->notes);
+                            r->way == LAB_WAY_WRITE && json_get(step, "context") != NULL, &out->notes);
     text = out->text ? out->text : "";
     out->is_stopped = stopped || (interrupted && interrupted->kind == 't');
     out->seed = has(step, "seed") ? strtoull(json_text(json_get(step, "seed")), NULL, 10)
@@ -474,7 +519,10 @@ static void take_result(const lab_running *r, const lab_ask *a, const lab_layer_
     }
     take_given(a, out);
     switch (r->way) {
-    case LAB_WAY_WRITE: take_written(step, a->text, text, &said); break;
+    case LAB_WAY_WRITE: /* (round 6d: with --context COLLECTION the model read "prompt", the items before the text) */
+        take_written(step, a->text, text, &said);
+        take_context(step, out);
+        break;
     case LAB_WAY_NUMBERS:
     case LAB_WAY_SAMPLE: take_outputs(text, 1, &said, out); break;
     case LAB_WAY_ROWS: take_outputs(text, 0, &said, out); break;

@@ -16,6 +16,10 @@ typedef struct lab_fileform {
     void *user;
     char *written; /* the file that it has written here, whole; NULL: none yet */
     int is_import;
+    /* (round 6d) the collection that files are added to: its word for the program (here its file), and its name;
+     * here the file of its model; whole (NULL: none) */
+    char *collection, *collection_name, *model;
+    int is_local;
 } lab_fileform;
 
 typedef enum lab_fileform_kind {
@@ -29,6 +33,9 @@ typedef enum lab_fileform_kind {
 
 /* (x stays where it is while the dialog is open.) */
 void lab_fileform_open(lab_fileform *x, lab_fileform_kind kind);
+/* (round 6d) the dialog of `collections add NAME --file FILE... [--chunk N] [--overlap N]`: `word` is the collection
+ * for the program (here its file), `name` its name, `model` here the file of its model (NULL on a server) */
+void lab_fileform_collect(lab_fileform *x, const char *word, const char *name, int is_local, const char *model);
 void lab_fileform_free(lab_fileform *x);
 
 #endif /* LAB_FILEFORMS_H */

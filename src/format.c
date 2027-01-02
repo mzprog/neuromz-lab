@@ -125,6 +125,11 @@ void lab_format_count(long long count, char *out, size_t n) {
 void lab_format_sent(const lab_sent *s, char *out, size_t n) {
     char done[32], size[32], left[32], count[40] = "";
     double part = s->size ? (double)s->done / (double)s->size : 0;
+    if (s->state == LAB_SENT_WORKING) { /* (round 6d) the program's words */
+        lab_format_duration(s->left_s, left, sizeof left);
+        snprintf(out, n, "%s%s%s", s->working, s->left_s >= 0 ? ", time left " : "", s->left_s >= 0 ? left : "");
+        return;
+    }
     lab_format_bytes(s->done, done, sizeof done);
     lab_format_bytes(s->size, size, sizeof size);
     lab_format_duration(s->left_s, left, sizeof left);

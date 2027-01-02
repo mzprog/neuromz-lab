@@ -27,14 +27,23 @@ static int read_hex(const char **p, unsigned *out) {
     return 1;
 }
 
-/* behind the opening quote; to free */
+/* the bytes of a string, behind its opening quote, up to its closing quote (or where it is broken) */
+static size_t string_length(const char *p) {
+    const char *at = p;
+    while (*at && *at != '"' && (unsigned char)*at >= 0x20) at += at[0] == '\\' && at[1] ? 2 : 1;
+    return (size_t)(at - p);
+}
+
+/* behind the opening quote; to free. (round 6d) The string is measured once: it measured all the text behind it, for
+ * each of its bytes, and a long result (a model trained for many epochs) took seconds to read. */
 static char *read_string(const char **p) {
-    char *out = malloc(strlen(*p) + 1), *to = out;
+    const char *end = *p + string_length(*p);
+    char *out = malloc((size_t)(end - *p) + 1), *to = out; /* (what it means is no longer than how it is written) */
     while (out && **p != '"') {
         static const char codes[] = "\"\\/bfnrt", means[] = "\"\\/\b\f\n\r\t";
         const char *at;
         unsigned c;
-        size_t left = strlen(*p);
+        size_t left = (size_t)(end - *p);
         if ((unsigned char)**p < 0x20) break; /* (the end, too) */
         if (**p != '\\') {
             const char *from = *p;

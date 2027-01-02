@@ -38,6 +38,9 @@ typedef struct test_server {
 } test_server;
 
 extern test_server gpu, studio;
+/* (round 6d) The server program has this key in this section of its configuration (its --example-config): an older
+ * one refuses a configuration with a key that it does not know. */
+int server_knows(const char *section, const char *key);
 extern int silent_port; /* listen_silently's */
 extern int upload_ms;   /* with_slow_server: so long takes each piece that is sent to it, too; 0 at first */
 

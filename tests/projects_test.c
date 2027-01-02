@@ -433,8 +433,12 @@ static void at_kept(void) {
     click_delete();
 }
 static void at_refused(void) {
+    /* (as the server says it: round 6d's server names collections too) */
     CHECK(same_text(texts(one()->changer.outcome),
-                    "|project 'an-empty-one' holds models or datasets (\"force\": true deletes them too)"));
+                    server_has(&gpu, "collections")
+                        ? "|project 'an-empty-one' holds models, datasets or collections (\"force\": true deletes "
+                          "them too)"
+                        : "|project 'an-empty-one' holds models or datasets (\"force\": true deletes them too)"));
     CHECK(says(one()->tab[LAB_ITEMS_DATASETS], "title", "Datasets (1)") && exists("an-empty-one"));
     click_delete();
 }

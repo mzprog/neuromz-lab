@@ -100,7 +100,9 @@ static const lab_field all[] = {
     TEXT("--steps", "Steps", "", LAB_RUN_WRITES, D | ALL),
     TEXT("--guidance", "Guidance by the text", "", LAB_RUN_WRITES, D | ALL),
     TEXT("--seed", "Seed", "", LAB_RUN_WRITES, W | C | D | I | F | T | IM | ALL),
-    TEXT("--context", "Sees so much at once", "", LAB_RUN_WRITES, W | ALL),
+    /* (round 6d: or a collection, whose nearest items come before the text; its --k for chat too) */
+    TEXT("--context", "Sees so much at once, or a collection", "", LAB_RUN_WRITES, W | C | ALL),
+    TEXT("--k", "Items of the collection", "", LAB_RUN_WRITES, W | C | ALL),
     CHOICE("--end", "Ends at", "", ends, LAB_RUN_WRITES, W | ALL),
     FLAG("--no-cache", "Compute all anew", LAB_RUN_WRITES, W | ALL),
     LINES("--stop", "Also ends at these texts, one in each line", "None; \\n is a line break", LAB_RUN_WRITES,
@@ -256,8 +258,10 @@ char *lab_run_default(size_t i, lab_way way, const lab_traits *t, const lab_mode
     else if (!strcmp(key, "--seed"))
         lab_say(&out, "%s", way == LAB_WAY_WRITE || way == LAB_WAY_DRAW ? "Another each time" : "1");
     else if (!strcmp(key, "--count")) lab_say(&out, "%s", way == LAB_WAY_WRITE && names ? "10" : "1");
-    else if (!strcmp(key, "--context") && t->context) lab_say(&out, "%" PRId64, t->context);
-    else if (!strcmp(key, "--context")) lab_say(&out, "All of the text");
+    else if (!strcmp(key, "--context") && is_chat) lab_say(&out, "A collection's name; none: no collection");
+    else if (!strcmp(key, "--context") && t->context) lab_say(&out, "%" PRId64 ", or a collection's name", t->context);
+    else if (!strcmp(key, "--context")) lab_say(&out, "All of the text, or a collection's name");
+    else if (!strcmp(key, "--k")) lab_say(&out, "The model's context-k");
     else if (!strcmp(key, "--out") && (way == LAB_WAY_DRAW || way == LAB_WAY_IMAGE)) lab_say(&out, "image.png");
     else if (!strcmp(key, "--out")) lab_say(&out, "None: it only shows here");
     else if (!strcmp(key, "--sample") && lab_way_takes_sample(way)) lab_say(&out, "None: the one above");

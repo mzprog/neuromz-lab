@@ -495,6 +495,24 @@ int lab_layer_sent(const nmzc_progress *p, lab_sent *s) {
     return 1;
 }
 
+int lab_layer_working(const nmzc_progress *p, lab_sent *s) {
+    const char *text, *at;
+    if (p->what != NMZC_PROGRESS_LINE && p->what != NMZC_PROGRESS_TEXT) return 0;
+    text = p->what == NMZC_PROGRESS_LINE ? p->phase : p->text;
+    memset(s, 0, sizeof *s);
+    s->state = LAB_SENT_WORKING;
+    snprintf(s->working, sizeof s->working, "%s", text ? text : "");
+    s->fraction = p->what == NMZC_PROGRESS_LINE ? p->fraction : -1;
+    s->left_s = p->what == NMZC_PROGRESS_LINE ? p->left : -1;
+    /* a job's line says its part itself: "chunks 120/500  24%" */
+    for (at = strchr(s->working, '%'); p->what == NMZC_PROGRESS_TEXT && at; at = strchr(at + 1, '%')) {
+        const char *digits = at;
+        while (digits > s->working && (SDL_isdigit((unsigned char)digits[-1]) || digits[-1] == '.')) digits--;
+        if (digits < at) s->fraction = SDL_atof(digits) / 100;
+    }
+    return 1;
+}
+
 void lab_layer_ran_free(lab_layer_ran *r) {
     lab_text_free(&r->out);
     lab_text_free(&r->err);

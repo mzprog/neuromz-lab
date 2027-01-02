@@ -397,6 +397,16 @@ void write_profile(int port, const char *login) {
     CHECK(write_private(conf, text) == 0);
 }
 
+int server_knows(const char *section, const char *key) {
+    const char *const args[] = {server_program, "--example-config", NULL};
+    char *said = run_program(args, NULL, NULL), line[200];
+    int knows = 0;
+    snprintf(line, sizeof line, "[%s]", section);
+    knows = said && strstr(said, line) && strstr(strstr(said, line), key);
+    SDL_free(said);
+    return knows;
+}
+
 void with_server(void) {
     new_server(&gpu);
     write_profile(gpu.port, "token = " TOKEN);
@@ -441,6 +451,8 @@ static Uint64 last_pass, longest_pass; /* ns */
 static Uint64 last_waited, longest_measured, longest_wall;
 static Uint64 last_worked, longest_worked;
 static int steps_done;
+#define DIRTY_PASSES 20 /* (round 6d) passes with a tree that is not laid out yet, one after the other */
+static int dirty_passes;
 static int was_so; /* what the step waits for was so at the last pass; since then the window laid it out and drew it */
 Uint64 step_since;
 
@@ -481,6 +493,9 @@ static int is_about_file(const nodis_node *n) {
     if (n == p->folder.control || n == p->options[0].control || n == p->outcome || n == p->options[0].problem ||
         n == p->name.problem || (in && nodis_node_parent((nodis_node *)in) == app->models.one.lines))
         return 1;
+    if (is_inside(n, app->models.one.colls.body) || is_inside(n, app->projects.one.colls.body) ||
+        n == app->models.one.build.used)
+        return 1; /* (round 6d: the folder of the collections, the files their items came from) */
     if (is_inside(n, app->pages.pages[LAB_PAGE_TRAIN]) || is_inside(n, app->pages.pages[LAB_PAGE_RUN]) ||
         n == app->jobs.plan.told_text)
         return 1;
@@ -604,10 +619,15 @@ static void on_pass(void *user) {
     CHECK(!shows_internals(nodis_window_root(app->win)));
     check_spinners();
     if (next->until) {
+        /* (round 6d) The window runs the callbacks posted to it, and its events, one after the other, and lays out
+         * only after all of them: a reply of the backend posted just before this pass changed the tree, and what it
+         * placed keeps the place that it had before (size-models failed under load: a "Grow…" button that had come
+         * back still had its place of the page before). A step goes on when the tree is laid out as it is; while
+         * something changes it in every pass (a text that streams), after DIRTY_PASSES passes as it is. */
+        int is_laid = !nodis_node_dirty(nodis_window_root(app->win));
         int so = next->until();
-        if (so && !was_so) {
-            was_so = 1;
-        } else if (so) {
+        dirty_passes = is_laid ? 0 : dirty_passes + 1;
+        if (so && was_so && (is_laid || dirty_passes > DIRTY_PASSES)) {
             next->then();
             next++;
             steps_done++;
@@ -617,6 +637,8 @@ static void on_pass(void *user) {
             CHECK(!"the next step comes in time");
             close_window();
             return;
+        } else if (so) {
+            was_so = 1;
         }
     }
     SDL_Delay(5);

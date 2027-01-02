@@ -44,7 +44,8 @@ MODEL(drawer, "join( text 8 8:embed + image 1x4x4 8:patch:k=2 )", "8:attn=full",
 DEEDS(write_deeds, {GIVEN, "", "it's a \\ line\nand \"one\" more"}, {TYPE, "Length", "80"},
       {TYPE, "Temperature", "1.1"},
       {TYPE, "Only the k likeliest", "50"}, {TYPE, "Only up to probability", "0.95"},
-      {TYPE, "Repetition penalty", "1.2"}, {TYPE, "Seed", "7"}, {TYPE, "Sees so much at once", "12"},
+      {TYPE, "Repetition penalty", "1.2"}, {TYPE, "Seed", "7"},
+      {TYPE, "Sees so much at once, or a collection", "12"},
       {CHOOSE, "Ends at", "this text"}, {MORE, "Ends at", "\\n\\n"},
       {TYPE, "Also ends at these texts, one in each line", "zzz\nq#q"}, {CHOOSE, "Device", "cpu"});
 DEEDS(letters_deeds, {GIVEN, "", "é \"日\"\n\\😀"}, {TYPE, "Length", "40"}, {TYPE, "Seed", "2"});
@@ -697,7 +698,7 @@ DEEDS(bad_top_p, {TYPE, "Only up to probability", "2"});
 DEEDS(bad_penalty, {TYPE, "Repetition penalty", "0.5"});
 DEEDS(bad_seed, {TYPE, "Seed", "-1"});
 DEEDS(bad_count, {TYPE, "How many", "0"});
-DEEDS(bad_context, {TYPE, "Sees so much at once", "0"});
+DEEDS(bad_context, {TYPE, "Sees so much at once, or a collection", "0"});
 DEEDS(two_texts, {GIVEN, "", "The"}, {TYPE, "Or the text of a file", "rain.txt"});
 DEEDS(no_text, {TYPE, "Or the text of a file", "nowhere.txt"});
 DEEDS(like_option, {GIVEN, "", "--seed"});
@@ -732,7 +733,8 @@ static const mistake mistakes[] = {
     {"lab.w", bad_penalty, "Repetition penalty", "It needs a number, 1 or more (1: off)", 0},
     {"lab.w", bad_seed, "Seed", "It needs a whole number, 0 or more", 0},
     {"lab.w", bad_count, "How many", "It needs a whole number, 1 or more, not '0'", 0},
-    {"lab.w", bad_context, "Sees so much at once", "It needs a whole number, 1 or more, not '0'", 0},
+    {"lab.w", bad_context, "Sees so much at once, or a collection",
+     "It needs a whole number, 1 or more, or a collection's name, not '0'", 0},
     {"lab.w", two_texts, "Or the text of a file", "The text is given above already", 0},
     {"lab.w", no_text, "Or the text of a file", "There is no file ", 0},
     {"lab.w", like_option, "given", "A text cannot start with --", 0},

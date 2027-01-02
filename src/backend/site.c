@@ -478,6 +478,8 @@ static int read_storage(lab_server *v, lab_site *x, const char *user, nmzp_error
     s->jobs = lab_get_int(a, "jobs", 0);
     s->uploads = lab_get_int(a, "uploads", 0);
     s->imports = lab_get_int(a, "imports", 0);
+    s->has_collections = nmzp_get(a, "collections") != NULL; /* (round 6d) */
+    s->collections = lab_get_int(a, "collections", 0);
     items = nmzp_get(a, "items");
     n = items ? items->n : 0;
     failed = make_room((void **)&x->kept, 0, n, sizeof *x->kept, e);

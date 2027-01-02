@@ -557,3 +557,18 @@ what happened, the steps to see it, and whether it blocks Lab (and what Lab does
 - **Steps:** a graph; try to write a heading over a group of its nodes.
 - **Blocking:** no. Lab puts the heads in a "scroll" over the graph, a label as wide as a column each, with scroll_x
   on, the wheel stopped, and "offset_x" set from its own pan (and moved with a drag of the background).
+
+## 45. Nothing says that a frame is laid out: a posted callback may see rectangles of the frame before
+
+- **Kind:** missing feature
+- **Where:** the loop (`nodis_window_run`, `nodis_window_post`), seen with commit 2903898
+- **Tried:** Lab's tests check what the user sees (a button not cut, in its place) from a callback posted each pass.
+- **Expected:** a callback after each frame is laid out and drawn (`nodis_window_on_frame(win, fn, user)`), or a
+  posted callback that runs after the next layout (`nodis_window_post_after_layout`).
+- **Actual:** the loop runs the events and every posted callback of a pass, one after the other, and lays out only
+  after all of them. A callback that another thread posted before the test's one may change the tree: then the test's
+  callback sees a node that came back with the rectangle it had before it was detached. (Lab's size-models test failed
+  so, now and then, on a busy computer: a "Grow…" button "cut" at the place it had on the page before.)
+- **Steps:** post a callback that attaches a node again at another place, and then one that reads its rectangle.
+- **Blocking:** no. The test driver goes on to a step only while `nodis_node_dirty(root)` is 0, so what it reads is
+  the tree as it is laid out (`tests/scenario.c`).

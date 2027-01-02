@@ -10,6 +10,7 @@
 #include "backend/status.h"
 #include "backend/text.h"
 #include "changer.h"
+#include "collections.h"
 #include "table.h"
 
 #include <nodis/nodis.h>
@@ -41,6 +42,18 @@ typedef struct lab_build_view {
                               told it last, */
     long long begun_mark;  /* and when the text began */
     int is_marked, is_begun_marked; /* (a status told it) */
+
+    /* (round 6d) a collection of this model as the context (RAG): the program's `generate TEXT --context NAME --k N
+     * --prompt-only` gives the text that the model reads, the nearest items in the model's layout before the text,
+     * and the text is built after that. Here, and on a server with the capability collections for one who reads. */
+    nodis_node *context_row, *context, *context_k, *line; /* (before the line of Start) */
+    nodis_node *used;      /* the items that it used, above the text so far */
+    lab_coll *colls;       /* the collections of the project, or of the folder, that are this model's */
+    size_t coll_count, coll_total; /* (this model's first, then the others: all of them to free) */
+    int is_listing, is_listed;
+    unsigned long long listed_at; /* the check of the connection (lab_status's last_checked) that the list is of */
+    long long top;         /* the candidates of the text that waits for its prompt, */
+    char context_name[LAB_NAME_SIZE]; /* and the collection it is of */
 } lab_build_view;
 
 /* The tab is there: the view goes into it. */

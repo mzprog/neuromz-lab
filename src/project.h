@@ -5,6 +5,7 @@
 #include "backend/status.h"
 #include "card.h"
 #include "changer.h"
+#include "collections.h"
 #include "deleting.h"
 #include "fileforms.h"
 #include "form.h"
@@ -38,6 +39,8 @@ typedef struct lab_project_view {
     lab_deleting deleting;        /* what the last of those is about */
     lab_fileform files;    /* what its dialog is about */
     lab_items items[LAB_PROJECT_TABS]; /* the models, the datasets and the jobs, by their kind */
+    nodis_node *colls_tab; /* (round 6d) after them, while the server has collections and the user may read them */
+    lab_colls colls;
     nodis_node *limits_section, *limits_lines;
     lab_setform limits;    /* under those lines, while the user may change them */
     char name[LAB_NAME_SIZE];         /* the project; "": none is open */

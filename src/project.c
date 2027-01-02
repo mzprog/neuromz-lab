@@ -45,6 +45,7 @@ static void allow_changes(void *page, int allowed) {
     lab_enable(v->delete_all, allowed);
     lab_setform_enable(&v->limits, allowed);
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_enable(&v->items[kind], allowed);
+    lab_colls_enable(&v->colls, allowed);
 }
 
 static void say(lab_project_view *v, const char *text, nodis_color color) { lab_changer_say(&v->changer, text, color); }
@@ -288,16 +289,23 @@ static const lab_project *default_of(const lab_status *s) {
     return NULL;
 }
 
-/* (round 6a, project-info) "Models 1.2 MiB · datasets 300 KiB · the rest 4 KiB · last used ..." and its description */
+/* (round 6a, project-info) "Models 1.2 MiB · datasets 300 KiB · the rest 4 KiB · last used ..." and its description;
+ * (round 6d) "· collections 214 KiB" after the datasets, when the server says it */
 static void show_about(lab_project_view *v, const lab_details *d) {
-    char text[400], models[48], datasets[48], rest[48], when[48];
+    char text[400], models[48], datasets[48], colls[80] = "", rest[48], when[48];
     size_t used = 0;
     text[0] = '\0';
     if (d->detail.is_known) {
         lab_format_bytes(d->detail.models, models, sizeof models);
         lab_format_bytes(d->detail.datasets, datasets, sizeof datasets);
         lab_format_bytes(d->detail.rest, rest, sizeof rest);
-        used = (size_t)snprintf(text, sizeof text, "models %s · datasets %s · the rest %s", models, datasets, rest);
+        if (d->detail.has_collections) {
+            char size[48];
+            lab_format_bytes(d->detail.collections, size, sizeof size);
+            snprintf(colls, sizeof colls, " · collections %s", size);
+        }
+        used = (size_t)snprintf(text, sizeof text, "models %s · datasets %s%s · the rest %s", models, datasets, colls,
+                                rest);
     }
     if (d->last_used > 0 && used < sizeof text) {
         lab_format_time(d->last_used, when, sizeof when);
@@ -499,8 +507,12 @@ static void show_tabs(lab_project_view *v) {
     lab_place(v->uploads, v->delete_all, NULL, v->app->status->can_delete_data && may_delete_all(v, d));
     lab_place(v->tab[LAB_ITEMS_DATASETS], v->uploads, nodis_node_first_child(v->tab[LAB_ITEMS_DATASETS]),
               nodis_node_child_count(v->uploads) > 0);
+    /* (round 6d) the collections: the last tab, so the others keep their places */
+    lab_place(v->tabs, v->colls_tab, NULL, lab_colls_may(v->app->status, d->role));
+    lab_colls_open_project(&v->colls, v->name);
     nodis_node_get_int(v->tabs, "selected", &selected);
-    lab_items_show(&v->items[selected]);
+    if (selected == LAB_PROJECT_TABS) lab_colls_show(&v->colls, v->app->status, d->role);
+    else lab_items_show(&v->items[selected]);
 }
 
 static void on_tab(nodis_event *ev, void *user) {
@@ -531,6 +543,9 @@ static void build_tabs(lab_project_view *v) {
     lab_detach(v->delete_all);
     lab_num(v->tab[LAB_ITEMS_DATASETS], "gap", theme_of(v)->spacing[2]);
     lab_detach(v->uploads);
+    v->colls_tab = lab_node(v->tabs, "tab"); /* (round 6d) */
+    lab_colls_build(&v->colls, v->app, &v->changer, v->colls_tab, theme_of(v));
+    lab_detach(v->colls_tab);
     lab_check(nodis_node_add_handler(v->tabs, NODIS_EVENT_TYPE_CHANGE, on_tab, v));
 }
 
@@ -627,6 +642,8 @@ void lab_project_view_build(lab_project_view *v, struct lab_app *app, const nodi
 void lab_project_view_free(lab_project_view *v) {
     int kind;
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_items_free(&v->items[kind]);
+    lab_colls_free(&v->colls);
+    if (!nodis_node_parent(v->colls_tab)) nodis_node_free(v->colls_tab);
     lab_fileform_free(&v->files);
     lab_setform_free(&v->limits);
     if (!nodis_node_parent(v->give)) nodis_node_free(v->give);
@@ -682,6 +699,8 @@ void lab_project_view_open(lab_project_view *v, const char *name) {
     lab_clear(v->about);
     lab_clear(v->members);
     for (kind = 0; kind < LAB_PROJECT_TABS; kind++) lab_table_reset(&v->items[kind].table);
+    lab_detach(v->colls_tab);
+    lab_colls_open_project(&v->colls, name);
     lab_check(nodis_node_set_int(v->tabs, "selected", LAB_ITEMS_MODELS));
     lab_check(nodis_node_clear_state(v->limits_section, NODIS_STATE_OPEN));
     lab_detach(v->known);

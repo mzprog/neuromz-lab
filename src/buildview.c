@@ -10,6 +10,7 @@
 
 #include "app.h"
 #include "backend/config.h"
+#include "backend/jsonread.h"
 #include "backend/rights.h"
 #include "results.h"
 #include "ui.h"
@@ -138,9 +139,14 @@ static void show_text(lab_build_view *x) {
     free(title);
 }
 
+static int may_context(const lab_build_view *x);
+
 static void show_tools(lab_build_view *x) {
     nodis_node *body = x->body;
     int has_text = x->is_building || x->is_ended || x->text.n || x->chosen;
+    /* (round 6d: there before the list comes, with "none" alone: what is under it does not move when it comes, as
+     * Start would under the pointer) */
+    lab_place(body, x->context_row, x->line, may_context(x));
     lab_enable(x->end, x->is_building || (has_text && !x->is_ended));
     lab_place(body, x->so_far_title, x->nexts.view, has_text);
     lab_place(body, x->so_far, x->nexts.view, has_text);
@@ -233,20 +239,179 @@ static long long count_of(lab_build_view *x) {
     return n;
 }
 
+/* ------------------------------------------------- (round 6d) the context */
+
+#define NO_CONTEXT "none"
+
+static int may_context(const lab_build_view *x) {
+    const lab_status *s = x->app->status;
+    return s && lab_colls_may(s, s->role);
+}
+
+static const lab_coll *context_named(const lab_build_view *x, const char *name) {
+    size_t i;
+    for (i = 0; i < x->coll_count; i++)
+        if (!strcmp(x->colls[i].name, name)) return &x->colls[i];
+    return NULL;
+}
+
+/* the choice: none, or one of the model's collections; the one chosen stays while it is there */
+static void show_used(lab_build_view *x, const json *context, const char *name);
+
+static void show_context(lab_build_view *x) {
+    const char *now = "";
+    char *was = NULL;
+    size_t i;
+    nodis_node_get_string(x->context, "value", &now);
+    lab_copy_text(&was, now);
+    lab_clear(x->context);
+    lab_str(lab_node(x->context, "option"), "text", NO_CONTEXT);
+    for (i = 0; i < x->coll_count; i++) lab_str(lab_node(x->context, "option"), "text", x->colls[i].name);
+    lab_str(x->context, "value", was && context_named(x, was) ? was : NO_CONTEXT);
+    free(was);
+}
+
+static void on_listed(const char *error, const json *step, const char *out, void *user) {
+    lab_build_view *x = user;
+    lab_coll *all = NULL;
+    size_t count = 0, i, n = 0;
+    (void)out;
+    x->is_listing = 0;
+    /* (none can be chosen after an error: the Collections tab says why) */
+    if (!error && !lab_colls_read(step, &all, &count)) {
+        for (i = 0; i < count; i++) { /* this model's first, the others after them */
+            if (lab_coll_is_of(&all[i], x->model)) {
+                lab_coll keep = all[n];
+                all[n++] = all[i];
+                all[i] = keep;
+            }
+        }
+        lab_colls_free_all(x->colls, x->coll_total);
+        x->colls = all;
+        x->coll_count = n;
+        x->coll_total = count;
+        x->is_listed = 1;
+    }
+    show_context(x);
+    show_tools(x);
+}
+
+static void list_context(lab_build_view *x) {
+    const lab_status *s = x->app->status;
+    lab_question q = {0};
+    int count = 0;
+    if (x->is_listing || !x->model[0] || !may_context(x) || !x->app->backend) return;
+    x->listed_at = s->last_checked;
+    q.words = lab_colls_list_words(s->local, lab_or_none(x->app->models.folder), &count);
+    q.count = count;
+    q.folder = lab_or_none(x->app->models.folder);
+    q.is_local = s->local;
+    x->is_listing = 1;
+    lab_backend_ask(x->app->backend, &q, on_listed, x);
+}
+
+/* "From notes (exact search): #12 0.8731 notes.txt:3 · #40 …", and those that did not fit */
+/* (name: the collection's, as the list shows it; here the program's words name its file) */
+static void show_used(lab_build_view *x, const json *context, const char *name) {
+    const json *items = json_get(context, "items"), *dropped = json_get(context, "dropped");
+    const char *method = json_text(json_get(context, "search"));
+    lab_text t = {0};
+    size_t i;
+    if (context) {
+        const char *how = !strcmp(method, "hnsw") ? "an HNSW" : !strcmp(method, "exact") ? "an exact" : method;
+        if (items && items->count)
+            lab_text_say(&t, "Before the text, the %zu nearest item%s of %s (%s search):", items->count,
+                         items->count == 1 ? "" : "s", name, how);
+        else lab_text_say(&t, "No item of %s is before the text (%s search):", name, how);
+        for (i = 0; items && i < items->count; i++) {
+            const json *it = items->items[i];
+            const char *source = json_text(json_get(it, "source"));
+            lab_text_say(&t, "\n%zu. item %s · %.4f · ", i + 1, json_text(json_get(it, "id")),
+                         strtod(json_text(json_get(it, "score")), NULL));
+            if (x->app->status && x->app->status->local) source = lab_coll_source_shown(source, x->app->models.folder);
+            if (source[0]) lab_text_say(&t, "%s:%s", source, json_text(json_get(it, "line")));
+            else lab_text_say(&t, "a text");
+        }
+        if (dropped && dropped->count) {
+            lab_text_say(&t, "\nLeft out, as they did not fit the model's window with the text:");
+            for (i = 0; i < dropped->count; i++) lab_text_say(&t, " item %s", json_text(dropped->items[i]));
+        }
+    }
+    lab_str(x->used, "text", t.is_broken ? "Out of memory" : lab_text_of(&t));
+    lab_place(x->body, x->used, x->so_far_title, context != NULL);
+    lab_text_free(&t);
+}
+
+static void begin(lab_build_view *x, const char *prime, long long top);
+
+static void on_prompt(const char *error, const json *step, const char *out, void *user) {
+    lab_build_view *x = user;
+    const json *prompt = json_get(step, "prompt");
+    (void)out;
+    if (!x->is_waiting || x->is_building) return; /* (ended meanwhile) */
+    if (error || !prompt) {
+        x->is_waiting = 0;
+        say(x, error ? error : "The program gave no prompt", 1); /* (as it wrote it) */
+        show_tools(x);
+        return;
+    }
+    show_used(x, json_get(step, "context"), x->context_name);
+    begin(x, json_text(prompt), x->top);
+}
+
 static void on_start(nodis_event *ev, void *user) {
     lab_build_view *x = user;
     const lab_status *s = x->app->status;
-    const char *typed = "";
+    const char *typed = "", *context = NO_CONTEXT, *k = "";
     char *prime;
-    lab_question q = {0};
     long long top;
     (void)ev;
     if (!x->model[0] || !s || (top = count_of(x)) == 0) return;
     nodis_node_get_string(x->prime, "value", &typed);
+    if (nodis_node_parent(x->context_row)) nodis_node_get_string(x->context, "value", &context);
+    nodis_node_get_string(x->context_k, "value", &k);
+    if (strcmp(context, NO_CONTEXT) && context_named(x, context)) { /* the prompt first, the text after it */
+        const char *words[8];
+        int count = 0;
+        lab_question q = {0};
+        if (*k && !read_count(k)) {
+            say(x, "How many items of the collection is a whole number, 1 or more", 1);
+            return;
+        }
+        words[count++] = "generate";
+        words[count++] = typed; /* (the program reads its escapes) */
+        words[count++] = "--context";
+        words[count++] = lab_coll_word(context_named(x, context), s->local);
+        snprintf(x->context_name, sizeof x->context_name, "%s", context);
+        if (*k) words[count++] = "--k", words[count++] = k;
+        words[count++] = "--prompt-only";
+        q.words = words;
+        q.count = count;
+        q.model = x->model;
+        q.folder = lab_or_none(x->app->models.folder);
+        q.is_local = s->local;
+        if (x->is_building) lab_backend_build_end(x->app->backend);
+        x->is_building = x->is_ended = 0;
+        x->is_waiting = 1;
+        x->top = top;
+        forget_list(x);
+        show_list(x);
+        say(x, "Searching the collection…", 0);
+        lab_backend_ask(x->app->backend, &q, on_prompt, x);
+        return;
+    }
     if ((prime = lab_typed_text(typed, NULL)) == NULL) { /* (round 6c: as the program reads it: \n a line break) */
         say(x, "Out of memory", 1);
         return;
     }
+    show_used(x, NULL, "");
+    begin(x, prime, top);
+    free(prime);
+}
+
+static void begin(lab_build_view *x, const char *prime, long long top) {
+    const lab_status *s = x->app->status;
+    lab_question q = {0};
     q.model = x->model;
     q.folder = lab_or_none(x->app->models.folder);
     q.is_local = s->local;
@@ -263,7 +428,6 @@ static void on_start(nodis_event *ev, void *user) {
     show_list(x);
     say(x, "Listing the most likely first units…", 0);
     lab_backend_build(x->app->backend, &q, prime, top, on_built, x); /* (a text begun before ends) */
-    free(prime);
 }
 
 /* Enter in the count: while a text is built, the list again with so many */
@@ -318,7 +482,21 @@ void lab_build_build(lab_build_view *x, struct lab_app *app, lab_changer *change
     x->prime = lab_node(body, "textarea");
     lab_check(nodis_node_set_int(x->prime, "rows", PRIME_ROWS));
     lab_str(x->prime, "placeholder", "A text to begin with (none: the model begins a text); \\n is a line break");
-    row = lab_row(body, "line");
+    x->context_row = lab_row(body, "context"); /* (round 6d) */
+    lab_check(nodis_node_set_bool(x->context_row, "flex_wrap", 1));
+    lab_num(x->context_row, "gap", t->spacing[2]);
+    lab_label(x->context_row, "Context");
+    x->context = lab_node(x->context_row, "dropdown");
+    lab_str(x->context, "tooltip", "A collection of this model: its items nearest to the text come before it, in the "
+                                   "model's layout (its settings context-layout and context-item)");
+    lab_label(x->context_row, "Items");
+    x->context_k = lab_node(x->context_row, "input");
+    lab_num(x->context_k, "width", COUNT_WIDTH);
+    lab_str(x->context_k, "placeholder", "default");
+    lab_str(x->context_k, "tooltip", "How many of its nearest items; none: the model's setting context-k, else the "
+                                     "program's collections.context_k");
+    show_context(x);
+    row = x->line = lab_row(body, "line");
     lab_num(row, "gap", t->spacing[3]);
     count = lab_row(row, "count");
     lab_num(count, "gap", t->spacing[2]);
@@ -341,6 +519,8 @@ void lab_build_build(lab_build_view *x, struct lab_app *app, lab_changer *change
     lab_on_click(x->end, on_end, x);
     lab_enable(x->end, 0);
     x->summary = lab_muted(row, "", t);
+    x->used = lab_wrap(lab_muted(body, "", t));
+    lab_detach(x->used);
     x->so_far_title = lab_wrap(lab_label(body, ""));
     x->so_far = lab_node(body, "textview");
     lab_num(x->so_far, "height", TEXT_HEIGHT);
@@ -359,6 +539,11 @@ void lab_build_free(lab_build_view *x) {
     if (!nodis_node_parent(x->so_far_title)) nodis_node_free(x->so_far_title);
     if (!nodis_node_parent(x->so_far)) nodis_node_free(x->so_far);
     if (!nodis_node_parent(x->copy)) nodis_node_free(x->copy);
+    if (!nodis_node_parent(x->used)) nodis_node_free(x->used);
+    if (!nodis_node_parent(x->context_row)) nodis_node_free(x->context_row);
+    if (x->app && x->app->backend) lab_backend_forget_questions(x->app->backend, x);
+    lab_colls_free_all(x->colls, x->coll_total);
+    x->colls = NULL;
     forget_list(x);
     lab_text_free(&x->text);
     lab_text_free(&x->last);
@@ -377,6 +562,15 @@ void lab_build_open(lab_build_view *x, const char *model) {
     lab_text_add(&x->last, "", 0);
     forget_list(x);
     lab_str(x->prime, "value", "");
+    if (x->app->backend) lab_backend_forget_questions(x->app->backend, x); /* (round 6d: another model's list) */
+    lab_colls_free_all(x->colls, x->coll_total);
+    x->colls = NULL;
+    x->coll_count = x->coll_total = 0;
+    x->is_listing = x->is_listed = 0;
+    lab_str(x->context, "value", NO_CONTEXT);
+    lab_str(x->context_k, "value", "");
+    show_context(x);
+    show_used(x, NULL, "");
     show_tools(x);
     show_list(x);
 }
@@ -398,6 +592,9 @@ void lab_build_know(lab_build_view *x, const lab_model *m) {
 }
 
 void lab_build_show(lab_build_view *x) {
+    const lab_status *s = x->app->status;
+    if (s && may_context(x) && (!x->is_listed || (s->last_checked != x->listed_at && !x->is_waiting)))
+        list_context(x); /* (round 6d) */
     show_tools(x);
     lab_table_show(&x->nexts, x->is_building ? x->next_count : 0);
 }

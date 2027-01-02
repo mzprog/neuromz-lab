@@ -193,6 +193,12 @@ typedef struct chore {
     lab_chore *wish;
     lab_chored done;   /* what came of it */
     lab_sent sent_now; /* how far it is: the session's mutex guards it */
+    char job[32];      /* (round 6d, the thread's) the server's job that it follows, and that job's state */
+    char state[64];
+    lab_server *server; /* (round 6d, the thread's) a collect job's status is asked there; NULL: not yet */
+    int is_unasked;     /* it could not be asked: the program's line alone is shown */
+    unsigned long long asked_at;
+    char told[96];      /* what the status said last: ", 120 chunks cut, 118 added"; "": nothing */
 } chore;
 
 /* (round 6a) a command that the UI asks, and what came of it */
@@ -851,7 +857,8 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     lab_changed done = {0};
     lab_login l;
     char *password = NULL;
-    int is_file = !v && s->local && lab_change_is_of_file(x->change.kind);
+    int is_file = !v && s->local &&
+                  (lab_change_is_of_file(x->change.kind) || lab_change_is_of_collection(x->change.kind));
     if (!is_file && !v && x->change.kind != LAB_CHANGE_UNLOAD) {
         x->worked = 0;
         lab_say(&x->error, "There is no connection to a server");
@@ -878,6 +885,8 @@ static void make_change(session *n, lab_server *v, lab_status *s, pending *x, nm
     if (!x->worked) lab_say(&x->error, "%s", lab_or_none(done.error));
     free(done.error);
     if (is_file) {
+        if (lab_change_deletes(x->change.kind)) lab_deletion_set(&s->deletion, &done.deletion); /* (round 6d) */
+        lab_deletion_let_go(&done.deletion);
         append(&n->finished, x);
         return;
     }
@@ -1572,10 +1581,70 @@ static int report_chore(const lab_sent *s, void *user) {
     return stop;
 }
 
-/* the same, from the layer */
+/* (round 6d, on the chore's thread) a collect job's chunks that are cut and its items that are added, as its status
+ * says them (the program's line says its bytes): ", 120 chunks cut, 118 added" into x->told, at most every
+ * ASK_JOB_MS; an older server does not say them, and it is not asked again */
+#define ASK_JOB_MS 500
+static void ask_collect(chore *x, const lab_config *login) {
+    nmzp_error e = {0};
+    nmzp_val *a = NULL;
+    if (x->is_unasked || x->wish->kind != LAB_CHORE_COLLECT || lab_clock() < x->asked_at + ASK_JOB_MS) return;
+    x->asked_at = lab_clock();
+    if (!x->server) {
+        x->server = calloc(1, sizeof *x->server);
+        if (!x->server || lab_server_init(x->server, login) || lab_server_connect(x->server, &e)) {
+            x->is_unasked = 1;
+            nmzp_error_clear(&e);
+            return;
+        }
+    }
+    if (lab_server_ask_job(x->server, x->job, 0, &a, &e)) {
+        nmzp_error_clear(&e); /* (the program says what is wrong with the job) */
+        return;
+    }
+    if (!nmzp_get(a, "chunks")) x->is_unasked = 1;
+    else {
+        long long chunks = lab_get_int(a, "chunks", 0), added = lab_get_int(a, "added", 0);
+        snprintf(x->told, sizeof x->told, ", %lld chunk%s cut, %lld added", chunks, chunks == 1 ? "" : "s", added);
+    }
+    nmzp_val_free(a);
+}
+
+/* the same, from the layer; (round 6d) and the work on the files: a server's job that is followed, with its state */
 static void on_chore_bytes(const nmzc_progress *p, void *user) {
+    session *n = user;
+    chore *x = n->errand.chore;
     lab_sent s;
     if (lab_layer_sent(p, &s)) report_chore(&s, user);
+    else if (lab_layer_working(p, &s)) {
+        if (x->job[0]) { /* "job j4 running: bytes 12000/48000  25%, 120 chunks cut, 118 added" */
+            lab_text line = {0};
+            size_t k = strlen(x->state); /* (a text that begins with the state has it once: "preparing: ...") */
+            int is_working = s.fraction >= 0; /* (its bytes: not while it prepares) */
+            if (is_working) ask_collect(x, n->errand.login);
+            else x->told[0] = '\0';
+            if (k && !strncmp(s.working, x->state, k) && s.working[k] == ':')
+                lab_text_say(&line, "job %s %s", x->job, s.working);
+            else lab_text_say(&line, "job %s %s: %s%s", x->job, x->state, s.working, is_working ? x->told : "");
+            snprintf(s.working, sizeof s.working, "%.*s", (int)(sizeof s.working - 1), lab_text_of(&line));
+            lab_text_free(&line);
+        }
+        if (s.working[0]) report_chore(&s, user);
+    }
+}
+
+static void on_chore_job(const char *job, const char *state, const char *waiting, void *user) {
+    session *n = user;
+    chore *x = n->errand.chore;
+    lab_sent s;
+    memset(&s, 0, sizeof s);
+    snprintf(x->job, sizeof x->job, "%s", job ? job : "");
+    snprintf(x->state, sizeof x->state, "%s", state ? state : "");
+    s.state = LAB_SENT_WORKING;
+    s.fraction = s.left_s = -1;
+    snprintf(s.working, sizeof s.working, "job %s %s%s%s", x->job, x->state, waiting && *waiting ? ": " : "",
+             waiting ? waiting : "");
+    report_chore(&s, user);
 }
 
 static void run_chore(session *n) {
@@ -1585,7 +1654,9 @@ static void run_chore(session *n) {
     int works;
     calls.user = n;
     calls.progress = on_chore_bytes;
+    calls.job = on_chore_job;
     calls.stop = is_stopped;
+    calls.stop_flag = &n->interrupt; /* (round 6d: a collect job that is followed is left to go on) */
     works = !lab_chore_run(n->errand.login, x->wish, &calls, &x->done, &why);
     end_errand(n, works, works || why ? lab_or_none(why) : "Out of memory", deliver_chore);
     free(why);
@@ -2043,7 +2114,7 @@ static wake run(session *n, lab_config *c, lab_status *s, wake why) {
     s->connection = LAB_CONNECTION_CONNECTING;
     s->local = c->local;
     if (c->local) { /* (round 6a) all of it, here */
-        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        static const lab_abilities all = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
         s->can = all;
     }
     snprintf(s->host, sizeof s->host, "%s", c->local ? LAB_THIS_COMPUTER : c->host);
@@ -2105,6 +2176,8 @@ static void exporting_free(exporting *x) {
 
 static void chore_free(chore *x) {
     if (!x) return;
+    if (x->server) lab_server_close(x->server);
+    free(x->server);
     lab_chore_free(x->wish);
     free(x->done.text);
     free(x);
